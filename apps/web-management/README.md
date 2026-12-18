@@ -17,7 +17,8 @@ src/
 ├─ types/                RouteMeta 等全局类型声明
 ├─ styles/               Tailwind + 设计令牌
 └─ modules/              业务域，每个域自包含 api/ stores/ views/ components/ composables/
-   ├─ auth/              登录、身份、403
+   ├─ auth/              登录（工号+密码）、身份、强制改密、403
+   ├─ employee/          员工管理（仅超管）：建档/档案编辑/停用/启用/注销/重置密码
    ├─ dashboard/         首页概览
    └─ kds/               后厨大屏（/kds 独立布局路由区）
 ```

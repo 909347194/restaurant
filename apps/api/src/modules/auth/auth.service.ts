@@ -1,0 +1,122 @@
+/**
+ * auth 业务逻辑：登录、刷新（轮换）、登出、当前身份。
+ * 令牌模型：
+ * - access token：JWT HS256，短期（15 分钟），只装身份（sub + tokenVersion）；
+ * - refresh token：高熵随机串，仅 HttpOnly Cookie 传递，库中只存 sha256 哈希；
+ * - 刷新即轮换：旧 refresh token 立即吊销并下发新 Cookie；
+ * - 员工停用/注销/重置密码后 token_version 递增，旧 access/refresh 全部失效。
+ */
+import {
+  ERROR_CODES,
+  type AuthUser,
+  type ChangePasswordInput,
+  type LoginInput,
+  type LoginResult,
+} from "@restaurant/shared";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { REFRESH_TOKEN_TTL_MS } from "../../core/auth/refresh-token.cookie.js";
+import { signAccessToken } from "../../core/auth/jwt.js";
+import { verifyPassword } from "../../core/auth/password.js";
+import { generateRefreshToken, hashRefreshToken } from "../../core/auth/refresh-token.js";
+import {
+  changeOwnPassword,
+  findAccountForLogin,
+  getAuthState,
+} from "../employee/employee.service.js";
+import { authRepo } from "./auth.repo.js";
+
+export interface IssuedSession {
+  accessToken: string;
+  refreshToken: string;
+  user: AuthUser;
+}
+
+function invalidRefresh(): BusinessError {
+  return new BusinessError(ERROR_CODES.REFRESH_TOKEN_INVALID, "登录已失效，请重新登录", 401);
+}
+
+/** 签发一对令牌：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie */
+async function issueSession(employeeId: string, tokenVersion: number): Promise<{
+  accessToken: string;
+  refreshToken: string;
+}> {
+  const accessToken = signAccessToken(employeeId, tokenVersion);
+  const refreshToken = generateRefreshToken();
+  await authRepo.insertToken({
+    employeeId,
+    tokenHash: hashRefreshToken(refreshToken),
+    tokenVersion,
+    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+  });
+  return { accessToken, refreshToken };
+}
+
+/** 登录：工号 + 密码；停用/注销账号拒绝登录；不区分"工号不存在"与"密码错误"防枚举 */
+export async function login(input: LoginInput): Promise<IssuedSession> {
+  const account = await findAccountForLogin(input.employeeNo);
+  if (!account) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "工号或密码错误", 401);
+  }
+  const ok = await verifyPassword(input.password, account.passwordHash);
+  if (!ok) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "工号或密码错误", 401);
+  }
+  if (account.status === "DISABLED") {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "账户已停用，请联系管理员", 403);
+  }
+  if (account.status === "CANCELLED") {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "账户已注销，请联系管理员", 403);
+  }
+
+  const authState = await getAuthState(account.id);
+  if (!authState) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "账号状态异常", 401);
+
+  const tokens = await issueSession(account.id, authState.tokenVersion);
+  const result: LoginResult = { accessToken: tokens.accessToken, user: authState.authUser };
+  return { ...result, refreshToken: tokens.refreshToken };
+}
+
+/** 刷新：校验 Cookie 中的 refresh token → 吊销旧会话 → 下发新一对令牌（轮换） */
+export async function refresh(rawRefreshToken: string | null): Promise<{
+  accessToken: string;
+  refreshToken: string;
+}> {
+  if (!rawRefreshToken) throw invalidRefresh();
+
+  const row = await authRepo.findByTokenHash(hashRefreshToken(rawRefreshToken));
+  if (!row || row.revokedAt || row.expiresAt.getTime() <= Date.now()) {
+    throw invalidRefresh();
+  }
+
+  const authState = await getAuthState(row.employeeId);
+  if (!authState || authState.status !== "ACTIVE" || authState.tokenVersion !== row.tokenVersion) {
+    throw invalidRefresh();
+  }
+
+  // 轮换：旧 refresh token 立即失效
+  await authRepo.revokeById(row.id);
+  return issueSession(row.employeeId, authState.tokenVersion);
+}
+
+/** 登出：吊销当前 refresh token（无 Cookie 也视为成功，幂等） */
+export async function logout(rawRefreshToken: string | null): Promise<void> {
+  if (!rawRefreshToken) return;
+  const row = await authRepo.findByTokenHash(hashRefreshToken(rawRefreshToken));
+  if (row) await authRepo.revokeById(row.id);
+}
+
+/** 当前登录身份 */
+export async function me(employeeId: string): Promise<AuthUser> {
+  const state = await getAuthState(employeeId);
+  if (!state) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "登录已失效，请重新登录", 401);
+  return state.authUser;
+}
+
+/** 本人修改密码（委托 employee 模块） */
+export async function changePassword(
+  employeeId: string,
+  input: ChangePasswordInput,
+): Promise<void> {
+  await changeOwnPassword(employeeId, input);
+}
+

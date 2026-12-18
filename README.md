@@ -46,3 +46,25 @@ packages/
 - 跨模块只走 `xxx.index.ts` 门面；route 只做映射；controller 不写 try-catch。
 - 统一响应与错误码以 `packages/shared` 为唯一口径（`SUCCESS_CODE`、`ERROR_CODES`、`ApiResponse<T>`），前后端引用同一份，不各自定义数字。
 - 登录令牌模型：access token 走 `Authorization: Bearer`（前端仅内存持有）；refresh token 由后端经 **HttpOnly Cookie** 下发（`rm_refresh_token`，`Path=/api/v1/auth`，SameSite=Lax，生产 Secure），不出现在响应体；后端封装在 `apps/api/src/core/auth/refresh-token.cookie.ts`。
+- 账户与员工档案：登录用工号（11 位数字，系统按 `employee_no_seq` 序列生成、唯一、不可改）+ 密码；手机号唯一；状态 `ACTIVE / DISABLED / CANCELLED`（注销为终态并记离职日期）；停用/注销/重置密码递增 `token_version`，旧 access/refresh 立即失效；新建账户默认 `mustChangePassword=true`，前端守卫强制先改密。
+- 模块依赖方向：`auth` 依赖 `employee`（只读员工状态/改密），`employee` 不反向依赖 `auth`（中间件直连 `auth.middleware.ts`，避免 index 门面循环）。
+
+## 本地环境（开发）
+
+依赖：PostgreSQL 16（启用 `postgis`、`vector` 扩展）、Redis 7。
+
+```bash
+# 数据库（首次）
+createdb -h 127.0.0.1 -U restaurant restaurant
+createdb -h 127.0.0.1 -U restaurant restaurant_test   # 集成测试库
+pnpm --filter @restaurant/api db:migrate               # 迁移（DATABASE_URL 可覆盖）
+pnpm --filter @restaurant/api db:seed                  # 初始超级管理员
+# 初始超管：工号 10000000001，密码取 SUPER_ADMIN_PASSWORD（默认 Admin@123456，首登强制改密）
+
+# 开发
+pnpm --filter @restaurant/api dev        # :3000
+pnpm --filter @restaurant/web-management dev   # :5173，/api 代理到 3000
+pnpm --filter @restaurant/api test       # 集成测试（会清空 restaurant_test）
+```
+
+环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`、`VITE_*`（前端）。

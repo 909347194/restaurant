@@ -22,3 +22,14 @@ export const ROLE_CODES = {
 export type RoleCode = (typeof ROLE_CODES)[keyof typeof ROLE_CODES];
 
 export const ALL_ROLE_CODES: readonly RoleCode[] = Object.values(ROLE_CODES);
+
+/** 角色中文名（管理端展示统一口径） */
+export const ROLE_LABELS: Record<RoleCode, string> = {
+  STAFF: "员工",
+  MANAGER: "经理",
+  HEAD_CHEF: "厨师长",
+  DEPUTY_HEAD_CHEF: "副厨师长",
+  STORE_MANAGER: "店长",
+  FINANCE: "财务",
+  SUPER_ADMIN: "超级管理员",
+};

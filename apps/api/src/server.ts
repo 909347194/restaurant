@@ -5,6 +5,7 @@
 import { createApp } from "./app.js";
 import { env } from "./core/config/env.js";
 import { pinoLogger } from "./core/middleware/logger.js";
+import { closeDb } from "./infra/db/client.js";
 
 const app = createApp();
 const server = app.listen(env.PORT, () => {
@@ -18,7 +19,12 @@ async function shutdown(signal: string) {
   pinoLogger.info(`received ${signal}, shutting down...`);
   // 1. 停止接新流量（生产环境由 Nginx/readiness 探针配合摘除）
   server.close(async () => {
-    // 2. 排空后关闭外部连接：Socket.IO、Redis、PostgreSQL（infra 就绪后接入）
+    // 2. 排空后关闭外部连接：Socket.IO、Redis 后续接入；PostgreSQL 连接池先关
+    try {
+      await closeDb();
+    } catch (err) {
+      pinoLogger.error({ err }, "close db failed");
+    }
     pinoLogger.info("bye");
     process.exit(0);
   });

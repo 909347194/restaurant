@@ -10,10 +10,10 @@ import { useAuthStore } from '../stores/auth.store'
 // 表单校验直接复用前后端共享的 loginSchema，不另写一份规则
 const { handleSubmit, defineField, errors, isSubmitting } = useForm<LoginInput>({
   validationSchema: toTypedSchema(loginSchema),
-  initialValues: { username: '', password: '' },
+  initialValues: { employeeNo: '', password: '' },
 })
 
-const [username, usernameAttrs] = defineField('username')
+const [employeeNo, employeeNoAttrs] = defineField('employeeNo')
 const [password, passwordAttrs] = defineField('password')
 
 const authStore = useAuthStore()
@@ -44,15 +44,18 @@ const onSubmit = handleSubmit(async (values) => {
       <h1 class="text-xl font-semibold">管理后台登录</h1>
 
       <label class="flex flex-col gap-1 text-sm">
-        <span>账号</span>
+        <span>工号</span>
         <input
-          v-model="username"
-          v-bind="usernameAttrs"
+          v-model="employeeNo"
+          v-bind="employeeNoAttrs"
           type="text"
+          inputmode="numeric"
+          maxlength="11"
           autocomplete="username"
+          placeholder="11 位工号"
           class="h-9 rounded-md border px-3 text-sm"
         />
-        <span v-if="errors.username" class="text-xs text-destructive">{{ errors.username }}</span>
+        <span v-if="errors.employeeNo" class="text-xs text-destructive">{{ errors.employeeNo }}</span>
       </label>
 
       <label class="flex flex-col gap-1 text-sm">

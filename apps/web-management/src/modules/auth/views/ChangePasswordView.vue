@@ -1,0 +1,89 @@
+<script setup lang="ts">
+/**
+ * 修改密码：首次登录 / 被重置密码后强制进入（守卫拦截，不可跳过）。
+ * 校验复用 shared 的 changePasswordSchema；成功后解除 mustChangePassword 并回首页。
+ */
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useForm } from 'vee-validate'
+import { toTypedSchema } from '@vee-validate/zod'
+import { z } from 'zod'
+import { changePasswordSchema, type ChangePasswordInput } from '@restaurant/shared'
+import { ApiError } from '@/api/http'
+import { useAuthStore } from '../stores/auth.store'
+
+const formSchema = computed(() =>
+  toTypedSchema(
+    changePasswordSchema
+      .extend({ confirmPassword: z.string() })
+      .refine((v) => v.confirmPassword === v.newPassword, {
+        path: ['confirmPassword'],
+        message: '两次输入的新密码不一致',
+      }),
+  ),
+)
+
+const { handleSubmit, defineField, errors, isSubmitting } = useForm<ChangePasswordInput & { confirmPassword: string }>({
+  validationSchema: formSchema,
+  initialValues: { oldPassword: '', newPassword: '', confirmPassword: '' },
+})
+
+const [oldPassword, oldAttrs] = defineField('oldPassword')
+const [newPassword, newAttrs] = defineField('newPassword')
+const [confirmPassword, confirmAttrs] = defineField('confirmPassword')
+
+const authStore = useAuthStore()
+const router = useRouter()
+const errorMessage = ref('')
+
+const onSubmit = handleSubmit(async (values) => {
+  errorMessage.value = ''
+  try {
+    await authStore.changePassword({ oldPassword: values.oldPassword, newPassword: values.newPassword })
+    await router.replace({ name: 'dashboard' })
+  } catch (err) {
+    errorMessage.value = err instanceof ApiError ? err.message : '修改失败，请稍后重试'
+  }
+})
+</script>
+
+<template>
+  <section class="mx-auto max-w-md space-y-4">
+    <div>
+      <h2 class="text-lg font-semibold">修改密码</h2>
+      <p v-if="authStore.user?.mustChangePassword" class="text-xs text-muted-foreground">
+        首次登录或密码被重置后，需先修改密码才能继续使用系统。
+      </p>
+    </div>
+
+    <form class="flex flex-col gap-4 rounded-xl border bg-card p-6 shadow-sm" @submit.prevent="onSubmit">
+      <label class="flex flex-col gap-1 text-sm">
+        <span>原密码</span>
+        <input v-model="oldPassword" v-bind="oldAttrs" type="password" autocomplete="current-password" class="h-9 rounded-md border px-3" />
+        <span v-if="errors.oldPassword" class="text-xs text-destructive">{{ errors.oldPassword }}</span>
+      </label>
+
+      <label class="flex flex-col gap-1 text-sm">
+        <span>新密码</span>
+        <input v-model="newPassword" v-bind="newAttrs" type="password" autocomplete="new-password" class="h-9 rounded-md border px-3" placeholder="至少 8 位，含字母和数字" />
+        <span v-if="errors.newPassword" class="text-xs text-destructive">{{ errors.newPassword }}</span>
+      </label>
+
+      <label class="flex flex-col gap-1 text-sm">
+        <span>确认新密码</span>
+        <input v-model="confirmPassword" v-bind="confirmAttrs" type="password" autocomplete="new-password" class="h-9 rounded-md border px-3" />
+        <span v-if="errors.confirmPassword" class="text-xs text-destructive">{{ errors.confirmPassword }}</span>
+      </label>
+
+      <p v-if="errorMessage" class="text-xs text-destructive">{{ errorMessage }}</p>
+
+      <button
+        type="submit"
+        :disabled="isSubmitting"
+        class="h-9 rounded-md bg-primary text-sm text-primary-foreground disabled:opacity-60"
+      >
+        {{ isSubmitting ? '提交中…' : '确认修改' }}
+      </button>
+    </form>
+  </section>
+</template>

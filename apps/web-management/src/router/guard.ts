@@ -29,6 +29,11 @@ export function setupRouterGuard(router: Router, pinia: Pinia): void {
       }
     }
 
+    // 首次登录 / 被重置密码：强制先去改密
+    if (auth.user?.mustChangePassword && to.name !== 'change-password') {
+      return { name: 'change-password' }
+    }
+
     if (to.meta.roles && !auth.hasAnyRole(to.meta.roles)) {
       return { name: 'forbidden' }
     }

@@ -13,6 +13,18 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import('@/modules/dashboard/views/DashboardView.vue'),
     meta: { title: '首页' },
   },
+  {
+    path: 'change-password',
+    name: 'change-password',
+    component: () => import('@/modules/auth/views/ChangePasswordView.vue'),
+    meta: { title: '修改密码', hidden: true },
+  },
+  {
+    path: 'employees',
+    name: 'employees',
+    component: () => import('@/modules/employee/views/EmployeeListView.vue'),
+    meta: { title: '员工管理', roles: [ROLE_CODES.SUPER_ADMIN] },
+  },
   // 后续业务域路由按模块在此登记，例如：
   // system/organization（组织架构）、system/staff（员工）、system/role（角色权限）、
   // menu（菜单）、order（订单）、report（报表）等

@@ -1,0 +1,3 @@
+/** Drizzle 表结构汇总：各业务域的表定义放在各自模块内，这里统一导出给 drizzle 实例与迁移工具。 */
+export * from "../../modules/employee/employee.table.js";
+export * from "../../modules/auth/auth.table.js";

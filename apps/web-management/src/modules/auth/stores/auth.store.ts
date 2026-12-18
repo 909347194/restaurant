@@ -8,7 +8,7 @@
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { AuthUser, LoginInput, RoleCode } from '@restaurant/shared'
+import type { AuthUser, ChangePasswordInput, LoginInput, RoleCode } from '@restaurant/shared'
 import { refreshSession } from '@/api/http'
 import { session } from '@/api/session'
 import { authApi } from '../api/auth.api'
@@ -55,5 +55,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, isAuthenticated, login, ensureSession, hasAnyRole, logout }
+  /** 本人改密成功后同步身份标记（不再强制跳改密页） */
+  async function changePassword(input: ChangePasswordInput): Promise<void> {
+    await authApi.changePassword(input)
+    if (user.value) user.value = { ...user.value, mustChangePassword: false }
+  }
+
+  return { user, isAuthenticated, login, ensureSession, hasAnyRole, logout, changePassword }
 })

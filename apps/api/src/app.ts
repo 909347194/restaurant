@@ -12,6 +12,8 @@ import { corsOrigins } from "./core/config/env.js";
 import { errorHandler } from "./core/errors/error.middleware.js";
 import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
+import { authRouter } from "./modules/auth/auth.index.js";
+import { employeeRouter } from "./modules/employee/employee.index.js";
 import { orderRouter } from "./modules/order/order.index.js";
 
 export function createApp(): Express {
@@ -38,11 +40,14 @@ export function createApp(): Express {
     res.status(200).json({ code: 0, data: { ready: true }, message: "" });
   });
 
-  // 4. 请求上下文、Cookie 解析、请求体解析、业务路由
+  // 4. 请求上下文、Cookie 解析、请求体解析、业务路由（API 版本在 URL 上：/api/v1/...）
   app.use(requestContext);
   app.use(cookieParser());
   app.use(express.json({ limit: "1mb" }));
-  app.use(`/api/${API_VERSION}`, orderRouter); // API 版本在 URL 上（/api/v1/...）
+  const api = `/api/${API_VERSION}`;
+  app.use(`${api}/auth`, authRouter);
+  app.use(`${api}/employees`, employeeRouter);
+  app.use(api, orderRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

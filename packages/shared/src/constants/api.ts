@@ -26,6 +26,8 @@ export const ERROR_CODES = {
   FORBIDDEN: 40300,
   /** 资源不存在（HTTP 404） */
   NOT_FOUND: 404,
+  /** 资源冲突（如手机号已占用）（HTTP 409） */
+  CONFLICT: 40900,
   /** 服务内部异常（HTTP 500），生产不回堆栈 */
   INTERNAL_ERROR: 50000,
 } as const;

@@ -1,0 +1,15 @@
+/**
+ * 测试全局准备：对测试库执行迁移（restaurant_test）。
+ * 前置条件：本机 PostgreSQL 已创建 restaurant_test 库（见 apps/api/README 或根 README）。
+ */
+export default async function setup(): Promise<void> {
+  process.env.NODE_ENV = "test";
+  process.env.DATABASE_URL =
+    process.env.TEST_DATABASE_URL ??
+    "postgres://restaurant:restaurant@127.0.0.1:5432/restaurant_test";
+  process.env.JWT_SECRET = "test-secret";
+  process.env.SUPER_ADMIN_PASSWORD = "Admin@123456";
+
+  const { runMigrations } = await import("../src/infra/db/migrate.js");
+  await runMigrations();
+}

@@ -1,19 +1,32 @@
 import { z } from "zod";
-import { ROLE_CODES, type RoleCode } from "../constants/roles.js";
+import { EMPLOYEE_STATUSES } from "../constants/employee.js";
+import { employeeNoSchema, roleCodeSchema } from "./employee.js";
 
-/** 员工登录入参（前端表单校验与后端入参校验共用同一份规则） */
+/**
+ * 员工登录入参：工号 + 密码（前端表单校验与后端入参校验共用同一份规则）。
+ * 登录不暴露密码策略细节，只做非空校验；策略校验在创建/改密时用 passwordPolicySchema。
+ */
 export const loginSchema = z.object({
-  username: z.string().trim().min(1, "请输入账号").max(64),
-  password: z.string().min(6, "密码至少 6 位").max(64),
+  employeeNo: employeeNoSchema,
+  password: z.string().min(1, "请输入密码").max(64),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
-/** 登录态用户信息（身份与角色，接口 /auth/me 返回） */
-export interface AuthUser {
-  id: string;
-  name: string;
-  roles: RoleCode[];
-}
+/**
+ * 登录态用户信息（/auth/login、/auth/me 返回）：只含身份与权限判断所需字段，
+ * 不含薪资、工资卡等敏感档案信息。
+ */
+export const authUserSchema = z.object({
+  id: z.string(),
+  employeeNo: employeeNoSchema,
+  name: z.string(),
+  phone: z.string(),
+  roles: z.array(roleCodeSchema),
+  storeId: z.string().nullable(),
+  status: z.enum(EMPLOYEE_STATUSES),
+  mustChangePassword: z.boolean(),
+});
+export type AuthUser = z.infer<typeof authUserSchema>;
 
 /**
  * 登录 / 刷新成功返回的令牌负载。
@@ -30,8 +43,3 @@ export interface LoginResult extends AccessTokenPayload {
 
 /** 权限码（后端按角色下发，前端只消费） */
 export type PermissionCode = string;
-
-/** 运行时校验：角色编码必须属于 7 个角色之一 */
-export const roleCodeSchema = z.enum(
-  Object.values(ROLE_CODES) as [RoleCode, ...RoleCode[]],
-);

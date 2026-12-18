@@ -1,4 +1,4 @@
-import type { AuthUser, LoginInput, LoginResult } from '@restaurant/shared'
+import type { AuthUser, ChangePasswordInput, LoginInput, LoginResult } from '@restaurant/shared'
 import { http } from '@/api/http'
 
 /**
@@ -11,4 +11,5 @@ export const authApi = {
   login: (payload: LoginInput) => http.post<LoginResult>('/auth/login', payload),
   logout: () => http.post<null>('/auth/logout'),
   me: () => http.get<AuthUser>('/auth/me'),
+  changePassword: (input: ChangePasswordInput) => http.post<null>('/auth/change-password', input),
 }

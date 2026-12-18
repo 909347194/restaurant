@@ -1,0 +1,270 @@
+<script setup lang="ts">
+/**
+ * 员工管理（仅超级管理员可见，路由 meta.roles 控制）。
+ * 服务端数据统一走 TanStack Query；写操作成功后失效 ['employees'] 缓存。
+ */
+import { computed, ref } from 'vue'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import {
+  ROLE_LABELS,
+  type EmployeeProfile,
+  type EmployeeStatus,
+} from '@restaurant/shared'
+import { employeeApi } from '../api/employee.api'
+import EmployeeFormDialog from '../components/EmployeeFormDialog.vue'
+import ResetPasswordDialog from '../components/ResetPasswordDialog.vue'
+
+const STATUS_LABELS: Record<EmployeeStatus, string> = {
+  ACTIVE: '正常',
+  DISABLED: '已停用',
+  CANCELLED: '已注销（离职）',
+}
+
+const page = ref(1)
+const pageSize = ref(10)
+const keywordInput = ref('')
+const keyword = ref('')
+const statusFilter = ref<'' | EmployeeStatus>('')
+
+const params = computed(() => ({
+  page: page.value,
+  pageSize: pageSize.value,
+  keyword: keyword.value || undefined,
+  status: statusFilter.value || undefined,
+}))
+
+const { data, isPending, isError, error } = useQuery({
+  queryKey: computed(() => ['employees', params.value]),
+  queryFn: () => employeeApi.list(params.value),
+})
+
+const rows = computed(() => data.value?.list ?? [])
+const total = computed(() => data.value?.total ?? 0)
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
+
+function search() {
+  keyword.value = keywordInput.value.trim()
+  page.value = 1
+}
+function resetFilters() {
+  keywordInput.value = ''
+  keyword.value = ''
+  statusFilter.value = ''
+  page.value = 1
+}
+
+// 弹窗状态
+const formOpen = ref(false)
+const editing = ref<EmployeeProfile | null>(null)
+const passwordOpen = ref(false)
+const passwordTarget = ref<EmployeeProfile | null>(null)
+
+function openCreate() {
+  editing.value = null
+  formOpen.value = true
+}
+function openEdit(employee: EmployeeProfile) {
+  editing.value = employee
+  formOpen.value = true
+}
+function openResetPassword(employee: EmployeeProfile) {
+  passwordTarget.value = employee
+  passwordOpen.value = true
+}
+
+// 行内动作
+const notice = ref('')
+const noticeIsError = ref(false)
+const actingId = ref<string | null>(null)
+const queryClient = useQueryClient()
+
+async function runAction(
+  employee: EmployeeProfile,
+  action: () => Promise<EmployeeProfile>,
+  okText: string,
+) {
+  notice.value = ''
+  actingId.value = employee.id
+  try {
+    await action()
+    await queryClient.invalidateQueries({ queryKey: ['employees'] })
+    noticeIsError.value = false
+    notice.value = okText
+  } catch (err) {
+    noticeIsError.value = true
+    notice.value = err instanceof Error ? err.message : '操作失败，请稍后重试'
+  } finally {
+    actingId.value = null
+  }
+}
+
+function onDisable(employee: EmployeeProfile) {
+  const ok = window.confirm(
+    `确认停用 ${employee.name}（${employee.employeeNo}）？停用后无法登录，现有会话立即失效，可再启用。`,
+  )
+  if (!ok) return
+  void runAction(employee, () => employeeApi.disable(employee.id), `已停用 ${employee.name}`)
+}
+
+function onEnable(employee: EmployeeProfile) {
+  void runAction(employee, () => employeeApi.enable(employee.id), `已启用 ${employee.name}`)
+}
+
+function onCancelEmployee(employee: EmployeeProfile) {
+  const ok = window.confirm(
+    `确认注销 ${employee.name}（${employee.employeeNo}）？注销为终态，不可恢复，将记录离职日期。`,
+  )
+  if (!ok) return
+  void runAction(employee, () => employeeApi.cancel(employee.id), `已注销 ${employee.name}`)
+}
+
+function onSaved(employeeName?: string) {
+  noticeIsError.value = false
+  notice.value = employeeName ? `已保存 ${employeeName}` : '已保存'
+}
+</script>
+
+<template>
+  <section class="space-y-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-lg font-semibold">员工管理</h2>
+        <p class="text-xs text-muted-foreground">
+          入职建档由超级管理员办理：系统自动生成 11 位工号，分配角色与初始密码。
+        </p>
+      </div>
+      <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="openCreate">
+        新建员工账户
+      </button>
+    </div>
+
+    <!-- 筛选 -->
+    <div class="flex flex-wrap items-center gap-2 text-sm">
+      <input
+        v-model="keywordInput"
+        class="h-9 w-56 rounded-md border px-3"
+        placeholder="工号 / 姓名 / 手机号"
+        @keyup.enter="search"
+      />
+      <select v-model="statusFilter" class="h-9 rounded-md border px-2" @change="page = 1; search()">
+        <option value="">全部状态</option>
+        <option value="ACTIVE">正常</option>
+        <option value="DISABLED">已停用</option>
+        <option value="CANCELLED">已注销</option>
+      </select>
+      <button class="h-9 rounded-md border px-3" @click="search">查询</button>
+      <button class="h-9 rounded-md border px-3 text-muted-foreground" @click="resetFilters">重置</button>
+    </div>
+
+    <p
+      v-if="notice"
+      class="rounded-md border px-3 py-2 text-xs"
+      :class="noticeIsError ? 'border-destructive text-destructive' : 'border-primary text-primary'"
+    >
+      {{ notice }}
+    </p>
+
+    <!-- 列表 -->
+    <div class="overflow-x-auto rounded-lg border bg-card">
+      <table class="w-full text-left text-sm">
+        <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
+          <tr>
+            <th class="px-3 py-2 font-medium">工号</th>
+            <th class="px-3 py-2 font-medium">姓名</th>
+            <th class="px-3 py-2 font-medium">手机号</th>
+            <th class="px-3 py-2 font-medium">角色</th>
+            <th class="px-3 py-2 font-medium">入职日期</th>
+            <th class="px-3 py-2 font-medium">月薪（元）</th>
+            <th class="px-3 py-2 font-medium">状态</th>
+            <th class="px-3 py-2 font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="isPending">
+            <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+          </tr>
+          <tr v-else-if="isError">
+            <td colspan="8" class="px-3 py-8 text-center text-destructive">
+              加载失败：{{ error?.message }}
+            </td>
+          </tr>
+          <tr v-else-if="rows.length === 0">
+            <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">暂无员工数据</td>
+          </tr>
+          <tr v-for="e in rows" v-else :key="e.id" class="border-b last:border-b-0">
+            <td class="px-3 py-2 font-mono text-xs">{{ e.employeeNo }}</td>
+            <td class="px-3 py-2">{{ e.name }}</td>
+            <td class="px-3 py-2">{{ e.phone }}</td>
+            <td class="px-3 py-2">
+              <span class="flex flex-wrap gap-1">
+                <span
+                  v-for="r in e.roles"
+                  :key="r"
+                  class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+                >{{ ROLE_LABELS[r] }}</span>
+              </span>
+            </td>
+            <td class="px-3 py-2 text-xs">{{ e.hireDate }}</td>
+            <td class="px-3 py-2 text-xs">{{ e.monthlySalary.toFixed(2) }}</td>
+            <td class="px-3 py-2 text-xs">{{ STATUS_LABELS[e.status] }}</td>
+            <td class="px-3 py-2">
+              <div class="flex flex-wrap gap-1 text-xs">
+                <button class="rounded border px-2 py-1 hover:bg-muted" @click="openEdit(e)">编辑</button>
+                <button
+                  v-if="e.status === 'ACTIVE'"
+                  class="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                  :disabled="actingId === e.id"
+                  @click="onDisable(e)"
+                >停用</button>
+                <button
+                  v-if="e.status === 'DISABLED'"
+                  class="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                  :disabled="actingId === e.id"
+                  @click="onEnable(e)"
+                >启用</button>
+                <button
+                  class="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                  :disabled="actingId === e.id"
+                  @click="openResetPassword(e)"
+                >重置密码</button>
+                <button
+                  v-if="e.status !== 'CANCELLED'"
+                  class="rounded border px-2 py-1 text-destructive hover:bg-muted disabled:opacity-50"
+                  :disabled="actingId === e.id"
+                  @click="onCancelEmployee(e)"
+                >注销</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 分页 -->
+    <div class="flex items-center justify-end gap-3 text-xs text-muted-foreground">
+      <span>共 {{ total }} 条 · 第 {{ page }} / {{ totalPages }} 页</span>
+      <button
+        class="rounded border px-2 py-1 disabled:opacity-40"
+        :disabled="page <= 1"
+        @click="page -= 1"
+      >上一页</button>
+      <button
+        class="rounded border px-2 py-1 disabled:opacity-40"
+        :disabled="page >= totalPages"
+        @click="page += 1"
+      >下一页</button>
+    </div>
+
+    <EmployeeFormDialog
+      :open="formOpen"
+      :employee="editing"
+      @close="formOpen = false"
+      @saved="onSaved(editing?.name)"
+    />
+    <ResetPasswordDialog
+      :open="passwordOpen"
+      :employee="passwordTarget"
+      @close="passwordOpen = false; onSaved()"
+    />
+  </section>
+</template>
