@@ -1,7 +1,18 @@
 /** order route：只做路径映射，不写逻辑（route 与 controller 保持分离）。 */
 import { Router } from "express";
-import { createOrderHandler } from "./order.controller.js";
+import { authenticate, requirePasswordChanged } from "../auth/auth.middleware.js";
+import {
+  createOrderHandler,
+  getOrderHandler,
+  listOrdersHandler,
+  updateOrderStatusHandler,
+} from "./order.controller.js";
 
 export const orderRouter: Router = Router();
-// TODO: requirePermission("order:write") 在 core/auth 就绪后挂上
+// 挂在 /api/v1 前缀下；所有订单接口需登录且已改初始密码（与 store 路由一致）
+orderRouter.use(authenticate, requirePasswordChanged);
+
 orderRouter.post("/", createOrderHandler);
+orderRouter.get("/", listOrdersHandler);
+orderRouter.get("/:id", getOrderHandler);
+orderRouter.patch("/:id/status", updateOrderStatusHandler);

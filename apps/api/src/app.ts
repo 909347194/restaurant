@@ -49,7 +49,7 @@ export function createApp(): Express {
   app.use(`${api}/auth`, authRouter);
   app.use(`${api}/employees`, employeeRouter);
   app.use(`${api}/store`, storeRouter);
-  app.use(api, orderRouter);
+  app.use(`${api}/orders`, orderRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

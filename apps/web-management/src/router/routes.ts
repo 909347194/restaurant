@@ -58,9 +58,22 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       ],
     },
   },
-  // 后续业务域路由按模块在此登记，例如：
-  // system/organization（组织架构）、system/staff（员工）、system/role（角色权限）、
-  // menu（菜单）、order（订单）、report（报表）等
+  {
+    path: 'orders',
+    name: 'orders',
+    component: () => import('@/modules/order/views/OrderView.vue'),
+    meta: {
+      title: '订单管理',
+      roles: [
+        ROLE_CODES.SUPER_ADMIN,
+        ROLE_CODES.FINANCE,
+        ROLE_CODES.STORE_MANAGER,
+        ROLE_CODES.MANAGER,
+        ROLE_CODES.HEAD_CHEF,
+        ROLE_CODES.DEPUTY_HEAD_CHEF,
+      ],
+    },
+  },
 ]
 
 export const routes: RouteRecordRaw[] = [

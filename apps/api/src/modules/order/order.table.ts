@@ -1,0 +1,75 @@
+/** order 模块 Drizzle 表定义：订单头 + 订单行快照。 */
+import { sql } from "drizzle-orm";
+import {
+  check,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  timestamp,
+  unique,
+  uuid,
+  varchar,
+} from "drizzle-orm/pg-core";
+import { employees } from "../employee/employee.table.js";
+import { stores } from "../store/store.table.js";
+
+/** 订单头：状态机 CREATED→PAID→COMPLETED，另 CANCELLED；总额落库定值 */
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderNo: varchar("order_no", { length: 32 }).notNull().unique(),
+    storeId: uuid("store_id").notNull().references(() => stores.id),
+    status: varchar("status", { length: 16 }).notNull().default("CREATED"),
+    dineType: varchar("dine_type", { length: 16 }).notNull().default("DINE_IN"),
+    tableNo: varchar("table_no", { length: 16 }),
+    totalAmount: numeric("total_amount", { precision: 10, scale: 2 }).notNull(),
+    createdBy: uuid("created_by").notNull().references(() => employees.id),
+    remark: varchar("remark", { length: 200 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_orders_store").on(t.storeId),
+    index("idx_orders_status").on(t.status),
+    index("idx_orders_created_at").on(t.createdAt),
+    check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','COMPLETED','CANCELLED')`),
+    check("chk_orders_dine_type", sql`${t.dineType} in ('DINE_IN','TAKEOUT')`),
+  ],
+);
+
+/** 订单行快照：名称/单价/计价口径/金额写死，不随商品主数据变化 */
+export const orderItems = pgTable(
+  "order_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id").notNull().references(() => orders.id, { onDelete: "cascade" }),
+    lineNo: integer("line_no").notNull(),
+    /** 溯源字段：无外键，商品删除后订单行仍完整 */
+    storeGoodsId: uuid("store_goods_id"),
+    goodsId: uuid("goods_id"),
+    goodsName: varchar("goods_name", { length: 64 }).notNull(),
+    unitPrice: numeric("unit_price", { precision: 10, scale: 2 }).notNull(),
+    pricingType: varchar("pricing_type", { length: 16 }).notNull(),
+    unit: varchar("unit", { length: 16 }).notNull(),
+    quantity: integer("quantity").notNull().default(1),
+    weight: numeric("weight", { precision: 10, scale: 3 }),
+    lineAmount: numeric("line_amount", { precision: 10, scale: 2 }).notNull(),
+    remark: varchar("remark", { length: 100 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("uq_order_items_line").on(t.orderId, t.lineNo),
+    index("idx_order_items_order").on(t.orderId),
+    check("chk_order_items_pricing_type", sql`${t.pricingType} in ('FIXED','WEIGHTED')`),
+  ],
+);
+
+export type OrderRow = typeof orders.$inferSelect;
+export type NewOrderRow = typeof orders.$inferInsert;
+export type OrderItemRow = typeof orderItems.$inferSelect;
+export type NewOrderItemRow = typeof orderItems.$inferInsert;

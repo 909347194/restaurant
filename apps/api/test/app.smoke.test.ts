@@ -18,7 +18,7 @@ describe("app 冒烟", () => {
   });
 
   it("参数校验失败：400，message 承载字段级错误、data 为空", async () => {
-    const res = await request(app).post("/api/v1").send({}); // 命中示范路由 POST /orders 的 Zod 校验
+    const res = await request(app).post("/api/v1/auth/login").send({}); // 空体命中登录 Zod 校验
     expect(res.status).toBe(400);
     expect(res.body.code).toBe(40001); // 业务码：参数校验失败；HTTP 状态码仍为 400
     expect(res.body.data).toBeNull();

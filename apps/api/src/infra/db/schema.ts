@@ -2,3 +2,4 @@
 export * from "../../modules/employee/employee.table.js";
 export * from "../../modules/auth/auth.table.js";
 export * from "../../modules/store/store.table.js";
+export * from "../../modules/order/order.table.js";

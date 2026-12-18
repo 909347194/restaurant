@@ -1,15 +1,93 @@
 /**
- * order 数据访问：Drizzle 强类型查询、隐式带 store_id 过滤（后端规范 5 节）。
- * 硬规则：store_id 缺省必须拒绝，不得退化成查全部；例外仅超管与财务（仅报表/账务读）。
- * 占位：表结构在《详细设计》定稿后接入 drizzle-orm/pg-core。
+ * order 数据访问：订单头 + 订单行快照。
+ * 事务编排在 service（跨表 + 行锁）；repo 提供可组合的查询/写入单元。
+ * 数据范围由 service 用 store.scope 校验后再调用，repo 不自行放宽。
  */
-export interface OrderRepo {
-  create(input: unknown): Promise<{ id: string }>;
-}
+import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import type { ListOrdersQuery, OrderStatus } from "@restaurant/shared";
+import { db } from "../../infra/db/client.js";
+import {
+  orderItems,
+  orders,
+  type NewOrderItemRow,
+  type NewOrderRow,
+  type OrderItemRow,
+  type OrderRow,
+} from "./order.table.js";
 
-// TODO(详细设计): 依赖 infra/db 的 schema 与事务封装实现真实 repo
-export const orderRepo: OrderRepo = {
-  async create(input) {
-    throw new Error(`orderRepo.create 未实现（详细设计后接入 Drizzle）: ${JSON.stringify(input)}`);
+/** 事务句柄类型（drizzle node-postgres） */
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** 恒假条件：空门店集合时确保查不到任何订单，绝不退化成查全部 */
+const NO_STORES: SQL = sql`false`;
+
+export const orderRepo = {
+  async findById(id: string): Promise<OrderRow | null> {
+    const [row] = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
+    return row ?? null;
+  },
+
+  async list(query: ListOrdersQuery, storeIds?: string[]): Promise<{ rows: OrderRow[]; total: number }> {
+    const conditions: SQL[] = [];
+    if (query.storeId) conditions.push(eq(orders.storeId, query.storeId));
+    if (query.status) conditions.push(eq(orders.status, query.status));
+    if (query.keyword) {
+      const kw = `%${query.keyword}%`;
+      conditions.push(or(ilike(orders.orderNo, kw), ilike(orders.tableNo, kw))!);
+    }
+    // 数据范围：非跨店调用方传可见门店集合；空集合必须查不到，不能退化成查全部
+    if (storeIds !== undefined) {
+      conditions.push(storeIds.length > 0 ? inArray(orders.storeId, storeIds) : NO_STORES);
+    }
+    const where = conditions.length > 0 ? and(...conditions) : undefined;
+    const rows = await db
+      .select()
+      .from(orders)
+      .where(where)
+      .orderBy(desc(orders.createdAt))
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize);
+    const [totalRow] = await db.select({ total: count() }).from(orders).where(where);
+    return { rows, total: totalRow?.total ?? 0 };
+  },
+
+  async insertInTx(tx: Tx, values: NewOrderRow): Promise<OrderRow> {
+    const [row] = await tx.insert(orders).values(values).returning();
+    if (!row) throw new Error("创建订单失败");
+    return row;
+  },
+
+  async insertItemsInTx(tx: Tx, values: NewOrderItemRow[]): Promise<OrderItemRow[]> {
+    if (values.length === 0) return [];
+    return tx.insert(orderItems).values(values).returning();
+  },
+
+  async listItems(orderId: string): Promise<OrderItemRow[]> {
+    return db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.lineNo));
+  },
+
+  async updateStatusInTx(
+    tx: Tx,
+    id: string,
+    patch: { status: OrderStatus; paidAt?: Date; completedAt?: Date; cancelledAt?: Date },
+  ): Promise<OrderRow | null> {
+    const [row] = await tx
+      .update(orders)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(orders.id, id))
+      .returning();
+    return row ?? null;
+  },
+
+  async updateStatus(
+    id: string,
+    patch: { status: OrderStatus; paidAt?: Date; completedAt?: Date; cancelledAt?: Date },
+  ): Promise<OrderRow | null> {
+    const [row] = await db
+      .update(orders)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(orders.id, id))
+      .returning();
+    return row ?? null;
   },
 };
