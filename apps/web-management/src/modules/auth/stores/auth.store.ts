@@ -1,28 +1,41 @@
 /**
  * 登录身份（客户端状态，Pinia）：
- * 只保存当前登录人与令牌；接口数据放 TanStack Query，不进这里。
+ * 只保存当前登录人与会话恢复逻辑；接口数据放 TanStack Query，不进这里。
+ *
+ * 会话模型：
+ * - access token 仅内存（session），刷新页面即丢；
+ * - 首屏/刷新后由 ensureSession() 调 /auth/refresh（Cookie 续期）拿到新 access token，再拉 /auth/me。
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { RoleCode } from '@restaurant/shared'
+import type { AuthUser, LoginInput, RoleCode } from '@restaurant/shared'
+import { refreshSession } from '@/api/http'
 import { session } from '@/api/session'
-import { authApi, type AuthUser, type LoginPayload } from '../api/auth.api'
+import { authApi } from '../api/auth.api'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
-  const isAuthenticated = computed(() => Boolean(session.getAccessToken()))
+  const isAuthenticated = computed(() => session.isAuthenticated.value)
 
-  async function login(payload: LoginPayload): Promise<void> {
+  async function login(payload: LoginInput): Promise<void> {
     const result = await authApi.login(payload)
-    session.setTokens({ accessToken: result.accessToken, refreshToken: result.refreshToken })
+    session.setAccessToken(result.accessToken)
     user.value = result.user
   }
 
-  /** 登录态存在但内存里没身份时（刷新页面后）拉一次 /auth/me */
-  async function ensureUser(): Promise<AuthUser | null> {
-    if (user.value) return user.value
-    if (!session.getAccessToken()) return null
-    user.value = await authApi.me()
+  /**
+   * 会话恢复（幂等）：
+   * 1. 内存无 access token → 静默续期（Cookie 中的 refresh token 换新）；
+   * 2. 内存无用户身份 → 拉 /auth/me。
+   * 抛错表示未登录/会话失效，由路由守卫接住跳登录页。
+   */
+  async function ensureSession(): Promise<AuthUser | null> {
+    if (!session.isAuthenticated.value) {
+      await refreshSession()
+    }
+    if (!user.value) {
+      user.value = await authApi.me()
+    }
     return user.value
   }
 
@@ -42,5 +55,5 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, isAuthenticated, login, ensureUser, hasAnyRole, logout }
+  return { user, isAuthenticated, login, ensureSession, hasAnyRole, logout }
 })

@@ -1,37 +1,22 @@
-/**
- * 会话令牌存取（纯函数模块，不依赖 Pinia，避免 http ↔ store 循环依赖）。
- * Pinia 的 auth store 负责业务语义（登录/登出/身份），这里只管持久化介质。
- */
-const ACCESS_TOKEN_KEY = 'rm.access_token'
-const REFRESH_TOKEN_KEY = 'rm.refresh_token'
+import { computed, readonly, ref } from 'vue'
 
-function safeStorage(): Storage | null {
-  try {
-    return window.localStorage
-  } catch {
-    return null
-  }
-}
+/**
+ * 会话令牌（仅内存，不落任何持久化存储）：
+ * - access token：只放内存，页面刷新即丢；由启动时 `/auth/refresh` 静默续期拿回；
+ * - refresh token：后端通过 HttpOnly Cookie 下发，JS 不可读、不存储、不拼接，
+ *   浏览器只在请求 `/api/{version}/auth` 时自动携带（withCredentials）。
+ */
+const accessToken = ref<string | null>(null)
 
 export const session = {
-  getAccessToken(): string | null {
-    return safeStorage()?.getItem(ACCESS_TOKEN_KEY) ?? null
-  },
-  getRefreshToken(): string | null {
-    return safeStorage()?.getItem(REFRESH_TOKEN_KEY) ?? null
-  },
-  setTokens(tokens: { accessToken: string; refreshToken?: string }): void {
-    const s = safeStorage()
-    if (!s) return
-    s.setItem(ACCESS_TOKEN_KEY, tokens.accessToken)
-    if (tokens.refreshToken !== undefined) {
-      s.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken)
-    }
+  /** 当前 access token（只读） */
+  accessToken: readonly(accessToken),
+  /** 是否持有有效 access token（响应式） */
+  isAuthenticated: computed(() => accessToken.value !== null),
+  setAccessToken(token: string): void {
+    accessToken.value = token
   },
   clear(): void {
-    const s = safeStorage()
-    if (!s) return
-    s.removeItem(ACCESS_TOKEN_KEY)
-    s.removeItem(REFRESH_TOKEN_KEY)
+    accessToken.value = null
   },
 }

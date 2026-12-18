@@ -3,20 +3,13 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
-import { z } from 'zod'
+import { loginSchema, type LoginInput } from '@restaurant/shared'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '../stores/auth.store'
 
-// 表单校验复用 Zod（登录 schema 待详细设计定稿后下沉 packages/shared 与后端共享）
-const loginSchema = toTypedSchema(
-  z.object({
-    username: z.string().min(1, '请输入账号'),
-    password: z.string().min(1, '请输入密码'),
-  }),
-)
-
-const { handleSubmit, defineField, errors, isSubmitting } = useForm({
-  validationSchema: loginSchema,
+// 表单校验直接复用前后端共享的 loginSchema，不另写一份规则
+const { handleSubmit, defineField, errors, isSubmitting } = useForm<LoginInput>({
+  validationSchema: toTypedSchema(loginSchema),
   initialValues: { username: '', password: '' },
 })
 

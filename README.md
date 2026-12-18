@@ -12,7 +12,7 @@ apps/
   miniapp/          顾客端小程序（Taro，占位）
   mobile/           门店 App（RN，占位）
 packages/
-  shared/           跨端共享：常量（含角色编码）、Zod schema（含统一响应 apiResponseSchema）
+  shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单）
   api-client/       前端 API 客户端（占位）
   ui/               跨端 UI 组件（shadcn-vue，Web/桌面端共用，占位）
   agent/            AI Agent 相关（占位）
@@ -44,3 +44,5 @@ packages/
 - 业务码与 HTTP 状态码分离：如参数校验失败 HTTP 400、业务码 `40001`。
 - 鉴权前中间件顺序：helmet/CORS → 限流 → 健康检查（liveness 不查依赖）→ requestContext(ALS) → json → routes → 404 → 错误中间件（最后）。
 - 跨模块只走 `xxx.index.ts` 门面；route 只做映射；controller 不写 try-catch。
+- 统一响应与错误码以 `packages/shared` 为唯一口径（`SUCCESS_CODE`、`ERROR_CODES`、`ApiResponse<T>`），前后端引用同一份，不各自定义数字。
+- 登录令牌模型：access token 走 `Authorization: Bearer`（前端仅内存持有）；refresh token 由后端经 **HttpOnly Cookie** 下发（`rm_refresh_token`，`Path=/api/v1/auth`，SameSite=Lax，生产 Secure），不出现在响应体；后端封装在 `apps/api/src/core/auth/refresh-token.cookie.ts`。

@@ -10,7 +10,7 @@ Vue3 + Vite + Vue Router 4（history）+ Pinia + TanStack Query + TanStack Table
 
 ```
 src/
-├─ api/                  跨域公共：http.ts（Axios 统一请求层）、session.ts（令牌存取）
+├─ api/                  跨域公共：http.ts（Axios 统一请求层）、session.ts（内存 access token）
 ├─ shared/               公共：utils/cn、feedback/api-error（统一错误提示出口）
 ├─ router/               静态路由表（单一事实源，菜单由此派生）+ 守卫
 ├─ layouts/              AdminLayout（侧边菜单）/ KdsLayout（全屏深色）
@@ -34,13 +34,15 @@ src/
 
 | 约定 | 落点 |
 | --- | --- |
-| 统一响应 `{ code, data, message }` 拆包：成功取 `data`，失败 `data` 为空、`message` 直接提示用户 | `src/api/http.ts` |
-| Bearer 注入 → 401 用 refresh token 续期并重试一次（并发 401 单飞刷新） | `src/api/http.ts` |
-| 错误码分支用 `ApiError.code`；业务错误统一提示出口 | `src/shared/feedback/api-error.ts` |
+| 统一响应 `{ code, data, message }` 拆包：成功取 `data`，失败 `data` 为空、`message` 直接提示用户 | `src/api/http.ts`（信封类型、业务码来自 `@restaurant/shared`） |
+| Bearer 注入 → 401 唤醒续期并重试一次（并发 401 单飞刷新，登录/刷新/登出接口不触发续期） | `src/api/http.ts` |
+| **令牌模型**：access token 仅内存（刷新页面即丢）；refresh token 由后端经 **HttpOnly Cookie** 下发，JS 不读不存，仅随 `/api/v1/auth` 自动携带（`withCredentials`） | `src/api/session.ts`、`src/api/http.ts` |
+| 首屏/刷新后静默恢复会话：`/auth/refresh`（Cookie）→ 新 access token → `/auth/me` | `src/modules/auth/stores/auth.store.ts`、`router/guard.ts` |
+| 错误码分支用 `ApiError.code`（常量来自 `ERROR_CODES`）；业务错误统一提示出口 | `src/shared/feedback/api-error.ts` |
 | 菜单由路由表过滤派生（`meta.roles/title/hidden`），不单独维护菜单配置 | `router/routes.ts` + `layouts/AdminLayout.vue` |
 | 未登录跳 `/login?redirect=…` 登录后回跳；无权限跳 `/403` | `router/guard.ts` |
 | 客户端状态（身份）Pinia，服务端数据 TanStack Query | `modules/auth/stores/auth.store.ts`、`main.ts` |
-| 表单校验 Vee-Validate + Zod（后续 schema 下沉 `packages/shared`） | `modules/auth/views/LoginView.vue` |
+| 表单校验 Vee-Validate + Zod，规则直接复用 `@restaurant/shared` 的 schema（如 `loginSchema`） | `modules/auth/views/LoginView.vue` |
 | 环境变量 `VITE_*` 前缀 | `import.meta.env` |
 | history 模式部署需 Nginx `try_files $uri $uri/ /index.html` | `router/index.ts` 注释 |
 

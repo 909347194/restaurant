@@ -2,11 +2,13 @@
  * 应用装配：中间件顺序 + 挂载模块路由。
  * 顺序是硬约定（后端规范 2 节）：限流在请求体解析之前；健康检查在鉴权之前；404 与错误中间件永远最后。
  */
+import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
-import { env } from "./core/config/env.js";
+import { API_VERSION } from "@restaurant/shared";
+import { corsOrigins } from "./core/config/env.js";
 import { errorHandler } from "./core/errors/error.middleware.js";
 import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
@@ -15,9 +17,9 @@ import { orderRouter } from "./modules/order/order.index.js";
 export function createApp(): Express {
   const app = express();
 
-  // 1. 安全头、CORS
+  // 1. 安全头、CORS（允许携带 Cookie 凭据，源必须是白名单不可用 *）
   app.use(helmet());
-  app.use(cors());
+  app.use(cors({ origin: corsOrigins, credentials: true }));
 
   // 2. 限流——放在请求体解析之前（多实例需 Redis 共享计数，一期单机先用内存）
   app.use(
@@ -36,10 +38,11 @@ export function createApp(): Express {
     res.status(200).json({ code: 0, data: { ready: true }, message: "" });
   });
 
-  // 4. 请求上下文、请求体解析、业务路由
+  // 4. 请求上下文、Cookie 解析、请求体解析、业务路由
   app.use(requestContext);
+  app.use(cookieParser());
   app.use(express.json({ limit: "1mb" }));
-  app.use(`/api/${env.NODE_ENV === "test" ? "v1" : "v1"}`, orderRouter); // API 版本在 URL 上（/api/v1/...）
+  app.use(`/api/${API_VERSION}`, orderRouter); // API 版本在 URL 上（/api/v1/...）
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

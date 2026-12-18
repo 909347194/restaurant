@@ -1,25 +1,14 @@
-import type { RoleCode } from '@restaurant/shared'
+import type { AuthUser, LoginInput, LoginResult } from '@restaurant/shared'
 import { http } from '@/api/http'
 
-export interface AuthUser {
-  id: string
-  name: string
-  roles: RoleCode[]
-}
-
-export interface LoginPayload {
-  username: string
-  password: string
-}
-
-export interface LoginResult {
-  accessToken: string
-  refreshToken: string
-  user: AuthUser
-}
-
+/**
+ * 鉴权接口（契约类型来自 @restaurant/shared，前后端同一份）。
+ * - 登录：响应体只返回 access token + 用户；refresh token 由后端经 HttpOnly Cookie 下发；
+ * - 刷新：见 `@/api/http` 的 `refreshSession()`（Cookie 自动携带，前端无感）；
+ * - /auth/me 经业务请求实例自动注入 Bearer。
+ */
 export const authApi = {
-  login: (payload: LoginPayload) => http.post<LoginResult>('/auth/login', payload),
+  login: (payload: LoginInput) => http.post<LoginResult>('/auth/login', payload),
   logout: () => http.post<null>('/auth/logout'),
   me: () => http.get<AuthUser>('/auth/me'),
 }

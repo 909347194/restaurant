@@ -7,6 +7,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().default("postgres://localhost:5432/restaurant"),
   REDIS_URL: z.string().default("redis://localhost:6379"),
   JWT_SECRET: z.string().default("dev-only-secret"),
+  /** 允许携带凭据（Cookie）跨域访问的前端源，多个用逗号分隔 */
+  CORS_ORIGINS: z.string().default("http://localhost:5173"),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -17,3 +19,8 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 export type Env = typeof env;
+
+/** CORS 白名单（数组形式，供 cors 中间件使用） */
+export const corsOrigins: string[] = env.CORS_ORIGINS.split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);

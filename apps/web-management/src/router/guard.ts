@@ -20,14 +20,10 @@ export function setupRouterGuard(router: Router, pinia: Pinia): void {
       return true
     }
 
-    if (!auth.isAuthenticated) {
-      return { name: 'login', query: { redirect: to.fullPath } }
-    }
-
-    // 刷新页面后内存无身份：拉一次 /auth/me（同时刷新权限上下文）
-    if (!auth.user) {
+    // 首屏/刷新后内存无 access token：静默续期（Cookie）+ 拉身份；失败视为未登录
+    if (!auth.isAuthenticated || !auth.user) {
       try {
-        await auth.ensureUser()
+        await auth.ensureSession()
       } catch {
         return { name: 'login', query: { redirect: to.fullPath } }
       }
