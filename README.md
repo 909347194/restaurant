@@ -7,16 +7,25 @@
 ```
 apps/
   api/              后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
-  web-management/   管理后台（Vue3 + Vite + vue-router，首个开发的客户端）
+  web-management/   管理后台 + KDS（Vue3 + Vite + Pinia + TanStack Query + Axios，按业务域分模块）
   desktop/          收银端（Electron，占位）
   miniapp/          顾客端小程序（Taro，占位）
   mobile/           门店 App（RN，占位）
 packages/
-  shared/           跨端共享：常量、Zod schema（含统一响应 apiResponseSchema）
+  shared/           跨端共享：常量（含角色编码）、Zod schema（含统一响应 apiResponseSchema）
   api-client/       前端 API 客户端（占位）
-  ui/               跨端 UI 组件（占位）
+  ui/               跨端 UI 组件（shadcn-vue，Web/桌面端共用，占位）
   agent/            AI Agent 相关（占位）
 ```
+
+### 共享工程配置（四端继承，不各配一套，见《客户端工程规范》§2）
+
+| 文件 | 用途 |
+| --- | --- |
+| `tsconfig.base.json` | 后端/Node 系 TS 基线（ES2022、NodeNext、严格模式） |
+| `tsconfig.base.dom.json` | 客户端 TS 基线（Vue/Web，DOM lib、严格模式，继承 @vue/tsconfig） |
+| `eslint.config.js` | 四端共享 ESLint flat config（TS + Vue） |
+| `prettier.config.js` | 共享格式化配置 |
 
 ## 常用命令（根目录执行）
 

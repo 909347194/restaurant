@@ -1,0 +1,62 @@
+/**
+ * 静态路由表（单一事实源）：侧边菜单由本表过滤派生，不另维护菜单配置。
+ * meta 字段约定见 src/types/router.d.ts。
+ */
+import type { RouteRecordRaw } from 'vue-router'
+import { ROLE_CODES } from '@restaurant/shared'
+
+/** 管理后台主布局下的业务路由（同时也是菜单来源） */
+export const adminChildrenRoutes: RouteRecordRaw[] = [
+  {
+    path: 'dashboard',
+    name: 'dashboard',
+    component: () => import('@/modules/dashboard/views/DashboardView.vue'),
+    meta: { title: '首页' },
+  },
+  // 后续业务域路由按模块在此登记，例如：
+  // system/organization（组织架构）、system/staff（员工）、system/role（角色权限）、
+  // menu（菜单）、order（订单）、report（报表）等
+]
+
+export const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/modules/auth/views/LoginView.vue'),
+    meta: { title: '登录', requiresAuth: false, hidden: true },
+  },
+  {
+    path: '/',
+    component: () => import('@/layouts/AdminLayout.vue'),
+    meta: { requiresAuth: true },
+    children: [
+      { path: '', redirect: { name: 'dashboard' } },
+      ...adminChildrenRoutes,
+      {
+        path: '403',
+        name: 'forbidden',
+        component: () => import('@/modules/auth/views/ForbiddenView.vue'),
+        meta: { title: '无权限', hidden: true },
+      },
+    ],
+  },
+  {
+    // 后厨大屏 KDS：独立布局路由区，不显示后台菜单，共用请求层与 Socket.IO 封装
+    path: '/kds',
+    component: () => import('@/layouts/KdsLayout.vue'),
+    meta: {
+      title: '后厨大屏',
+      requiresAuth: true,
+      roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.HEAD_CHEF, ROLE_CODES.DEPUTY_HEAD_CHEF],
+    },
+    children: [
+      {
+        path: '',
+        name: 'kds',
+        component: () => import('@/modules/kds/views/KdsView.vue'),
+        meta: { title: '后厨大屏', hidden: true },
+      },
+    ],
+  },
+  { path: '/:pathMatch(.*)*', redirect: { name: 'dashboard' } },
+]

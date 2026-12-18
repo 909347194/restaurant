@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 根组件：布局与页面均由 router 决定，这里只承载 <router-view>。
+// 根组件：页面与布局由 router 决定
 </script>
 
 <template>

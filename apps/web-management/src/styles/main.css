@@ -1,25 +1,56 @@
-/* 管理后台基础样式（骨架阶段最小化，UI 框架接入后替换） */
+@import 'tailwindcss';
+
+/*
+ * 设计令牌（shadcn-vue / Tailwind v4 约定，oklch 色彩空间）。
+ * 具体主题在《详细设计》定稿时再调；样式变量统一走这里。
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
 :root {
-  --bg: #f5f6f8;
-  --card-bg: #ffffff;
-  --border: #e5e7eb;
-  --text: #1f2937;
-  --text-muted: #6b7280;
-  --primary: #2563eb;
+  --radius: 0.625rem;
+  --background: oklch(0.99 0 0);
+  --foreground: oklch(0.24 0.01 260);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.24 0.01 260);
+  --primary: oklch(0.55 0.19 260);
+  --primary-foreground: oklch(0.98 0 0);
+  --muted: oklch(0.96 0.004 260);
+  --muted-foreground: oklch(0.5 0.01 260);
+  --destructive: oklch(0.58 0.22 27);
+  --border: oklch(0.91 0.005 260);
+  --input: oklch(0.91 0.005 260);
+  --ring: oklch(0.55 0.19 260);
 }
 
 * {
-  box-sizing: border-box;
+  border-color: var(--color-border);
 }
 
 body {
   margin: 0;
+  background: var(--color-background);
+  color: var(--color-foreground);
   font-family:
     system-ui,
     -apple-system,
     'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
-  color: var(--text);
-  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
 }
