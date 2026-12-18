@@ -32,10 +32,16 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: '组织与门店', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
   {
-    path: 'store/dishes',
-    name: 'store-dishes',
-    component: () => import('@/modules/store/views/DishLibraryView.vue'),
-    meta: { title: '品牌菜品库', roles: [ROLE_CODES.SUPER_ADMIN] },
+    path: 'store/categories',
+    name: 'store-categories',
+    component: () => import('@/modules/store/views/CategoryView.vue'),
+    meta: { title: '商品分类', roles: [ROLE_CODES.SUPER_ADMIN] },
+  },
+  {
+    path: 'store/goods',
+    name: 'store-goods',
+    component: () => import('@/modules/store/views/GoodsLibraryView.vue'),
+    meta: { title: '品牌商品库', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
   {
     path: 'store/menu',

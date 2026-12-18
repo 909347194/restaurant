@@ -1,4 +1,4 @@
-/** store 模块 Drizzle 表定义：组织树 / 门店 / 品牌菜品库 / 门店菜品。 */
+/** store 模块 Drizzle 表定义：组织树 / 门店 / 品牌商品库 / 门店商品 / 分类 / 分发。 */
 import { sql } from "drizzle-orm";
 import {
   check,
@@ -50,65 +50,112 @@ export const orgClosure = pgTable(
 );
 
 /** 门店经营实体（与 STORE 类型组织单元一一对应） */
-export const stores = pgTable(
-  "stores",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    orgUnitId: uuid("org_unit_id").notNull().unique().references(() => orgUnits.id),
-    name: varchar("name", { length: 64 }).notNull(),
-    address: varchar("address", { length: 200 }),
-    phone: varchar("phone", { length: 20 }),
-    businessHours: varchar("business_hours", { length: 100 }),
-    status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-);
+export const stores = pgTable("stores", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgUnitId: uuid("org_unit_id").notNull().unique().references(() => orgUnits.id),
+  name: varchar("name", { length: 64 }).notNull(),
+  address: varchar("address", { length: 200 }),
+  phone: varchar("phone", { length: 20 }),
+  businessHours: varchar("business_hours", { length: 100 }),
+  status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
-/** 品牌菜品库（总部维护：指导价 + 门店可改价范围） */
-export const dishes = pgTable(
-  "dishes",
+/** 商品分类树（邻接表；层级浅，递归 CTE 即可，不必闭包） */
+export const categories = pgTable(
+  "categories",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     code: varchar("code", { length: 32 }).notNull().unique(),
     name: varchar("name", { length: 64 }).notNull(),
+    parentId: uuid("parent_id"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_categories_parent").on(t.parentId)],
+);
+
+/** 品牌商品库（总部维护：菜 / 酒水 / 包装零售；指导价 + 门店可改价范围） */
+export const goods = pgTable(
+  "goods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: varchar("code", { length: 32 }).notNull().unique(),
+    name: varchar("name", { length: 64 }).notNull(),
+    /** 过渡字段：原 category 字符串，迁到 category_id 后可移除 */
     category: varchar("category", { length: 32 }),
+    categoryId: uuid("category_id").references(() => categories.id),
     description: text("description"),
     imageUrl: varchar("image_url", { length: 300 }),
+    /** 计价类型：FIXED=固定价；WEIGHTED=单价×重量（一期手工输入重量） */
+    pricingType: varchar("pricing_type", { length: 16 }).notNull().default("FIXED"),
+    /** 计量单位：份/个/斤/kg */
+    unit: varchar("unit", { length: 16 }).notNull().default("份"),
     guidePrice: numeric("guide_price", { precision: 10, scale: 2 }).notNull(),
     minPrice: numeric("min_price", { precision: 10, scale: 2 }).notNull(),
     maxPrice: numeric("max_price", { precision: 10, scale: 2 }).notNull(),
+    /** 分发策略：ALL=全网可见（默认），PARTIAL=仅按 goods_scope 授权可见 */
+    distributionScope: varchar("distribution_scope", { length: 16 }).notNull().default("ALL"),
     status: varchar("status", { length: 16 }).notNull().default("ENABLED"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    index("idx_dishes_status").on(t.status),
-    index("idx_dishes_category").on(t.category),
-    check("chk_dish_price_range", sql`${t.minPrice} <= ${t.guidePrice} and ${t.guidePrice} <= ${t.maxPrice}`),
+    index("idx_goods_status").on(t.status),
+    index("idx_goods_category").on(t.categoryId),
+    check("chk_goods_price_range", sql`${t.minPrice} <= ${t.guidePrice} and ${t.guidePrice} <= ${t.maxPrice}`),
+    check("chk_goods_distribution_scope", sql`${t.distributionScope} in ('ALL','PARTIAL')`),
+    check("chk_goods_pricing_type", sql`${t.pricingType} in ('FIXED','WEIGHTED')`),
   ],
 );
 
-/** 门店菜品（门店维度：售价 + 上下架） */
-export const storeDishes = pgTable(
-  "store_dishes",
+/** 门店商品（门店维度：售价 + 上下架）。称重商品的 price 是单位单价。 */
+export const storeGoods = pgTable(
+  "store_goods",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     storeId: uuid("store_id")
       .notNull()
       .references(() => stores.id, { onDelete: "cascade" }),
-    dishId: uuid("dish_id")
+    goodsId: uuid("goods_id")
       .notNull()
-      .references(() => dishes.id, { onDelete: "cascade" }),
+      .references(() => goods.id, { onDelete: "cascade" }),
     price: numeric("price", { precision: 10, scale: 2 }).notNull(),
     status: varchar("status", { length: 16 }).notNull().default("ON_SALE"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    unique("uq_store_dish").on(t.storeId, t.dishId),
-    index("idx_store_dishes_store").on(t.storeId),
-    index("idx_store_dishes_dish").on(t.dishId),
+    unique("uq_store_goods").on(t.storeId, t.goodsId),
+    index("idx_store_goods_store").on(t.storeId),
+    index("idx_store_goods_goods").on(t.goodsId),
+  ],
+);
+
+/**
+ * 商品分发白名单：仅当所属商品 distribution_scope=PARTIAL 时有数据。
+ * org_unit_id 挂组织节点而非门店，门店经闭包继承祖先授权。
+ * 一期只做「允许」白名单，不做排除模式（业务上无「全网可卖、排除个别店」场景）。
+ */
+export const goodsScopes = pgTable(
+  "goods_scope",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    goodsId: uuid("goods_id")
+      .notNull()
+      .references(() => goods.id, { onDelete: "cascade" }),
+    orgUnitId: uuid("org_unit_id")
+      .notNull()
+      .references(() => orgUnits.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("uq_goods_scope").on(t.goodsId, t.orgUnitId),
+    index("idx_goods_scope_goods").on(t.goodsId),
+    index("idx_goods_scope_org").on(t.orgUnitId),
   ],
 );
 
@@ -117,7 +164,11 @@ export type NewOrgUnitRow = typeof orgUnits.$inferInsert;
 export type OrgClosureRow = typeof orgClosure.$inferSelect;
 export type StoreRow = typeof stores.$inferSelect;
 export type NewStoreRow = typeof stores.$inferInsert;
-export type DishRow = typeof dishes.$inferSelect;
-export type NewDishRow = typeof dishes.$inferInsert;
-export type StoreDishRow = typeof storeDishes.$inferSelect;
-export type NewStoreDishRow = typeof storeDishes.$inferInsert;
+export type CategoryRow = typeof categories.$inferSelect;
+export type NewCategoryRow = typeof categories.$inferInsert;
+export type GoodsRow = typeof goods.$inferSelect;
+export type NewGoodsRow = typeof goods.$inferInsert;
+export type GoodsScopeRow = typeof goodsScopes.$inferSelect;
+export type NewGoodsScopeRow = typeof goodsScopes.$inferInsert;
+export type StoreGoodsRow = typeof storeGoods.$inferSelect;
+export type NewStoreGoodsRow = typeof storeGoods.$inferInsert;

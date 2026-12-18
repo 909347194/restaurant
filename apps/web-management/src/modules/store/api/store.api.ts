@@ -1,19 +1,25 @@
 import type {
-  CreateDishInput,
+  AvailableGoodsQuery,
+  Category,
+  CreateCategoryInput,
+  CreateGoodsInput,
   CreateOrgUnitInput,
-  CreateStoreDishInput,
+  CreateStoreGoodsInput,
   CreateStoreInput,
-  Dish,
-  ListDishesQuery,
-  ListStoreDishesQuery,
+  Goods,
+  GoodsScopesResult,
+  ListGoodsQuery,
+  ListStoreGoodsQuery,
   OrgSubtree,
   OrgUnit,
   PageData,
+  SetGoodsScopesInput,
   Store,
-  StoreDish,
-  UpdateDishInput,
+  StoreGoods,
+  UpdateGoodsInput,
+  UpdateCategoryInput,
   UpdateOrgUnitInput,
-  UpdateStoreDishInput,
+  UpdateStoreGoodsInput,
   UpdateStoreInput,
 } from '@restaurant/shared'
 import { http } from '@/api/http'
@@ -33,18 +39,32 @@ export const storeApi = {
   updateStore: (id: string, input: UpdateStoreInput) =>
     http.patch<Store>(`/store/stores/${id}`, input),
 
-  // 品牌菜品库（总部维护）
-  dishes: (params: Partial<ListDishesQuery>) =>
-    http.get<PageData<Dish>>('/store/dishes', { params }),
-  createDish: (input: CreateDishInput) => http.post<Dish>('/store/dishes', input),
-  updateDish: (id: string, input: UpdateDishInput) =>
-    http.patch<Dish>(`/store/dishes/${id}`, input),
+  // 商品分类树
+  categories: () => http.get<Category[]>('/store/categories'),
+  createCategory: (input: CreateCategoryInput) => http.post<Category>('/store/categories', input),
+  updateCategory: (id: string, input: UpdateCategoryInput) =>
+    http.patch<Category>(`/store/categories/${id}`, input),
+  deleteCategory: (id: string) => http.delete(`/store/categories/${id}`),
+
+  // 品牌商品库（总部维护）
+  goods: (params: Partial<ListGoodsQuery>) =>
+    http.get<PageData<Goods>>('/store/goods', { params }),
+  createGoods: (input: CreateGoodsInput) => http.post<Goods>('/store/goods', input),
+  updateGoods: (id: string, input: UpdateGoodsInput) =>
+    http.patch<Goods>(`/store/goods/${id}`, input),
+
+  // 菜品分发范围（总部配置）
+  goodsScopes: (goodsId: string) => http.get<GoodsScopesResult>(`/store/goods/${goodsId}/scopes`),
+  setGoodsScopes: (goodsId: string, input: SetGoodsScopesInput) =>
+    http.put<GoodsScopesResult>(`/store/goods/${goodsId}/scopes`, input),
 
   // 门店菜品
-  storeDishes: (storeId: string, params: Partial<ListStoreDishesQuery>) =>
-    http.get<PageData<StoreDish>>(`/store/stores/${storeId}/dishes`, { params }),
-  addStoreDish: (storeId: string, input: CreateStoreDishInput) =>
-    http.post<StoreDish>(`/store/stores/${storeId}/dishes`, input),
-  updateStoreDish: (storeId: string, storeDishId: string, input: UpdateStoreDishInput) =>
-    http.patch<StoreDish>(`/store/stores/${storeId}/dishes/${storeDishId}`, input),
+  availableGoods: (storeId: string, params: Partial<AvailableGoodsQuery>) =>
+    http.get<PageData<Goods>>(`/store/stores/${storeId}/available-goods`, { params }),
+  storeGoods: (storeId: string, params: Partial<ListStoreGoodsQuery>) =>
+    http.get<PageData<StoreGoods>>(`/store/stores/${storeId}/goods`, { params }),
+  addStoreGoods: (storeId: string, input: CreateStoreGoodsInput) =>
+    http.post<StoreGoods>(`/store/stores/${storeId}/goods`, input),
+  updateStoreGoods: (storeId: string, storeGoodsId: string, input: UpdateStoreGoodsInput) =>
+    http.patch<StoreGoods>(`/store/stores/${storeId}/goods/${storeGoodsId}`, input),
 }

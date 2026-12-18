@@ -3,19 +3,26 @@ import { Router } from "express";
 import { ROLE_CODES } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
 import {
-  addStoreDishHandler,
-  createDishHandler,
+  addStoreGoodsHandler,
+  createCategoryHandler,
+  createGoodsHandler,
   createOrgUnitHandler,
   createStoreHandler,
+  deleteCategoryHandler,
+  getGoodsScopesHandler,
   getOrgSubtreeHandler,
   getStoreHandler,
-  listDishesHandler,
+  listAvailableGoodsHandler,
+  listCategoriesHandler,
+  listGoodsHandler,
   listOrgUnitsHandler,
-  listStoreDishesHandler,
+  listStoreGoodsHandler,
   listStoresHandler,
-  updateDishHandler,
+  setGoodsScopesHandler,
+  updateCategoryHandler,
+  updateGoodsHandler,
   updateOrgUnitHandler,
-  updateStoreDishHandler,
+  updateStoreGoodsHandler,
   updateStoreHandler,
 } from "./store.controller.js";
 
@@ -34,12 +41,24 @@ storeRouter.get("/stores/:id", getStoreHandler);
 storeRouter.post("/stores", createStoreHandler);
 storeRouter.patch("/stores/:id", updateStoreHandler);
 
-// 品牌菜品库（总部维护：仅超管）
-storeRouter.get("/dishes", listDishesHandler);
-storeRouter.post("/dishes", requireRoles(ROLE_CODES.SUPER_ADMIN), createDishHandler);
-storeRouter.patch("/dishes/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateDishHandler);
+// 商品分类树（配置态：仅超管写，读开放给登录用户）
+storeRouter.get("/categories", listCategoriesHandler);
+storeRouter.post("/categories", requireRoles(ROLE_CODES.SUPER_ADMIN), createCategoryHandler);
+storeRouter.patch("/categories/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateCategoryHandler);
+storeRouter.delete("/categories/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), deleteCategoryHandler);
+
+// 品牌商品库（总部维护：仅超管）
+storeRouter.get("/goods", listGoodsHandler);
+storeRouter.post("/goods", requireRoles(ROLE_CODES.SUPER_ADMIN), createGoodsHandler);
+storeRouter.patch("/goods/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateGoodsHandler);
+
+// 菜品分发范围（仅超管配置；service 内二次校验）
+storeRouter.get("/goods/:goodsId/scopes", requireRoles(ROLE_CODES.SUPER_ADMIN), getGoodsScopesHandler);
+storeRouter.put("/goods/:goodsId/scopes", requireRoles(ROLE_CODES.SUPER_ADMIN), setGoodsScopesHandler);
 
 // 门店菜品（某店在售菜单 / 改价 / 上下架）
-storeRouter.get("/stores/:storeId/dishes", listStoreDishesHandler);
-storeRouter.post("/stores/:storeId/dishes", addStoreDishHandler);
-storeRouter.patch("/stores/:storeId/dishes/:dishId", updateStoreDishHandler);
+// 可上架菜品须放在 /:storeId/goods 之前，避免被动态段吃掉
+storeRouter.get("/stores/:storeId/available-goods", listAvailableGoodsHandler);
+storeRouter.get("/stores/:storeId/goods", listStoreGoodsHandler);
+storeRouter.post("/stores/:storeId/goods", addStoreGoodsHandler);
+storeRouter.patch("/stores/:storeId/goods/:goodsId", updateStoreGoodsHandler);

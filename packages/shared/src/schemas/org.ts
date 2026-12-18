@@ -1,9 +1,12 @@
 import { z } from "zod";
 import {
-  DISH_STATUSES,
+  GOODS_DISTRIBUTION_SCOPES,
+  GOODS_PRICING_TYPES,
+  GOODS_STATUSES,
+  GOODS_UNITS,
   ORG_UNIT_STATUSES,
   ORG_UNIT_TYPES,
-  STORE_DISH_STATUSES,
+  STORE_GOODS_STATUSES,
 } from "../constants/org.js";
 import { phoneSchema } from "./employee.js";
 import { pageQuerySchema } from "./api.js";
@@ -87,24 +90,71 @@ export const updateStoreSchema = z
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateStoreInput = z.infer<typeof updateStoreSchema>;
 
-/** 品牌菜品库（总部维护：指导价 + 门店可改价范围） */
-export const dishSchema = z.object({
+// ---------- 商品分类树 ----------
+
+/** 商品分类（多级树节点） */
+export const categorySchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  parentId: z.string().nullable(),
+  sortOrder: z.number().int(),
+  status: z.enum(ORG_UNIT_STATUSES),
+  createdAt: z.string(),
+});
+export type Category = z.infer<typeof categorySchema>;
+
+/** 新建分类（超管）：code 一级内唯一，parentId 为空表示一级分类 */
+export const createCategorySchema = z.object({
+  name: z.string().trim().min(1, "请输入分类名").max(64, "分类名最多 64 字"),
+  code: z
+    .string()
+    .trim()
+    .min(1, "请输入编码")
+    .max(32, "编码最多 32 字")
+    .regex(/^[A-Z0-9_-]+$/, "编码仅允许大写字母、数字、下划线、连字符"),
+  parentId: z.string().uuid("父分类 ID 须为 UUID").nullable().optional(),
+  sortOrder: z.number().int().min(0).default(0),
+});
+export type CreateCategoryInput = z.infer<typeof createCategorySchema>;
+
+/** 修改分类：名称/排序/状态；父子关系不变（避免树结构就地改写） */
+export const updateCategorySchema = z
+  .object({
+    name: z.string().trim().min(1).max(64).optional(),
+    sortOrder: z.number().int().min(0).optional(),
+    status: z.enum(ORG_UNIT_STATUSES).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
+export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
+
+// ---------- 品牌商品库 ----------
+
+/** 品牌商品（总部维护：菜 / 酒水 / 包装零售） */
+export const goodsSchema = z.object({
   id: z.string(),
   code: z.string(),
   name: z.string(),
   category: z.string().nullable(),
+  categoryId: z.string().nullable(),
   description: z.string().nullable(),
   imageUrl: z.string().nullable(),
-  /** 指导价（总部定） */
+  /** 计价类型：按份固定价 / 称重单价×重量 */
+  pricingType: z.enum(GOODS_PRICING_TYPES),
+  /** 计量单位：份/个/斤/kg/瓶/杯 */
+  unit: z.enum(GOODS_UNITS),
+  /** 指导价（总部定）；称重商品为单位重量单价 */
   guidePrice: z.number(),
   /** 允许门店改价的下限 */
   minPrice: z.number(),
   /** 允许门店改价的上限 */
   maxPrice: z.number(),
-  status: z.enum(DISH_STATUSES),
+  /** 分发策略：ALL=全网可见，PARTIAL=仅授权范围可见 */
+  distributionScope: z.enum(GOODS_DISTRIBUTION_SCOPES),
+  status: z.enum(GOODS_STATUSES),
   createdAt: z.string(),
 });
-export type Dish = z.infer<typeof dishSchema>;
+export type Goods = z.infer<typeof goodsSchema>;
 
 /** 金额：非负、两位小数 */
 const moneySchema = z
@@ -114,19 +164,21 @@ const moneySchema = z
   .max(999_999.99, "价格超出范围")
   .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, "价格最多两位小数");
 
-/** 新建菜品（仅总部/超管）：范围必须包含指导价 */
-export const createDishSchema = z
+/** 新建商品（仅总部/超管）：范围必须包含指导价 */
+export const createGoodsSchema = z
   .object({
-    name: z.string().trim().min(1, "请输入菜品名").max(64, "菜品名最多 64 字"),
+    name: z.string().trim().min(1, "请输入商品名").max(64, "商品名最多 64 字"),
     code: z
       .string()
       .trim()
-      .min(1, "请输入菜品编码")
+      .min(1, "请输入商品编码")
       .max(32, "编码最多 32 字")
       .regex(/^[A-Z0-9_-]+$/, "编码仅允许大写字母、数字、下划线、连字符"),
-    category: z.string().trim().max(32).nullable().optional(),
+    categoryId: z.string().uuid("分类 ID 须为 UUID").nullable().optional(),
     description: z.string().trim().max(500).nullable().optional(),
     imageUrl: z.string().trim().max(300).nullable().optional(),
+    pricingType: z.enum(GOODS_PRICING_TYPES).default("FIXED"),
+    unit: z.enum(GOODS_UNITS).default("份"),
     guidePrice: moneySchema,
     minPrice: moneySchema,
     maxPrice: moneySchema,
@@ -134,61 +186,104 @@ export const createDishSchema = z
   .refine((v) => v.minPrice <= v.guidePrice && v.guidePrice <= v.maxPrice, {
     message: "价格范围须满足：下限 ≤ 指导价 ≤ 上限",
   });
-export type CreateDishInput = z.infer<typeof createDishSchema>;
+export type CreateGoodsInput = z.infer<typeof createGoodsSchema>;
 
-export const updateDishSchema = z
+export const updateGoodsSchema = z
   .object({
     name: z.string().trim().min(1).max(64).optional(),
-    category: z.string().trim().max(32).nullable().optional(),
+    categoryId: z.string().uuid("分类 ID 须为 UUID").nullable().optional(),
     description: z.string().trim().max(500).nullable().optional(),
     imageUrl: z.string().trim().max(300).nullable().optional(),
+    pricingType: z.enum(GOODS_PRICING_TYPES).optional(),
+    unit: z.enum(GOODS_UNITS).optional(),
     guidePrice: moneySchema.optional(),
     minPrice: moneySchema.optional(),
     maxPrice: moneySchema.optional(),
-    status: z.enum(DISH_STATUSES).optional(),
+    status: z.enum(GOODS_STATUSES).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
-export type UpdateDishInput = z.infer<typeof updateDishSchema>;
+export type UpdateGoodsInput = z.infer<typeof updateGoodsSchema>;
 
-/** 门店菜品（门店维度：在售状态 + 实际售价，售价须落在总部给的范围内） */
-export const storeDishSchema = z.object({
+/** 门店商品（门店维度：在售状态 + 实际售价，售价须落在总部给的范围内） */
+export const storeGoodsSchema = z.object({
   id: z.string(),
   storeId: z.string(),
-  dishId: z.string(),
+  goodsId: z.string(),
   price: z.number(),
-  status: z.enum(STORE_DISH_STATUSES),
-  dish: dishSchema.optional(),
+  status: z.enum(STORE_GOODS_STATUSES),
+  /**
+   * 运行时计算标记：当前售价是否落在品牌层最新 [minPrice, maxPrice] 之外。
+   * 品牌层可独立调范围，不自动改写门店历史价；此标记让越界可见、可人工校正。
+   */
+  priceOutOfRange: z.boolean(),
+  goods: goodsSchema.optional(),
   createdAt: z.string(),
 });
-export type StoreDish = z.infer<typeof storeDishSchema>;
+export type StoreGoods = z.infer<typeof storeGoodsSchema>;
 
-/** 门店上架菜品：价格可省略（默认取指导价），但必须在范围内 */
-export const createStoreDishSchema = z.object({
-  dishId: z.string().uuid("菜品 ID 须为 UUID"),
+/** 门店上架商品：价格可省略（默认取指导价），但必须在范围内 */
+export const createStoreGoodsSchema = z.object({
+  goodsId: z.string().uuid("商品 ID 须为 UUID"),
   price: moneySchema.optional(),
 });
-export type CreateStoreDishInput = z.infer<typeof createStoreDishSchema>;
+export type CreateStoreGoodsInput = z.infer<typeof createStoreGoodsSchema>;
 
 /** 门店改价 / 上下架：price 与 status 至少一项 */
-export const updateStoreDishSchema = z
+export const updateStoreGoodsSchema = z
   .object({
     price: moneySchema.optional(),
-    status: z.enum(STORE_DISH_STATUSES).optional(),
+    status: z.enum(STORE_GOODS_STATUSES).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
-export type UpdateStoreDishInput = z.infer<typeof updateStoreDishSchema>;
+export type UpdateStoreGoodsInput = z.infer<typeof updateStoreGoodsSchema>;
 
-/** 门店菜品列表查询 */
-export const listStoreDishesQuerySchema = pageQuerySchema.extend({
-  status: z.enum(STORE_DISH_STATUSES).optional(),
-  category: z.string().trim().max(32).optional(),
+/** 门店商品列表查询 */
+export const listStoreGoodsQuerySchema = pageQuerySchema.extend({
+  status: z.enum(STORE_GOODS_STATUSES).optional(),
+  categoryId: z.string().uuid().optional(),
   keyword: z.string().trim().max(64).optional(),
 });
-export type ListStoreDishesQuery = z.infer<typeof listStoreDishesQuerySchema>;
+export type ListStoreGoodsQuery = z.infer<typeof listStoreGoodsQuerySchema>;
 
-/** 菜品库列表查询 */
-export const listDishesQuerySchema = pageQuerySchema.extend({
-  status: z.enum(DISH_STATUSES).optional(),
+/** 商品库列表查询 */
+export const listGoodsQuerySchema = pageQuerySchema.extend({
+  categoryId: z.string().uuid().optional(),
+  pricingType: z.enum(GOODS_PRICING_TYPES).optional(),
   keyword: z.string().trim().max(64).optional(),
 });
-export type ListDishesQuery = z.infer<typeof listDishesQuerySchema>;
+export type ListGoodsQuery = z.infer<typeof listGoodsQuerySchema>;
+
+/** 单条分发配置：一个授权组织节点 */
+export const goodsScopeSchema = z.object({
+  id: z.string(),
+  goodsId: z.string(),
+  orgUnitId: z.string(),
+  createdAt: z.string(),
+});
+export type GoodsScope = z.infer<typeof goodsScopeSchema>;
+
+/** 商品分发配置：策略 + 授权组织节点列表 */
+export const goodsScopesResultSchema = z.object({
+  goodsId: z.string(),
+  distributionScope: z.enum(GOODS_DISTRIBUTION_SCOPES),
+  scopes: z.array(goodsScopeSchema),
+});
+export type GoodsScopesResult = z.infer<typeof goodsScopesResultSchema>;
+
+/**
+ * 设置分发配置（全量替换，简单可靠）：
+ * - ALL：全网可见，orgUnitIds 传空数组（后端强制清空）；
+ * - PARTIAL：仅授权组织节点可见，门店经 org_closure 继承祖先授权。
+ */
+export const setGoodsScopesSchema = z.object({
+  distributionScope: z.enum(GOODS_DISTRIBUTION_SCOPES),
+  orgUnitIds: z.array(orgUnitIdSchema).max(500, "授权节点最多 500 个").default([]),
+});
+export type SetGoodsScopesInput = z.infer<typeof setGoodsScopesSchema>;
+
+/** 门店可上架商品查询：该店可见、且尚未上架的品牌商品 */
+export const availableGoodsQuerySchema = pageQuerySchema.extend({
+  keyword: z.string().trim().max(64).optional(),
+  categoryId: z.string().uuid().optional(),
+});
+export type AvailableGoodsQuery = z.infer<typeof availableGoodsQuerySchema>;

@@ -2,32 +2,43 @@
 import type { Request, Response } from "express";
 import { page, success } from "../../core/response/index.js";
 import {
-  createDishSchema,
+  availableGoodsQuerySchema,
+  createCategorySchema,
+  createGoodsSchema,
   createOrgUnitSchema,
-  createStoreDishSchema,
+  createStoreGoodsSchema,
   createStoreSchema,
-  listDishesQuerySchema,
-  listStoreDishesQuerySchema,
-  updateDishSchema,
+  listGoodsQuerySchema,
+  listStoreGoodsQuerySchema,
+  setGoodsScopesSchema,
+  updateCategorySchema,
+  updateGoodsSchema,
   updateOrgUnitSchema,
-  updateStoreDishSchema,
+  updateStoreGoodsSchema,
   updateStoreSchema,
 } from "./store.schema.js";
 import {
-  addStoreDish,
-  createDish,
+  addStoreGoods,
+  createCategory,
+  createGoods,
   createOrgUnit,
   createStore,
+  getGoodsScopes,
   getOrgSubtree,
   getStore,
-  listDishes,
+  listAvailableGoods,
+  listCategories,
+  listGoods,
   listOrgUnits,
-  listStoreDishes,
+  listStoreGoods,
   listStores,
-  updateDish,
+  setGoodsScopes,
+  updateCategory,
+  deleteCategory,
+  updateGoods,
   updateOrgUnit,
   updateStore,
-  updateStoreDish,
+  updateStoreGoods,
 } from "./store.service.js";
 
 // ---------- 组织树 ----------
@@ -66,46 +77,83 @@ export async function updateStoreHandler(req: Request, res: Response): Promise<v
   success(res, await updateStore(String(req.params.id), updateStoreSchema.parse(req.body)));
 }
 
-// ---------- 菜品库（品牌层） ----------
+// ---------- 商品分类树 ----------
 
-export async function listDishesHandler(req: Request, res: Response): Promise<void> {
-  const { list, total } = await listDishes(listDishesQuerySchema.parse(req.query));
+export async function listCategoriesHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await listCategories());
+}
+
+export async function createCategoryHandler(req: Request, res: Response): Promise<void> {
+  success(res, await createCategory(createCategorySchema.parse(req.body)), 201);
+}
+
+export async function updateCategoryHandler(req: Request, res: Response): Promise<void> {
+  success(res, await updateCategory(String(req.params.id), updateCategorySchema.parse(req.body)));
+}
+
+export async function deleteCategoryHandler(req: Request, res: Response): Promise<void> {
+  await deleteCategory(String(req.params.id));
+  success(res, null);
+}
+
+// ---------- 品牌商品库（品牌层） ----------
+
+export async function listGoodsHandler(req: Request, res: Response): Promise<void> {
+  const { list, total } = await listGoods(listGoodsQuerySchema.parse(req.query));
   page(res, list, total);
 }
 
-export async function createDishHandler(req: Request, res: Response): Promise<void> {
-  success(res, await createDish(createDishSchema.parse(req.body)), 201);
+export async function createGoodsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await createGoods(createGoodsSchema.parse(req.body)), 201);
 }
 
-export async function updateDishHandler(req: Request, res: Response): Promise<void> {
-  success(res, await updateDish(String(req.params.id), updateDishSchema.parse(req.body)));
+export async function updateGoodsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await updateGoods(String(req.params.id), updateGoodsSchema.parse(req.body)));
+}
+
+// ---------- 菜品分发范围（仅超管配置，service 内二次校验） ----------
+
+export async function getGoodsScopesHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getGoodsScopes(String(req.params.goodsId)));
+}
+
+export async function setGoodsScopesHandler(req: Request, res: Response): Promise<void> {
+  success(res, await setGoodsScopes(String(req.params.goodsId), setGoodsScopesSchema.parse(req.body)));
 }
 
 // ---------- 门店菜品 ----------
 
-export async function listStoreDishesHandler(req: Request, res: Response): Promise<void> {
-  const { list, total } = await listStoreDishes(
+export async function listAvailableGoodsHandler(req: Request, res: Response): Promise<void> {
+  const { list, total } = await listAvailableGoods(
     String(req.params.storeId),
-    listStoreDishesQuerySchema.parse(req.query),
+    availableGoodsQuerySchema.parse(req.query),
   );
   page(res, list, total);
 }
 
-export async function addStoreDishHandler(req: Request, res: Response): Promise<void> {
+export async function listStoreGoodsHandler(req: Request, res: Response): Promise<void> {
+  const { list, total } = await listStoreGoods(
+    String(req.params.storeId),
+    listStoreGoodsQuerySchema.parse(req.query),
+  );
+  page(res, list, total);
+}
+
+export async function addStoreGoodsHandler(req: Request, res: Response): Promise<void> {
   success(
     res,
-    await addStoreDish(String(req.params.storeId), createStoreDishSchema.parse(req.body)),
+    await addStoreGoods(String(req.params.storeId), createStoreGoodsSchema.parse(req.body)),
     201,
   );
 }
 
-export async function updateStoreDishHandler(req: Request, res: Response): Promise<void> {
+export async function updateStoreGoodsHandler(req: Request, res: Response): Promise<void> {
   success(
     res,
-    await updateStoreDish(
+    await updateStoreGoods(
       String(req.params.storeId),
-      String(req.params.dishId),
-      updateStoreDishSchema.parse(req.body),
+      String(req.params.goodsId),
+      updateStoreGoodsSchema.parse(req.body),
     ),
   );
 }

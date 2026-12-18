@@ -4,24 +4,31 @@
  */
 import { and, asc, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import type {
-  ListDishesQuery,
-  ListStoreDishesQuery,
+  AvailableGoodsQuery,
+  ListGoodsQuery,
+  ListStoreGoodsQuery,
   OrgUnitStatus,
 } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import {
-  dishes,
+  categories,
+  goods,
+  goodsScopes,
   orgClosure,
   orgUnits,
-  storeDishes,
+  storeGoods,
   stores,
-  type DishRow,
-  type NewDishRow,
+  type CategoryRow,
+  type NewCategoryRow,
+  type GoodsRow,
+  type GoodsScopeRow,
+  type NewGoodsRow,
+  type NewGoodsScopeRow,
   type NewOrgUnitRow,
-  type NewStoreDishRow,
+  type NewStoreGoodsRow,
   type NewStoreRow,
   type OrgUnitRow,
-  type StoreDishRow,
+  type StoreGoodsRow,
   type StoreRow,
 } from "./store.table.js";
 
@@ -85,6 +92,15 @@ export const orgUnitRepo = {
       .select({ id: orgClosure.descendantId })
       .from(orgClosure)
       .where(eq(orgClosure.ancestorId, ancestorId));
+    return rows.map((r) => r.id);
+  },
+
+  /** 请求时 O(1)：按后代（门店节点）取所有祖先 ID（含自身），用于分发授权继承 */
+  async ancestorIds(descendantId: string): Promise<string[]> {
+    const rows = await db
+      .select({ id: orgClosure.ancestorId })
+      .from(orgClosure)
+      .where(eq(orgClosure.descendantId, descendantId));
     return rows.map((r) => r.id);
   },
 
@@ -154,111 +170,286 @@ export const storeRepo = {
   },
 };
 
-// ---------- 菜品库（品牌层） ----------
+// ---------- 商品分类树 ----------
 
-export const dishRepo = {
-  async findById(id: string): Promise<DishRow | null> {
-    const [row] = await db.select().from(dishes).where(eq(dishes.id, id)).limit(1);
+export const categoryRepo = {
+  async findById(id: string): Promise<CategoryRow | null> {
+    const [row] = await db.select().from(categories).where(eq(categories.id, id)).limit(1);
     return row ?? null;
   },
 
-  async findByCode(code: string): Promise<DishRow | null> {
-    const [row] = await db.select().from(dishes).where(eq(dishes.code, code)).limit(1);
+  async findByCode(code: string): Promise<CategoryRow | null> {
+    const [row] = await db.select().from(categories).where(eq(categories.code, code)).limit(1);
     return row ?? null;
   },
 
-  async list(query: ListDishesQuery): Promise<{ rows: DishRow[]; total: number }> {
+  /** 全量分类（前端自行构树） */
+  async list(): Promise<CategoryRow[]> {
+    return db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.createdAt));
+  },
+
+  async insert(values: NewCategoryRow): Promise<CategoryRow> {
+    const [row] = await db.insert(categories).values(values).returning();
+    if (!row) throw new Error("创建分类失败");
+    return row;
+  },
+
+  async updateById(id: string, patch: Partial<NewCategoryRow>): Promise<CategoryRow | null> {
+    const [row] = await db
+      .update(categories)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(categories.id, id))
+      .returning();
+    return row ?? null;
+  },
+
+  /** 分类下是否还有商品（删除前校验，避免商品悬空） */
+  async countGoods(id: string): Promise<number> {
+    const rows = await db.select({ id: goods.id }).from(goods).where(eq(goods.categoryId, id));
+    return rows.length;
+  },
+
+  /** 是否有子分类 */
+  async countChildren(id: string): Promise<number> {
+    const rows = await db.select({ id: categories.id }).from(categories).where(eq(categories.parentId, id));
+    return rows.length;
+  },
+
+  async deleteById(id: string): Promise<void> {
+    await db.delete(categories).where(eq(categories.id, id));
+  },
+};
+
+// ---------- 品牌商品库（品牌层） ----------
+
+export const goodsRepo = {
+  async findById(id: string): Promise<GoodsRow | null> {
+    const [row] = await db.select().from(goods).where(eq(goods.id, id)).limit(1);
+    return row ?? null;
+  },
+
+  async findByCode(code: string): Promise<GoodsRow | null> {
+    const [row] = await db.select().from(goods).where(eq(goods.code, code)).limit(1);
+    return row ?? null;
+  },
+
+  async list(query: ListGoodsQuery): Promise<{ rows: GoodsRow[]; total: number }> {
     const conditions = [];
-    if (query.status) conditions.push(eq(dishes.status, query.status));
+    if (query.pricingType) conditions.push(eq(goods.pricingType, query.pricingType));
+    if (query.categoryId) conditions.push(eq(goods.categoryId, query.categoryId));
     if (query.keyword) {
       const kw = `%${query.keyword}%`;
-      conditions.push(or(ilike(dishes.name, kw), ilike(dishes.code, kw), ilike(dishes.category, kw))!);
+      conditions.push(or(ilike(goods.name, kw), ilike(goods.code, kw))!);
     }
     const where = conditions.length > 0 ? and(...conditions) : undefined;
     const rows = await db
       .select()
-      .from(dishes)
+      .from(goods)
       .where(where)
-      .orderBy(asc(dishes.createdAt))
+      .orderBy(asc(goods.createdAt))
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize);
-    const [totalRow] = await db.select({ total: count() }).from(dishes).where(where);
+    const [totalRow] = await db.select({ total: count() }).from(goods).where(where);
     return { rows, total: totalRow?.total ?? 0 };
   },
 
-  async insert(values: NewDishRow): Promise<DishRow> {
-    const [row] = await db.insert(dishes).values(values).returning();
+  /** 可供门店上架的候选菜品：品牌层启用，带关键词/分类过滤，不分页（可见范围在 service 层计算） */
+  async listEnabledCandidates(query: AvailableGoodsQuery): Promise<GoodsRow[]> {
+    const conditions = [eq(goods.status, "ENABLED")];
+    if (query.keyword) {
+      const kw = `%${query.keyword}%`;
+      conditions.push(or(ilike(goods.name, kw), ilike(goods.code, kw))!);
+    }
+    if (query.categoryId) conditions.push(eq(goods.categoryId, query.categoryId));
+    return db
+      .select()
+      .from(goods)
+      .where(and(...conditions))
+      .orderBy(asc(goods.name));
+  },
+
+  async insert(values: NewGoodsRow): Promise<GoodsRow> {
+    const [row] = await db.insert(goods).values(values).returning();
     if (!row) throw new Error("创建菜品失败");
     return row;
   },
 
-  async updateById(id: string, patch: Partial<NewDishRow>): Promise<DishRow | null> {
+  async updateById(id: string, patch: Partial<NewGoodsRow>): Promise<GoodsRow | null> {
     const [row] = await db
-      .update(dishes)
+      .update(goods)
       .set({ ...patch, updatedAt: new Date() })
-      .where(eq(dishes.id, id))
+      .where(eq(goods.id, id))
       .returning();
     return row ?? null;
   },
 };
 
+// ---------- 菜品分发范围 ----------
+
+export const goodsScopeRepo = {
+  async listByGoods(goodsId: string): Promise<GoodsScopeRow[]> {
+    return db
+      .select()
+      .from(goodsScopes)
+      .where(eq(goodsScopes.goodsId, goodsId))
+      .orderBy(asc(goodsScopes.createdAt));
+  },
+
+  /** 一次性取某门店祖先节点上命中的所有分发例外（用于批量可见性计算） */
+  async listByOrgUnits(orgUnitIds: string[]): Promise<GoodsScopeRow[]> {
+    if (orgUnitIds.length === 0) return [];
+    return db.select().from(goodsScopes).where(inArray(goodsScopes.orgUnitId, orgUnitIds));
+  },
+
+  /** 全量替换某菜品的分发例外（删除+插入同事务，避免半配置状态） */
+  async replaceForGoods(goodsId: string, values: NewGoodsScopeRow[]): Promise<GoodsScopeRow[]> {
+    return db.transaction(async (tx) => {
+      await tx.delete(goodsScopes).where(eq(goodsScopes.goodsId, goodsId));
+      if (values.length === 0) return [];
+      return tx.insert(goodsScopes).values(values).returning();
+    });
+  },
+
+  /**
+   * 原子应用分发配置：改策略 + 替换授权 + 下架失去资格的门店菜。
+   * 「失去资格」在事务内、新授权写入后重算，而非由 service 在事务外预算——
+   * 配合上架入口对 goods 行的 SELECT FOR UPDATE，二者互斥，杜绝并发窗口下
+   * 「授权已撤销、门店却刚上架成功」的越权 write skew。
+   * UPDATE goods 本身持有 goods 行锁直到提交，天然与上架入口互斥。
+   */
+  async applyDistribution(
+    goodsId: string,
+    distributionScope: "ALL" | "PARTIAL",
+    values: NewGoodsScopeRow[],
+  ): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(goods)
+        .set({ distributionScope, updatedAt: new Date() })
+        .where(eq(goods.id, goodsId));
+      await tx.delete(goodsScopes).where(eq(goodsScopes.goodsId, goodsId));
+      if (values.length > 0) await tx.insert(goodsScopes).values(values);
+
+      // ALL 全网可见，无人失去资格；PARTIAL 在事务内重算
+      if (distributionScope === "ALL") return;
+      const authorized = new Set(values.map((v) => v.orgUnitId));
+      const activeRows = await tx
+        .select({ storeId: storeGoods.storeId, orgUnitId: stores.orgUnitId })
+        .from(storeGoods)
+        .innerJoin(stores, eq(stores.id, storeGoods.storeId))
+        .where(
+          and(
+            eq(storeGoods.goodsId, goodsId),
+            inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"]),
+          ),
+        );
+      const losingStoreIds: string[] = [];
+      for (const row of activeRows) {
+        const ancestors = await tx
+          .select({ ancestorId: orgClosure.ancestorId })
+          .from(orgClosure)
+          .where(eq(orgClosure.descendantId, row.orgUnitId));
+        if (!ancestors.some((a) => authorized.has(a.ancestorId))) losingStoreIds.push(row.storeId);
+      }
+      if (losingStoreIds.length > 0) {
+        await tx
+          .update(storeGoods)
+          .set({ status: "OFF_SALE", updatedAt: new Date() })
+          .where(
+            and(
+              eq(storeGoods.goodsId, goodsId),
+              inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"]),
+              inArray(storeGoods.storeId, losingStoreIds),
+            ),
+          );
+      }
+    });
+  },
+};
+
 // ---------- 门店菜品 ----------
 
-export const storeDishRepo = {
-  async findByStoreAndDish(storeId: string, dishId: string): Promise<StoreDishRow | null> {
+export const storeGoodsRepo = {
+  async findByStoreAndGoods(storeId: string, goodsId: string): Promise<StoreGoodsRow | null> {
     const [row] = await db
       .select()
-      .from(storeDishes)
-      .where(and(eq(storeDishes.storeId, storeId), eq(storeDishes.dishId, dishId)))
+      .from(storeGoods)
+      .where(and(eq(storeGoods.storeId, storeId), eq(storeGoods.goodsId, goodsId)))
       .limit(1);
     return row ?? null;
   },
 
-  async findById(id: string): Promise<StoreDishRow | null> {
-    const [row] = await db.select().from(storeDishes).where(eq(storeDishes.id, id)).limit(1);
+  async findById(id: string): Promise<StoreGoodsRow | null> {
+    const [row] = await db.select().from(storeGoods).where(eq(storeGoods.id, id)).limit(1);
     return row ?? null;
+  },
+
+  /** 该店已上架的菜品 ID 集合（用于 available 过滤） */
+  async listGoodsIdsByStore(storeId: string): Promise<Set<string>> {
+    const rows = await db
+      .select({ goodsId: storeGoods.goodsId })
+      .from(storeGoods)
+      .where(eq(storeGoods.storeId, storeId));
+    return new Set(rows.map((r) => r.goodsId));
+  },
+
+  /**
+   * 品牌层停用菜品：把该菜在所有门店的「在售 / 售罄」统一改为下架。
+   * 售罄在顾客端通常仍展示（只是暂不可下单），授权撤销后留着等于越权展示，故一并下架。
+   * OFF_SALE 已是下架态，不动；只下不恢复，重新上架属门店意愿。
+   */
+  async offSaleByGoods(goodsId: string): Promise<void> {
+    await db
+      .update(storeGoods)
+      .set({ status: "OFF_SALE", updatedAt: new Date() })
+      .where(
+        and(
+          eq(storeGoods.goodsId, goodsId),
+          inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"]),
+        ),
+      );
   },
 
   async listByStore(
     storeId: string,
-    query: ListStoreDishesQuery,
-  ): Promise<{ rows: Array<{ storeDish: StoreDishRow; dish: DishRow }>; total: number }> {
-    const conditions = [eq(storeDishes.storeId, storeId)];
-    if (query.status) conditions.push(eq(storeDishes.status, query.status));
+    query: ListStoreGoodsQuery,
+  ): Promise<{ rows: Array<{ storeGoods: StoreGoodsRow; goods: GoodsRow }>; total: number }> {
+    const conditions = [eq(storeGoods.storeId, storeId)];
+    if (query.status) conditions.push(eq(storeGoods.status, query.status));
     if (query.keyword) {
       const kw = `%${query.keyword}%`;
-      conditions.push(or(ilike(dishes.name, kw), ilike(dishes.code, kw))!);
+      conditions.push(or(ilike(goods.name, kw), ilike(goods.code, kw))!);
     }
-    if (query.category) conditions.push(eq(dishes.category, query.category));
+    if (query.categoryId) conditions.push(eq(goods.categoryId, query.categoryId));
     const where = and(...conditions)!; // conditions 至少含 storeId 条件，必非空
 
     const rows = await db
-      .select({ storeDish: storeDishes, dish: dishes })
-      .from(storeDishes)
-      .innerJoin(dishes, eq(dishes.id, storeDishes.dishId))
+      .select({ storeGoods: storeGoods, goods: goods })
+      .from(storeGoods)
+      .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
       .where(where)
-      .orderBy(asc(dishes.category), asc(dishes.name))
+      .orderBy(asc(goods.name))
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize);
     const [totalRow] = await db
       .select({ total: count() })
-      .from(storeDishes)
-      .innerJoin(dishes, eq(dishes.id, storeDishes.dishId))
+      .from(storeGoods)
+      .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
       .where(where);
     return { rows, total: totalRow?.total ?? 0 };
   },
 
-  async insert(values: NewStoreDishRow): Promise<StoreDishRow> {
-    const [row] = await db.insert(storeDishes).values(values).returning();
+  async insert(values: NewStoreGoodsRow): Promise<StoreGoodsRow> {
+    const [row] = await db.insert(storeGoods).values(values).returning();
     if (!row) throw new Error("门店上架菜品失败");
     return row;
   },
 
-  async updateById(id: string, patch: Partial<NewStoreDishRow>): Promise<StoreDishRow | null> {
+  async updateById(id: string, patch: Partial<NewStoreGoodsRow>): Promise<StoreGoodsRow | null> {
     const [row] = await db
-      .update(storeDishes)
+      .update(storeGoods)
       .set({ ...patch, updatedAt: new Date() })
-      .where(eq(storeDishes.id, id))
+      .where(eq(storeGoods.id, id))
       .returning();
     return row ?? null;
   },

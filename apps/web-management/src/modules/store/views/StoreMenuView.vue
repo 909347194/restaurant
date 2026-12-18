@@ -4,10 +4,10 @@ import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  STORE_DISH_STATUS_LABELS,
+  STORE_GOODS_STATUS_LABELS,
   type Store,
-  type StoreDish,
-  type StoreDishStatus,
+  type StoreGoods,
+  type StoreGoodsStatus,
 } from '@restaurant/shared'
 import { storeApi } from '../api/store.api'
 
@@ -21,11 +21,11 @@ watch(storeList, (list) => {
 
 const storeId = computed(() => selectedStoreId.value)
 const keyword = ref('')
-const statusFilter = ref<'' | StoreDishStatus>('')
+const statusFilter = ref<'' | StoreGoodsStatus>('')
 const { data, isPending } = useQuery({
-  queryKey: computed(() => ['store-dishes', storeId.value, keyword.value, statusFilter.value]),
+  queryKey: computed(() => ['store-goods', storeId.value, keyword.value, statusFilter.value]),
   queryFn: () => storeId.value
-    ? storeApi.storeDishes(storeId.value, {
+    ? storeApi.storeGoods(storeId.value, {
         page: 1, pageSize: 100,
         keyword: keyword.value || undefined,
         status: statusFilter.value || undefined,
@@ -40,18 +40,45 @@ const selectedStore = computed<Store | null>(() =>
 )
 
 async function invalidate() {
-  await queryClient.invalidateQueries({ queryKey: ['store-dishes', storeId.value] })
+  await queryClient.invalidateQueries({ queryKey: ['store-goods', storeId.value] })
 }
 
-// 上架弹窗
+// 上架弹窗：从「本店可上架菜品」里选，不再手填菜品 ID
 const addOpen = ref(false)
-const addForm = ref({ dishId: '', price: undefined as number | undefined })
+const addKeyword = ref('')
+const addForm = ref({ goodsId: '', price: undefined as number | undefined })
 const addError = ref('')
+const { data: available, isPending: availablePending } = useQuery({
+  queryKey: computed(() => ['available-goods', storeId.value, addKeyword.value]),
+  queryFn: () => storeId.value
+    ? storeApi.availableGoods(storeId.value, {
+        page: 1, pageSize: 100, keyword: addKeyword.value || undefined,
+      })
+    : Promise.resolve({ list: [], total: 0 }),
+  enabled: computed(() => addOpen.value && !!storeId.value),
+})
+const availableList = computed(() => available.value?.list ?? [])
+const selectedGoods = computed(() => availableList.value.find((d) => d.id === addForm.value.goodsId) ?? null)
+
+watch(
+  () => addForm.value.goodsId,
+  () => { addForm.value.price = undefined },
+)
+function openAdd() {
+  addForm.value = { goodsId: '', price: undefined }
+  addKeyword.value = ''
+  addError.value = ''
+  addOpen.value = true
+}
 async function submitAdd() {
   addError.value = ''
+  if (!addForm.value.goodsId) {
+    addError.value = '请先选择一个菜品'
+    return
+  }
   try {
-    await storeApi.addStoreDish(storeId.value, {
-      dishId: addForm.value.dishId,
+    await storeApi.addStoreGoods(storeId.value, {
+      goodsId: addForm.value.goodsId,
       ...(addForm.value.price !== undefined ? { price: addForm.value.price } : {}),
     })
     await invalidate()
@@ -65,13 +92,13 @@ async function submitAdd() {
 // 行内改价
 const editingPrice = ref<string | null>(null)
 const priceDraft = ref(0)
-function startEdit(sd: StoreDish) {
+function startEdit(sd: StoreGoods) {
   editingPrice.value = sd.id
   priceDraft.value = sd.price
 }
-async function savePrice(sd: StoreDish) {
+async function savePrice(sd: StoreGoods) {
   try {
-    await storeApi.updateStoreDish(storeId.value, sd.id, { price: priceDraft.value })
+    await storeApi.updateStoreGoods(storeId.value, sd.id, { price: priceDraft.value })
     await invalidate()
     editingPrice.value = null
     toast.success('价格已更新')
@@ -79,10 +106,10 @@ async function savePrice(sd: StoreDish) {
     toast.error(err instanceof Error ? err.message : '改价失败')
   }
 }
-async function toggleStatus(sd: StoreDish) {
-  const next: StoreDishStatus = sd.status === 'ON_SALE' ? 'OFF_SALE' : 'ON_SALE'
+async function toggleStatus(sd: StoreGoods) {
+  const next: StoreGoodsStatus = sd.status === 'ON_SALE' ? 'OFF_SALE' : 'ON_SALE'
   try {
-    await storeApi.updateStoreDish(storeId.value, sd.id, { status: next })
+    await storeApi.updateStoreGoods(storeId.value, sd.id, { status: next })
     await invalidate()
     toast.success(next === 'ON_SALE' ? '已上架' : '已下架')
   } catch (err) {
@@ -98,7 +125,7 @@ async function toggleStatus(sd: StoreDish) {
         <h2 class="text-lg font-semibold">门店菜品</h2>
         <p class="text-xs text-muted-foreground">查看门店在售菜品与价格；改价必须在总部给定范围内。</p>
       </div>
-      <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" :disabled="!storeId" @click="addOpen = true">上架菜品</button>
+      <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" :disabled="!storeId" @click="openAdd">上架菜品</button>
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -127,14 +154,17 @@ async function toggleStatus(sd: StoreDish) {
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
           <tr v-else-if="rows.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">本店暂无菜品，点击右上角上架</td></tr>
           <tr v-for="sd in rows" :key="sd.id" class="border-b last:border-b-0">
-            <td class="px-3 py-2">{{ sd.dish?.name ?? sd.dishId }}</td>
-            <td class="px-3 py-2 text-xs">{{ sd.dish?.category ?? '—' }}</td>
-            <td class="px-3 py-2 text-xs">{{ sd.dish ? `¥${sd.dish.minPrice.toFixed(2)} ~ ${sd.dish.maxPrice.toFixed(2)}` : '—' }}</td>
+            <td class="px-3 py-2">{{ sd.goods?.name ?? sd.goodsId }}</td>
+            <td class="px-3 py-2 text-xs">{{ sd.goods?.category ?? '—' }}</td>
+            <td class="px-3 py-2 text-xs">{{ sd.goods ? `¥${sd.goods.minPrice.toFixed(2)} ~ ${sd.goods.maxPrice.toFixed(2)}` : '—' }}</td>
             <td class="px-3 py-2">
               <input v-if="editingPrice === sd.id" v-model.number="priceDraft" type="number" step="0.01" class="h-8 w-20 rounded-md border px-2" />
-              <span v-else class="font-medium">¥{{ sd.price.toFixed(2) }}</span>
+              <template v-else>
+                <span class="font-medium" :class="sd.priceOutOfRange ? 'text-destructive' : ''">¥{{ sd.price.toFixed(2) }}</span>
+                <p v-if="sd.priceOutOfRange" class="text-[10px] text-destructive">超出总部现价范围</p>
+              </template>
             </td>
-            <td class="px-3 py-2 text-xs">{{ sd.dish ? STORE_DISH_STATUS_LABELS[sd.status] : sd.status }}</td>
+            <td class="px-3 py-2 text-xs">{{ sd.goods ? STORE_GOODS_STATUS_LABELS[sd.status] : sd.status }}</td>
             <td class="px-3 py-2">
               <div class="flex gap-1 text-xs">
                 <button v-if="editingPrice === sd.id" class="rounded border px-2 py-1" @click="savePrice(sd)">保存</button>
@@ -148,16 +178,35 @@ async function toggleStatus(sd: StoreDish) {
     </div>
 
     <div v-if="addOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <form class="w-[400px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitAdd">
+      <form class="flex max-h-[80vh] w-[520px] flex-col rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitAdd">
         <h3 class="mb-4 text-base font-semibold">上架菜品到{{ selectedStore?.name ?? '本店' }}</h3>
-        <div class="flex flex-col gap-3 text-sm">
-          <label class="flex flex-col gap-1"><span>菜品 ID *</span><input v-model="addForm.dishId" class="h-9 rounded-md border px-3" placeholder="从菜品库复制菜品 ID" /></label>
-          <label class="flex flex-col gap-1"><span>售价（留空取指导价）</span><input v-model.number="addForm.price" type="number" step="0.01" class="h-9 rounded-md border px-3" /></label>
-          <p v-if="addError" class="text-xs text-destructive">{{ addError }}</p>
+        <input v-model="addKeyword" class="h-9 rounded-md border px-3 text-sm" placeholder="搜索菜名 / 编码" />
+        <p class="mt-2 text-xs text-muted-foreground">只显示本店被授权上架、且尚未上架的菜品</p>
+        <div class="mt-3 min-h-[200px] flex-1 overflow-y-auto rounded-md border">
+          <p v-if="availablePending" class="px-3 py-8 text-center text-sm text-muted-foreground">加载中…</p>
+          <p v-else-if="availableList.length === 0" class="px-3 py-8 text-center text-sm text-muted-foreground">没有可上架的菜品</p>
+          <button
+            v-for="d in availableList"
+            :key="d.id"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-left text-sm last:border-b-0"
+            :class="addForm.goodsId === d.id ? 'bg-primary/10' : 'hover:bg-muted'"
+            @click="addForm.goodsId = d.id"
+          >
+            <span class="font-medium">{{ d.name }}</span>
+            <span class="shrink-0 text-xs text-muted-foreground">
+              {{ d.category ?? '—' }} · 指导价 ¥{{ d.guidePrice.toFixed(2) }} · ¥{{ d.minPrice.toFixed(2) }}~{{ d.maxPrice.toFixed(2) }}
+            </span>
+          </button>
         </div>
+        <label class="mt-3 flex flex-col gap-1 text-sm">
+          <span>售价（留空取指导价{{ selectedGoods ? ` ¥${selectedGoods.guidePrice.toFixed(2)}` : '' }}）</span>
+          <input v-model.number="addForm.price" type="number" step="0.01" class="h-9 rounded-md border px-3" />
+        </label>
+        <p v-if="addError" class="mt-2 text-xs text-destructive">{{ addError }}</p>
         <div class="mt-6 flex justify-end gap-2">
           <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="addOpen = false">取消</button>
-          <button type="submit" class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground">上架</button>
+          <button type="submit" class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" :disabled="!addForm.goodsId">上架</button>
         </div>
       </form>
     </div>
