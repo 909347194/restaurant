@@ -74,6 +74,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       ],
     },
   },
+  {
+    path: 'reports/sales',
+    name: 'report-sales',
+    component: () => import('@/modules/report/views/ReportView.vue'),
+    meta: { title: '经营报表', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+  },
 ]
 
 export const routes: RouteRecordRaw[] = [
