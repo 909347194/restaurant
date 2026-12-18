@@ -1,0 +1,156 @@
+/**
+ * 集成测试：KDS 后厨工单（状态筛选 / 快照消费 / 接单流转 / 数据范围）。
+ * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
+ */
+import request from "supertest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { ROLE_CODES } from "@restaurant/shared";
+import { createApp } from "../src/app.js";
+import { pool } from "../src/infra/db/client.js";
+import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
+
+const app = createApp();
+const SUPER_PASSWORD = "Admin@123456";
+let superToken = "";
+let hqId = "";
+let storeAId = "";
+let storeBId = "";
+let storeGoodsAId = "";
+let goodsAId = "";
+
+function auth(token: string) { return { Authorization: `Bearer ${token}` }; }
+async function login(employeeNo: string, password: string): Promise<string> {
+  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+  if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
+  return res.body.data.accessToken as string;
+}
+
+beforeAll(async () => {
+  await pool.query(
+    "TRUNCATE TABLE order_items, orders, store_goods, goods_scope, goods, categories, stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE",
+  );
+  const hq = await seedHq();
+  hqId = hq.id;
+  const seeded = await seedSuperAdmin();
+  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [seeded.employeeNo]);
+  superToken = await login(seeded.employeeNo, SUPER_PASSWORD);
+
+  async function newStore(code: string, name: string): Promise<string> {
+    const unit = await request(app).post("/api/v1/store/org-units").set(auth(superToken))
+      .send({ code, name, type: "STORE", parentId: hqId });
+    expect(unit.status).toBe(201);
+    const store = await request(app).post("/api/v1/store/stores").set(auth(superToken))
+      .send({ orgUnitId: unit.body.data.id });
+    expect(store.status).toBe(201);
+    return store.body.data.id as string;
+  }
+  storeAId = await newStore("KDS_STORE_A", "KDS测试A店");
+  storeBId = await newStore("KDS_STORE_B", "KDS测试B店");
+
+  const g = await request(app).post("/api/v1/store/goods").set(auth(superToken)).send({
+    code: "KDS_DISH", name: "后厨测试菜", pricingType: "FIXED", unit: "份",
+    guidePrice: 30, minPrice: 25, maxPrice: 35,
+  });
+  expect(g.status).toBe(201);
+  goodsAId = g.body.data.id as string;
+  const sg = await request(app).post(`/api/v1/store/stores/${storeAId}/goods`).set(auth(superToken))
+    .send({ goodsId: goodsAId, price: 30 });
+  expect(sg.status).toBe(201);
+  storeGoodsAId = sg.body.data.id as string;
+});
+
+async function newPaidOrder(): Promise<string> {
+  const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+    storeId: storeAId, tableNo: "K01",
+    items: [{ storeGoodsId: storeGoodsAId, quantity: 1, remark: "少辣" }],
+  });
+  expect(created.status).toBe(201);
+  const id = created.body.data.id as string;
+  const paid = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PAID" });
+  expect(paid.status).toBe(200);
+  return id;
+}
+
+describe("KDS：工单队列", () => {
+  it("只返回 PAID / PREPARING 工单，CREATED 与 COMPLETED 不出现", async () => {
+    const paid = await newPaidOrder();
+    // 一张未收款单（CREATED）
+    const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: storeGoodsAId, quantity: 1 }],
+    });
+    expect(created.status).toBe(201);
+
+    const res = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+    expect(res.status).toBe(200);
+    const ids = (res.body.data as Array<{ id: string }>).map((o) => o.id);
+    expect(ids).toContain(paid);
+    expect(ids).not.toContain(created.body.data.id);
+    for (const o of res.body.data) expect(["PAID", "PREPARING"]).toContain(o.status);
+  });
+
+  it("工单读订单行快照：改名改价后仍显示下单时的菜名与单价", async () => {
+    const id = await newPaidOrder();
+    await request(app).patch(`/api/v1/store/goods/${goodsAId}`).set(auth(superToken)).send({ name: "改名后的菜" });
+    await request(app).patch(`/api/v1/store/stores/${storeAId}/goods/${storeGoodsAId}`).set(auth(superToken)).send({ price: 33 });
+
+    const res = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+    const ticket = (res.body.data as Array<{ id: string; items: Array<{ goodsName: string; unitPrice: number }> }>).find((o) => o.id === id);
+    expect(ticket?.items[0]).toMatchObject({ goodsName: "后厨测试菜", unitPrice: 30 });
+  });
+
+  it("接单写入 preparingAt，出餐完成后从队列消失", async () => {
+    const id = await newPaidOrder();
+    const preparing = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PREPARING" });
+    expect(preparing.status).toBe(200);
+    expect(preparing.body.data.status).toBe("PREPARING");
+    expect(preparing.body.data.preparingAt).toBeTruthy();
+
+    const inQueue = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+    expect((inQueue.body.data as Array<{ id: string }>).map((o) => o.id)).toContain(id);
+
+    const completed = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "COMPLETED" });
+    expect(completed.status).toBe(200);
+    const after = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+    expect((after.body.data as Array<{ id: string }>).map((o) => o.id)).not.toContain(id);
+  });
+
+  it("非法跳变仍被守卫：PREPARING 不能直接取消，CREATED 不能直接完成", async () => {
+    const id = await newPaidOrder();
+    await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PREPARING" });
+    const cancel = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "CANCELLED" });
+    expect(cancel.status).toBe(409);
+
+    const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: storeGoodsAId, quantity: 1 }],
+    });
+    const jump = await request(app).patch(`/api/v1/orders/${created.body.data.id}/status`).set(auth(superToken)).send({ status: "COMPLETED" });
+    expect(jump.status).toBe(409);
+  });
+});
+
+describe("KDS：数据范围与鉴权", () => {
+  it("未登录访问工单 → 401", async () => {
+    const res = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`);
+    expect(res.status).toBe(401);
+  });
+
+  it("门店员工越店查看工单 → 403；本店可查看", async () => {
+    const phone = `137${String(Date.now()).slice(-8)}`;
+    const created = await request(app).post("/api/v1/employees").set(auth(superToken)).send({
+      name: "KDS后厨", phone, roles: [ROLE_CODES.HEAD_CHEF], storeId: storeAId,
+      hireDate: "2026-01-01", monthlySalary: 7000, initialPassword: "Chef@123456",
+    });
+    expect(created.status).toBe(201);
+    const employeeNo = created.body.data.employeeNo as string;
+    const first = await login(employeeNo, "Chef@123456");
+    const changed = await request(app).post("/api/v1/auth/change-password").set(auth(first))
+      .send({ oldPassword: "Chef@123456", newPassword: "NewChef@123" });
+    expect(changed.status).toBe(200);
+    const chef = await login(employeeNo, "NewChef@123");
+
+    const own = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(chef));
+    expect(own.status).toBe(200);
+    const cross = await request(app).get(`/api/v1/kds/tickets?storeId=${storeBId}`).set(auth(chef));
+    expect(cross.status).toBe(403);
+  });
+});

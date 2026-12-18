@@ -14,6 +14,7 @@ import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
+import { kdsRouter } from "./modules/kds/kds.index.js";
 import { orderRouter } from "./modules/order/order.index.js";
 import { storeRouter } from "./modules/store/store.index.js";
 
@@ -50,6 +51,7 @@ export function createApp(): Express {
   app.use(`${api}/employees`, employeeRouter);
   app.use(`${api}/store`, storeRouter);
   app.use(`${api}/orders`, orderRouter);
+  app.use(`${api}/kds`, kdsRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

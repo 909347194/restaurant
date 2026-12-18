@@ -30,6 +30,7 @@ export const orders = pgTable(
     remark: varchar("remark", { length: 200 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    preparingAt: timestamp("preparing_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -38,7 +39,7 @@ export const orders = pgTable(
     index("idx_orders_store").on(t.storeId),
     index("idx_orders_status").on(t.status),
     index("idx_orders_created_at").on(t.createdAt),
-    check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','COMPLETED','CANCELLED')`),
+    check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','PREPARING','COMPLETED','CANCELLED')`),
     check("chk_orders_dine_type", sql`${t.dineType} in ('DINE_IN','TAKEOUT')`),
   ],
 );

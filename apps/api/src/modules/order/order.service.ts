@@ -9,7 +9,6 @@ import {
   type ListOrdersQuery,
   type ModifierSnapshot,
   type Order,
-  type OrderItem,
   type OrderStatus,
   type UpdateOrderStatusInput,
 } from "@restaurant/shared";
@@ -20,56 +19,13 @@ import { db } from "../../infra/db/client.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, storeGoods } from "../store/store.table.js";
+import { toOrder } from "./order.mapper.js";
 import { orderRepo } from "./order.repo.js";
-import { orders, type NewOrderItemRow, type OrderItemRow, type OrderRow } from "./order.table.js";
+import { orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
 
 /** 金额保留两位小数（四舍五入） */
 function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
-function timestamp(value: Date | null): string | null {
-  return value ? value.toISOString() : null;
-}
-
-function toOrderItem(row: OrderItemRow): OrderItem {
-  return {
-    id: row.id,
-    lineNo: row.lineNo,
-    storeGoodsId: row.storeGoodsId,
-    goodsId: row.goodsId,
-    goodsName: row.goodsName,
-    unitPrice: Number(row.unitPrice),
-    pricingType: row.pricingType as OrderItem["pricingType"],
-    unit: row.unit,
-    quantity: row.quantity,
-    weight: row.weight === null ? null : Number(row.weight),
-    lineAmount: Number(row.lineAmount),
-    remark: row.remark,
-    skuId: row.skuId,
-    skuName: row.skuName,
-    skuPriceAdjust: Number(row.skuPriceAdjust),
-    modifiersSnapshot: (row.modifiersSnapshot ?? []) as ModifierSnapshot[],
-  };
-}
-
-function toOrder(row: OrderRow, items?: OrderItemRow[]): Order {
-  return {
-    id: row.id,
-    orderNo: row.orderNo,
-    storeId: row.storeId,
-    status: row.status as Order["status"],
-    dineType: row.dineType as Order["dineType"],
-    tableNo: row.tableNo,
-    totalAmount: Number(row.totalAmount),
-    createdBy: row.createdBy,
-    remark: row.remark,
-    createdAt: row.createdAt.toISOString(),
-    paidAt: timestamp(row.paidAt),
-    completedAt: timestamp(row.completedAt),
-    cancelledAt: timestamp(row.cancelledAt),
-    ...(items ? { items: items.map(toOrderItem) } : {}),
-  };
 }
 
 /** 生成人类可读单号：SO-YYYYMMDD-<4位日内序号> */
@@ -326,10 +282,11 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     }
 
     const now = new Date();
-    const patch: { status: OrderStatus; paidAt?: Date; completedAt?: Date; cancelledAt?: Date } = {
+    const patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date } = {
       status: target,
     };
     if (target === "PAID") patch.paidAt = now;
+    if (target === "PREPARING") patch.preparingAt = now;
     if (target === "COMPLETED") patch.completedAt = now;
     if (target === "CANCELLED") patch.cancelledAt = now;
 

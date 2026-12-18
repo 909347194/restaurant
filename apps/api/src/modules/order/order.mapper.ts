@@ -1,0 +1,48 @@
+/** 订单行/订单头 → 前后端共享契约类型的映射（service 与 kds 共用，避免两处重复）。 */
+import type { ModifierSnapshot, Order, OrderItem } from "@restaurant/shared";
+import type { OrderItemRow, OrderRow } from "./order.table.js";
+
+export function timestamp(value: Date | null): string | null {
+  return value ? value.toISOString() : null;
+}
+
+export function toOrderItem(row: OrderItemRow): OrderItem {
+  return {
+    id: row.id,
+    lineNo: row.lineNo,
+    storeGoodsId: row.storeGoodsId,
+    goodsId: row.goodsId,
+    goodsName: row.goodsName,
+    unitPrice: Number(row.unitPrice),
+    pricingType: row.pricingType as OrderItem["pricingType"],
+    unit: row.unit,
+    quantity: row.quantity,
+    weight: row.weight === null ? null : Number(row.weight),
+    lineAmount: Number(row.lineAmount),
+    remark: row.remark,
+    skuId: row.skuId,
+    skuName: row.skuName,
+    skuPriceAdjust: Number(row.skuPriceAdjust),
+    modifiersSnapshot: (row.modifiersSnapshot ?? []) as ModifierSnapshot[],
+  };
+}
+
+export function toOrder(row: OrderRow, items?: OrderItemRow[]): Order {
+  return {
+    id: row.id,
+    orderNo: row.orderNo,
+    storeId: row.storeId,
+    status: row.status as Order["status"],
+    dineType: row.dineType as Order["dineType"],
+    tableNo: row.tableNo,
+    totalAmount: Number(row.totalAmount),
+    createdBy: row.createdBy,
+    remark: row.remark,
+    createdAt: row.createdAt.toISOString(),
+    paidAt: timestamp(row.paidAt),
+    preparingAt: timestamp(row.preparingAt),
+    completedAt: timestamp(row.completedAt),
+    cancelledAt: timestamp(row.cancelledAt),
+    ...(items ? { items: items.map(toOrderItem) } : {}),
+  };
+}

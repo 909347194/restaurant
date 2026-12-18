@@ -51,6 +51,33 @@ export const orderRepo = {
     return { rows, total: totalRow?.total ?? 0 };
   },
 
+  /** KDS：按门店+状态查工单，先来先做；状态集合由调用方限定 */
+  async listByStatuses(storeId: string, statuses: readonly string[]): Promise<OrderRow[]> {
+    if (statuses.length === 0) return [];
+    return db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.storeId, storeId), inArray(orders.status, [...statuses])))
+      .orderBy(asc(orders.createdAt));
+  },
+
+  /** KDS：批量取多张单的订单行快照，按订单分组返回，避免 N+1 */
+  async listItemsByOrderIds(orderIds: string[]): Promise<Map<string, OrderItemRow[]>> {
+    const map = new Map<string, OrderItemRow[]>();
+    if (orderIds.length === 0) return map;
+    const rows = await db
+      .select()
+      .from(orderItems)
+      .where(inArray(orderItems.orderId, orderIds))
+      .orderBy(asc(orderItems.lineNo));
+    for (const row of rows) {
+      const list = map.get(row.orderId) ?? [];
+      list.push(row);
+      map.set(row.orderId, list);
+    }
+    return map;
+  },
+
   async insertInTx(tx: Tx, values: NewOrderRow): Promise<OrderRow> {
     const [row] = await tx.insert(orders).values(values).returning();
     if (!row) throw new Error("创建订单失败");
@@ -69,7 +96,7 @@ export const orderRepo = {
   async updateStatusInTx(
     tx: Tx,
     id: string,
-    patch: { status: OrderStatus; paidAt?: Date; completedAt?: Date; cancelledAt?: Date },
+    patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date },
   ): Promise<OrderRow | null> {
     const [row] = await tx
       .update(orders)
@@ -81,7 +108,7 @@ export const orderRepo = {
 
   async updateStatus(
     id: string,
-    patch: { status: OrderStatus; paidAt?: Date; completedAt?: Date; cancelledAt?: Date },
+    patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date },
   ): Promise<OrderRow | null> {
     const [row] = await db
       .update(orders)

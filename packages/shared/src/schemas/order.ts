@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  KDS_TICKET_STATUSES,
   ORDER_DINE_TYPES,
   ORDER_STATUSES,
   ORDER_TARGET_STATUSES,
@@ -71,6 +72,7 @@ export const orderSchema = z.object({
   remark: z.string().nullable(),
   createdAt: z.string(),
   paidAt: z.string().nullable(),
+  preparingAt: z.string().nullable(),
   completedAt: z.string().nullable(),
   cancelledAt: z.string().nullable(),
   items: z.array(orderItemSchema).optional(),
@@ -85,7 +87,14 @@ export const listOrdersQuerySchema = pageQuerySchema.extend({
 });
 export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
 
-/** 状态流转入参：目标状态，仅允许 PAID / COMPLETED / CANCELLED（CREATED 不可回退） */
+/** KDS 工单查询 */
+export const kdsTicketsQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  status: z.array(z.enum(KDS_TICKET_STATUSES)).optional(),
+});
+export type KdsTicketsQuery = z.infer<typeof kdsTicketsQuerySchema>;
+
+/** 状态流转入参：目标状态，仅允许 PAID / PREPARING / COMPLETED / CANCELLED（CREATED 不可回退） */
 export const updateOrderStatusSchema = z.object({
   status: z.enum(ORDER_TARGET_STATUSES),
 });

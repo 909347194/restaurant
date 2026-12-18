@@ -285,7 +285,7 @@ async function onConfirmStatus() {
 }
 
 const statusActionLabel: Record<OrderStatus, string> = {
-  CREATED: '', PAID: '收款', COMPLETED: '完成', CANCELLED: '取消',
+  CREATED: '', PAID: '收款', PREPARING: '接单', COMPLETED: '完成', CANCELLED: '取消',
 }
 </script>
 
