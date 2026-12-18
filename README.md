@@ -6,12 +6,16 @@
 
 ```
 apps/
-  api/          后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
+  api/              后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
+  web-management/   管理后台（Vue3 + Vite + vue-router，首个开发的客户端）
+  desktop/          收银端（Electron，占位）
+  miniapp/          顾客端小程序（Taro，占位）
+  mobile/           门店 App（RN，占位）
 packages/
-  shared/       跨端共享：常量、Zod schema（含统一响应 apiResponseSchema）
-  api-client/   前端 API 客户端（占位）
-  ui/           跨端 UI 组件（占位）
-  agent/        AI Agent 相关（占位）
+  shared/           跨端共享：常量、Zod schema（含统一响应 apiResponseSchema）
+  api-client/       前端 API 客户端（占位）
+  ui/               跨端 UI 组件（占位）
+  agent/            AI Agent 相关（占位）
 ```
 
 ## 常用命令（根目录执行）
