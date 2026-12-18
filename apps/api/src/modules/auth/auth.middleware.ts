@@ -39,6 +39,27 @@ export async function authenticate(
   ctx.identityType = "employee";
   ctx.storeId = state.authUser.storeId ?? undefined;
   ctx.roles = state.authUser.roles;
+  ctx.mustChangePassword = state.authUser.mustChangePassword;
+  next();
+}
+
+/**
+ * 强制改密硬拦：未改密账户只允许调用鉴权自身接口（改密 / 登出 / me / 刷新），
+ * 业务接口一律 403，杜绝绕过前端守卫直接打 API。
+ * 用法：挂在业务路由 authenticate 之后；auth 路由不挂（否则改密自身被拦成死锁）。
+ */
+export function requirePasswordChanged(
+  _req: Request,
+  _res: Response,
+  next: NextFunction,
+): void {
+  if (getContext().mustChangePassword) {
+    throw new BusinessError(
+      ERROR_CODES.PASSWORD_CHANGE_REQUIRED,
+      "请先修改初始密码后再操作",
+      403,
+    );
+  }
   next();
 }
 

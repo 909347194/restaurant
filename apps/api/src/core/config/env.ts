@@ -13,6 +13,8 @@ const envSchema = z.object({
   SUPER_ADMIN_PASSWORD: z.string().min(8).default("Admin@123456"),
   /** 允许携带凭据（Cookie）跨域访问的前端源，多个用逗号分隔 */
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  /** 登录防爆破：单 IP+工号在窗口期内的最大尝试次数 */
+  LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
 });
 
 const parsed = envSchema.safeParse(process.env);

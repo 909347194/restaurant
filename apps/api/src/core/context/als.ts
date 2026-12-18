@@ -13,6 +13,8 @@ export interface RequestContext {
   storeId?: string;
   roles?: RoleCode[];
   permissions?: Set<string>;
+  /** 是否仍在使用初始密码（后端硬拦业务接口用，防止绕过前端守卫） */
+  mustChangePassword?: boolean;
 }
 
 export const als = new AsyncLocalStorage<RequestContext>();

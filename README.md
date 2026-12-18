@@ -16,6 +16,8 @@ packages/
   api-client/       前端 API 客户端（占位）
   ui/               跨端 UI 组件（shadcn-vue，Web/桌面端共用，占位）
   agent/            AI Agent 相关（占位）
+docs/
+  devlog/           开发记录（按日期 YYYY-MM-DD.md 累积：决策 / 已做 / 遗留）
 ```
 
 ### 共享工程配置（四端继承，不各配一套，见《客户端工程规范》§2）
@@ -46,8 +48,16 @@ packages/
 - 跨模块只走 `xxx.index.ts` 门面；route 只做映射；controller 不写 try-catch。
 - 统一响应与错误码以 `packages/shared` 为唯一口径（`SUCCESS_CODE`、`ERROR_CODES`、`ApiResponse<T>`），前后端引用同一份，不各自定义数字。
 - 登录令牌模型：access token 走 `Authorization: Bearer`（前端仅内存持有）；refresh token 由后端经 **HttpOnly Cookie** 下发（`rm_refresh_token`，`Path=/api/v1/auth`，SameSite=Lax，生产 Secure），不出现在响应体；后端封装在 `apps/api/src/core/auth/refresh-token.cookie.ts`。
-- 账户与员工档案：登录用工号（11 位数字，系统按 `employee_no_seq` 序列生成、唯一、不可改）+ 密码；手机号唯一；状态 `ACTIVE / DISABLED / CANCELLED`（注销为终态并记离职日期）；停用/注销/重置密码递增 `token_version`，旧 access/refresh 立即失效；新建账户默认 `mustChangePassword=true`，前端守卫强制先改密。
+- 账户与员工档案：登录用工号（11 位数字，系统按 `employee_no_seq` 序列生成、唯一、不可改）+ 密码；手机号唯一；状态 `ACTIVE / DISABLED / CANCELLED`（注销为终态并记离职日期）；停用/注销/重置密码递增 `token_version`，旧 access/refresh 立即失效；新建账户默认 `mustChangePassword=true`。
+- 强制改密前后端双拦：前端守卫跳改密页；后端 `requirePasswordChanged` 挂在业务路由，未改密账户调业务接口返回 `403 / 40301`（鉴权自身接口放行）。
+- 登录防爆破：登录接口单独限流（IP + 工号，15 分钟窗口，默认 10 次，`LOGIN_RATE_LIMIT_MAX` 可配，测试环境放行），命中返回 `429 / 42900` 统一结构；与全局限流叠加。
+- refresh token 家族：同一会话家族由登录签发、刷新沿用；已吊销 token 被重放时吊销整个家族（含攻击者新 token），强制重新登录（迁移 `0002_refresh_token_family.sql`）。
+- 错误提示统一出口：请求层业务错误 → `reportApiError` → 全局 Sonner toast；确认操作用 reka-ui AlertDialog，不用原生 confirm。
 - 模块依赖方向：`auth` 依赖 `employee`（只读员工状态/改密），`employee` 不反向依赖 `auth`（中间件直连 `auth.middleware.ts`，避免 index 门面循环）。
+
+## 开发记录
+
+按日期的过程记录见 [`docs/devlog/`](docs/devlog/)（如 [2026-12-19 反思清单处理](docs/devlog/2026-12-19.md)）。根目录只保留工程配置与本文档，过程性内容不往根目录堆。
 
 ## 本地环境（开发）
 
@@ -67,4 +77,4 @@ pnpm --filter @restaurant/web-management dev   # :5173，/api 代理到 3000
 pnpm --filter @restaurant/api test       # 集成测试（会清空 restaurant_test）
 ```
 
-环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`、`VITE_*`（前端）。
+环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`、`LOGIN_RATE_LIMIT_MAX`（登录防爆破阈值，默认 10）、`VITE_*`（前端）。

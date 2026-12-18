@@ -10,6 +10,8 @@ export const refreshTokens = pgTable(
       .notNull()
       .references(() => employees.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    /** 会话家族：登录时新建，刷新时沿用；重放检测触发时吊销整个家族 */
+    familyId: uuid("family_id").notNull(),
     tokenVersion: integer("token_version").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),

@@ -13,6 +13,7 @@ import {
   type LoginInput,
   type LoginResult,
 } from "@restaurant/shared";
+import { randomUUID } from "node:crypto";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { REFRESH_TOKEN_TTL_MS } from "../../core/auth/refresh-token.cookie.js";
 import { signAccessToken } from "../../core/auth/jwt.js";
@@ -35,8 +36,15 @@ function invalidRefresh(): BusinessError {
   return new BusinessError(ERROR_CODES.REFRESH_TOKEN_INVALID, "登录已失效，请重新登录", 401);
 }
 
-/** 签发一对令牌：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie */
-async function issueSession(employeeId: string, tokenVersion: number): Promise<{
+/**
+ * 签发一对令牌：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie。
+ * familyId 用于重放检测——同一会话家族的 token 由登录签发、刷新时沿用。
+ */
+async function issueSession(
+  employeeId: string,
+  tokenVersion: number,
+  familyId: string = randomUUID(),
+): Promise<{
   accessToken: string;
   refreshToken: string;
 }> {
@@ -44,6 +52,7 @@ async function issueSession(employeeId: string, tokenVersion: number): Promise<{
   const refreshToken = generateRefreshToken();
   await authRepo.insertToken({
     employeeId,
+    familyId,
     tokenHash: hashRefreshToken(refreshToken),
     tokenVersion,
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
@@ -84,18 +93,24 @@ export async function refresh(rawRefreshToken: string | null): Promise<{
   if (!rawRefreshToken) throw invalidRefresh();
 
   const row = await authRepo.findByTokenHash(hashRefreshToken(rawRefreshToken));
-  if (!row || row.revokedAt || row.expiresAt.getTime() <= Date.now()) {
+  if (!row) throw invalidRefresh();
+
+  // 重放检测：已吊销的 token 再次出现 = 旧 token 被窃后重放，
+  // 立即吊销整个家族（连攻击者的新 token 与真会话一起失效），强制重新登录。
+  if (row.revokedAt) {
+    await authRepo.revokeFamily(row.familyId);
     throw invalidRefresh();
   }
+  if (row.expiresAt.getTime() <= Date.now()) throw invalidRefresh();
 
   const authState = await getAuthState(row.employeeId);
   if (!authState || authState.status !== "ACTIVE" || authState.tokenVersion !== row.tokenVersion) {
     throw invalidRefresh();
   }
 
-  // 轮换：旧 refresh token 立即失效
+  // 正常轮换：旧 token 失效，新 token 沿用同一家族
   await authRepo.revokeById(row.id);
-  return issueSession(row.employeeId, authState.tokenVersion);
+  return issueSession(row.employeeId, authState.tokenVersion, row.familyId);
 }
 
 /** 登出：吊销当前 refresh token（无 Cookie 也视为成功，幂等） */

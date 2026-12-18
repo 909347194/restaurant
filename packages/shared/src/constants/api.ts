@@ -24,6 +24,10 @@ export const ERROR_CODES = {
   REFRESH_TOKEN_INVALID: 40102,
   /** 无权限（HTTP 403） */
   FORBIDDEN: 40300,
+  /** 首次登录或重置后尚未修改初始密码，禁止调用业务接口（HTTP 403） */
+  PASSWORD_CHANGE_REQUIRED: 40301,
+  /** 登录尝试过于频繁（HTTP 429） */
+  RATE_LIMITED: 42900,
   /** 资源不存在（HTTP 404） */
   NOT_FOUND: 404,
   /** 资源冲突（如手机号已占用）（HTTP 409） */

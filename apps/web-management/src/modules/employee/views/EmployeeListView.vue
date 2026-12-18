@@ -13,6 +13,7 @@ import {
 import { employeeApi } from '../api/employee.api'
 import EmployeeFormDialog from '../components/EmployeeFormDialog.vue'
 import ResetPasswordDialog from '../components/ResetPasswordDialog.vue'
+import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 
 const STATUS_LABELS: Record<EmployeeStatus, string> = {
   ACTIVE: '正常',
@@ -98,12 +99,47 @@ async function runAction(
   }
 }
 
+// 确认对话框状态：{ 动作，标题，说明，按钮文案，危险 }
+type PendingAction = {
+  run: () => Promise<EmployeeProfile>
+  title: string
+  description: string
+  confirmText: string
+  okText: string
+  danger?: boolean
+}
+const confirmOpen = ref(false)
+const pending = ref<PendingAction | null>(null)
+
+function askAction(action: PendingAction) {
+  pending.value = action
+  confirmOpen.value = true
+}
+
+function onConfirmAction() {
+  const action = pending.value
+  confirmOpen.value = false
+  pending.value = null
+  if (!action) return
+  // 目标员工在 run 闭包中已绑定，直接执行动作
+  void action.run().then((employee) => {
+    noticeIsError.value = false
+    notice.value = action.okText || `已处理 ${employee.name}`
+    return queryClient.invalidateQueries({ queryKey: ['employees'] })
+  }).catch((err) => {
+    noticeIsError.value = true
+    notice.value = err instanceof Error ? err.message : '操作失败，请稍后重试'
+  })
+}
+
 function onDisable(employee: EmployeeProfile) {
-  const ok = window.confirm(
-    `确认停用 ${employee.name}（${employee.employeeNo}）？停用后无法登录，现有会话立即失效，可再启用。`,
-  )
-  if (!ok) return
-  void runAction(employee, () => employeeApi.disable(employee.id), `已停用 ${employee.name}`)
+  askAction({
+    run: () => employeeApi.disable(employee.id),
+    title: '停用员工账户',
+    description: `确认停用 ${employee.name}（${employee.employeeNo}）？停用后无法登录，现有会话立即失效，可再启用。`,
+    confirmText: '停用',
+    okText: `已停用 ${employee.name}`,
+  })
 }
 
 function onEnable(employee: EmployeeProfile) {
@@ -111,11 +147,14 @@ function onEnable(employee: EmployeeProfile) {
 }
 
 function onCancelEmployee(employee: EmployeeProfile) {
-  const ok = window.confirm(
-    `确认注销 ${employee.name}（${employee.employeeNo}）？注销为终态，不可恢复，将记录离职日期。`,
-  )
-  if (!ok) return
-  void runAction(employee, () => employeeApi.cancel(employee.id), `已注销 ${employee.name}`)
+  askAction({
+    run: () => employeeApi.cancel(employee.id),
+    title: '注销员工账户',
+    description: `确认注销 ${employee.name}（${employee.employeeNo}）？注销为终态，不可恢复，将记录离职日期。`,
+    confirmText: '注销',
+    okText: `已注销 ${employee.name}`,
+    danger: true,
+  })
 }
 
 function onSaved(employeeName?: string) {
@@ -265,6 +304,14 @@ function onSaved(employeeName?: string) {
       :open="passwordOpen"
       :employee="passwordTarget"
       @close="passwordOpen = false; onSaved()"
+    />
+    <ConfirmDialog
+      v-model:open="confirmOpen"
+      :title="pending?.title"
+      :description="pending?.description"
+      :confirm-text="pending?.confirmText ?? '确认'"
+      :danger="pending?.danger ?? false"
+      @confirm="onConfirmAction"
     />
   </section>
 </template>

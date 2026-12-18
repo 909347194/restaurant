@@ -1,5 +1,6 @@
 /** auth route：登录/刷新/登出走 Cookie 或公开入口，/me 与改密需登录。 */
 import { Router } from "express";
+import { loginRateLimiter } from "../../core/middleware/login-rate-limit.js";
 import { authenticate } from "./auth.middleware.js";
 import {
   changePasswordHandler,
@@ -11,7 +12,7 @@ import {
 
 export const authRouter: Router = Router();
 
-authRouter.post("/login", loginHandler);
+authRouter.post("/login", loginRateLimiter, loginHandler);
 authRouter.post("/refresh", refreshHandler);
 authRouter.post("/logout", logoutHandler);
 authRouter.get("/me", authenticate, meHandler);

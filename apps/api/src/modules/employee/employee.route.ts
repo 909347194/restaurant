@@ -5,7 +5,7 @@
 import { Router } from "express";
 import { ROLE_CODES } from "@restaurant/shared";
 // 直连中间件文件而非 index：避免 employee.index ↔ auth.index 的门面循环依赖
-import { authenticate, requireRoles } from "../auth/auth.middleware.js";
+import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
 import {
   cancelEmployeeHandler,
   createEmployeeHandler,
@@ -19,7 +19,11 @@ import {
 
 export const employeeRouter: Router = Router();
 
-employeeRouter.use(authenticate, requireRoles(ROLE_CODES.SUPER_ADMIN));
+employeeRouter.use(
+  authenticate,
+  requirePasswordChanged,
+  requireRoles(ROLE_CODES.SUPER_ADMIN),
+);
 
 employeeRouter.post("/", createEmployeeHandler);
 employeeRouter.get("/", listEmployeesHandler);

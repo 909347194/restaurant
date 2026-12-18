@@ -18,6 +18,11 @@ beforeAll(async () => {
   await pool.query("ALTER SEQUENCE employee_no_seq RESTART WITH 10000000001");
   const seeded = await seedSuperAdmin();
   superEmployeeNo = seeded.employeeNo;
+  // 真实场景：超管早已改过初始密码。标记为已改密，避免强制改密硬拦影响本文件的管理接口测试；
+  // "未改密被硬拦"单独用新建员工验证。
+  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [
+    superEmployeeNo,
+  ]);
 });
 
 interface LoggedIn {
@@ -144,10 +149,16 @@ describe("员工管理：仅超级管理员", () => {
     const superLogin = await loginSuper();
     const staff = await createEmployee(superLogin);
     const staffLogin = await login(staff.employeeNo, "Init@123456");
+    // 先改密，避免被"强制改密"拦截遮住本用例要验证的角色权限
+    await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`)
+      .send({ oldPassword: "Init@123456", newPassword: "RoleTest@123456" });
+    const staffVerified = await login(staff.employeeNo, "RoleTest@123456");
 
-    const list = await staffLogin.agent
+    const list = await staffVerified.agent
       .get("/api/v1/employees")
-      .set("Authorization", `Bearer ${staffLogin.accessToken}`);
+      .set("Authorization", `Bearer ${staffVerified.accessToken}`);
     expect(list.status).toBe(403);
     expect(list.body).toEqual({ code: ERROR_CODES.FORBIDDEN, data: null, message: "无权限执行此操作" });
 
@@ -435,5 +446,64 @@ describe("refresh token 轮换与登出", () => {
       data: null,
       message: "登录已失效，请重新登录",
     });
+  });
+
+  it("重放检测：已轮换的旧 token 复用时吊销整个家族，连新 token 一起失效", async () => {
+    const loginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ employeeNo: superEmployeeNo, password: SUPER_PASSWORD });
+    const cookie1 = loginRes.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+
+    // 正常轮换 → 得到同家族的新 token
+    const r1 = await request(app).post("/api/v1/auth/refresh").set("Cookie", cookie1);
+    expect(r1.status).toBe(200);
+    const cookie2 = r1.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+
+    // 盗用旧 token 重放 → 触发全族吊销
+    const replay = await request(app).post("/api/v1/auth/refresh").set("Cookie", cookie1);
+    expect(replay.status).toBe(401);
+    expect(replay.body.code).toBe(ERROR_CODES.REFRESH_TOKEN_INVALID);
+
+    // 新 token 也在同一家族，被连带吊销
+    const newTokenBlocked = await request(app).post("/api/v1/auth/refresh").set("Cookie", cookie2);
+    expect(newTokenBlocked.status).toBe(401);
+    expect(newTokenBlocked.body.code).toBe(ERROR_CODES.REFRESH_TOKEN_INVALID);
+  });
+});
+
+describe("强制改密硬拦（防绕过前端守卫）", () => {
+  it("新建员工（未改密）可登录与改密，但禁止调用业务接口；改密后放行", async () => {
+    const superLogin = await loginSuper();
+    const created = await createEmployee(superLogin, { initialPassword: "First@123456" });
+    const staffLogin = await login(created.employeeNo, "First@123456");
+
+    // 未改密：鉴权自身接口放行（/me、改密）
+    const me = await request(app)
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`);
+    expect(me.status).toBe(200);
+    expect(me.body.data.mustChangePassword).toBe(true);
+
+    // 未改密：业务接口被硬拦 403 + PASSWORD_CHANGE_REQUIRED
+    const blocked = await request(app)
+      .get("/api/v1/employees")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`);
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.code).toBe(ERROR_CODES.PASSWORD_CHANGE_REQUIRED);
+
+    // 本人改密后 mustChangePassword 置 false
+    const changed = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`)
+      .send({ oldPassword: "First@123456", newPassword: "Changed@123456" });
+    expect(changed.status).toBe(200);
+
+    // 改密后重新登录，业务接口不再被强制改密拦截（该员工是 STAFF，会被角色拦 403，但不是 40301）
+    const relogin = await login(created.employeeNo, "Changed@123456");
+    const afterChange = await request(app)
+      .get("/api/v1/employees")
+      .set("Authorization", `Bearer ${relogin.accessToken}`);
+    expect(afterChange.status).toBe(403);
+    expect(afterChange.body.code).toBe(ERROR_CODES.FORBIDDEN); // 角色不足，而非未改密
   });
 });
