@@ -15,6 +15,7 @@ import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { orderRouter } from "./modules/order/order.index.js";
+import { storeRouter } from "./modules/store/store.index.js";
 
 export function createApp(): Express {
   const app = express();
@@ -47,6 +48,7 @@ export function createApp(): Express {
   const api = `/api/${API_VERSION}`;
   app.use(`${api}/auth`, authRouter);
   app.use(`${api}/employees`, employeeRouter);
+  app.use(`${api}/store`, storeRouter);
   app.use(api, orderRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）

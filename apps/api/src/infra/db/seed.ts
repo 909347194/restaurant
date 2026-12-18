@@ -8,6 +8,24 @@ import { pathToFileURL } from "node:url";
 import { env } from "../../core/config/env.js";
 import { hashPassword } from "../../core/auth/password.js";
 import { employeeRepo } from "../../modules/employee/employee.repo.js";
+import { orgUnitRepo } from "../../modules/store/store.repo.js";
+import { HQ_UNIT_CODE } from "@restaurant/shared";
+
+/** 种子：创建唯一的总部根节点（组织树根），并写自身闭包 (HQ,HQ,0) */
+export async function seedHq(): Promise<{ id: string; created: boolean }> {
+  const existing = await orgUnitRepo.findByCode(HQ_UNIT_CODE);
+  if (existing) return { id: existing.id, created: false };
+  const row = await orgUnitRepo.insert({
+    code: HQ_UNIT_CODE,
+    name: "总部",
+    type: "HQ",
+    parentId: null,
+    sortOrder: 0,
+    status: "ACTIVE",
+  });
+  await orgUnitRepo.insertClosureForNewNode(row.id, null);
+  return { id: row.id, created: true };
+}
 
 export async function seedSuperAdmin(): Promise<{ employeeNo: string; created: boolean }> {
   const existing = await employeeRepo.findFirstByRole("SUPER_ADMIN");
@@ -35,6 +53,8 @@ export async function seedSuperAdmin(): Promise<{ employeeNo: string; created: b
 const isMain = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url : false;
 if (isMain) {
   try {
+    const hq = await seedHq();
+    if (hq.created) console.warn("已创建总部根节点（组织树根）");
     const result = await seedSuperAdmin();
     if (result.created) {
       console.warn(

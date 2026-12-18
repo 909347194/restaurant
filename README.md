@@ -20,6 +20,8 @@ docs/
   devlog/           开发记录（按日期 YYYY-MM-DD.md 累积：决策 / 已做 / 遗留）
 ```
 
+后端模块（apps/api/src/modules/）：`auth`（鉴权）、`employee`（员工档案）、`store`（组织树/门店/菜品，六件套 + scope）、`order`（占位）。门店接口挂 `/api/v1/store/*`。
+
 ### 共享工程配置（四端继承，不各配一套，见《客户端工程规范》§2）
 
 | 文件 | 用途 |
@@ -54,6 +56,8 @@ docs/
 - refresh token 家族：同一会话家族由登录签发、刷新沿用；已吊销 token 被重放时吊销整个家族（含攻击者新 token），强制重新登录（迁移 `0002_refresh_token_family.sql`）。
 - 错误提示统一出口：请求层业务错误 → `reportApiError` → 全局 Sonner toast；确认操作用 reka-ui AlertDialog，不用原生 confirm。
 - 模块依赖方向：`auth` 依赖 `employee`（只读员工状态/改密），`employee` 不反向依赖 `auth`（中间件直连 `auth.middleware.ts`，避免 index 门面循环）。
+- 组织与门店（方案 C 组织树）：`org_units` 邻接表 + `org_closure` 闭包表——配置时递归写闭包、请求时 O(1) 查子树；总部是唯一 `HQ` 根节点，不占门店名额、不参与经营统计。数据范围=员工所属节点的子树（超管全量可写、财务全量只读、门店职能限本店、总部其他职能空集合拒绝）。
+- 菜品三层：品牌菜品库（全局，指导价 + `[minPrice,maxPrice]`）→ 门店菜品（在售状态）→ 门店售价（仅超管可改范围、门店只能在范围内改价；service 校验 + DB 触发器双保险）。详见 [2026-12-19 开发记录](docs/devlog/2026-12-19.md)。
 
 ## 开发记录
 
@@ -68,8 +72,9 @@ docs/
 createdb -h 127.0.0.1 -U restaurant restaurant
 createdb -h 127.0.0.1 -U restaurant restaurant_test   # 集成测试库
 pnpm --filter @restaurant/api db:migrate               # 迁移（DATABASE_URL 可覆盖）
-pnpm --filter @restaurant/api db:seed                  # 初始超级管理员
+pnpm --filter @restaurant/api db:seed                  # 总部根节点 + 初始超级管理员
 # 初始超管：工号 10000000001，密码取 SUPER_ADMIN_PASSWORD（默认 Admin@123456，首登强制改密）
+# 总部：org_units 中 code=HQ 的唯一根节点，公司在此挂财务/营销职能，不占门店名额
 
 # 开发
 pnpm --filter @restaurant/api dev        # :3000

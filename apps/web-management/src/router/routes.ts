@@ -25,6 +25,33 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import('@/modules/employee/views/EmployeeListView.vue'),
     meta: { title: '员工管理', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
+  {
+    path: 'store/org',
+    name: 'store-org',
+    component: () => import('@/modules/store/views/StoreOrgView.vue'),
+    meta: { title: '组织与门店', roles: [ROLE_CODES.SUPER_ADMIN] },
+  },
+  {
+    path: 'store/dishes',
+    name: 'store-dishes',
+    component: () => import('@/modules/store/views/DishLibraryView.vue'),
+    meta: { title: '品牌菜品库', roles: [ROLE_CODES.SUPER_ADMIN] },
+  },
+  {
+    path: 'store/menu',
+    name: 'store-menu',
+    component: () => import('@/modules/store/views/StoreMenuView.vue'),
+    meta: {
+      title: '门店菜品',
+      roles: [
+        ROLE_CODES.SUPER_ADMIN,
+        ROLE_CODES.STORE_MANAGER,
+        ROLE_CODES.MANAGER,
+        ROLE_CODES.HEAD_CHEF,
+        ROLE_CODES.DEPUTY_HEAD_CHEF,
+      ],
+    },
+  },
   // 后续业务域路由按模块在此登记，例如：
   // system/organization（组织架构）、system/staff（员工）、system/role（角色权限）、
   // menu（菜单）、order（订单）、report（报表）等
