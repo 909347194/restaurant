@@ -12,7 +12,7 @@ import {
   type OrderStatus,
   type UpdateOrderStatusInput,
 } from "@restaurant/shared";
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
@@ -28,12 +28,12 @@ function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-/** 生成人类可读单号：SO-YYYYMMDD-<4位日内序号> */
-function buildOrderNo(now: Date, todayCount: number): string {
+/** 生成人类可读单号：SO-YYYYMMDD-<至少4位全局序列序号> */
+function buildOrderNo(now: Date, sequence: number): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
-  return `SO-${y}${m}${d}-${String(todayCount + 1).padStart(4, "0")}`;
+  return `SO-${y}${m}${d}-${String(sequence).padStart(4, "0")}`;
 }
 
 /**
@@ -54,13 +54,8 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
 
   const now = new Date();
   const result = await db.transaction(async (tx) => {
-    // 当日订单数：序号基础（唯一约束兜底并发重复）
-    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const [countRow] = await tx
-      .select({ value: sql<number>`count(*)::int` })
-      .from(orders)
-      .where(gte(orders.createdAt, dayStart));
-    const dayCount = countRow?.value ?? 0;
+    // 单号序号取数据库序列：并发安全，且不受历史订单 created_at 调整影响
+    const orderSeq = await orderRepo.nextOrderNoSeqInTx(tx);
 
     const storeGoodsIds = [...new Set(input.items.map((i) => i.storeGoodsId))];
     // 行锁：与改价/下架入口互斥，锁住后读到稳定的售价与状态
@@ -218,7 +213,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
     }
 
     const orderRow = await orderRepo.insertInTx(tx, {
-      orderNo: buildOrderNo(now, dayCount),
+      orderNo: buildOrderNo(now, orderSeq),
       storeId: input.storeId,
       status: "CREATED",
       dineType: input.dineType,

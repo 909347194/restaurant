@@ -86,7 +86,7 @@ describe("订单：下单与快照", () => {
     expect(res.status).toBe(201);
     const order = res.body.data;
     expect(order.status).toBe("CREATED");
-    expect(order.orderNo).toMatch(/^SO-\d{8}-\d{4}$/);
+    expect(order.orderNo).toMatch(/^SO-\d{8}-\d{4,}$/);
     expect(order.totalAmount).toBe(60); // 门店售价 30 × 2
     expect(order.items).toHaveLength(1);
     expect(order.items[0]).toMatchObject({

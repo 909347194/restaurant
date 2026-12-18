@@ -22,6 +22,16 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const NO_STORES: SQL = sql`false`;
 
 export const orderRepo = {
+  /** 单号序号：数据库序列，并发安全，且不受历史订单 created_at 调整影响。 */
+  async nextOrderNoSeqInTx(tx: Tx): Promise<number> {
+    const result = (await tx.execute(
+      sql`select nextval('order_no_seq')::int as seq`,
+    )) as unknown as { rows: Array<{ seq: number }> };
+    const row = result.rows[0];
+    if (!row) throw new Error("生成订单号失败：序列无返回");
+    return row.seq;
+  },
+
   async findById(id: string): Promise<OrderRow | null> {
     const [row] = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
     return row ?? null;

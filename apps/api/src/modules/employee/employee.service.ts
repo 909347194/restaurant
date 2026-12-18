@@ -15,6 +15,7 @@ import {
   type UpdateEmployeeInput,
 } from "@restaurant/shared";
 import { hashPassword, verifyPassword } from "../../core/auth/password.js";
+import { decryptField, encryptField } from "../../core/crypto/field-encryption.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { employeeRepo, type EmployeePatch } from "./employee.repo.js";
 import type { EmployeeRow } from "./employee.table.js";
@@ -30,7 +31,7 @@ function toProfile(row: EmployeeRow): EmployeeProfile {
     storeId: row.storeId,
     hireDate: row.hireDate,
     monthlySalary: Number(row.monthlySalary),
-    bankCardNo: row.bankCardNo,
+    bankCardNo: decryptField(row.bankCardNo),
     bankName: row.bankName,
     remark: row.remark,
     status: row.status as EmployeeStatus,
@@ -87,7 +88,7 @@ export async function createEmployee(
       storeId: input.storeId ?? null,
       hireDate: input.hireDate,
       monthlySalary: String(input.monthlySalary),
-      bankCardNo: input.bankCardNo ?? null,
+      bankCardNo: encryptField(input.bankCardNo ?? null),
       bankName: input.bankName ?? null,
       remark: input.remark ?? null,
       status: "ACTIVE",
@@ -128,7 +129,7 @@ export async function updateEmployee(
   if (input.storeId !== undefined) patch.storeId = input.storeId;
   if (input.hireDate !== undefined) patch.hireDate = input.hireDate;
   if (input.monthlySalary !== undefined) patch.monthlySalary = String(input.monthlySalary);
-  if (input.bankCardNo !== undefined) patch.bankCardNo = input.bankCardNo;
+  if (input.bankCardNo !== undefined) patch.bankCardNo = encryptField(input.bankCardNo);
   if (input.bankName !== undefined) patch.bankName = input.bankName;
   if (input.remark !== undefined) patch.remark = input.remark;
 

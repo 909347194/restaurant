@@ -4,10 +4,12 @@
  */
 import { createApp } from "./app.js";
 import { env } from "./core/config/env.js";
+import { startTokenCleanup, stopTokenCleanup } from "./core/jobs/token-cleanup.js";
 import { pinoLogger } from "./core/middleware/logger.js";
 import { closeDb } from "./infra/db/client.js";
 
 const app = createApp();
+startTokenCleanup();
 const server = app.listen(env.PORT, () => {
   pinoLogger.info(`API listening on :${env.PORT} [${env.NODE_ENV}]`);
 });
@@ -19,7 +21,8 @@ async function shutdown(signal: string) {
   pinoLogger.info(`received ${signal}, shutting down...`);
   // 1. 停止接新流量（生产环境由 Nginx/readiness 探针配合摘除）
   server.close(async () => {
-    // 2. 排空后关闭外部连接：Socket.IO、Redis 后续接入；PostgreSQL 连接池先关
+    // 2. 停定时任务 → 排空后关闭外部连接：Socket.IO、Redis 后续接入；PostgreSQL 连接池先关
+    stopTokenCleanup();
     try {
       await closeDb();
     } catch (err) {
