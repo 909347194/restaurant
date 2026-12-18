@@ -5,6 +5,7 @@ import {
   ORDER_TARGET_STATUSES,
 } from "../constants/order.js";
 import { pageQuerySchema } from "./api.js";
+import { modifierSnapshotSchema } from "./goods-option.js";
 
 /** 订单行入参：指定门店商品 + 数量或重量；金额由后端按门店售价算，不信任前端 */
 export const createOrderItemSchema = z
@@ -14,6 +15,10 @@ export const createOrderItemSchema = z
     quantity: z.number().int().positive().min(1).optional(),
     /** 称重重量（>0）；称重商品必填，单位取商品 unit */
     weight: z.number().positive().max(99999.999).optional(),
+    /** 规格 ID（二期）：有规格的商品必选，无规格的商品不可传 */
+    skuId: z.string().uuid("规格 ID 须为 UUID").optional(),
+    /** 选项 ID 列表（二期）：单选组最多一项，必选组至少一项 */
+    optionIds: z.array(z.string().uuid("选项 ID 须为 UUID")).optional(),
     remark: z.string().trim().max(100).optional(),
   })
   .refine((v) => v.quantity !== undefined || v.weight !== undefined, {
@@ -45,6 +50,11 @@ export const orderItemSchema = z.object({
   weight: z.number().nullable(),
   lineAmount: z.number(),
   remark: z.string().nullable(),
+  /** 二期快照：规格写死名称与差价；选项写死名称和差价数组 */
+  skuId: z.string().nullable(),
+  skuName: z.string().nullable(),
+  skuPriceAdjust: z.number(),
+  modifiersSnapshot: z.array(modifierSnapshotSchema),
 });
 export type OrderItem = z.infer<typeof orderItemSchema>;
 

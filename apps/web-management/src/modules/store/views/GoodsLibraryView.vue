@@ -15,6 +15,7 @@ import {
   type ListGoodsQuery,
 } from '@restaurant/shared'
 import { storeApi } from '../api/store.api'
+import GoodsOptionsDialog from './GoodsOptionsDialog.vue'
 
 const queryClient = useQueryClient()
 const page = ref(1)
@@ -96,6 +97,12 @@ async function submit() {
   } catch (err) {
     error.value = err instanceof Error ? err.message : '保存失败'
   }
+}
+
+// 规格/选项配置（二期）：总部维护规格差价与选项加价
+const optionsGoods = ref<Goods | null>(null)
+function openOptions(d: Goods) {
+  optionsGoods.value = d
 }
 
 // 分发范围配置：总部选「全网」或「指定区域/门店」，一期只做白名单
@@ -184,6 +191,7 @@ async function submitScope() {
             <td class="px-3 py-2 text-xs">{{ d.status === 'ENABLED' ? '启用' : '停用' }}</td>
             <td class="px-3 py-2">
               <div class="flex gap-1">
+                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openOptions(d)">规格/选项</button>
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openScope(d)">分发范围</button>
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openEdit(d)">编辑</button>
               </div>
@@ -267,5 +275,12 @@ async function submitScope() {
         </div>
       </form>
     </div>
+
+    <GoodsOptionsDialog
+      v-if="optionsGoods"
+      :goods-id="optionsGoods.id"
+      :goods-name="optionsGoods.name"
+      @close="optionsGoods = null"
+    />
   </section>
 </template>

@@ -7,16 +7,18 @@ import {
   ORDER_STATUS_TRANSITIONS,
   type CreateOrderInput,
   type ListOrdersQuery,
+  type ModifierSnapshot,
   type Order,
   type OrderItem,
   type OrderStatus,
   type UpdateOrderStatusInput,
 } from "@restaurant/shared";
-import { eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
+import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, storeGoods } from "../store/store.table.js";
 import { orderRepo } from "./order.repo.js";
 import { orders, type NewOrderItemRow, type OrderItemRow, type OrderRow } from "./order.table.js";
@@ -44,6 +46,10 @@ function toOrderItem(row: OrderItemRow): OrderItem {
     weight: row.weight === null ? null : Number(row.weight),
     lineAmount: Number(row.lineAmount),
     remark: row.remark,
+    skuId: row.skuId,
+    skuName: row.skuName,
+    skuPriceAdjust: Number(row.skuPriceAdjust),
+    modifiersSnapshot: (row.modifiersSnapshot ?? []) as ModifierSnapshot[],
   };
 }
 
@@ -111,6 +117,37 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
 
     const byId = new Map(lockedRows.map((r) => [r.sg.id, r]));
 
+    // 二期配置数据：规格/选项组/选项。读的是下单瞬间的配置，写进快照后不随配置变化。
+    const goodsIds = [...new Set(lockedRows.map((r) => r.g.id))];
+    const allSkuIds = [...new Set(input.items.flatMap((i) => (i.skuId ? [i.skuId] : [])))];
+    const allOptionIds = [...new Set(input.items.flatMap((i) => i.optionIds ?? []))];
+
+    const [enabledSkuRows, referencedSkuRows, enabledGroupRows, optionJoins] = await Promise.all([
+      goodsIds.length === 0
+        ? Promise.resolve([])
+        : tx.select().from(goodsSkus).where(and(inArray(goodsSkus.goodsId, goodsIds), eq(goodsSkus.status, "ENABLED"))),
+      allSkuIds.length === 0 ? Promise.resolve([]) : tx.select().from(goodsSkus).where(inArray(goodsSkus.id, allSkuIds)),
+      goodsIds.length === 0
+        ? Promise.resolve([])
+        : tx.select().from(optionGroups).where(and(inArray(optionGroups.goodsId, goodsIds), eq(optionGroups.status, "ENABLED"))),
+      allOptionIds.length === 0
+        ? Promise.resolve([])
+        : tx
+            .select({ opt: options, grp: optionGroups })
+            .from(options)
+            .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
+            .where(inArray(options.id, allOptionIds)),
+    ]);
+
+    const enabledSkusByGoods = new Map<string, typeof enabledSkuRows>();
+    for (const sku of enabledSkuRows) {
+      const list = enabledSkusByGoods.get(sku.goodsId) ?? [];
+      list.push(sku);
+      enabledSkusByGoods.set(sku.goodsId, list);
+    }
+    const skuById = new Map(referencedSkuRows.map((s) => [s.id, s]));
+    const optionJoinById = new Map(optionJoins.map((j) => [j.opt.id, j]));
+
     let total = 0;
     const itemRows: NewOrderItemRow[] = [];
     for (const [index, item] of input.items.entries()) {
@@ -125,7 +162,65 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」当前不可售`, 400);
       }
 
-      const unitPrice = Number(found.sg.price);
+      // ---- 规格校验：有启用 SKU 必选一个；无 SKU 不可指定 ----
+      let skuAdjust = 0;
+      let skuSnapshot: { id: string; name: string } | null = null;
+      const skusForGoods = enabledSkusByGoods.get(found.g.id) ?? [];
+      if (skusForGoods.length > 0) {
+        if (!item.skuId) {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」须选择规格`, 400);
+        }
+        const sku = skuById.get(item.skuId);
+        if (!sku || sku.goodsId !== found.g.id || sku.status !== "ENABLED") {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `规格不属于该商品或已停用`, 400);
+        }
+        skuAdjust = Number(sku.priceAdjust);
+        skuSnapshot = { id: sku.id, name: sku.name };
+      } else if (item.skuId) {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」无规格，不可指定规格`, 400);
+      }
+
+      // ---- 选项校验：归属/启用/去重/单选与必选规则 ----
+      const selected = (item.optionIds ?? []).map((id) => {
+        const joined = optionJoinById.get(id);
+        if (!joined) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项不存在`, 400);
+        if (joined.grp.goodsId !== found.g.id) {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项「${joined.opt.name}」不属于该商品`, 400);
+        }
+        if (joined.grp.status !== "ENABLED" || joined.opt.status !== "ENABLED") {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项「${joined.opt.name}」已停用`, 400);
+        }
+        return joined;
+      });
+      if (new Set(selected.map((s) => s.opt.id)).size !== selected.length) {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `同一选项不可重复选择`, 400);
+      }
+      const byGroup = new Map<string, typeof selected>();
+      for (const s of selected) {
+        const list = byGroup.get(s.grp.id) ?? [];
+        list.push(s);
+        byGroup.set(s.grp.id, list);
+      }
+      for (const grp of enabledGroupRows.filter((g) => g.goodsId === found.g.id)) {
+        const chosen = byGroup.get(grp.id) ?? [];
+        if (grp.selectMode === "SINGLE" && chosen.length > 1) {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为单选，最多选一项`, 400);
+        }
+        if (grp.required && chosen.length === 0) {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为必选`, 400);
+        }
+      }
+      const optionsAdjust = selected.reduce((sum, s) => sum + Number(s.opt.priceAdjust), 0);
+      const modifiersSnapshot: ModifierSnapshot[] = selected.map((s) => ({
+        groupId: s.grp.id,
+        groupName: s.grp.name,
+        optionId: s.opt.id,
+        optionName: s.opt.name,
+        priceAdjust: Number(s.opt.priceAdjust),
+      }));
+
+      // 行单价 = 门店基准价 + 规格差价 + Σ选项差价，服务端算，不信任前端金额
+      const unitPrice = money(Number(found.sg.price) + skuAdjust + optionsAdjust);
       const pricingType = found.g.pricingType;
       let quantity = 1;
       let weight: number | null = null;
@@ -159,6 +254,10 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         weight: weight === null ? null : String(weight),
         lineAmount: String(amount), // 快照：落库定值
         remark: item.remark ?? null,
+        skuId: skuSnapshot?.id ?? null, // 溯源，无外键
+        skuName: skuSnapshot?.name ?? null, // 快照：规格名
+        skuPriceAdjust: String(skuAdjust),
+        modifiersSnapshot,
       });
     }
 

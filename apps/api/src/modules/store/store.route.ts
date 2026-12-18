@@ -3,6 +3,19 @@ import { Router } from "express";
 import { ROLE_CODES } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
 import {
+  createOptionHandler,
+  createGroupHandler,
+  createSkuHandler,
+  deleteGroupHandler,
+  deleteOptionHandler,
+  deleteSkuHandler,
+  listGroupsHandler,
+  listSkusHandler,
+  updateGroupHandler,
+  updateOptionHandler,
+  updateSkuHandler,
+} from "./goods-option.controller.js";
+import {
   addStoreGoodsHandler,
   createCategoryHandler,
   createGoodsHandler,
@@ -55,6 +68,21 @@ storeRouter.patch("/goods/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateGood
 // 菜品分发范围（仅超管配置；service 内二次校验）
 storeRouter.get("/goods/:goodsId/scopes", requireRoles(ROLE_CODES.SUPER_ADMIN), getGoodsScopesHandler);
 storeRouter.put("/goods/:goodsId/scopes", requireRoles(ROLE_CODES.SUPER_ADMIN), setGoodsScopesHandler);
+
+// 商品规格 SKU（读开放给登录用户用于下单；写仅超管）
+storeRouter.get("/goods/:goodsId/skus", listSkusHandler);
+storeRouter.post("/goods/:goodsId/skus", requireRoles(ROLE_CODES.SUPER_ADMIN), createSkuHandler);
+storeRouter.patch("/skus/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateSkuHandler);
+storeRouter.delete("/skus/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), deleteSkuHandler);
+
+// 选项组 / 选项（读开放用于下单；写仅超管）
+storeRouter.get("/goods/:goodsId/option-groups", listGroupsHandler);
+storeRouter.post("/goods/:goodsId/option-groups", requireRoles(ROLE_CODES.SUPER_ADMIN), createGroupHandler);
+storeRouter.patch("/option-groups/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateGroupHandler);
+storeRouter.delete("/option-groups/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), deleteGroupHandler);
+storeRouter.post("/option-groups/:groupId/options", requireRoles(ROLE_CODES.SUPER_ADMIN), createOptionHandler);
+storeRouter.patch("/options/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), updateOptionHandler);
+storeRouter.delete("/options/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), deleteOptionHandler);
 
 // 门店菜品（某店在售菜单 / 改价 / 上下架）
 // 可上架菜品须放在 /:storeId/goods 之前，避免被动态段吃掉

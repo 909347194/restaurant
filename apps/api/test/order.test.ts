@@ -254,3 +254,120 @@ describe("订单：数据范围与权限", () => {
     expect(res.body.data.totalAmount).toBeGreaterThan(0);
   });
 });
+
+describe("商品二期：规格 SKU 与选项组（下单）", () => {
+  let specSgId = "";
+  let bigSkuId = "";
+  let mildId = "";
+  let hotId = "";
+  let eggId = "";
+  let otherSkuId = "";
+
+  beforeAll(async () => {
+    async function post(path: string, body: unknown) {
+      const res = await request(app).post(path).set(auth(superToken)).send(body);
+      expect(res.status).toBe(201);
+      return res.body.data;
+    }
+
+    // 专属商品：基准价 40，规格 BIG +5 / SMALL -3
+    const g = await post("/api/v1/store/goods", {
+      code: "ORD2_SPEC", name: "二期规格菜", pricingType: "FIXED", unit: "份",
+      guidePrice: 40, minPrice: 30, maxPrice: 50,
+    });
+    const sg = await post(`/api/v1/store/stores/${storeAId}/goods`, { goodsId: g.id, price: 40 });
+    specSgId = sg.id as string;
+    bigSkuId = (await post(`/api/v1/store/goods/${g.id}/skus`, { code: "BIG", name: "大份", priceAdjust: 5, sortOrder: 1 })).id;
+    await post(`/api/v1/store/goods/${g.id}/skus`, { code: "SMALL", name: "小份", priceAdjust: -3, sortOrder: 2 });
+
+    // 辣度：单选 + 必选；加料：多选
+    const spicy = await post(`/api/v1/store/goods/${g.id}/option-groups`, { name: "辣度", selectMode: "SINGLE", required: true, sortOrder: 1 });
+    mildId = (await post(`/api/v1/store/option-groups/${spicy.id}/options`, { name: "微辣", priceAdjust: 0 })).id;
+    hotId = (await post(`/api/v1/store/option-groups/${spicy.id}/options`, { name: "特辣", priceAdjust: 0 })).id;
+    const extra = await post(`/api/v1/store/goods/${g.id}/option-groups`, { name: "加料", selectMode: "MULTIPLE", required: false, sortOrder: 2 });
+    eggId = (await post(`/api/v1/store/option-groups/${extra.id}/options`, { name: "加蛋", priceAdjust: 2 })).id;
+
+    // 另一个商品的规格，用于错配测试
+    const other = await post("/api/v1/store/goods", {
+      code: "ORD2_OTHER", name: "二期错配菜", pricingType: "FIXED", unit: "份",
+      guidePrice: 20, minPrice: 15, maxPrice: 25,
+    });
+    otherSkuId = (await post(`/api/v1/store/goods/${other.id}/skus`, { code: "LARGE", name: "大杯", priceAdjust: 5 })).id;
+  });
+
+  it("规格差价 + 选项加价计入单价，快照写死规格名与选项数组", async () => {
+    const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId,
+      items: [{ storeGoodsId: specSgId, quantity: 2, skuId: bigSkuId, optionIds: [mildId, eggId], remark: "少油" }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.totalAmount).toBe(94); // (40 + 5 + 0 + 2) × 2
+    const item = res.body.data.items[0];
+    expect(item).toMatchObject({ skuName: "大份", skuPriceAdjust: 5, unitPrice: 47, lineAmount: 94, remark: "少油" });
+    expect(item.modifiersSnapshot).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ groupName: "辣度", optionName: "微辣", priceAdjust: 0 }),
+        expect.objectContaining({ groupName: "加料", optionName: "加蛋", priceAdjust: 2 }),
+      ]),
+    );
+  });
+
+  it("有规格的商品不传 skuId → 400", async () => {
+    const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: specSgId, quantity: 1, optionIds: [mildId] }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain("须选择规格");
+  });
+
+  it("规格不属于该商品 → 400", async () => {
+    const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: specSgId, quantity: 1, skuId: otherSkuId, optionIds: [mildId] }],
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("单选组传多项 → 400", async () => {
+    const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: specSgId, quantity: 1, skuId: bigSkuId, optionIds: [mildId, hotId] }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain("单选");
+  });
+
+  it("必选组未选 → 400", async () => {
+    const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: specSgId, quantity: 1, skuId: bigSkuId }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain("必选");
+  });
+
+  it("无规格商品指定 skuId → 400", async () => {
+    const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: fixedGoodsSgId, quantity: 1, skuId: bigSkuId }],
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("快照不随规格改价与选项删除变化", async () => {
+    const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: specSgId, quantity: 1, skuId: bigSkuId, optionIds: [mildId, eggId] }],
+    });
+    expect(created.status).toBe(201);
+    const orderId = created.body.data.id as string;
+
+    await request(app).patch(`/api/v1/store/skus/${bigSkuId}`).set(auth(superToken)).send({ priceAdjust: 9, name: "超大份" });
+    await request(app).delete(`/api/v1/store/options/${eggId}`).set(auth(superToken));
+
+    const detail = await request(app).get(`/api/v1/orders/${orderId}`).set(auth(superToken));
+    expect(detail.status).toBe(200);
+    const item = detail.body.data.items[0];
+    expect(item.skuName).toBe("大份");
+    expect(item.skuPriceAdjust).toBe(5);
+    expect(item.unitPrice).toBe(47);
+    expect(item.modifiersSnapshot).toEqual(
+      expect.arrayContaining([expect.objectContaining({ optionName: "加蛋", priceAdjust: 2 })]),
+    );
+  });
+});

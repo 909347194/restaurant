@@ -4,6 +4,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   timestamp,
@@ -60,6 +61,11 @@ export const orderItems = pgTable(
     weight: numeric("weight", { precision: 10, scale: 3 }),
     lineAmount: numeric("line_amount", { precision: 10, scale: 2 }).notNull(),
     remark: varchar("remark", { length: 100 }),
+    /** 二期快照：规格与选项写死下单时口径，溯源 ID 无外键 */
+    skuId: uuid("sku_id"),
+    skuName: varchar("sku_name", { length: 32 }),
+    skuPriceAdjust: numeric("sku_price_adjust", { precision: 10, scale: 2 }).notNull().default("0"),
+    modifiersSnapshot: jsonb("modifiers_snapshot").notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

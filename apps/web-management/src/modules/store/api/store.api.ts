@@ -3,13 +3,19 @@ import type {
   Category,
   CreateCategoryInput,
   CreateGoodsInput,
+  CreateGoodsSkuInput,
+  CreateOptionGroupInput,
+  CreateOptionInput,
   CreateOrgUnitInput,
   CreateStoreGoodsInput,
   CreateStoreInput,
   Goods,
   GoodsScopesResult,
+  GoodsSku,
   ListGoodsQuery,
   ListStoreGoodsQuery,
+  Option,
+  OptionGroup,
   OrgSubtree,
   OrgUnit,
   PageData,
@@ -17,7 +23,10 @@ import type {
   Store,
   StoreGoods,
   UpdateGoodsInput,
+  UpdateGoodsSkuInput,
   UpdateCategoryInput,
+  UpdateOptionGroupInput,
+  UpdateOptionInput,
   UpdateOrgUnitInput,
   UpdateStoreGoodsInput,
   UpdateStoreInput,
@@ -57,6 +66,25 @@ export const storeApi = {
   goodsScopes: (goodsId: string) => http.get<GoodsScopesResult>(`/store/goods/${goodsId}/scopes`),
   setGoodsScopes: (goodsId: string, input: SetGoodsScopesInput) =>
     http.put<GoodsScopesResult>(`/store/goods/${goodsId}/scopes`, input),
+
+  // 规格 SKU（总部维护，门店下单读取）
+  skus: (goodsId: string) => http.get<GoodsSku[]>(`/store/goods/${goodsId}/skus`),
+  createSku: (goodsId: string, input: CreateGoodsSkuInput) =>
+    http.post<GoodsSku>(`/store/goods/${goodsId}/skus`, input),
+  updateSku: (id: string, input: UpdateGoodsSkuInput) => http.patch<GoodsSku>(`/store/skus/${id}`, input),
+  deleteSku: (id: string) => http.delete(`/store/skus/${id}`),
+
+  // 选项组 / 选项（总部维护，门店下单读取）
+  optionGroups: (goodsId: string) => http.get<OptionGroup[]>(`/store/goods/${goodsId}/option-groups`),
+  createOptionGroup: (goodsId: string, input: CreateOptionGroupInput) =>
+    http.post<OptionGroup>(`/store/goods/${goodsId}/option-groups`, input),
+  updateOptionGroup: (id: string, input: UpdateOptionGroupInput) =>
+    http.patch<OptionGroup>(`/store/option-groups/${id}`, input),
+  deleteOptionGroup: (id: string) => http.delete(`/store/option-groups/${id}`),
+  createOption: (groupId: string, input: CreateOptionInput) =>
+    http.post<Option>(`/store/option-groups/${groupId}/options`, input),
+  updateOption: (id: string, input: UpdateOptionInput) => http.patch<Option>(`/store/options/${id}`, input),
+  deleteOption: (id: string) => http.delete(`/store/options/${id}`),
 
   // 门店菜品
   availableGoods: (storeId: string, params: Partial<AvailableGoodsQuery>) =>

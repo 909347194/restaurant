@@ -3,14 +3,17 @@
  * 订单管理（一期）：门店代客下单 + 订单列表 + 状态流转。
  * 下单按门店当前售价写死快照；称重商品录入重量，金额由后端计算。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   ORDER_DINE_TYPE_LABELS,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_TRANSITIONS,
+  SELECT_MODE_LABELS,
   type CreateOrderInput,
+  type GoodsSku,
+  type OptionGroup,
   type Order,
   type OrderStatus,
   type OrderTargetStatus,
@@ -68,23 +71,87 @@ const { data: saleGoods, isPending: salePending } = useQuery({
 })
 const saleList = computed<StoreGoods[]>(() => saleGoods.value?.list ?? [])
 
-/** 选中项：storeGoodsId -> 数量或重量 */
-const cart = ref<Record<string, { qty: number; weight: number }>>({})
-function entry(id: string) {
-  return cart.value[id] ?? { qty: 0, weight: 0 }
+// 切换门店时清空购物车与配置缓存，避免跨店残留
+watch(orderStoreId, () => {
+  cart.value = {}
+  configs.value = {}
+  expanded.value = null
+})
+
+/** 选中项：storeGoodsId -> 数量/重量 + 规格/选项/行备注 */
+type CartEntry = { qty: number; weight: number; skuId: string; optionIds: string[]; remark: string }
+const EMPTY_ENTRY: CartEntry = { qty: 0, weight: 0, skuId: '', optionIds: [], remark: '' }
+const cart = ref<Record<string, CartEntry>>({})
+function entry(id: string): CartEntry {
+  if (!cart.value[id]) cart.value[id] = { ...EMPTY_ENTRY, optionIds: [] }
+  return cart.value[id]!
 }
 function setQty(id: string, value: number) {
-  cart.value = { ...cart.value, [id]: { ...entry(id), qty: Math.max(0, value) } }
+  entry(id).qty = Math.max(0, value)
 }
 function setWeight(id: string, value: number) {
-  cart.value = { ...cart.value, [id]: { ...entry(id), weight: Math.max(0, value) } }
+  entry(id).weight = Math.max(0, value)
+}
+
+// 按需加载商品配置：只有点「选规格/口味」才请求，避免下单页 N+1
+const configs = ref<Record<string, { skus: GoodsSku[]; groups: OptionGroup[] }>>({})
+const expanded = ref<string | null>(null)
+async function ensureConfig(sg: StoreGoods) {
+  if (configs.value[sg.id]) {
+    expanded.value = expanded.value === sg.id ? null : sg.id
+    return
+  }
+  try {
+    const [skus, groups] = await Promise.all([
+      storeApi.skus(sg.goodsId),
+      storeApi.optionGroups(sg.goodsId),
+    ])
+    configs.value[sg.id] = { skus, groups }
+    // 有规格时默认选第一个，减少一步操作（用户可改）
+    if (skus.length > 0 && !entry(sg.id).skuId) entry(sg.id).skuId = skus[0]!.id
+    expanded.value = sg.id
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '加载规格失败')
+  }
+}
+/** 该商品是否需要配置（有规格或有启用选项组） */
+function needsConfig(sg: StoreGoods): boolean {
+  const c = configs.value[sg.id]
+  if (!c) return false
+  return c.skus.length > 0 || c.groups.some((g) => g.status === 'ENABLED')
+}
+/** 行单价 = 门店基准价 + 规格差价 + Σ选项加价 */
+function unitPrice(sg: StoreGoods): number {
+  const e = entry(sg.id)
+  const cfg = configs.value[sg.id]
+  const skuAdj = cfg?.skus.find((s) => s.id === e.skuId)?.priceAdjust ?? 0
+  const enabledIds = new Set(
+    (cfg?.groups ?? []).filter((g) => g.status === 'ENABLED').flatMap((g) => (g.options ?? []).filter((o) => o.status === 'ENABLED').map((o) => o.id)),
+  )
+  const optAdj = (cfg?.groups ?? []).flatMap((g) => g.options ?? []).filter((o) => e.optionIds.includes(o.id) && enabledIds.has(o.id)).reduce((sum, o) => sum + o.priceAdjust, 0)
+  return Math.round((sg.price + skuAdj + optAdj) * 100) / 100
 }
 
 function lineAmount(sg: StoreGoods): number {
-  const price = sg.price
   const e = entry(sg.id)
-  if (sg.goods?.pricingType === 'WEIGHTED') return Math.round(price * e.weight * 100) / 100
-  return Math.round(price * e.qty * 100) / 100
+  if (sg.goods?.pricingType === 'WEIGHTED') return Math.round(unitPrice(sg) * e.weight * 100) / 100
+  return Math.round(unitPrice(sg) * e.qty * 100) / 100
+}
+
+function isOptionChecked(sgId: string, optionId: string): boolean {
+  return entry(sgId).optionIds.includes(optionId)
+}
+function toggleOption(sgId: string, group: OptionGroup, optionId: string, checked: boolean) {
+  const e = entry(sgId)
+  const idsInGroup = new Set((group.options ?? []).map((o) => o.id))
+  const others = e.optionIds.filter((id) => !idsInGroup.has(id))
+  if (group.selectMode === 'SINGLE') {
+    e.optionIds = checked ? [...others, optionId] : others
+  } else {
+    const inGroup = e.optionIds.filter((id) => idsInGroup.has(id))
+    const next = checked ? [...new Set([...inGroup, optionId])] : inGroup.filter((id) => id !== optionId)
+    e.optionIds = [...others, ...next]
+  }
 }
 const cartTotal = computed(() =>
   saleList.value.reduce((sum, sg) => sum + (cart.value[sg.id] ? lineAmount(sg) : 0), 0),
@@ -102,6 +169,8 @@ function openCreate() {
   tableNo.value = ''
   remark.value = ''
   cart.value = {}
+  configs.value = {}
+  expanded.value = null
   createError.value = ''
   createOpen.value = true
 }
@@ -111,15 +180,53 @@ async function submitCreate() {
   if (!orderStoreId.value) { createError.value = '请选择门店'; return }
   if (cartCount.value === 0) { createError.value = '请至少选择一样商品并填写数量/重量'; return }
 
+  // 已选商品若未展开过配置，先补加载并默认选第一档规格，避免用户不点开就被后端拦
+  for (const sg of saleList.value) {
+    const e = entry(sg.id)
+    const weighted = sg.goods?.pricingType === 'WEIGHTED'
+    if (!(weighted ? e.weight > 0 : e.qty > 0) || configs.value[sg.id]) continue
+    try {
+      const [skus, groups] = await Promise.all([
+        storeApi.skus(sg.goodsId),
+        storeApi.optionGroups(sg.goodsId),
+      ])
+      configs.value[sg.id] = { skus, groups }
+      if (skus.length > 0) e.skuId = skus[0]!.id
+    } catch (err) {
+      createError.value = err instanceof Error ? err.message : '加载商品规格失败'
+      return
+    }
+  }
+
   const items: CreateOrderInput['items'] = []
   for (const sg of saleList.value) {
     const e = entry(sg.id)
     const weighted = sg.goods?.pricingType === 'WEIGHTED'
-    if (weighted) {
-      if (e.weight > 0) items.push({ storeGoodsId: sg.id, weight: e.weight })
-    } else if (e.qty > 0) {
-      items.push({ storeGoodsId: sg.id, quantity: e.qty })
+    if (!weighted && e.qty <= 0) continue
+    if (weighted && e.weight <= 0) continue
+
+    const cfg = configs.value[sg.id]
+    // 前端先拦一道：有规格必选、单选/必选组规则；后端仍会兜底校验
+    if (cfg && cfg.skus.length > 0 && !e.skuId) {
+      createError.value = `请为「${sg.goods?.name ?? '商品'}」选择规格`
+      return
     }
+    if (cfg) {
+      for (const g of cfg.groups.filter((x) => x.status === 'ENABLED')) {
+        const chosen = g.options?.filter((o) => e.optionIds.includes(o.id)) ?? []
+        if (g.required && chosen.length === 0) {
+          createError.value = `请为「${sg.goods?.name ?? '商品'}」选择「${g.name}」`
+          return
+        }
+        if (g.selectMode === 'SINGLE' && chosen.length > 1) {
+          createError.value = `「${g.name}」为单选，只能选一项`
+          return
+        }
+      }
+    }
+    const base = { storeGoodsId: sg.id, skuId: e.skuId || undefined, optionIds: e.optionIds.length ? [...e.optionIds] : undefined, remark: e.remark || undefined }
+    if (weighted) items.push({ ...base, weight: e.weight })
+    else items.push({ ...base, quantity: e.qty })
   }
   if (items.length === 0) { createError.value = '请填写数量或重量'; return }
 
@@ -275,30 +382,58 @@ const statusActionLabel: Record<OrderStatus, string> = {
           <p v-else-if="salePending" class="py-16 text-center text-sm text-muted-foreground">加载在售商品…</p>
           <p v-else-if="saleList.length === 0" class="py-16 text-center text-sm text-muted-foreground">该门店暂无在售商品</p>
           <div v-else class="divide-y">
-            <div v-for="sg in saleList" :key="sg.id" class="flex items-center gap-3 px-3 py-2 text-sm">
-              <div class="min-w-0 flex-1">
-                <div class="truncate">{{ sg.goods?.name ?? '商品' }}</div>
-                <div class="text-xs text-muted-foreground">
-                  ¥{{ sg.price.toFixed(2) }}<span v-if="sg.goods?.pricingType === 'WEIGHTED'">/{{ sg.goods.unit }}</span>
-                  · {{ sg.goods?.pricingType === 'WEIGHTED' ? '称重' : '计件' }}
+            <div v-for="sg in saleList" :key="sg.id" class="border-b last:border-b-0">
+              <div class="flex items-center gap-3 px-3 py-2 text-sm">
+                <div class="min-w-0 flex-1">
+                  <div class="truncate">{{ sg.goods?.name ?? '商品' }}</div>
+                  <div class="text-xs text-muted-foreground">
+                    ¥{{ unitPrice(sg).toFixed(2) }}<span v-if="sg.goods?.pricingType === 'WEIGHTED'">/{{ sg.goods.unit }}</span>
+                    · {{ sg.goods?.pricingType === 'WEIGHTED' ? '称重' : '计件' }}
+                    <button class="ml-2 underline hover:text-primary" @click="ensureConfig(sg)">{{ expanded === sg.id ? '收起配置' : '规格/口味' }}</button>
+                  </div>
                 </div>
+                <template v-if="sg.goods?.pricingType === 'WEIGHTED'">
+                  <input
+                    :value="entry(sg.id).weight || ''" type="number" step="0.001" min="0"
+                    class="h-9 w-24 rounded-md border px-2" placeholder="重量"
+                    @input="setWeight(sg.id, Number(($event.target as HTMLInputElement).value))"
+                  />
+                  <span class="w-10 text-xs text-muted-foreground">{{ sg.goods?.unit }}</span>
+                </template>
+                <template v-else>
+                  <input
+                    :value="entry(sg.id).qty || ''" type="number" step="1" min="0"
+                    class="h-9 w-20 rounded-md border px-2" placeholder="数量"
+                    @input="setQty(sg.id, Number(($event.target as HTMLInputElement).value))"
+                  />
+                </template>
+                <span class="w-20 text-right">¥{{ lineAmount(sg).toFixed(2) }}</span>
               </div>
-              <template v-if="sg.goods?.pricingType === 'WEIGHTED'">
-                <input
-                  :value="entry(sg.id).weight || ''" type="number" step="0.001" min="0"
-                  class="h-9 w-24 rounded-md border px-2" placeholder="重量"
-                  @input="setWeight(sg.id, Number(($event.target as HTMLInputElement).value))"
-                />
-                <span class="w-10 text-xs text-muted-foreground">{{ sg.goods?.unit }}</span>
-              </template>
-              <template v-else>
-                <input
-                  :value="entry(sg.id).qty || ''" type="number" step="1" min="0"
-                  class="h-9 w-20 rounded-md border px-2" placeholder="数量"
-                  @input="setQty(sg.id, Number(($event.target as HTMLInputElement).value))"
-                />
-              </template>
-              <span class="w-20 text-right">¥{{ lineAmount(sg).toFixed(2) }}</span>
+              <div v-if="expanded === sg.id" class="bg-muted/20 px-3 py-2 text-xs">
+                <template v-if="configs[sg.id]">
+                  <p v-if="!needsConfig(sg)" class="text-muted-foreground">该商品无规格与选项</p>
+                  <div v-if="configs[sg.id]!.skus.length" class="mb-2 flex flex-wrap items-center gap-3">
+                    <span class="text-muted-foreground">规格：</span>
+                    <label v-for="s in configs[sg.id]!.skus" :key="s.id" class="inline-flex items-center gap-1">
+                      <input v-model="entry(sg.id).skuId" type="radio" :name="`sku-${sg.id}`" :value="s.id" />
+                      {{ s.name }}<span v-if="s.priceAdjust !== 0" class="text-muted-foreground">{{ s.priceAdjust > 0 ? '+' : '' }}{{ s.priceAdjust.toFixed(2) }}</span>
+                    </label>
+                  </div>
+                  <div v-for="g in configs[sg.id]!.groups.filter((x) => x.status === 'ENABLED')" :key="g.id" class="mb-2 flex flex-wrap items-center gap-3">
+                    <span class="text-muted-foreground">{{ g.name }}{{ g.required ? ' *' : '' }}（{{ SELECT_MODE_LABELS[g.selectMode] }}）：</span>
+                    <label v-for="o in (g.options ?? []).filter((x) => x.status === 'ENABLED')" :key="o.id" class="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        :checked="isOptionChecked(sg.id, o.id)"
+                        @change="toggleOption(sg.id, g, o.id, ($event.target as HTMLInputElement).checked)"
+                      />
+                      {{ o.name }}<span v-if="o.priceAdjust !== 0" class="text-muted-foreground">+{{ o.priceAdjust.toFixed(2) }}</span>
+                    </label>
+                  </div>
+                  <label class="flex items-center gap-1">行备注<input v-model="entry(sg.id).remark" class="h-7 w-56 rounded border px-2" placeholder="选填" /></label>
+                </template>
+                <p v-else class="text-muted-foreground">加载中…</p>
+              </div>
             </div>
           </div>
         </div>
@@ -335,7 +470,16 @@ const statusActionLabel: Record<OrderStatus, string> = {
             </thead>
             <tbody>
               <tr v-for="item in (detail.items ?? [])" :key="item.id" class="border-b last:border-b-0">
-                <td class="px-3 py-2">{{ item.goodsName }}<div v-if="item.remark" class="text-xs text-muted-foreground">{{ item.remark }}</div></td>
+                <td class="px-3 py-2">
+                  {{ item.goodsName }}
+                  <div v-if="item.skuName" class="text-xs text-muted-foreground">
+                    {{ item.skuName }}<template v-if="item.skuPriceAdjust !== 0">（{{ item.skuPriceAdjust > 0 ? '+' : '' }}{{ item.skuPriceAdjust.toFixed(2) }}）</template>
+                  </div>
+                  <div v-for="m in item.modifiersSnapshot" :key="m.optionId" class="text-xs text-muted-foreground">
+                    {{ m.groupName }} · {{ m.optionName }}<template v-if="m.priceAdjust !== 0"> +{{ m.priceAdjust.toFixed(2) }}</template>
+                  </div>
+                  <div v-if="item.remark" class="text-xs text-muted-foreground">备注：{{ item.remark }}</div>
+                </td>
                 <td class="px-3 py-2">¥{{ item.unitPrice.toFixed(2) }}</td>
                 <td class="px-3 py-2">{{ item.pricingType === 'WEIGHTED' ? `${item.weight} ${item.unit}` : `${item.quantity} ${item.unit}` }}</td>
                 <td class="px-3 py-2">¥{{ item.lineAmount.toFixed(2) }}</td>
