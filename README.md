@@ -1,0 +1,33 @@
+# 餐饮管理系统 · 单仓（Monorepo）
+
+技术栈：TypeScript / Node 全栈，pnpm workspace + Turborepo，Express 5 + Drizzle/PostgreSQL，设计依据见项目资产《餐饮管理系统架构设计 v4.6》等文档。
+
+## 结构
+
+```
+apps/
+  api/          后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
+packages/
+  shared/       跨端共享：常量、Zod schema（含统一响应 apiResponseSchema）
+  api-client/   前端 API 客户端（占位）
+  ui/           跨端 UI 组件（占位）
+  agent/        AI Agent 相关（占位）
+```
+
+## 常用命令（根目录执行）
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm install` | 安装依赖 |
+| `pnpm run build` | 全仓构建（turbo，产物 dist/） |
+| `pnpm run typecheck` | 全仓类型检查 |
+| `pnpm run test` | 全仓测试 |
+| `pnpm run lint` / `format` | ESLint / Prettier |
+| `pnpm run dev` | 本地开发 |
+
+## 关键约定
+
+- 统一响应结构 `{ code, data, message }`：成功 `data` 有值、`message` 为空；失败 `data` 为空、`message` 承载可读错误（含字段级校验错误），不设 details。
+- 业务码与 HTTP 状态码分离：如参数校验失败 HTTP 400、业务码 `40001`。
+- 鉴权前中间件顺序：helmet/CORS → 限流 → 健康检查（liveness 不查依赖）→ requestContext(ALS) → json → routes → 404 → 错误中间件（最后）。
+- 跨模块只走 `xxx.index.ts` 门面；route 只做映射；controller 不写 try-catch。
