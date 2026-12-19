@@ -26,6 +26,7 @@ import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
 import { tableSessionApi } from "../api/session.api";
 import OpenTableDialog from "../components/OpenTableDialog.vue";
+import ErrorState from "@/shared/feedback/ErrorState.vue";
 
 const router = useRouter();
 const queryClient = useQueryClient();
@@ -191,11 +192,13 @@ const badgeClass: Record<TableOccupancyState, string> = {
         请先在右上角选择门店
       </p>
       <p v-else-if="loading" class="p-16 text-center text-sm text-muted-foreground">加载桌台…</p>
-      <div v-else-if="hasError" class="rounded-xl border border-destructive/30 bg-destructive/5 p-8 text-center">
-        <p class="text-sm text-destructive">桌台/会话加载失败</p>
-        <p class="mt-1 text-xs text-muted-foreground">请检查网络或稍后重试</p>
-        <button class="mt-3 rounded-md border bg-card px-4 py-1.5 text-sm" @click="refresh">重试</button>
-      </div>
+      <ErrorState
+        v-else-if="hasError"
+        card
+        message="桌台/会话加载失败"
+        hint="请检查网络或稍后重试"
+        @retry="refresh"
+      />
       <p v-else-if="cards.length === 0" class="rounded-xl border bg-card p-12 text-center text-sm text-muted-foreground">
         本店暂无桌台档案，请先在管理后台配置桌台
       </p>

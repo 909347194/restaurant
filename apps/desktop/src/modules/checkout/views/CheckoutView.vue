@@ -20,6 +20,7 @@ import { formatDateTime, formatTime } from "@/shared/utils/date";
 import { tableSessionApi } from "@/modules/session/api/session.api";
 import PayDialog from "../components/PayDialog.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
+import ErrorState from "@/shared/feedback/ErrorState.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -160,10 +161,7 @@ async function confirmClose() {
       </div>
     </header>
 
-    <div v-if="sessionQuery.isError.value" class="flex flex-1 flex-col items-center justify-center gap-2">
-      <p class="text-sm text-destructive">会话加载失败</p>
-      <button class="rounded-md border px-4 py-1.5 text-sm" @click="sessionQuery.refetch()">重试</button>
-    </div>
+    <ErrorState v-if="sessionQuery.isError.value" message="会话加载失败" @retry="sessionQuery.refetch()" />
 
     <div v-else class="flex min-h-0 flex-1">
       <!-- 左：订单列表 -->

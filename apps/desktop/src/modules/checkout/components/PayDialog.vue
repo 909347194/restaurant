@@ -3,7 +3,7 @@
  * 收款弹窗：支付方式 + 实收金额（数字键盘 / 快捷金额）+ 找零预览。
  * 一单一次全额收款，收款人由服务端按当前登录人快照；找零以服务端计算为准。
  */
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@restaurant/ui";
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type Order, type PaymentMethod } from "@restaurant/shared";
@@ -27,11 +27,14 @@ const submitting = ref(false);
 watch(
   () => props.open,
   (open) => {
+    if (open) window.addEventListener("keydown", onKeydown);
+    else window.removeEventListener("keydown", onKeydown);
     if (!open || !props.order) return;
     method.value = "CASH";
     receivedText.value = formatAmount(props.order.totalAmount);
   },
 );
+onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 const isCash = computed(() => method.value === "CASH");
 const total = computed(() => props.order?.totalAmount ?? 0);
@@ -98,6 +101,29 @@ async function submit() {
     // 请求层统一提示
   } finally {
     submitting.value = false;
+  }
+}
+
+/**
+ * 物理键盘快捷输入（收银高频场景）：
+ * 数字 / 小数点 / 退格录入实收，回车确认，Esc 由 Dialog 组件关闭。
+ * 非现金方式已按应收全额收款，不接管数字键，避免误改金额。
+ */
+function onKeydown(event: KeyboardEvent): void {
+  if (!props.open || submitting.value) return;
+  if (event.key === "Enter") {
+    // 阻止焦点在按钮上时的默认 click，避免一次回车触发两次动作
+    event.preventDefault();
+    void submit();
+    return;
+  }
+  if (!isCash.value) return;
+  if (/^[0-9]$/.test(event.key) || event.key === ".") {
+    event.preventDefault();
+    pressKey(event.key);
+  } else if (event.key === "Backspace") {
+    event.preventDefault();
+    pressKey("backspace");
   }
 }
 </script>
@@ -168,6 +194,9 @@ async function submit() {
           <button type="button" class="h-9 w-full rounded-lg border text-sm hover:bg-muted" @click="pressKey('clear')">
             清空重输
           </button>
+          <p class="text-center text-xs text-muted-foreground">
+            可直接用键盘输入数字与小数点，回车收款，Esc 取消
+          </p>
         </template>
         <p v-else class="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
           非现金方式按应收全额收款，无找零；收款人记录为当前登录账号。

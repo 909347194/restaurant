@@ -31,6 +31,7 @@ import {
 } from "@ipc/print-contract";
 import { desktop, isDesktop } from "@/shared/bridge";
 import { formatDateTime } from "@/shared/utils/date";
+import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 
 const PROFILE_OPTIONS = [
   { id: "", label: "按纸宽自动（通用 ESC/POS）" },
@@ -145,6 +146,8 @@ function printerText(printer: PrinterRuntimeStatus): string {
   if (printer.checkedAt === null) return "未探测";
   return printer.online ? "在线" : "离线";
 }
+
+const clearHistoryOpen = ref(false);
 
 const historyClass: Record<PrintAckResult, string> = {
   PRINTED: "bg-emerald-100 text-emerald-700",
@@ -262,6 +265,7 @@ async function reconnect() {
 async function clearHistory() {
   try {
     bridgeStatus.value = await desktop.bridge.clearHistory();
+    clearHistoryOpen.value = false;
     toast.success("本机打印历史已清空");
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "清空失败");
@@ -547,7 +551,7 @@ function addressPlaceholder(transport: PrinterTransport): string {
             <button
               class="rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
               :disabled="!bridgeStatus?.history.length"
-              @click="clearHistory"
+              @click="clearHistoryOpen = true"
             >
               清空
             </button>
@@ -590,5 +594,14 @@ function addressPlaceholder(transport: PrinterTransport): string {
         </section>
       </div>
     </div>
+
+    <ConfirmDialog
+      v-model:open="clearHistoryOpen"
+      title="清空本机打印历史？"
+      description="仅删除本机记录，不影响云端打印任务与补打审批；清空后无法恢复。"
+      confirm-text="确认清空"
+      danger
+      @confirm="clearHistory"
+    />
   </div>
 </template>
