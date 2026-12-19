@@ -89,7 +89,7 @@ afterAll(async () => {
 describe("桌面端「结果未知」完整链路", () => {
   it("结果未知禁止自动重试；补打生成新任务并实时下发到在线桌面端后已打印", async () => {
     const result = await runUnknownAfterSendScenario({
-      app, port, superToken, clientToken, storeId, printerId, clientId, silent: true,
+      app, port, superToken, clientToken, storeId, printerId, printerCode: "SIMT-FRONT", clientId, silent: true,
     });
 
     // 首轮：结果未知，且桌面端确实走了 L2 发出、L3 无回执的判定

@@ -18,7 +18,7 @@ import {
 import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
-import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
+import { closeSocket, initSocket, pushPendingToStore } from "../src/infra/socket/socket.gateway.js";
 
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
@@ -29,6 +29,7 @@ let hqId = "";
 let storeAId = "";
 let storeBId = "";
 let printerAId = "";
+let printerBId = ""; // A 店第二台打印机（前台机，编码与后厨机不同）
 let clientToken = ""; // A 店店长（单店账号，进连自动入 A 店 Room）
 
 function auth(token: string) { return { Authorization: `Bearer ${token}` }; }
@@ -86,12 +87,12 @@ async function newActiveEmployee(name: string, roles: string[], storeId: string,
 }
 
 /** 建一张 PENDING 任务（无在线客户端时保持 PENDING） */
-async function createTask(): Promise<any> {
+async function createTask(printerId = printerAId, bizType = PRINT_BIZ_TYPE.KITCHEN): Promise<any> {
   const res = await request(app).post("/api/v1/print/tasks").set(auth(superToken)).send({
     storeId: storeAId,
-    printerId: printerAId,
-    bizType: PRINT_BIZ_TYPE.KITCHEN,
-    bizNo: `PRN-SOCK-${Date.now()}`,
+    printerId,
+    bizType,
+    bizNo: `PRN-SOCK-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     templateId: "kitchen-default",
     payload: { dishes: [{ name: "宫保鸡丁", qty: 2 }] },
   });
@@ -118,6 +119,11 @@ beforeAll(async () => {
     host: "192.168.1.60", port: 9100, profile: "epson-tm-t88", clientId: "KDS-POS-A",
   });
   printerAId = printer.body.data.id as string;
+  const printer2 = await request(app).post("/api/v1/print/printers").set(auth(superToken)).send({
+    storeId: storeAId, code: "PSOCK-P2", name: "A前台", kind: PRINT_PRINTER_KIND.FRONT,
+    host: "192.168.1.61", port: 9100, profile: "epson-tm-t88", clientId: "POS-A",
+  });
+  printerBId = printer2.body.data.id as string;
   clientToken = await newActiveEmployee("打印Socket店长", ["STORE_MANAGER"], storeAId, "Mgr@123456");
 
   httpServer = createServer(app);
@@ -187,6 +193,56 @@ describe("打印 Socket.IO 通道", () => {
       const unchanged = await request(app).get(`/api/v1/print/tasks/${task.id}`).set(auth(superToken));
       expect(unchanged.body.data.status).toBe(PRINT_TASK_STATUS.SENT);
     } finally { s.disconnect(); }
+  });
+
+  it("实时下发按 printerCode 精确路由：一单只发声明该编码的一台，不广播不重复", async () => {
+    // 两台客户端分别声明后厨机 P1、前台机 P2 编码
+    const s1 = await connect(clientToken);
+    const s2 = await connect(clientToken);
+    try {
+      const reg1 = await new Promise<{ ok: boolean; dispatched: number }>((resolve) => {
+        s1.emit(SOCKET_CLIENT_EVENTS.REGISTER_PRINT_CLIENT,
+          { clientId: "POS-CLIENT-1", storeId: storeAId, printerCodes: ["PSOCK-P1"] }, resolve);
+      });
+      const reg2 = await new Promise<{ ok: boolean; dispatched: number }>((resolve) => {
+        s2.emit(SOCKET_CLIENT_EVENTS.REGISTER_PRINT_CLIENT,
+          { clientId: "POS-CLIENT-2", storeId: storeAId, printerCodes: ["PSOCK-P2"] }, resolve);
+      });
+      expect(reg1.ok).toBe(true);
+      expect(reg2.ok).toBe(true);
+
+      const got1: string[] = [];
+      const got2: string[] = [];
+      s1.on(SOCKET_EVENTS.PRINT_TASK_DISPATCH, (p: PrintDispatchPayload) => got1.push(p.taskNo));
+      s2.on(SOCKET_EVENTS.PRINT_TASK_DISPATCH, (p: PrintDispatchPayload) => got2.push(p.taskNo));
+
+      // 后厨任务 → P1，前台任务 → P2
+      const kitchen = await createTask(printerAId);
+      const receipt = await createTask(printerBId, PRINT_BIZ_TYPE.RECEIPT);
+      await pushPendingToStore(storeAId);
+      await new Promise((r) => setTimeout(r, 200));
+
+      expect(got1).toEqual([kitchen.taskNo]); // 只声明 P1 的客户端只收到后厨单
+      expect(got2).toEqual([receipt.taskNo]); // 只声明 P2 的客户端只收到前台单
+      expect(got1).not.toContain(receipt.taskNo);
+      expect(got2).not.toContain(kitchen.taskNo);
+    } finally {
+      s1.disconnect();
+      s2.disconnect();
+    }
+  });
+
+  it("无在线客户端声明目标编码时：任务保持 PENDING，不发也不需要回执", async () => {
+    // 建一台没有任何客户端声明编码的打印机任务
+    const orphanPrinter = await request(app).post("/api/v1/print/printers").set(auth(superToken)).send({
+      storeId: storeAId, code: "PSOCK-ORPHAN", name: "A无人认领", kind: PRINT_PRINTER_KIND.KITCHEN,
+      host: "192.168.1.62", port: 9100, profile: "epson-tm-t88", clientId: "ORPHAN-POS",
+    });
+    const task = await createTask(orphanPrinter.body.data.id as string);
+    const n = await pushPendingToStore(storeAId);
+    expect(n).toBe(0);
+    const still = await request(app).get(`/api/v1/print/tasks/${task.id}`).set(auth(superToken));
+    expect(still.body.data.status).toBe(PRINT_TASK_STATUS.PENDING);
   });
 
   it("结果未知回执后，重复注册客户端也不会补发该任务（禁止自动重试）", async () => {

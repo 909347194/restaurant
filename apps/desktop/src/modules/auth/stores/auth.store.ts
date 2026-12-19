@@ -1,7 +1,7 @@
 /**
  * 登录身份（Pinia）：
  * - access token 仅内存（session），刷新/重启后由 ensureSession() 静默续期拿回；
- * - 共享收银设备强制 8 小时会话上限：超时后必须重新登录（工号 + 密码），不自动续命。
+ * - 共享收银设备强制 16 小时会话上限：超时后必须重新登录（工号 + 密码），不自动续命。
  */
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
@@ -11,8 +11,8 @@ import { session } from "@/api/session";
 import { desktop, isDesktop } from "@/shared/bridge";
 import { authApi } from "../api/auth.api";
 
-/** 共享收银设备会话上限：8 小时（§5.2） */
-export const POS_SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+/** 共享收银设备会话上限：16 小时（§5.2） */
+export const POS_SESSION_MAX_AGE_MS = 16 * 60 * 60 * 1000;
 const LOGIN_AT_KEY = "pos_login_at";
 
 function readLoginAt(): number {
@@ -56,13 +56,13 @@ export const useAuthStore = defineStore("auth", () => {
 
   /**
    * 会话恢复（幂等）：内存无 token → Cookie 静默续期 → 拉 /auth/me。
-   * 若共享设备 8 小时已到，则拒绝恢复并清理，强制重新登录。
+   * 若共享设备 16 小时已到，则拒绝恢复并清理，强制重新登录。
    */
   async function ensureSession(): Promise<AuthUser | null> {
     if (isSessionExpired()) {
       session.clear();
       user.value = null;
-      throw new Error("登录已超过 8 小时，请重新登录");
+      throw new Error("登录已超过 16 小时，请重新登录");
     }
     if (!session.isAuthenticated.value) {
       await refreshSession();
@@ -73,7 +73,7 @@ export const useAuthStore = defineStore("auth", () => {
     return user.value;
   }
 
-  /** 8 小时会话是否已到期 */
+  /** 16 小时会话是否已到期 */
   function isSessionExpired(now: number = Date.now()): boolean {
     return now - loginAt.value >= POS_SESSION_MAX_AGE_MS;
   }
@@ -107,30 +107,26 @@ export const useAuthStore = defineStore("auth", () => {
     if (user.value) user.value = { ...user.value, mustChangePassword: false };
   }
 
-  /** 锁屏解锁：重新用当前工号 + 密码向服务端换新令牌（验证密码且续期） */
+  /**
+   * 锁屏解锁：重新用当前工号 + 密码向服务端换新令牌（验证密码 + 恢复会话）。
+   * 注意：不重置 loginAt——16 小时上限按当班登录起点绝对计算，解锁只是恢复当前会话，
+   * 否则反复锁屏解锁即可绕过强制重登（App.vue 的定时检查将永远不触发）。
+   */
   async function unlockWithPassword(password: string): Promise<void> {
     const employeeNo = user.value?.employeeNo;
     if (!employeeNo) throw new Error("当前无登录身份，请重新登录");
     const result = await authApi.login({ employeeNo, password });
     session.setAccessToken(result.accessToken);
     user.value = result.user;
+    // 桌面端：把新令牌交给主进程加密保管（打印桥依赖它持续续期）；捕获失败不阻断解锁
     if (isDesktop) {
       try {
         await desktop.auth.capture();
       } catch {
-        // 捕获失败不阻断解锁
+        // 主进程也会从响应头自动捕获，这里失败可降级
       }
     }
-    loginAt.value = Date.now();
-    writeLoginAt(loginAt.value);
-    // 桌面端：把 refresh token 交给主进程加密保管（打印桥依赖它持续续期）
-    if (isDesktop) {
-      try {
-        await desktop.auth.capture();
-      } catch {
-        // 捕获失败不影响本次登录；主进程也会从响应头自动捕获
-      }
-    }
+    // 不写 loginAt：解锁不续命，到期仍按首次登录时间强制重登
   }
 
   return {

@@ -1,4 +1,5 @@
 /** 时间展示与转换工具（收银台按本机时区展示，接口传 ISO 8601） */
+import { beijingBizDate } from "@restaurant/shared";
 
 export function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -27,16 +28,25 @@ export function elapsedMinutes(from: string, now: number = Date.now()): number {
   return Math.max(0, Math.floor((now - start) / 60_000));
 }
 
-/** 今日日期 YYYY-MM-DD（本地时区，报表接口口径） */
+/**
+ * 今日业务日 YYYY-MM-DD（北京时区）。与后端报表/日结的 beijingBizDate 同源，
+ * 门店机器非 +08:00 时也不会与「今日营收」口径错位（D10 口径同源）。
+ */
 export function todayIsoDate(now: Date = new Date()): string {
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  return beijingBizDate(now);
 }
 
-/** 近 N 天区间（含今天） */
+/**
+ * 近 N 天区间（含今天），按北京业务日推进。
+ * 用 UTC 正午做锚点加减天数，规避本机时区夏令时/偏移导致的跨日漂移。
+ */
 export function recentDateRange(days: number, now: Date = new Date()): { startDate: string; endDate: string } {
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const start = new Date(end.getTime() - (days - 1) * 86_400_000);
-  return { startDate: todayIsoDate(start), endDate: todayIsoDate(end) };
+  const end = beijingBizDate(now);
+  const shifted = new Date(now.getTime() + 8 * 3_600_000);
+  // 北京日历日映射到 UTC 中午作锚点（beijingBizDate 内部会再 +8h，此处不再重复加）
+  const anchor = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate(), 12);
+  const start = new Date(anchor - (days - 1) * 86_400_000);
+  return { startDate: beijingBizDate(start), endDate: end };
 }
 
 /** datetime-local 输入值（YYYY-MM-DDTHH:mm） */

@@ -13,7 +13,7 @@ import "./styles/main.css";
 // 统一错误提示出口：请求层业务错误 → 全局 toast
 onApiError((message) => toast.error(message));
 
-// 会话失效（8h 到期 / 续期失败）→ 回登录页，保留原地址便于登录后回跳
+// 会话失效（16h 到期 / 续期失败）→ 回登录页，保留原地址便于登录后回跳
 onSessionExpired(() => {
   const current = router.currentRoute.value;
   if (current.name === "login") return;

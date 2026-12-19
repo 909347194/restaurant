@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 根组件：全局 8 小时会话到期检查（每 30 秒）+ 路由出口 + 全局 toast。
+ * 根组件：全局 16 小时会话到期检查（每 30 秒）+ 路由出口 + 全局 toast。
  */
 import { onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
@@ -15,7 +15,7 @@ onMounted(() => {
   timer = setInterval(() => {
     if (authStore.user && authStore.isSessionExpired()) {
       void authStore.logout().finally(() => {
-        toast.warning("登录已超过 8 小时，请重新登录");
+        toast.warning("登录已超过 16 小时，请重新登录");
         void router.replace({ name: "login" });
       });
     }

@@ -516,6 +516,7 @@ app.whenReady().then(async () => {
   let serverUrl = store.load().config.serverUrl;
   authSession = new AuthSession({
     getServerUrl: () => serverUrl,
+    warn: (message) => log.warn(message),
   });
   hardenSession();
 

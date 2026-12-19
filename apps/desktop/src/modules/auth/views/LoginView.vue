@@ -44,7 +44,7 @@ const onSubmit = handleSubmit(async (values) => {
     >
       <div class="space-y-1 text-center">
         <h1 class="text-2xl font-semibold">餐饮收银台</h1>
-        <p class="text-sm text-muted-foreground">工号登录 · 共享设备 8 小时自动重新登录</p>
+        <p class="text-sm text-muted-foreground">工号登录 · 共享设备 16 小时自动重新登录</p>
       </div>
 
       <label class="flex flex-col gap-1.5 text-sm">
