@@ -89,7 +89,7 @@ apps/desktop/
 | `/shift` | 交班 | `cashier` | 时间段 + 备用金 + 实收现金 → 服务端算渠道汇总与长短款 → 交班单打印 |
 | `/settings` | 设置 | 登录即可 | 打印机绑定（增删/编码/地址/纸宽/机型/编码）、桥状态与各机探测、测试打印、自启/更新、本机打印历史 |
 
-- **会话安全**：access token 仅内存；refresh token 主进程加密落盘；共享设备 **8 小时** 强制重登（App.vue 每 30s 检查）；
+- **会话安全**：access token 仅内存；refresh token 主进程加密落盘；共享设备 **16 小时** 强制重登（App.vue 每 30s 检查）；
   空闲 **10 分钟** 自动锁屏（`PosLayout`），锁屏时页面内容不渲染，工号+密码解锁并换新令牌。
 - **路由模式**：hash（打包后经 `app://pos/index.html` 加载，history 刷新会 404）。
 - **错误兜底**：`app.config.errorHandler` + `unhandledrejection` 统一提示；主进程记录 `uncaughtException`/`unhandledRejection`/渲染进程崩溃。

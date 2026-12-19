@@ -1,7 +1,7 @@
 /**
  * 登录身份（Pinia）：
  * - access token 仅内存（session），刷新/重启后由 ensureSession() 静默续期拿回；
- * - 共享收银设备强制 8 小时会话上限：超时后必须重新登录（工号 + 密码），不自动续命。
+ * - 共享收银设备强制 16 小时会话上限：超时后必须重新登录（工号 + 密码），不自动续命。
  */
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
@@ -11,8 +11,8 @@ import { session } from "@/api/session";
 import { desktop, isDesktop } from "@/shared/bridge";
 import { authApi } from "../api/auth.api";
 
-/** 共享收银设备会话上限：8 小时（§5.2） */
-export const POS_SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+/** 共享收银设备会话上限：16 小时（§5.2） */
+export const POS_SESSION_MAX_AGE_MS = 16 * 60 * 60 * 1000;
 const LOGIN_AT_KEY = "pos_login_at";
 
 function readLoginAt(): number {
@@ -56,13 +56,13 @@ export const useAuthStore = defineStore("auth", () => {
 
   /**
    * 会话恢复（幂等）：内存无 token → Cookie 静默续期 → 拉 /auth/me。
-   * 若共享设备 8 小时已到，则拒绝恢复并清理，强制重新登录。
+   * 若共享设备 16 小时已到，则拒绝恢复并清理，强制重新登录。
    */
   async function ensureSession(): Promise<AuthUser | null> {
     if (isSessionExpired()) {
       session.clear();
       user.value = null;
-      throw new Error("登录已超过 8 小时，请重新登录");
+      throw new Error("登录已超过 16 小时，请重新登录");
     }
     if (!session.isAuthenticated.value) {
       await refreshSession();
@@ -73,7 +73,7 @@ export const useAuthStore = defineStore("auth", () => {
     return user.value;
   }
 
-  /** 8 小时会话是否已到期 */
+  /** 16 小时会话是否已到期 */
   function isSessionExpired(now: number = Date.now()): boolean {
     return now - loginAt.value >= POS_SESSION_MAX_AGE_MS;
   }
