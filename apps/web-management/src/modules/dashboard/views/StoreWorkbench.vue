@@ -46,6 +46,7 @@ const shortcuts = computed<Shortcut[]>(() => [
   { name: 'funds-daily', title: '本店资金日报', desc: '本店按日净额与售后调整汇总' },
   ...(isStoreManager.value
     ? [
+        { name: 'store-tables', title: '桌台档案', desc: '配置店内收银台只读消费的桌台' },
         { name: 'finance-settlements', title: '日结单', desc: '本店日结锁定/反结与当日汇总' },
         { name: 'print-tasks', title: '打印任务', desc: '异常确认与补打审批' },
       ]

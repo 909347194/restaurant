@@ -41,6 +41,7 @@ const shortcuts: Shortcut[] = [
   { name: 'permission-matrix', title: '权限矩阵', desc: '角色与页面访问口径一览（只读）' },
   { name: 'store-org', title: '组织与门店', desc: '组织树与门店档案' },
   { name: 'store-goods', title: '品牌商品库', desc: '商品、分类与分发范围' },
+  { name: 'store-tables', title: '桌台档案', desc: '店内收银台只读消费的桌台配置' },
   { name: 'stock-purchases', title: '采购入库', desc: '采购建单与审核入库' },
   { name: 'print-tasks', title: '打印任务', desc: '异常确认与补打审批' },
   { name: 'finance-settlements', title: '日结单', desc: '日结锁定/反结与当日汇总' },

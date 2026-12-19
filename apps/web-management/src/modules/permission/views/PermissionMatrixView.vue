@@ -52,6 +52,7 @@ const accessLabels: Record<keyof typeof PAGE_ACCESS, { label: string; note: stri
   printManagement: { label: '打印管理', note: '设备配置、异常确认与补打审批' },
   dailySettlement: { label: '日结·写', note: '日结锁定与反结（资金闸门）' },
   dailySettlementRead: { label: '日结·读', note: '日结单列表与详情' },
+  diningTables: { label: '桌台档案配置', note: '店外配置桌台（读接口供店内开台，不设静态门槛）' },
 }
 
 const visibilityLabels: Record<keyof typeof PAGE_VISIBILITY, { label: string; note: string }> = {

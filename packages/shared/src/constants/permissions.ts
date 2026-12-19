@@ -58,6 +58,10 @@ export const PAGE_ACCESS = {
   dailySettlementRead: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.FINANCE] as readonly RoleCode[],
   ),
+  /** 桌台档案配置（建/改/启停/删除）：店外管理端配置动作，超管 + 店长；读接口不设静态门槛，供 desktop 开台消费 */
+  diningTables: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
 } as const;
 
 export type PageAccessKey = keyof typeof PAGE_ACCESS;
@@ -76,6 +80,8 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   printManagement: "/api/v1/print/tasks",
   dailySettlement: "/api/v1/settlements",
   dailySettlementRead: "/api/v1/settlements",
+  // 桌台写操作走该路径；读（GET）不设静态门槛，不进运行时对齐矩阵
+  diningTables: "/api/v1/store/stores/:storeId/tables",
 };
 
 /**

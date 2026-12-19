@@ -22,6 +22,29 @@ export const diningTableSchema = z.object({
 });
 export type DiningTable = z.infer<typeof diningTableSchema>;
 
+/** 桌台档案建/改入参（web-management 店外配置，desktop 只读消费） */
+export const createDiningTableSchema = z.object({
+  name: z.string().trim().min(1, "桌台名称必填").max(32, "桌台名称过长"),
+  zone: z.string().trim().max(32, "区域名称过长").nullable().optional(),
+  capacity: z
+    .number()
+    .int("容纳人数须为整数")
+    .min(TABLE_SESSION_PARTY_SIZE_MIN, `容纳人数至少 ${TABLE_SESSION_PARTY_SIZE_MIN}`)
+    .max(TABLE_SESSION_PARTY_SIZE_MAX, `容纳人数至多 ${TABLE_SESSION_PARTY_SIZE_MAX}`),
+  status: z.enum(DINING_TABLE_STATUSES).default("ENABLED"),
+  sortOrder: z.number().int().default(0),
+});
+export type CreateDiningTableInput = z.infer<typeof createDiningTableSchema>;
+
+export const updateDiningTableSchema = createDiningTableSchema.partial();
+export type UpdateDiningTableInput = z.infer<typeof updateDiningTableSchema>;
+
+/** 桌台档案列表查询：门店必填（数据范围由后端二次校验） */
+export const listDiningTablesQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+});
+export type ListDiningTablesQuery = z.infer<typeof listDiningTablesQuerySchema>;
+
 /** 开台入参：桌台 + 就餐人数（1–99）；同桌已有 OPEN 会话由后端返回 409 */
 export const createTableSessionSchema = z.object({
   tableId: z.string().uuid("桌台 ID 须为 UUID"),

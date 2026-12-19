@@ -9,6 +9,9 @@ import type {
   CreateOrgUnitInput,
   CreateStoreGoodsInput,
   CreateStoreInput,
+  CreateDiningTableInput,
+  DiningTable,
+  UpdateDiningTableInput,
   Goods,
   GoodsScopesResult,
   GoodsSku,
@@ -95,4 +98,12 @@ export const storeApi = {
     http.post<StoreGoods>(`/store/stores/${storeId}/goods`, input),
   updateStoreGoods: (storeId: string, storeGoodsId: string, input: UpdateStoreGoodsInput) =>
     http.patch<StoreGoods>(`/store/stores/${storeId}/goods/${storeGoodsId}`, input),
+
+  // 桌台档案（店外配置，desktop 只读消费）
+  diningTables: (storeId: string) => http.get<DiningTable[]>(`/store/stores/${storeId}/tables`),
+  createDiningTable: (storeId: string, input: CreateDiningTableInput) =>
+    http.post<DiningTable>(`/store/stores/${storeId}/tables`, input),
+  updateDiningTable: (id: string, input: UpdateDiningTableInput) =>
+    http.patch<DiningTable>(`/store/tables/${id}`, input),
+  deleteDiningTable: (id: string) => http.delete(`/store/tables/${id}`),
 }

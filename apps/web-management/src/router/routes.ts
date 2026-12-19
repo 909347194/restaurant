@@ -61,6 +61,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'store/tables',
+    name: 'store-tables',
+    component: () => import('@/modules/store/views/DiningTablesView.vue'),
+    meta: { title: '桌台档案', group: '资源管理', roles: [...PAGE_ACCESS.diningTables] },
+  },
+  {
     path: 'stock/inventories',
     name: 'stock-inventories',
     component: () => import('@/modules/stock/views/InventoryView.vue'),

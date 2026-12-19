@@ -137,6 +137,10 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.STORE_MANAGER,
       ROLE_CODES.FINANCE,
     ]);
+    expect([...PAGE_ACCESS.diningTables]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
 
     for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -196,6 +200,7 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).toContain("PAGE_ACCESS.stockPurchasesRead");
     expect(src).toContain("PAGE_ACCESS.printManagement");
     expect(src).toContain("PAGE_ACCESS.dailySettlementRead");
+    expect(src).toContain("PAGE_ACCESS.diningTables");
     // stockAdjust 是库存页内按钮级门槛（无独立路由），其引用由下方后端路由断言与库存页组件保证
   });
 
@@ -235,6 +240,7 @@ describe("权限对齐：防硬编码漂移", () => {
       ["../src/modules/print/print.route.ts", "PAGE_ACCESS.printManagement"],
       ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlement"],
       ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlementRead"],
+      ["../src/modules/store/store.route.ts", "PAGE_ACCESS.diningTables"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);

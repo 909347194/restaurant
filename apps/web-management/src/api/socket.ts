@@ -51,14 +51,13 @@ export function connectSocket(): void {
   socket.on('connect', () => {
     connected.value = true
     serverReady.value = false
-    // 重连后重新订阅之前的门店（服务端按 Room 隔离，跨店账号需显式 join）
-    if (activeStoreId) {
-      socket?.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId: activeStoreId })
-    }
+    // 不在这里 join：服务端鉴权与初始 Room 在 READY 时完成，JOIN_STORE 只在 READY 后发一次。
+    // 重连同理——服务端会再次 READY，由 READY 处理器统一重新订阅，避免重复订阅。
   })
 
   socket.on(SOCKET_EVENTS.READY, () => {
     serverReady.value = true
+    // 唯一 join 入口：服务端已鉴权并完成初始 Room，此时显式加入目标门店 Room。
     if (activeStoreId) {
       socket?.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId: activeStoreId })
     }
@@ -91,7 +90,8 @@ export function refreshSocketToken(): void {
 /** 订阅某门店的实时事件（跨店账号切换门店时调用；单店账号传本店 ID 亦可） */
 export function subscribeStore(storeId: string): void {
   activeStoreId = storeId
-  if (socket?.connected) {
+  // 只在服务端 READY 后才 join；若在握手完成前调用，交给 READY 处理器补订阅。
+  if (serverReady.value && socket?.connected) {
     socket.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId })
   }
 }

@@ -1,7 +1,13 @@
 /** store route：只做路径映射；全部挂在 authenticate + requirePasswordChanged 之后。 */
 import { Router } from "express";
-import { ROLE_CODES } from "@restaurant/shared";
+import { PAGE_ACCESS, ROLE_CODES } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import {
+  createDiningTableHandler,
+  deleteDiningTableHandler,
+  listDiningTablesHandler,
+  updateDiningTableHandler,
+} from "./dining-table.controller.js";
 import {
   createOptionHandler,
   createGroupHandler,
@@ -90,3 +96,14 @@ storeRouter.get("/stores/:storeId/available-goods", listAvailableGoodsHandler);
 storeRouter.get("/stores/:storeId/goods", listStoreGoodsHandler);
 storeRouter.post("/stores/:storeId/goods", addStoreGoodsHandler);
 storeRouter.patch("/stores/:storeId/goods/:goodsId", updateStoreGoodsHandler);
+
+// 桌台档案：读供 desktop 开台消费（登录即可 + scope 过滤，无静态角色门槛）；
+// 写为店外管理配置动作，仅超管 + 店长（PAGE_ACCESS.diningTables），service 内二次校验范围。
+storeRouter.get("/stores/:storeId/tables", listDiningTablesHandler);
+storeRouter.post(
+  "/stores/:storeId/tables",
+  requireRoles(...PAGE_ACCESS.diningTables),
+  createDiningTableHandler,
+);
+storeRouter.patch("/tables/:id", requireRoles(...PAGE_ACCESS.diningTables), updateDiningTableHandler);
+storeRouter.delete("/tables/:id", requireRoles(...PAGE_ACCESS.diningTables), deleteDiningTableHandler);
