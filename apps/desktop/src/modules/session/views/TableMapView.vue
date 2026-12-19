@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * 桌图总览：按区域分组桌卡（空闲 / 用餐中 / 待清台 = 无会话 / OPEN / SETTLED）。
- * 点空闲桌 → 开台弹窗；点用餐中 → 点单页；点待清台 → 收款页（收银角色）。
+ * 点空闲桌 → 开台弹窗；点用餐中 → 点单页；点待清台 → 收银角色进收款页（结账/清台/继续加菜），
+ * 前厅服务员进点单页（页内可「继续加菜（重新开台）」后加菜，加完由收银线重新收款结账）。
  * 占用态由会话派生（D2），不落库；每 15 秒轮询刷新。
  */
 import { computed, onUnmounted, ref } from "vue";
@@ -143,11 +144,16 @@ function onTableClick(card: TableCard) {
     return;
   }
   if (card.session.status === "SETTLED") {
-    if (!canCheckout.value) {
-      toast.warning("该桌待收款清台，请联系店长或经理操作");
+    if (canCheckout.value) {
+      void router.push({ name: "session-checkout", params: { id: card.session.id } });
       return;
     }
-    void router.push({ name: "session-checkout", params: { id: card.session.id } });
+    if (canOpenTable.value) {
+      // 前厅服务员：进点单页，页内可「继续加菜（重新开台）」或查看账单
+      void router.push({ name: "session-order", params: { id: card.session.id } });
+      return;
+    }
+    toast.warning("该桌待收款清台，请联系店长或经理操作");
   }
 }
 

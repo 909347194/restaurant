@@ -50,17 +50,25 @@ export const orgClosure = pgTable(
 );
 
 /** 门店经营实体（与 STORE 类型组织单元一一对应） */
-export const stores = pgTable("stores", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  orgUnitId: uuid("org_unit_id").notNull().unique().references(() => orgUnits.id),
-  name: varchar("name", { length: 64 }).notNull(),
-  address: varchar("address", { length: 200 }),
-  phone: varchar("phone", { length: 20 }),
-  businessHours: varchar("business_hours", { length: 100 }),
-  status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const stores = pgTable(
+  "stores",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgUnitId: uuid("org_unit_id").notNull().unique().references(() => orgUnits.id),
+    name: varchar("name", { length: 64 }).notNull(),
+    address: varchar("address", { length: 200 }),
+    phone: varchar("phone", { length: 20 }),
+    businessHours: varchar("business_hours", { length: 100 }),
+    /** 门店级出单时机（迁移 0024）：ON_ORDER=落单即出后厨单；ON_PAY=收款后出后厨单 */
+    kitchenPrintTiming: varchar("kitchen_print_timing", { length: 16 }).notNull().default("ON_ORDER"),
+    status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("chk_stores_kitchen_print_timing", sql`${t.kitchenPrintTiming} in ('ON_ORDER','ON_PAY')`),
+  ],
+);
 
 /** 商品分类树（邻接表；层级浅，递归 CTE 即可，不必闭包） */
 export const categories = pgTable(

@@ -17,6 +17,7 @@ import {
   listTableSessionsHandler,
   mergeTableSessionHandler,
   openTableSessionByQrHandler,
+  reopenTableSessionHandler,
   settleTableSessionHandler,
   updateTableSessionHandler,
 } from "./table-session.controller.js";
@@ -55,4 +56,11 @@ tableSessionRouter.post(
   "/:id/close",
   requirePermission(PERMISSIONS.POS_CASHIER_WRITE),
   closeTableSessionHandler,
+);
+// 结账后加菜：待清台（SETTLED）重新打开为用餐中（OPEN）——前厅操作（pos:floor:write），
+// 加完菜按正常流程重新收款 + 结账；已清台（CLOSED）不可重开
+tableSessionRouter.post(
+  "/:id/reopen",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  reopenTableSessionHandler,
 );

@@ -378,6 +378,28 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
   return created!.taskNo;
 }
 
+/**
+ * 该业务单是否已建过某类打印任务（任意状态）。
+ * 供「出单时机」去重：落单已出后厨单的订单，收款时不再重复出厨单；门店中途切开关也不会双打。
+ */
+export async function hasBizTaskInTx(
+  tx: DbTx,
+  input: { storeId: string; bizType: PrintBizType; bizNo: string },
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: printTasks.id })
+    .from(printTasks)
+    .where(
+      and(
+        eq(printTasks.storeId, input.storeId),
+        eq(printTasks.bizType, input.bizType),
+        eq(printTasks.bizNo, input.bizNo),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
 /** 业务事件钩子安全版：savepoint 包裹，建单失败只告警，绝不让业务事务回滚。 */
 export async function safeEnqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Promise<string | null> {
   try {

@@ -8,6 +8,7 @@ export {
   dispatchPending,
   findTaskStoreByTaskNo,
   handlePrintAck,
+  hasBizTaskInTx,
   markStaleSentAsUnknown,
   safeEnqueueBizTaskTx,
   type BizPrintTaskInput,

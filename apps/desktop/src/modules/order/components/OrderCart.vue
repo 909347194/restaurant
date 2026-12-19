@@ -1,7 +1,12 @@
 <script setup lang="ts">
-/** 点单购物车：行数量/重量、备注、小计与落单（收款后出后厨单） */
+/**
+ * 点单购物车：行数量/重量、备注、小计与落单。
+ * 落单按钮按门店「出单时机」显示不同口径：ON_ORDER=落单即出厨单；ON_PAY=收款后出厨单。
+ * 会话已结账/非用餐中（locked）时禁止落单，需先由服务员「继续加菜（重新开台）」。
+ */
 import { computed, ref } from "vue";
 import { Trash2 } from "lucide-vue-next";
+import type { KitchenPrintTiming } from "@restaurant/shared";
 import { cartCount, cartTotal, lineAmount, lineUnitPrice, type CartLine } from "../cart";
 import { formatMoney } from "@/shared/utils/money";
 
@@ -9,6 +14,10 @@ const props = defineProps<{
   lines: CartLine[];
   submitting: boolean;
   tableName: string;
+  /** 门店级出单时机：落单即出厨单 / 收款后出厨单 */
+  printTiming: KitchenPrintTiming;
+  /** 会话非用餐中（已结账待清台/已清台等）：不可落单 */
+  locked: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -37,10 +46,17 @@ function changeRemark(line: CartLine, value: string) {
 }
 
 function submit() {
-  if (props.lines.length === 0 || props.submitting) return;
+  if (props.locked || props.lines.length === 0 || props.submitting) return;
   emit("submit", remark.value);
   remark.value = "";
 }
+
+const submitText = computed(() => {
+  if (props.locked) return "已结账，重新开台后可加菜";
+  if (props.submitting) return "落单中…";
+  if (props.printTiming === "ON_ORDER") return `落单并出后厨单 · ${props.tableName}`;
+  return `落单（收款后出厨单） · ${props.tableName}`;
+});
 </script>
 
 <template>
@@ -134,12 +150,15 @@ function submit() {
         <span class="text-2xl font-semibold tabular-nums">{{ formatMoney(total) }}</span>
       </div>
       <button
-        :disabled="lines.length === 0 || submitting"
+        :disabled="locked || lines.length === 0 || submitting"
         class="h-12 w-full rounded-lg bg-primary text-base font-semibold text-primary-foreground disabled:opacity-50"
         @click="submit"
       >
-        {{ submitting ? "落单中…" : `落单并打印后厨单 · ${props.tableName}` }}
+        {{ submitText }}
       </button>
+      <p v-if="locked" class="text-center text-xs text-amber-700">
+        本桌已结账（待清台）：顾客临时加菜请点上方「继续加菜（重新开台）」，加完需重新收款结账
+      </p>
     </div>
   </section>
 </template>

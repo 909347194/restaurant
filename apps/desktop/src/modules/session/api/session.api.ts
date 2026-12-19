@@ -24,6 +24,8 @@ export const tableSessionApi = {
   settle: (id: string) => http.post<TableSession>(`/table-sessions/${id}/settle`),
   /** 清台：SETTLED → CLOSED，重复清台幂等 */
   close: (id: string) => http.post<TableSession>(`/table-sessions/${id}/close`),
+  /** 结账后加菜：SETTLED（待清台）→ OPEN（用餐中），重新允许挂单加菜，加完需再次收款结账 */
+  reopen: (id: string) => http.post<TableSession>(`/table-sessions/${id}/reopen`),
   /** 扫码开台（D11 P3）：created=false 表示同桌已有会话，直接进入 */
   openByQr: (input: QrOpenTableSessionInput) =>
     http.post<QrOpenTableSessionResult>("/table-sessions/qr", input),

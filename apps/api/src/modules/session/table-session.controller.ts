@@ -14,6 +14,7 @@ import {
   getTableSession,
   listTableSessions,
   mergeTableSession,
+  reopenTableSession,
   settleTableSession,
   updateTableSession,
 } from "./table-session.service.js";
@@ -51,6 +52,11 @@ export async function settleTableSessionHandler(req: Request, res: Response): Pr
 
 export async function closeTableSessionHandler(req: Request, res: Response): Promise<void> {
   success(res, await closeTableSession(String(req.params.id)));
+}
+
+/** 结账后加菜：SETTLED → OPEN（需重新收款、结账） */
+export async function reopenTableSessionHandler(req: Request, res: Response): Promise<void> {
+  success(res, await reopenTableSession(String(req.params.id)));
 }
 
 /** 签发桌码：返回签名与扫码路径，管理端桌台页渲染成二维码 */

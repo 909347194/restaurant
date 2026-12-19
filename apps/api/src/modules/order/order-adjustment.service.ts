@@ -84,21 +84,31 @@ export async function createOrderAdjustment(
       const orderItemRows = await adjustmentRepo.listOrderItemsInTx(tx, order.id, itemIds);
       const byId = new Map(orderItemRows.map((row) => [row.id, row]));
       const returnedQuantities = await adjustmentRepo.sumReturnedQuantityInTx(tx, itemIds);
+      const returnedAmounts = await adjustmentRepo.sumReturnedAmountInTx(tx, itemIds);
 
       for (const item of items) {
         const orderItem = byId.get(item.orderItemId);
         if (!orderItem) {
           throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "退菜订单行不存在", 400);
         }
+        // 未收款划菜（voidedQuantity/voidedAmount）已退掉的部分不可再退：
+        // 可退数量 = 原数量 - 划菜数量 - 已售后退数量；可退金额 = 行快照金额 - 划菜金额。
+        const effectiveQuantity = orderItem.quantity - orderItem.voidedQuantity;
+        const effectiveAmount = money(Number(orderItem.lineAmount) - Number(orderItem.voidedAmount));
         const already = returnedQuantities.get(item.orderItemId) ?? 0;
-        if (already + item.quantity > orderItem.quantity) {
+        const returnable = effectiveQuantity - already;
+        if (returnable <= 0 || item.quantity > returnable) {
           throw new BusinessError(
             ERROR_CODES.CONFLICT,
-            `订单行「${orderItem.goodsName}」可退数量不足`,
+            `订单行「${orderItem.goodsName}」可退数量不足（剩余可退 ${Math.max(0, returnable)} 份）`,
             409,
           );
         }
-        const itemAmount = money((Number(orderItem.lineAmount) * item.quantity) / orderItem.quantity);
+        // 退完剩余全部数量时取「有效金额 - 已退金额」，避免分次按比例折算的尾差
+        const itemAmount =
+          item.quantity === returnable
+            ? money(effectiveAmount - (returnedAmounts.get(item.orderItemId) ?? 0))
+            : money((effectiveAmount * item.quantity) / effectiveQuantity);
         amount = money(amount + itemAmount);
         if (orderItem.goodsId) {
           const restored =
@@ -123,6 +133,8 @@ export async function createOrderAdjustment(
       }
     }
 
+    // 累计上限按「已收金额」：已收款订单 totalAmount 为收款时原值（未收款划菜已在下单阶段减掉应收），
+    // 故所有 adjustments（退款/退菜/折扣）累计不得超过 totalAmount。
     const existing = await adjustmentRepo.sumAmountByOrderIdInTx(tx, order.id);
     if (money(existing + amount) > Number(order.totalAmount)) {
       throw new BusinessError(

@@ -1,6 +1,9 @@
 /**
- * 售后调整路由：静态角色门槛来自 PAGE_ACCESS（财务 + 超管）。
- * 数据范围仍由 service 的 resolveStoreScope 按门店归属过滤。
+ * 售后调整路由：
+ * - 列表 GET：静态门槛 order:adjust:write（财务 + 超管），与管理端售后调整页 PAGE_ACCESS.orderAdjustments 对齐；
+ * - 登记 POST：order:adjust:write（财务/超管）或 pos:cashier:write（店长/经理，收银台现场对已收款订单退菜/退款），
+ *   任一命中即放行——门店现场退菜必须有受控通道，避免退款只能账外走现金。
+ * 数据范围仍由 service 的 resolveStoreScope 按门店归属过滤（门店线只能处理本店订单，财务/超管可跨店）。
  */
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
@@ -8,11 +11,15 @@ import { authenticate, requirePasswordChanged, requirePermission } from "../auth
 import { createOrderAdjustmentHandler, listOrderAdjustmentsHandler } from "./order-adjustment.controller.js";
 
 export const orderAdjustmentRouter: Router = Router();
-orderAdjustmentRouter.use(
-  authenticate,
-  requirePasswordChanged,
-  requirePermission(PERMISSIONS.ORDER_ADJUST_WRITE),
-);
+orderAdjustmentRouter.use(authenticate, requirePasswordChanged);
 
-orderAdjustmentRouter.post("/", createOrderAdjustmentHandler);
-orderAdjustmentRouter.get("/", listOrderAdjustmentsHandler);
+orderAdjustmentRouter.post(
+  "/",
+  requirePermission(PERMISSIONS.ORDER_ADJUST_WRITE, PERMISSIONS.POS_CASHIER_WRITE),
+  createOrderAdjustmentHandler,
+);
+orderAdjustmentRouter.get(
+  "/",
+  requirePermission(PERMISSIONS.ORDER_ADJUST_WRITE),
+  listOrderAdjustmentsHandler,
+);

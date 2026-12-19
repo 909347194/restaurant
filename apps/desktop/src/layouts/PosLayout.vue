@@ -154,6 +154,12 @@ async function onLogout() {
 function goSettings() {
   void router.push({ name: "settings" });
 }
+
+/** 锁屏页「切换工号」：结束当前会话回登录页（换班高频动作，不必输完密码再退出） */
+async function onSwitchAccount() {
+  locked.value = false;
+  await onLogout();
+}
 </script>
 
 <template>
@@ -247,6 +253,6 @@ function goSettings() {
       </main>
     </div>
 
-    <LockScreen v-if="locked" @unlocked="onUnlocked" />
+    <LockScreen v-if="locked" @unlocked="onUnlocked" @switch-account="onSwitchAccount" />
   </div>
 </template>

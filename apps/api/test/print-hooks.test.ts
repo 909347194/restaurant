@@ -131,6 +131,14 @@ beforeAll(async () => {
   fixedSgCId = await putOnSale(storeCId, fixedGoodsId, 30);
 
   cashierToken = await activeEmployee("钩子收银", [ROLE_CODES.MANAGER], storeAId);
+
+  // 本文件验证「先付后吃」口径：把 A 店显式切到 ON_PAY（收款后出后厨单）。
+  // 默认口径（新门店/迁移默认 ON_ORDER 落单即出后厨单）的用例见 store-order-ops.test.ts。
+  const switched = await request(app).patch(`/api/v1/store/stores/${storeAId}`).set(auth(superToken)).send({
+    kitchenPrintTiming: "ON_PAY",
+  });
+  expect(switched.status).toBe(200);
+  expect(switched.body.data.kitchenPrintTiming).toBe("ON_PAY");
 });
 
 describe("打印触发时机：收款才出单", () => {

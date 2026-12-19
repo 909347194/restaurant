@@ -137,6 +137,28 @@ export const PRINT_BIZ_ROUTING: Readonly<
   },
 });
 
+/**
+ * 门店级「出单时机」开关：后厨单（KITCHEN）何时下发打印。
+ * - ON_ORDER：落单即出后厨单——正餐「先吃后付」场景，下单后厨立刻开工，加菜即出加菜单；
+ * - ON_PAY：收款后才出后厨单——快餐/茶饮「先付后吃」场景，避免未收款先出餐、取消单残留。
+ * 结账单（RECEIPT）不受此开关影响，恒在收款成功时出；退款单（REFUND）恒在售后登记时出。
+ */
+export const KITCHEN_PRINT_TIMINGS = ["ON_ORDER", "ON_PAY"] as const;
+export type KitchenPrintTiming = (typeof KITCHEN_PRINT_TIMINGS)[number];
+
+export const KITCHEN_PRINT_TIMING_LABELS: Readonly<Record<KitchenPrintTiming, string>> = Object.freeze({
+  ON_ORDER: "落单即出后厨单",
+  ON_PAY: "收款后出后厨单",
+});
+
+export const KITCHEN_PRINT_TIMING_HINTS: Readonly<Record<KitchenPrintTiming, string>> = Object.freeze({
+  ON_ORDER: "正餐先吃后付：下单后厨立即出单，加菜即出加菜单；收款时只出结账单。",
+  ON_PAY: "快餐/茶饮先付后吃：落单不出纸，收款成功时同时出后厨单与结账单。",
+});
+
+/** 新建门店/历史门店的默认出单时机：落单即出后厨单（与迁移 0024 的 DEFAULT 一致） */
+export const DEFAULT_KITCHEN_PRINT_TIMING: KitchenPrintTiming = "ON_ORDER";
+
 /** 门店回执结果：L2 之前失败可重试；L2 之后无回执只能 UNKNOWN。 */
 export const PRINT_ACK_RESULT = Object.freeze({
   /** 已出纸成功 */

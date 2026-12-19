@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 空闲锁屏（现金安全，§5.2）：空闲 10 分钟自动锁屏，工号 + 密码解锁后回到原页面。
+ * 空闲锁屏（现金安全，§5.2）：空闲 10 分钟自动锁屏，工号 + 密码解锁后回到原页面；
+ * 换班/换人可直接「切换工号」退出当前账号回登录页（不必先输密码再退出）。
  * 锁屏时收银台内容整体不渲染（v-if），避免金额与订单暴露在屏幕上。
  */
 import { onMounted, ref } from "vue";
@@ -8,7 +9,7 @@ import { toast } from "vue-sonner";
 import { ApiError } from "@/api/http";
 import { useAuthStore } from "../stores/auth.store";
 
-const emit = defineEmits<{ unlocked: [] }>();
+const emit = defineEmits<{ unlocked: []; "switch-account": [] }>();
 const authStore = useAuthStore();
 const password = ref("");
 const errorMessage = ref("");
@@ -63,6 +64,14 @@ onMounted(() => {
         class="h-12 rounded-lg bg-primary text-lg font-medium text-primary-foreground disabled:opacity-60"
       >
         {{ submitting ? "验证中…" : "解锁" }}
+      </button>
+      <button
+        type="button"
+        class="h-10 rounded-lg border border-slate-600 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+        :disabled="submitting"
+        @click="emit('switch-account')"
+      >
+        切换工号（退出当前账号）
       </button>
     </form>
   </div>

@@ -1,14 +1,24 @@
 <script setup lang="ts">
 /**
- * 设置页（本机硬件配置）：
+ * 设置页（门店营业设置 + 本机硬件配置）：
+ * - 门店出单设置：门店级「出单时机」开关（落单即出后厨单 / 收款后出后厨单），店长/经理或超管可改，全店生效；
  * - 本机打印机绑定：云端打印设备编码 ↔ 本机物理连接（网口/USB/串口、纸宽、机型、编码）；
  * - 打印桥状态：登录会话、云端连接、门店、各打印机在线/缺纸/开盖、待打与今日打印；
  * - 本机测试打印（不依赖云端，装机验收 GB18030 中文与切刀）、开机自启、自动更新；
  * - 本机打印历史（主进程落盘，含发出前失败/结果未知原因），补打与确认在管理后台操作。
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
+import {
+  KITCHEN_PRINT_TIMINGS,
+  KITCHEN_PRINT_TIMING_HINTS,
+  KITCHEN_PRINT_TIMING_LABELS,
+  POS_ACCESS,
+  ROLE_CODES,
+  type KitchenPrintTiming,
+} from "@restaurant/shared";
 import {
   DEFAULT_BRIDGE_CONFIG,
   type BridgeConfigInput,
@@ -31,6 +41,9 @@ import {
 } from "@ipc/print-contract";
 import { desktop, isDesktop } from "@/shared/bridge";
 import { formatDateTime } from "@/shared/utils/date";
+import { useAuthStore } from "@/modules/auth/stores/auth.store";
+import { usePosStore } from "@/stores/pos.store";
+import { storeApi } from "@/modules/store/api/store.api";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 
 const PROFILE_OPTIONS = [
@@ -111,6 +124,41 @@ onUnmounted(() => {
   unsubscribeStatus?.();
   unsubscribeUpdate?.();
 });
+
+// ---------- 门店出单设置（门店级开关：全店收银台共用，店长/经理或超管可改） ----------
+const authStore = useAuthStore();
+const posStore = usePosStore();
+const queryClient = useQueryClient();
+const canEditTiming = computed(() => authStore.hasAnyRole([...POS_ACCESS.cashier, ROLE_CODES.SUPER_ADMIN]));
+const storesQuery = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
+const currentStore = computed(() => storesQuery.data.value?.find((s) => s.id === posStore.storeId) ?? null);
+const timingDraft = ref<KitchenPrintTiming>("ON_ORDER");
+watch(
+  currentStore,
+  (store) => {
+    if (store) timingDraft.value = store.kitchenPrintTiming;
+  },
+  { immediate: true },
+);
+const timingSaving = ref(false);
+const timingDirty = computed(
+  () => Boolean(currentStore.value) && timingDraft.value !== currentStore.value!.kitchenPrintTiming,
+);
+
+async function saveTiming() {
+  const store = currentStore.value;
+  if (!store || !canEditTiming.value || timingSaving.value || !timingDirty.value) return;
+  timingSaving.value = true;
+  try {
+    await storeApi.updateStore(store.id, { kitchenPrintTiming: timingDraft.value });
+    toast.success(`出单时机已设为「${KITCHEN_PRINT_TIMING_LABELS[timingDraft.value]}」，全店收银台立即生效`);
+    await queryClient.invalidateQueries({ queryKey: ["stores"] });
+  } catch {
+    // 请求层已提示（无权限 403 等）
+  } finally {
+    timingSaving.value = false;
+  }
+}
 
 // ---------- 状态展示 ----------
 
@@ -460,8 +508,54 @@ function addressPlaceholder(transport: PrinterTransport): string {
           </div>
         </section>
 
-        <!-- 右：状态与本机选项 -->
+        <!-- 右：门店出单设置 + 状态与本机选项 -->
         <div class="space-y-5 xl:col-span-2">
+          <section class="rounded-xl border bg-card p-5">
+            <div class="mb-1 flex items-center justify-between">
+              <h2 class="text-base font-semibold">门店出单设置</h2>
+              <span class="text-xs text-muted-foreground">{{ currentStore?.name ?? "未选择门店" }}</span>
+            </div>
+            <p class="mb-3 text-xs text-muted-foreground">
+              门店级「出单时机」，全店收银台共用；结账单（小票）不受影响，恒在收款成功时出。
+            </p>
+            <div class="space-y-2">
+              <label
+                v-for="timing in KITCHEN_PRINT_TIMINGS"
+                :key="timing"
+                class="flex items-start gap-2 rounded-lg border p-3 text-sm transition-colors"
+                :class="[
+                  timingDraft === timing ? 'border-primary bg-primary/5' : 'hover:bg-muted/50',
+                  !canEditTiming ? 'cursor-not-allowed opacity-80' : 'cursor-pointer',
+                ]"
+              >
+                <input
+                  v-model="timingDraft"
+                  type="radio"
+                  name="kitchen-print-timing"
+                  :value="timing"
+                  class="mt-1 size-4"
+                  :disabled="!canEditTiming || timingSaving || !currentStore"
+                />
+                <span class="min-w-0">
+                  <span class="block font-medium">{{ KITCHEN_PRINT_TIMING_LABELS[timing] }}</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">{{ KITCHEN_PRINT_TIMING_HINTS[timing] }}</span>
+                </span>
+              </label>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-2">
+              <span class="text-xs text-muted-foreground">
+                {{ canEditTiming ? "修改后对全店生效（含其他收银台）" : "仅店长/经理或超管可修改" }}
+              </span>
+              <button
+                class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                :disabled="!canEditTiming || !timingDirty || timingSaving"
+                @click="saveTiming"
+              >
+                {{ timingSaving ? "保存中…" : "保存出单时机" }}
+              </button>
+            </div>
+          </section>
+
           <section class="rounded-xl border bg-card p-5">
             <div class="mb-3 flex items-center justify-between">
               <h2 class="text-base font-semibold">运行状态</h2>

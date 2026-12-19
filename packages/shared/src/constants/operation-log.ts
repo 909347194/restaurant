@@ -8,6 +8,8 @@ export const OPERATION_LOG_ACTION_TYPES = [
   "PRICE_CHANGE",
   "COMP",
   "ORDER_CANCEL",
+  "ORDER_ITEM_VOID",
+  "TABLE_REOPEN",
   "RBAC_CONFIG_CHANGE",
   "ITEM_STATUS_CHANGE",
 ] as const;
@@ -17,6 +19,8 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
   PRICE_CHANGE: "改价",
   COMP: "免单",
   ORDER_CANCEL: "取消订单",
+  ORDER_ITEM_VOID: "退菜（划菜）",
+  TABLE_REOPEN: "重新开台",
   RBAC_CONFIG_CHANGE: "权限配置变更",
   ITEM_STATUS_CHANGE: "沽清/售罄",
 };
@@ -25,6 +29,7 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
 export const OPERATION_LOG_TARGET_TYPES = [
   "ORDER",
   "ORDER_ITEM",
+  "TABLE_SESSION",
   "STORE_GOODS",
   "RBAC",
   "OTHER",
@@ -34,6 +39,7 @@ export type OperationLogTargetType = (typeof OPERATION_LOG_TARGET_TYPES)[number]
 export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string> = {
   ORDER: "订单",
   ORDER_ITEM: "订单行",
+  TABLE_SESSION: "桌台会话",
   STORE_GOODS: "门店菜品",
   RBAC: "角色权限",
   OTHER: "其他",
@@ -41,4 +47,4 @@ export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string>
 
 /** 操作日志范围口径说明（管理端页面提示用，与实现一致）。 */
 export const OPERATION_LOG_SCOPE_NOTE =
-  "仅登记关键操作：改价、免单、取消订单、沽清/售罄与权限配置变更；数据范围按门店归属控制。";
+  "仅登记关键操作：改价、免单、取消订单、退菜（划菜）、重新开台、沽清/售罄与权限配置变更；数据范围按门店归属控制。";

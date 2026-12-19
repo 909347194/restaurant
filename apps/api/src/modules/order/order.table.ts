@@ -84,12 +84,20 @@ export const orderItems = pgTable(
     skuName: varchar("sku_name", { length: 32 }),
     skuPriceAdjust: numeric("sku_price_adjust", { precision: 10, scale: 2 }).notNull().default("0"),
     modifiersSnapshot: jsonb("modifiers_snapshot").notNull().default([]),
+    /** 未收款划菜（迁移 0025）：快照原值不动，另记已退数量/金额；有效量额 = 原值 - 已退 */
+    voidedQuantity: integer("voided_quantity").notNull().default(0),
+    voidedAmount: numeric("voided_amount", { precision: 10, scale: 2 }).notNull().default("0"),
+    voidReason: varchar("void_reason", { length: 200 }),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedByName: varchar("voided_by_name", { length: 32 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     unique("uq_order_items_line").on(t.orderId, t.lineNo),
     index("idx_order_items_order").on(t.orderId),
     check("chk_order_items_pricing_type", sql`${t.pricingType} in ('FIXED','WEIGHTED')`),
+    check("chk_order_items_voided_qty", sql`${t.voidedQuantity} >= 0 and ${t.voidedQuantity} <= ${t.quantity}`),
+    check("chk_order_items_voided_amount", sql`${t.voidedAmount} >= 0 and ${t.voidedAmount} <= ${t.lineAmount}`),
   ],
 );
 

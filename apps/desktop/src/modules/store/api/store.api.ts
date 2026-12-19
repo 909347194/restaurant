@@ -9,12 +9,19 @@ import type {
   Store,
   StoreGoods,
   UpdateStoreGoodsInput,
+  UpdateStoreInput,
 } from "@restaurant/shared";
 import { http } from "@/api/http";
 
-/** 收银台只读消费后台配置（D1：桌台/商品/价格全部由 web 管理端维护） */
+/**
+ * 门店配置：商品/价格/桌台档案由 web 管理端维护，收银台只读消费；
+ * 例外是门店级「出单时机」开关，店长/经理可在收银台设置页直接切换（后端字段级权限校验）。
+ */
 export const storeApi = {
   stores: () => http.get<Store[]>("/store/stores"),
+  /** 更新门店设置（目前收银台仅用做出单时机切换，需 pos:cashier:write 或超管） */
+  updateStore: (storeId: string, input: UpdateStoreInput) =>
+    http.patch<Store>(`/store/stores/${storeId}`, input),
   storeGoods: (storeId: string, params: Partial<ListStoreGoodsQuery>) =>
     http.get<PageData<StoreGoods>>(`/store/stores/${storeId}/goods`, { params }),
   availableGoods: (storeId: string, params: Partial<AvailableGoodsQuery>) =>

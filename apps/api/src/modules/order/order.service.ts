@@ -15,6 +15,7 @@ import {
   type OrderStatus,
   type PayOrderInput,
   type UpdateOrderStatusInput,
+  type VoidOrderItemInput,
 } from "@restaurant/shared";
 import { and, count, eq, inArray } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
@@ -31,7 +32,7 @@ import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, stores, storeGoods } from "../store/store.table.js";
 import { employees } from "../employee/employee.table.js";
-import { safeEnqueueBizTaskTx } from "../print/print.index.js";
+import { hasBizTaskInTx, safeEnqueueBizTaskTx } from "../print/print.index.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
@@ -275,17 +276,48 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       remark: input.remark ?? null,
     });
 
-    await orderRepo.insertItemsInTx(
+    const insertedItems = await orderRepo.insertItemsInTx(
       tx,
       itemRows.map((r) => ({ ...r, orderId: orderRow.id })),
     );
-    // 下单不打印：后厨单与 KDS 接单、库存扣减一样以「收款成功」为触发点，
-    // 避免未收款先出餐、取消单残留未下发任务。
-    return orderRow;
+
+    // 出单时机（门店级开关，迁移 0024）：ON_ORDER=落单即出后厨单（正餐先吃后付，加菜单同样即时出单）；
+    // ON_PAY=落单不打印，等收款成功时再由 payOrder 统一出后厨单 + 结账单。
+    // 建单失败由 safeEnqueueBizTaskTx 包 savepoint 兜底：未配置后厨机/打印异常不阻断落单。
+    const [storeSetting] = await tx
+      .select({ kitchenPrintTiming: stores.kitchenPrintTiming })
+      .from(stores)
+      .where(eq(stores.id, input.storeId))
+      .limit(1);
+    let kitchenTaskNo: string | null = null;
+    if (storeSetting?.kitchenPrintTiming === "ON_ORDER") {
+      const [operator] = await tx
+        .select({ name: employees.name })
+        .from(employees)
+        .where(eq(employees.id, createdBy))
+        .limit(1);
+      kitchenTaskNo = await safeEnqueueBizTaskTx(tx, {
+        storeId: input.storeId,
+        bizType: PRINT_BIZ_TYPE.KITCHEN,
+        bizNo: orderRow.orderNo,
+        payload: buildKitchenPrintPayload({
+          orderNo: orderRow.orderNo,
+          tableNo: orderRow.tableNo,
+          remark: orderRow.remark,
+          items: insertedItems,
+          createdAt: orderRow.createdAt,
+        }),
+        operatorId: createdBy,
+        operatorName: operator?.name ?? "收银台",
+      });
+    }
+    return { orderRow, kitchenTaskNo };
   });
 
-  const items = await orderRepo.listItems(result.id);
-  return toOrder(result, items);
+  // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已落单）
+  if (result.kitchenTaskNo) await pushPendingToStore(input.storeId);
+  const items = await orderRepo.listItems(result.orderRow.id);
+  return toOrder(result.orderRow, items);
 }
 
 /** 订单列表（数据范围内）；详情通过 getOrder 单独取 */
@@ -405,8 +437,10 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       pinoLogger.warn({ err, orderId: id }, "stock deduction event failed; payment kept");
     }
 
-    // 业务事件：收款成功才出后厨单 + 结账单（与 KDS 接单、库存扣减同一触发点）。
-    // 门店未配置对应设备时跳过该张，不阻断收款。
+    // 业务事件：收款成功出结账单；后厨单按门店「出单时机」决定是否此时补出——
+    // - ON_ORDER 门店：落单时已建过后厨单（按 bizNo 查重），这里不再重复出纸；
+    //   若落单时未配置后厨机导致没建过任务，收款时补出一次（后厨确实没收到单）。
+    // - ON_PAY 门店：落单未出纸，这里出后厨单 + 结账单（与 KDS 接单、库存扣减同一触发点）。
     const [storeRow] = await tx
       .select({ name: stores.name })
       .from(stores)
@@ -418,17 +452,24 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       operatorId: paidBy,
       operatorName: operator.name,
     };
-    const kitchenTaskNo = await safeEnqueueBizTaskTx(tx, {
-      ...printInput,
+    const kitchenAlreadyQueued = await hasBizTaskInTx(tx, {
+      storeId: row.storeId,
       bizType: PRINT_BIZ_TYPE.KITCHEN,
-      payload: buildKitchenPrintPayload({
-        orderNo: row.orderNo,
-        tableNo: row.tableNo,
-        remark: row.remark,
-        items: itemRows,
-        createdAt: row.createdAt,
-      }),
+      bizNo: row.orderNo,
     });
+    const kitchenTaskNo = kitchenAlreadyQueued
+      ? null
+      : await safeEnqueueBizTaskTx(tx, {
+          ...printInput,
+          bizType: PRINT_BIZ_TYPE.KITCHEN,
+          payload: buildKitchenPrintPayload({
+            orderNo: row.orderNo,
+            tableNo: row.tableNo,
+            remark: row.remark,
+            items: itemRows,
+            createdAt: row.createdAt,
+          }),
+        });
     const receiptTaskNo = await safeEnqueueBizTaskTx(tx, {
       ...printInput,
       bizType: PRINT_BIZ_TYPE.RECEIPT,
@@ -561,6 +602,148 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   return order;
 }
 
+/**
+ * 未收款订单行级退菜（划菜）：
+ * - 仅 CREATED（待收款）订单可划菜：钱未收，直接减少应收；已收款订单退菜走售后退款（order_adjustments）。
+ * - 行快照原值（quantity/lineAmount）永不改写，累计 voidedQuantity/voidedAmount；
+ *   有效数量 = quantity - voidedQuantity，有效金额 = lineAmount - voidedAmount。
+ * - 订单 total_amount 同步为有效应收（= Σ 有效行金额），收款/交班/销售报表读同一口径。
+ * - 全部订单行退完时订单一并置 CANCELLED（原因「全部退菜：…」），避免留下 0 元待收款单。
+ * - 同事务写操作日志 ORDER_ITEM_VOID；事务内锁订单头，与收款/取消/并发划菜串行。
+ */
+export async function voidOrderItem(
+  orderId: string,
+  itemId: string,
+  input: VoidOrderItemInput,
+): Promise<Order> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  const result = await db.transaction(async (tx) => {
+    const locked = await orderRepo.lockByIdInTx(tx, orderId);
+    if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+    const row = locked as OrderRow;
+    assertStoreInScope(scope, row.storeId);
+    await assertDayWritable(row.storeId, tx, beijingBizDate(row.createdAt));
+    if (row.status !== "CREATED") {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `订单当前状态「${row.status}」不可划菜；已收款订单请走售后退菜（退款）`,
+        409,
+      );
+    }
+
+    const items = await orderRepo.listItemsInTx(tx, orderId);
+    const target = items.find((item) => item.id === itemId);
+    if (!target) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单行不存在", 404);
+
+    const remainingQty = target.quantity - target.voidedQuantity;
+    if (remainingQty <= 0) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, `「${target.goodsName}」已全部退菜，无可退数量`, 409);
+    }
+    let voidQty: number;
+    if (target.pricingType === "WEIGHTED") {
+      // 称重行 quantity 恒为 1、金额由重量决定：只支持整行退菜，不做部分折算
+      if (input.quantity !== undefined && input.quantity !== remainingQty) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `称重商品「${target.goodsName}」仅支持整行退菜`,
+          400,
+        );
+      }
+      voidQty = remainingQty;
+    } else {
+      voidQty = input.quantity ?? remainingQty;
+      if (voidQty > remainingQty) {
+        throw new BusinessError(
+          ERROR_CODES.CONFLICT,
+          `「${target.goodsName}」剩余可退 ${remainingQty} 份，不能退 ${voidQty} 份`,
+          409,
+        );
+      }
+    }
+
+    const lineAmount = Number(target.lineAmount);
+    const newVoidedQty = target.voidedQuantity + voidQty;
+    // 退完全部数量时直接取剩余行金额，避免比例折算的四舍五入残差
+    const newVoidedAmount =
+      newVoidedQty >= target.quantity ? lineAmount : money((lineAmount * newVoidedQty) / target.quantity);
+    const voidAmount = money(newVoidedAmount - Number(target.voidedAmount));
+    const now = new Date();
+
+    const updatedItem = await orderRepo.updateItemVoidInTx(tx, itemId, {
+      voidedQuantity: newVoidedQty,
+      voidedAmount: String(newVoidedAmount),
+      voidReason: input.reason,
+      voidedAt: now,
+      voidedByName: operator.name,
+    });
+
+    const newTotal = money(
+      items.reduce((sum, item) => {
+        if (item.id === itemId) return sum + (lineAmount - newVoidedAmount);
+        return sum + (Number(item.lineAmount) - Number(item.voidedAmount));
+      }, 0),
+    );
+    let updatedOrder = await orderRepo.updateTotalAmountInTx(tx, orderId, String(newTotal));
+
+    const allVoided = items.every((item) =>
+      item.id === itemId ? newVoidedQty >= item.quantity : item.voidedQuantity >= item.quantity,
+    );
+    if (allVoided) {
+      const cancelReason = `全部退菜：${input.reason}`.slice(0, 200);
+      updatedOrder = await orderRepo.updateStatusInTx(tx, orderId, {
+        status: "CANCELLED",
+        cancelledAt: now,
+        cancelReason,
+      });
+      await recordOperationLogTx(tx, {
+        storeId: row.storeId,
+        action: "ORDER_CANCEL",
+        targetType: "ORDER",
+        targetId: row.id,
+        targetLabel: row.orderNo,
+        before: { status: row.status },
+        after: { status: "CANCELLED" },
+        reason: cancelReason,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
+
+    await recordOperationLogTx(tx, {
+      storeId: row.storeId,
+      action: "ORDER_ITEM_VOID",
+      targetType: "ORDER_ITEM",
+      targetId: target.id,
+      targetLabel: `${row.orderNo} ${target.goodsName}`.slice(0, 120),
+      before: {
+        quantity: target.quantity,
+        voidedQuantity: target.voidedQuantity,
+        voidedAmount: Number(target.voidedAmount),
+        orderTotal: Number(row.totalAmount),
+      },
+      after: {
+        quantity: target.quantity,
+        voidedQuantity: newVoidedQty,
+        voidedAmount: newVoidedAmount,
+        voidedThisTime: voidQty,
+        voidAmount,
+        orderTotal: newTotal,
+        ...(allVoided ? { orderStatus: "CANCELLED" } : {}),
+      },
+      reason: input.reason,
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+
+    return { updatedOrder: updatedOrder!, updatedItem: updatedItem! };
+  });
+
+  const items = await orderRepo.listItems(orderId);
+  return toOrder(result.updatedOrder, items);
+}
 
 // ---------- 供 session 模块复用的会话订单视图（跨模块经 order.index 门面） ----------
 

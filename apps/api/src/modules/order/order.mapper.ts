@@ -24,6 +24,9 @@ export function toOrderItem(row: OrderItemRow): OrderItem {
     skuName: row.skuName,
     skuPriceAdjust: Number(row.skuPriceAdjust),
     modifiersSnapshot: (row.modifiersSnapshot ?? []) as ModifierSnapshot[],
+    voidedQuantity: row.voidedQuantity ?? 0,
+    voidedAmount: Number(row.voidedAmount ?? 0),
+    voidReason: row.voidReason ?? null,
   };
 }
 

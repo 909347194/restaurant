@@ -5,6 +5,7 @@ import type {
   PageData,
   PayOrderInput,
   UpdateOrderStatusInput,
+  VoidOrderItemInput,
 } from "@restaurant/shared";
 import { http } from "@/api/http";
 
@@ -17,4 +18,10 @@ export const orderApi = {
     http.patch<Order>(`/orders/${id}/status`, input),
   /** 收款走专用接口：服务端算找零、记收款人快照 */
   pay: (id: string, input: PayOrderInput) => http.post<Order>(`/orders/${id}/pay`, input),
+  /**
+   * 未收款订单行级退菜（划菜）：数量缺省=退整行剩余，金额由服务端按行快照折算；
+   * 订单应收同步减少，全部退完自动取消订单。已收款订单请走售后退菜（orderAdjustmentApi）。
+   */
+  voidItem: (orderId: string, itemId: string, input: VoidOrderItemInput) =>
+    http.post<Order>(`/orders/${orderId}/items/${itemId}/void`, input),
 };

@@ -20,6 +20,7 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { getAuthState } from "../employee/employee.index.js";
+import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
   aggregateOrdersBySessions,
   countUnpaidOrdersInTx,
@@ -281,6 +282,48 @@ export async function settleTableSession(id: string): Promise<TableSession> {
       );
     }
     await sessionRepo.updateInTx(tx, id, { status: "SETTLED", settledAt: new Date() });
+  });
+
+  return buildDetail(id);
+}
+
+/**
+ * 结账后加菜：SETTLED（待清台）→ OPEN（用餐中），重新允许挂单加菜，加完需再次收款 + 结账。
+ * - 仅 SETTLED 可重开：OPEN 幂等返回；CLOSED（已清台释放桌台）/ABANDONED 不可重开，须新开台；
+ * - 同事务写操作日志 TABLE_REOPEN（谁在什么时候把已结账的桌重新打开）；
+ * - 与 settle/close/挂单加菜同用会话行锁串行，杜绝「刚清台又重开」的竞态。
+ */
+export async function reopenTableSession(id: string): Promise<TableSession> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  await db.transaction(async (tx) => {
+    const session = await sessionRepo.lockByIdInTx(tx, id);
+    if (!session) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台会话不存在", 404);
+    assertStoreInScope(scope, session.storeId);
+    if (session.status === "OPEN") return;
+    if (session.status !== "SETTLED") {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `会话当前${statusLabel(session.status)}，不可重新开台加菜；请为新到顾客重新开台`,
+        409,
+      );
+    }
+    await sessionRepo.updateInTx(tx, id, { status: "OPEN", settledAt: null });
+    const tableName = (await sessionRepo.tableNameInTx(tx, session.tableId)) ?? session.tableId;
+    await recordOperationLogTx(tx, {
+      storeId: session.storeId,
+      action: "TABLE_REOPEN",
+      targetType: "TABLE_SESSION",
+      targetId: session.id,
+      targetLabel: tableName.slice(0, 120),
+      before: { status: "SETTLED" },
+      after: { status: "OPEN" },
+      reason: "结账后继续加菜，重新开台",
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
   });
 
   return buildDetail(id);

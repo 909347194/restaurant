@@ -259,4 +259,47 @@ export const orderRepo = {
       .returning();
     return row ?? null;
   },
+
+  // ---------- 未收款划菜（退菜）事务单元：调用方须已锁订单头 ----------
+
+  /** 事务内锁订单头：串行化同一订单的并发划菜/取消/收款 */
+  async lockByIdInTx(tx: Tx, id: string): Promise<OrderRow | null> {
+    const [row] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+    return row ?? null;
+  },
+
+  /** 事务内读全部订单行（按行号升序），用于重算有效应收 */
+  async listItemsInTx(tx: Tx, orderId: string): Promise<OrderItemRow[]> {
+    return tx.select().from(orderItems).where(eq(orderItems.orderId, orderId)).orderBy(asc(orderItems.lineNo));
+  },
+
+  /** 事务内写订单行已退数量/金额与留痕（快照原值 quantity/line_amount 不动） */
+  async updateItemVoidInTx(
+    tx: Tx,
+    itemId: string,
+    patch: {
+      voidedQuantity: number;
+      voidedAmount: string;
+      voidReason: string;
+      voidedAt: Date;
+      voidedByName: string;
+    },
+  ): Promise<OrderItemRow | null> {
+    const [row] = await tx
+      .update(orderItems)
+      .set(patch)
+      .where(eq(orderItems.id, itemId))
+      .returning();
+    return row ?? null;
+  },
+
+  /** 事务内回写订单有效应收（未收款划菜后 total_amount = Σ 有效行金额） */
+  async updateTotalAmountInTx(tx: Tx, id: string, totalAmount: string): Promise<OrderRow | null> {
+    const [row] = await tx
+      .update(orders)
+      .set({ totalAmount, updatedAt: new Date() })
+      .where(eq(orders.id, id))
+      .returning();
+    return row ?? null;
+  },
 };

@@ -1,0 +1,195 @@
+<script setup lang="ts">
+/**
+ * 退菜弹窗（未收款划菜 / 已收款售后退菜共用）：
+ * - 数量：计件行可选 1..可退上限（默认 1，可一键「全部」）；称重行仅支持整行退；
+ * - 金额：只做即时预览，最终以后端按行快照计算为准（退剩余数量时取整、无尾差）；
+ * - 原因必填（2-200 字），与后端校验一致，同时写入操作日志/售后记录留痕。
+ */
+import { computed, ref, watch } from "vue";
+import { toast } from "vue-sonner";
+import { orderNetAmount, type Order, type OrderItem } from "@restaurant/shared";
+import { formatMoney, roundMoney } from "@/shared/utils/money";
+import { returnedAmountByItem, returnedQuantityByItem, type ItemOpMode } from "../order-item-ops";
+import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
+
+const props = defineProps<{
+  open: boolean;
+  mode: ItemOpMode;
+  order: Order | null;
+  item: OrderItem | null;
+  /** 当前可退/可划上限（与服务端同口径：原数量 - 已划 - 已售后退） */
+  returnable: number;
+  submitting: boolean;
+}>();
+
+const emit = defineEmits<{
+  "update:open": [value: boolean];
+  confirm: [payload: { quantity: number; reason: string }];
+}>();
+
+const quantity = ref(1);
+const reason = ref("");
+
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) return;
+    quantity.value = 1;
+    reason.value = "";
+  },
+);
+
+const isWeighted = computed(() => props.item?.pricingType === "WEIGHTED");
+const needsWholeLine = computed(() => isWeighted.value || props.returnable <= 1);
+const isVoid = computed(() => props.mode === "void");
+
+const clampedQty = computed(() => {
+  if (needsWholeLine.value) return 1;
+  const q = Math.round(Number(quantity.value));
+  if (!Number.isFinite(q) || q < 1) return 1;
+  return Math.min(q, props.returnable);
+});
+
+/** 行有效数量 / 有效金额（原快照 - 未收款阶段已划掉的量额） */
+const effectiveQty = computed(() => {
+  const item = props.item;
+  if (!item) return 0;
+  return Math.max(0, item.quantity - (item.voidedQuantity ?? 0));
+});
+const effectiveAmount = computed(() => {
+  const item = props.item;
+  if (!item) return 0;
+  return Math.max(0, roundMoney(item.lineAmount - (item.voidedAmount ?? 0)));
+});
+
+/** 即时预览：本次退菜金额、退后本单剩余金额（最终以后端为准） */
+const preview = computed(() => {
+  const item = props.item;
+  const order = props.order;
+  if (!item || !order) return { amount: 0, remainingTotal: 0 };
+  const q = clampedQty.value;
+  if (isVoid.value) {
+    const newVoidedQty = (item.voidedQuantity ?? 0) + q;
+    const newVoidedAmount =
+      newVoidedQty >= item.quantity ? item.lineAmount : roundMoney((item.lineAmount * newVoidedQty) / item.quantity);
+    const amount = roundMoney(newVoidedAmount - (item.voidedAmount ?? 0));
+    return { amount, remainingTotal: Math.max(0, roundMoney(order.totalAmount - amount)) };
+  }
+  // 已收款售后退菜：按有效金额/有效数量折算；退完剩余数量时直接取「有效金额 - 已退金额」避免尾差
+  const returnedQty = returnedQuantityByItem(order).get(item.id) ?? 0;
+  const returnedAmount = returnedAmountByItem(order).get(item.id) ?? 0;
+  const remainingQty = Math.max(0, effectiveQty.value - returnedQty);
+  const amount =
+    q >= remainingQty
+      ? roundMoney(effectiveAmount.value - returnedAmount)
+      : roundMoney((effectiveAmount.value * q) / effectiveQty.value);
+  return { amount, remainingTotal: Math.max(0, roundMoney(orderNetAmount(order) - amount)) };
+});
+
+function step(delta: number) {
+  if (needsWholeLine.value) return;
+  quantity.value = Math.min(props.returnable, Math.max(1, clampedQty.value + delta));
+}
+
+function setAll() {
+  if (needsWholeLine.value) return;
+  quantity.value = props.returnable;
+}
+
+function confirm() {
+  const text = reason.value.trim();
+  if (text.length < 2) {
+    toast.warning("请填写退菜原因（至少 2 个字）");
+    return;
+  }
+  emit("confirm", { quantity: clampedQty.value, reason: text });
+}
+
+const description = computed(() => {
+  if (!props.order || !props.item) return "";
+  const base = `订单 ${props.order.orderNo} · ${props.item.goodsName}`;
+  return isVoid.value
+    ? `${base}（${props.item.quantity}${props.item.unit}，可划 ${props.returnable}）。未收款前直接划菜，本单应收同步减少；全部退完订单自动取消。`
+    : `${base}（${props.item.quantity}${props.item.unit}，可退 ${props.returnable}）。已收款订单走售后退款，退款金额按行快照折算并回补库存。`;
+});
+</script>
+
+<template>
+  <ConfirmDialog
+    :open="props.open"
+    :title="isVoid ? '退菜（未收款划菜）' : '售后退菜（已收款退款）'"
+    :description="description"
+    :confirm-text="isVoid ? `确认退菜（应收 -${formatMoney(preview.amount)}）` : `确认退菜并退款 ${formatMoney(preview.amount)}`"
+    danger
+    :loading="props.submitting"
+    @update:open="(value) => emit('update:open', value)"
+    @confirm="confirm"
+  >
+    <div class="mt-4 space-y-3">
+      <!-- 数量：称重行/单件行整行退；计件多件可选部分数量 -->
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-sm font-medium">退菜数量</span>
+        <div v-if="!needsWholeLine" class="flex items-center gap-2">
+          <button
+            type="button"
+            class="h-9 w-9 rounded-md border text-lg leading-none hover:bg-muted disabled:opacity-40"
+            :disabled="props.submitting || clampedQty <= 1"
+            @click="step(-1)"
+          >
+            −
+          </button>
+          <span class="w-10 text-center text-base font-semibold tabular-nums">{{ clampedQty }}</span>
+          <button
+            type="button"
+            class="h-9 w-9 rounded-md border text-lg leading-none hover:bg-muted disabled:opacity-40"
+            :disabled="props.submitting || clampedQty >= props.returnable"
+            @click="step(1)"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            class="ml-1 h-9 rounded-md border px-2.5 text-xs hover:bg-muted disabled:opacity-40"
+            :disabled="props.submitting || clampedQty >= props.returnable"
+            @click="setAll"
+          >
+            全部 {{ props.returnable }}
+          </button>
+        </div>
+        <span v-else class="text-sm text-muted-foreground">
+          {{ isWeighted ? "称重商品仅支持整行退" : `整行退（1${props.item?.unit ?? ""}）` }}
+        </span>
+      </div>
+
+      <!-- 金额预览（后端为准） -->
+      <div class="grid grid-cols-2 gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+        <div>
+          <div class="text-muted-foreground">{{ isVoid ? "本单应收减少（预估）" : "本次退款（预估）" }}</div>
+          <div class="mt-0.5 text-base font-semibold text-destructive tabular-nums">{{ formatMoney(preview.amount) }}</div>
+        </div>
+        <div>
+          <div class="text-muted-foreground">{{ isVoid ? "退后本单应收" : "退后本单净额" }}</div>
+          <div class="mt-0.5 text-base font-semibold tabular-nums">{{ formatMoney(preview.remainingTotal) }}</div>
+        </div>
+      </div>
+
+      <p v-if="isVoid" class="rounded-md bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+        提示：门店若为「落单即出后厨单」，该菜可能已出厨单/在制，请同时口头通知后厨划单。
+      </p>
+
+      <div>
+        <label class="mb-1.5 block text-sm font-medium" :for="isVoid ? 'void-reason' : 'return-reason'">退菜原因</label>
+        <input
+          :id="isVoid ? 'void-reason' : 'return-reason'"
+          v-model="reason"
+          type="text"
+          maxlength="200"
+          :placeholder="isVoid ? '如：客人临时不要了 / 点错菜（2-200 字）' : '如：菜品质量问题 / 上错菜（2-200 字）'"
+          class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
+          :disabled="props.submitting"
+          @keydown.enter.prevent="confirm"
+        />
+      </div>
+    </div>
+  </ConfirmDialog>
+</template>

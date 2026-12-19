@@ -60,3 +60,13 @@ export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[
 /** 后厨大屏关注的状态：已收款待接单 + 制作中 */
 export const KDS_TICKET_STATUSES = ["PAID", "PREPARING"] as const;
 export type KdsTicketStatus = (typeof KDS_TICKET_STATUSES)[number];
+
+/** 订单行有效数量：原数量 - 已退（划菜）数量；称重行 quantity 恒为 1，整行退后为 0 */
+export function orderItemEffectiveQuantity(item: { quantity: number; voidedQuantity?: number | null }): number {
+  return Math.max(0, item.quantity - (item.voidedQuantity ?? 0));
+}
+
+/** 订单行有效金额：下单快照金额 - 已退（划菜）金额 */
+export function orderItemEffectiveAmount(item: { lineAmount: number; voidedAmount?: number | null }): number {
+  return Math.max(0, Math.round((item.lineAmount - (item.voidedAmount ?? 0)) * 100) / 100);
+}

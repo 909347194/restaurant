@@ -6,6 +6,7 @@
  *       只改 status 额外放行 pos:floor:write（前厅要能报「卖完了」，不必等店长）。
  */
 import {
+  DEFAULT_KITCHEN_PRINT_TIMING,
   ERROR_CODES,
   HQ_UNIT_CODE,
   PERMISSIONS,
@@ -127,6 +128,7 @@ function toStore(row: StoreRow): Store {
     address: row.address,
     phone: row.phone,
     businessHours: row.businessHours,
+    kitchenPrintTiming: row.kitchenPrintTiming as Store["kitchenPrintTiming"],
     status: row.status as Store["status"],
     createdAt: row.createdAt.toISOString(),
   };
@@ -279,6 +281,7 @@ export async function createStore(input: CreateStoreInput): Promise<Store> {
       address: input.address ?? null,
       phone: input.phone ?? null,
       businessHours: input.businessHours ?? null,
+      kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
       status: "ACTIVE",
     });
     return toStore(row);
@@ -306,10 +309,20 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
   await getStoreInScope(id);
   const scope = await resolveStoreScope();
   requireWritable(scope);
+  // 字段级功能权限：出单时机是收银动线设置，只给收银线（店长/经理）与总部配置写（超管）；
+  // 普通员工/厨师线即使能改门店其他资料也不能切换全店出单口径。
+  if (input.kitchenPrintTiming !== undefined) {
+    assertPermission(
+      "无门店出单时机设置权限（需店长/经理或超管）",
+      PERMISSIONS.POS_CASHIER_WRITE,
+      PERMISSIONS.STORE_CONFIG_WRITE,
+    );
+  }
   const patch: Partial<StoreRow> = {};
   if (input.address !== undefined) patch.address = input.address;
   if (input.phone !== undefined) patch.phone = input.phone;
   if (input.businessHours !== undefined) patch.businessHours = input.businessHours;
+  if (input.kitchenPrintTiming !== undefined) patch.kitchenPrintTiming = input.kitchenPrintTiming;
   if (input.status !== undefined) patch.status = input.status;
   return toStore((await storeRepo.updateById(id, patch))!);
 }

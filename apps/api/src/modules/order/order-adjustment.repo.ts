@@ -58,6 +58,22 @@ export const adjustmentRepo = {
     return map;
   },
 
+  /** 同一订单行已退金额合计（正数），用于「退剩余」时避免分次比例折算的尾差。 */
+  async sumReturnedAmountInTx(tx: Tx, orderItemIds: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (orderItemIds.length === 0) return map;
+    const rows = await tx
+      .select({
+        orderItemId: orderAdjustmentItems.orderItemId,
+        total: sql<string>`coalesce(sum(${orderAdjustmentItems.amount}), 0)`,
+      })
+      .from(orderAdjustmentItems)
+      .where(inArray(orderAdjustmentItems.orderItemId, orderItemIds))
+      .groupBy(orderAdjustmentItems.orderItemId);
+    for (const row of rows) map.set(row.orderItemId, Number(row.total));
+    return map;
+  },
+
   async insertInTx(tx: Tx, values: NewOrderAdjustmentRow): Promise<OrderAdjustmentRow> {
     const [row] = await tx.insert(orderAdjustments).values(values).returning();
     if (!row) throw new Error("创建售后调整失败");

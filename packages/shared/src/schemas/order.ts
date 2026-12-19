@@ -60,6 +60,12 @@ export const orderItemSchema = z.object({
   skuName: z.string().nullable(),
   skuPriceAdjust: z.number(),
   modifiersSnapshot: z.array(modifierSnapshotSchema),
+  /** 已退（划菜）数量：仅未收款订单可划菜；有效数量 = quantity - voidedQuantity */
+  voidedQuantity: z.number().int(),
+  /** 已退（划菜）金额：lineAmount 为下单快照原值，有效金额 = lineAmount - voidedAmount */
+  voidedAmount: z.number(),
+  /** 最近一次划菜原因（未划过为 null） */
+  voidReason: z.string().nullable().optional(),
 });
 export type OrderItem = z.infer<typeof orderItemSchema>;
 
@@ -126,6 +132,16 @@ export const updateOrderStatusSchema = z.object({
     .optional(),
 });
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
+
+/**
+ * 未收款订单行级退菜（划菜）入参：quantity 缺省=退该行剩余全部数量（称重行仅支持整行）。
+ * 金额由服务端按行快照计算（lineAmount × 退量 / 原数量），不接受前端传金额。
+ */
+export const voidOrderItemSchema = z.object({
+  quantity: z.number().int().positive().max(9999).optional(),
+  reason: z.string().trim().min(2, "退菜原因至少 2 个字").max(200, "退菜原因最长 200 字"),
+});
+export type VoidOrderItemInput = z.infer<typeof voidOrderItemSchema>;
 
 /** 收款入参：一单一次全额收款；实收不得低于订单金额，找零由服务端算，不接受前端传入。 */
 export const payOrderSchema = z.object({

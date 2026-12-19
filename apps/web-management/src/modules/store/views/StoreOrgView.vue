@@ -6,7 +6,16 @@
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
-import { ORG_UNIT_LABELS, type OrgUnit, type OrgUnitType, type Store } from '@restaurant/shared'
+import {
+  KITCHEN_PRINT_TIMINGS,
+  KITCHEN_PRINT_TIMING_HINTS,
+  KITCHEN_PRINT_TIMING_LABELS,
+  ORG_UNIT_LABELS,
+  type KitchenPrintTiming,
+  type OrgUnit,
+  type OrgUnitType,
+  type Store,
+} from '@restaurant/shared'
 type CreatableOrgType = Exclude<OrgUnitType, 'HQ'>
 import { storeApi } from '../api/store.api'
 
@@ -94,6 +103,22 @@ async function submitStore() {
     storeError.value = err instanceof Error ? err.message : '创建失败'
   }
 }
+
+// 门店级「出单时机」开关：总部/超管在此统一配置，店长/经理也可在收银台设置页切换
+const timingSavingId = ref<string | null>(null)
+async function updateTiming(store: Store, timing: KitchenPrintTiming) {
+  if (timingSavingId.value || timing === store.kitchenPrintTiming) return
+  timingSavingId.value = store.id
+  try {
+    await storeApi.updateStore(store.id, { kitchenPrintTiming: timing })
+    await queryClient.invalidateQueries({ queryKey: ['stores'] })
+    toast.success(`「${store.name}」出单时机已设为：${KITCHEN_PRINT_TIMING_LABELS[timing]}`)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    timingSavingId.value = null
+  }
+}
 </script>
 
 <template>
@@ -143,17 +168,32 @@ async function submitStore() {
               <th class="px-3 py-2 font-medium">地址</th>
               <th class="px-3 py-2 font-medium">联系电话</th>
               <th class="px-3 py-2 font-medium">营业时间</th>
+              <th class="px-3 py-2 font-medium" title="后厨单（KITCHEN）在落单时出还是收款后出；结账单恒在收款时出">出单时机</th>
               <th class="px-3 py-2 font-medium">状态</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="storePending"><td colspan="5" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
-            <tr v-else-if="allStores.length === 0"><td colspan="5" class="px-3 py-8 text-center text-muted-foreground">暂无门店，点击右上角新建</td></tr>
+            <tr v-if="storePending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+            <tr v-else-if="allStores.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无门店，点击右上角新建</td></tr>
             <tr v-for="s in allStores" :key="s.id" class="border-b last:border-b-0">
               <td class="px-3 py-2 font-medium">{{ s.name }}</td>
               <td class="px-3 py-2 text-xs">{{ s.address ?? '—' }}</td>
               <td class="px-3 py-2 text-xs">{{ s.phone ?? '—' }}</td>
               <td class="px-3 py-2 text-xs">{{ s.businessHours ?? '—' }}</td>
+              <td class="px-3 py-2">
+                <select
+                  :value="s.kitchenPrintTiming"
+                  class="h-8 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+                  :disabled="timingSavingId === s.id"
+                  :title="KITCHEN_PRINT_TIMING_HINTS[s.kitchenPrintTiming]"
+                  @change="updateTiming(s, ($event.target as HTMLSelectElement).value as KitchenPrintTiming)"
+                >
+                  <option v-for="timing in KITCHEN_PRINT_TIMINGS" :key="timing" :value="timing">
+                    {{ KITCHEN_PRINT_TIMING_LABELS[timing] }}
+                  </option>
+                </select>
+                <div class="mt-1 text-[11px] text-muted-foreground">{{ s.kitchenPrintTiming === 'ON_ORDER' ? '正餐先吃后付' : '快餐先付后吃' }}</div>
+              </td>
               <td class="px-3 py-2 text-xs">{{ s.status === 'ACTIVE' ? '正常' : '停用' }}</td>
             </tr>
           </tbody>

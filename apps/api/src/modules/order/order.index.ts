@@ -12,5 +12,6 @@ export {
   listSessionIdsWithActiveOrders,
   moveOrdersToSessionInTx,
   updateOrderStatus,
+  voidOrderItem,
   type SessionOrderAggregate,
 } from "./order.service.js";

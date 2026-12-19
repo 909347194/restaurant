@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /**
  * 点单页（会话详情）：
- * 本店在售商品（分类/搜索/规格口味/称重）→ 落单挂当前会话（暂不出纸，收款后统一出后厨单 + 小票）；
- * 本会话订单按单展示快照与状态，未收款订单可取消（退菜最小形态）；
+ * 本店在售商品（分类/搜索/规格口味/称重）→ 落单挂当前会话（后厨单按门店「出单时机」：默认落单即出厨单；
+ * ON_PAY 门店收款后才出后厨单 + 结账单）；
+ * 本会话订单按单展示快照与状态：未收款单可整单取消或行级退菜（划菜）；已收款单收银线可售后退菜/整单退款；
+ * 已结账待清台（SETTLED）桌可「继续加菜（重新开台）」后继续点单（加完需重新收款结账）；
  * 支持换桌/改人数、并台、进入收款页。
  */
 import { computed, onUnmounted, ref, watch } from "vue";
@@ -11,6 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { ChevronLeft, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next";
 import {
+  orderNetAmount,
   POS_ACCESS,
   TABLE_SESSION_ACTIVE_STATUSES,
   TABLE_SESSION_SOURCE_LABELS,
@@ -35,6 +38,8 @@ import SessionOrderList from "../components/SessionOrderList.vue";
 import ProductConfigDialog from "../components/ProductConfigDialog.vue";
 import SessionEditDialog from "../components/SessionEditDialog.vue";
 import MergeTableDialog from "../components/MergeTableDialog.vue";
+import ItemOpDialog from "../components/ItemOpDialog.vue";
+import { useOrderItemOps } from "../order-item-ops";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
 
@@ -62,6 +67,53 @@ const orders = computed<Order[]>(() =>
 );
 
 const storeId = computed(() => session.value?.storeId ?? posStore.storeId);
+
+/** 门店级出单时机（设置页可切）：决定落单按钮文案与落单后是否立即出后厨单 */
+const storesQuery = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
+const kitchenPrintTiming = computed(
+  () => storesQuery.data.value?.find((s) => s.id === storeId.value)?.kitchenPrintTiming ?? "ON_ORDER",
+);
+const sessionLocked = computed(() => Boolean(session.value) && session.value!.status !== "OPEN");
+
+/** 结账后加菜：待清台（SETTLED）→ 用餐中（OPEN），加完须重新收款结账；后端写操作日志 TABLE_REOPEN */
+const reopening = ref(false);
+async function reopenForAdd() {
+  const current = session.value;
+  if (!current || reopening.value) return;
+  reopening.value = true;
+  try {
+    await tableSessionApi.reopen(current.id);
+    toast.success("已重新开台，可继续加菜；加完请重新收款结账");
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
+      queryClient.invalidateQueries({ queryKey: ["table-sessions"] }),
+    ]);
+  } catch {
+    // 请求层已提示（已清台 409 等）
+  } finally {
+    reopening.value = false;
+  }
+}
+
+/** 退菜（未收款划菜 / 已收款售后退菜）与整单退款：点单页与收款页共用同一套交互状态 */
+const {
+  opOpen,
+  opMode,
+  opOrder,
+  opItem,
+  opReturnable,
+  opSubmitting,
+  askVoid,
+  askReturn,
+  confirmOp,
+  refundOpen,
+  refundTarget,
+  refundAmount,
+  refundReason,
+  refundSubmitting,
+  askRefund,
+  confirmRefund,
+} = useOrderItemOps(sessionId);
 
 /**
  * 拉取全店在售 + 已沽清商品（沽清仍属「在卖」状态，收银台要能一键恢复）。
@@ -222,6 +274,10 @@ const submitting = ref(false);
 async function submitOrder(remark: string) {
   const current = session.value;
   if (!current || cart.value.length === 0 || submitting.value) return;
+  if (current.status !== "OPEN") {
+    toast.warning("本桌已结账，请先点「继续加菜（重新开台）」再落单");
+    return;
+  }
   const items = toCreateOrderItems(cart.value);
   if (items.length === 0) {
     toast.warning("请先填写数量或重量");
@@ -237,7 +293,11 @@ async function submitOrder(remark: string) {
       items,
       ...(remark.trim() ? { remark: remark.trim() } : {}),
     });
-    toast.success(`已落单 ${order.orderNo}`);
+    toast.success(
+      kitchenPrintTiming.value === "ON_ORDER"
+        ? `已落单 ${order.orderNo}，后厨单已交打印`
+        : `已落单 ${order.orderNo}（收款后出后厨单）`,
+    );
     cart.value = [];
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
@@ -269,7 +329,7 @@ async function setSoldOut(item: StoreGoods, status: "SOLD_OUT" | "ON_SALE") {
   }
 }
 
-// ---------- 取消订单（退菜最小形态，原因留痕） ----------
+// ---------- 整单取消（原因留痕；行级退菜走 ItemOpDialog / order-item-ops） ----------
 const cancelOpen = ref(false);
 const cancelTarget = ref<Order | null>(null);
 const cancellingId = ref<string | null>(null);
@@ -424,6 +484,29 @@ onUnmounted(() => clearInterval(nowTimer));
       </div>
     </header>
 
+    <!-- 结账后加菜入口：待清台桌可重新开台，加完按正常流程重新收款结账 -->
+    <div
+      v-if="session?.status === 'SETTLED'"
+      class="flex shrink-0 items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900"
+    >
+      <span>
+        本桌已结账（待清台）。顾客临时加菜？点右侧「继续加菜」重新开台后即可继续点单，加完需重新收款、结账（会留下重新开台记录）。
+      </span>
+      <button
+        class="shrink-0 rounded-md bg-amber-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50"
+        :disabled="reopening"
+        @click="reopenForAdd"
+      >
+        {{ reopening ? "重新开台中…" : "继续加菜（重新开台）" }}
+      </button>
+    </div>
+    <div
+      v-else-if="session && session.status !== 'OPEN'"
+      class="shrink-0 border-b bg-muted px-4 py-2 text-xs text-muted-foreground"
+    >
+      会话当前「{{ TABLE_SESSION_STATUS_LABELS[session.status] }}」，不可继续点单
+    </div>
+
     <div v-if="sessionQuery.isError.value" class="flex flex-1 flex-col items-center justify-center gap-2">
       <p class="text-sm text-destructive">会话加载失败</p>
       <button class="rounded-md border px-4 py-1.5 text-sm" @click="sessionQuery.refetch()">重试</button>
@@ -547,11 +630,22 @@ onUnmounted(() => clearInterval(nowTimer));
             已收 {{ formatMoney(session?.paidAmount ?? 0) }} / 未收 {{ formatMoney(session?.unpaidAmount ?? 0) }}
           </span>
         </div>
-        <SessionOrderList :orders="orders" :cancelling-id="cancellingId" @cancel="askCancel" />
+        <SessionOrderList
+          :orders="orders"
+          :cancelling-id="cancellingId"
+          :can-void="canManageSoldOut"
+          :can-adjust="canCheckout"
+          @cancel="askCancel"
+          @void-item="askVoid"
+          @return-item="askReturn"
+          @refund="askRefund"
+        />
         <OrderCart
           :lines="cart"
           :submitting="submitting"
           :table-name="session?.tableName ?? ''"
+          :print-timing="kitchenPrintTiming"
+          :locked="sessionLocked"
           @update-line="updateLine"
           @remove-line="removeLine"
           @clear="cart = []"
@@ -579,6 +673,50 @@ onUnmounted(() => clearInterval(nowTimer));
       :candidates="mergeCandidates"
       @merged="onMerged"
     />
+    <ItemOpDialog
+      v-model:open="opOpen"
+      :mode="opMode"
+      :order="opOrder"
+      :item="opItem"
+      :returnable="opReturnable"
+      :submitting="opSubmitting"
+      @confirm="confirmOp"
+    />
+    <ConfirmDialog
+      v-model:open="refundOpen"
+      title="整单退款"
+      :description="`订单 ${refundTarget?.orderNo ?? ''} 实收 ${formatMoney(refundTarget?.totalAmount ?? 0)}，当前最多可退 ${formatMoney(refundTarget ? orderNetAmount(refundTarget) : 0)}。退款将计入售后与报表净额，提交后不可撤销。`"
+      :confirm-text="`确认退款 ${formatMoney(refundAmount)}`"
+      danger
+      :loading="refundSubmitting"
+      @confirm="confirmRefund"
+    >
+      <div class="mt-4 space-y-3">
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium">退款金额（元）</span>
+          <input
+            v-model.number="refundAmount"
+            type="number"
+            min="0.01"
+            step="0.01"
+            class="h-10 w-full rounded-md border px-3 text-base tabular-nums outline-none focus-visible:border-ring"
+            :disabled="refundSubmitting"
+          />
+        </label>
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium">退款原因</span>
+          <input
+            v-model="refundReason"
+            type="text"
+            maxlength="200"
+            placeholder="如：菜品问题协商整单退 / 顾客投诉（2-200 字）"
+            class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
+            :disabled="refundSubmitting"
+            @keydown.enter.prevent="confirmRefund"
+          />
+        </label>
+      </div>
+    </ConfirmDialog>
     <ConfirmDialog
       v-model:open="cancelOpen"
       title="取消订单"

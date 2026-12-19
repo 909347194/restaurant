@@ -2,9 +2,11 @@
 /**
  * 交班页（D7）：时间段 + 收银员 → 分渠道汇总（服务端自动算）+ 现金盘点（备用金/实收手输）
  * → 长短款 = 实收 - 备用金 - 应收（服务端算）。
+ * 交班前提醒：本店还有未收款订单或待清台（SETTLED）桌台时置顶列出，点击直达对应桌台处理。
  * 权限：店长/经理（路由 meta.roles 引用 POS_ACCESS.cashier）。
  */
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import {
@@ -20,10 +22,12 @@ import {
 } from "@/shared/utils/date";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
+import { tableSessionApi } from "@/modules/session/api/session.api";
 import { shiftApi } from "../api/shift.api";
 
 const authStore = useAuthStore();
 const posStore = usePosStore();
+const router = useRouter();
 const queryClient = useQueryClient();
 const storeId = computed(() => posStore.storeId);
 
@@ -51,6 +55,19 @@ const listQuery = useQuery({
 const history = computed(() =>
   [...(listQuery.data.value ?? [])].sort(
     (a, b) => new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime(),
+  ),
+);
+
+/** 交班前未收尾桌台：还有未收款订单（OPEN）或已结账待清台（SETTLED）——交班前先处理，现金账面才一致 */
+const sessionsQuery = useQuery({
+  queryKey: computed(() => ["table-sessions", storeId.value, "ALL"]),
+  queryFn: () => tableSessionApi.list({ storeId: storeId.value }),
+  enabled: computed(() => Boolean(storeId.value)),
+  refetchInterval: 30_000,
+});
+const pendingSessions = computed(() =>
+  (sessionsQuery.data.value ?? []).filter(
+    (s) => (s.status === "OPEN" && s.unpaidCount > 0) || s.status === "SETTLED",
   ),
 );
 
@@ -127,6 +144,30 @@ const channelRows = computed(() => {
       </p>
 
       <div v-else class="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <!-- 交班前未收尾提醒：未收款单 / 待清台桌，点一下直达收款页 -->
+        <section
+          v-if="pendingSessions.length > 0"
+          class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 xl:col-span-2"
+        >
+          <div class="font-medium">交班前还有 {{ pendingSessions.length }} 桌未收尾</div>
+          <p class="mt-0.5 text-xs text-amber-800">
+            未收款订单不计入本班应收现金，待清台桌仍占着桌台；建议处理完再交班，盘点才与账面一致。
+          </p>
+          <ul class="mt-2 flex flex-wrap gap-2">
+            <li v-for="s in pendingSessions" :key="s.id">
+              <button
+                type="button"
+                class="rounded-md border border-amber-300 bg-white/70 px-3 py-1.5 text-xs hover:bg-white"
+                @click="router.push({ name: 'session-checkout', params: { id: s.id } })"
+              >
+                {{ s.tableName }} ·
+                {{ s.status === "SETTLED" ? "待清台" : `未收 ${formatMoney(s.unpaidAmount)}` }}
+                → 去处理
+              </button>
+            </li>
+          </ul>
+        </section>
+
         <!-- 交班表单 -->
         <section class="rounded-xl border bg-card p-5">
           <h2 class="mb-4 text-base font-semibold">本次交班</h2>

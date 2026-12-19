@@ -4,8 +4,10 @@ export {
   listOrdersQuerySchema,
   payOrderSchema,
   updateOrderStatusSchema,
+  voidOrderItemSchema,
   type CreateOrderInput,
   type ListOrdersQuery,
   type PayOrderInput,
   type UpdateOrderStatusInput,
+  type VoidOrderItemInput,
 } from "@restaurant/shared";

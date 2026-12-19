@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /**
- * 收款页：会话账单（订单聚合、未收款高亮）→ 逐单收款（方式/实收/找零/小票）→
+ * 收款页：会话账单（订单聚合、未收款高亮、已退/减免与净收）→ 逐单收款（方式/实收/找零/小票）→
  * 全清后「结账」（settle）→「清台」（close）。
- * 收款/结账/清台角色门槛：店长 + 经理（POS_ACCESS.cashier）。
+ * 收银台现场售后：已收款单可行级退菜退款 / 整单退款（记售后 + 回补库存 + 退款单）；
+ * 未收款单可在本页直接行级退菜（划菜）或去点单页处理；结账后顾客加菜可「继续加菜（重新开台）」。
+ * 收款/结账/清台/售后角色门槛：店长 + 经理（POS_ACCESS.cashier）。
  */
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -10,14 +12,24 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { ChevronLeft, RefreshCw } from "lucide-vue-next";
 import {
+  ORDER_ADJUSTMENT_TYPE_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
+  POS_ACCESS,
   TABLE_SESSION_STATUS_LABELS,
+  orderAdjustmentTotal,
+  orderItemEffectiveAmount,
+  orderItemEffectiveQuantity,
+  orderNetAmount,
   type Order,
+  type OrderItem,
 } from "@restaurant/shared";
-import { formatMoney, summarizeOrders } from "@/shared/utils/money";
+import { formatMoney, roundMoney, summarizeOrders } from "@/shared/utils/money";
 import { formatDateTime, formatTime } from "@/shared/utils/date";
+import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { tableSessionApi } from "@/modules/session/api/session.api";
+import ItemOpDialog from "@/modules/order/components/ItemOpDialog.vue";
+import { returnableQuantity, useOrderItemOps } from "@/modules/order/order-item-ops";
 import PayDialog from "../components/PayDialog.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
@@ -25,7 +37,58 @@ import ErrorState from "@/shared/feedback/ErrorState.vue";
 const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
+const authStore = useAuthStore();
 const sessionId = computed(() => String(route.params.id ?? ""));
+/** 收银线（本页路由已限店长/经理）：可对已收款订单售后退菜/整单退款 */
+const canAdjust = computed(() => authStore.hasAnyRole(POS_ACCESS.cashier));
+
+/** 退菜/退款交互（与点单页共用同一套逻辑与后端口径） */
+const {
+  opOpen,
+  opMode,
+  opOrder,
+  opItem,
+  opReturnable,
+  opSubmitting,
+  askVoid,
+  askReturn,
+  confirmOp,
+  refundOpen,
+  refundTarget,
+  refundAmount,
+  refundReason,
+  refundSubmitting,
+  askRefund,
+  confirmRefund,
+} = useOrderItemOps(sessionId);
+
+/** 结账后加菜：SETTLED → OPEN 后回到点单页继续点菜，加完重新收款结账 */
+const reopening = ref(false);
+async function reopenForAdd() {
+  const current = session.value;
+  if (!current || reopening.value) return;
+  reopening.value = true;
+  try {
+    await tableSessionApi.reopen(current.id);
+    toast.success("已重新开台，可继续加菜；加完请重新收款结账");
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
+      queryClient.invalidateQueries({ queryKey: ["table-sessions"] }),
+    ]);
+    await router.push({ name: "session-order", params: { id: current.id } });
+  } catch {
+    // 请求层已提示
+  } finally {
+    reopening.value = false;
+  }
+}
+
+function isFullyVoided(item: OrderItem): boolean {
+  return orderItemEffectiveQuantity(item) <= 0;
+}
+function paidStatus(order: Order): boolean {
+  return order.status === "PAID" || order.status === "PREPARING" || order.status === "COMPLETED";
+}
 
 const sessionQuery = useQuery({
   queryKey: computed(() => ["table-session", sessionId.value]),
@@ -55,6 +118,11 @@ const bill = computed(() => {
   };
 });
 const localBill = computed(() => summarizeOrders(orders.value));
+/** 已收款订单的售后累计（退款 + 退菜 + 折扣）：账单净收 = 已收合计 - 售后累计 */
+const adjustmentTotal = computed(() =>
+  roundMoney(orders.value.reduce((sum, order) => sum + orderAdjustmentTotal(order.adjustments), 0)),
+);
+const netPaid = computed(() => roundMoney(bill.value.paidAmount - adjustmentTotal.value));
 
 const payOpen = ref(false);
 const payTarget = ref<Order | null>(null);
@@ -158,6 +226,15 @@ async function confirmClose() {
         >
           返回点单
         </button>
+        <button
+          v-if="session?.status === 'SETTLED'"
+          class="rounded-md border border-amber-500 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+          :disabled="reopening"
+          title="顾客结账后临时加菜：重新开台（留痕），加完需重新收款结账"
+          @click="reopenForAdd"
+        >
+          {{ reopening ? "重新开台中…" : "继续加菜（重新开台）" }}
+        </button>
       </div>
     </header>
 
@@ -195,24 +272,78 @@ async function confirmClose() {
                     </span>
                     <span class="text-xs text-muted-foreground">{{ formatTime(order.createdAt) }}</span>
                   </div>
-                  <ul class="mt-2 space-y-1 text-sm">
-                    <li v-for="item in order.items ?? []" :key="item.id" class="flex justify-between gap-3 text-xs">
-                      <span class="text-muted-foreground">
-                        {{ item.goodsName }}
-                        <template v-if="item.skuName"> / {{ item.skuName }}</template>
-                        <template v-if="item.modifiersSnapshot.length > 0">
-                          / {{ item.modifiersSnapshot.map((m) => m.optionName).join("、") }}
-                        </template>
-                        ×
-                        <template v-if="item.pricingType === 'WEIGHTED'">{{ item.weight }}{{ item.unit }}</template>
-                        <template v-else>{{ item.quantity }}{{ item.unit }}</template>
-                      </span>
-                      <span class="tabular-nums">{{ formatMoney(item.lineAmount) }}</span>
+                  <ul class="mt-2 space-y-1.5 text-sm">
+                    <li v-for="item in order.items ?? []" :key="item.id" class="flex items-start justify-between gap-3 text-xs">
+                      <div class="min-w-0 flex-1">
+                        <span :class="isFullyVoided(item) ? 'text-muted-foreground line-through' : 'text-muted-foreground'">
+                          {{ item.goodsName }}
+                          <template v-if="item.skuName"> / {{ item.skuName }}</template>
+                          <template v-if="item.modifiersSnapshot.length > 0">
+                            / {{ item.modifiersSnapshot.map((m) => m.optionName).join("、") }}
+                          </template>
+                          ×
+                          <template v-if="item.pricingType === 'WEIGHTED'">{{ item.weight }}{{ item.unit }}</template>
+                          <template v-else>{{ orderItemEffectiveQuantity(item) }}{{ item.unit }}</template>
+                        </span>
+                        <span
+                          v-if="(item.voidedQuantity ?? 0) > 0"
+                          class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800"
+                        >
+                          {{ isFullyVoided(item) ? "已退整行" : `已退×${item.voidedQuantity}` }}
+                        </span>
+                        <span v-if="item.remark" class="ml-1 text-[11px] text-amber-700">备注：{{ item.remark }}</span>
+                        <div v-if="item.voidReason" class="text-[11px] text-amber-700">退菜原因：{{ item.voidReason }}</div>
+                      </div>
+                      <div class="flex shrink-0 items-center gap-2">
+                        <button
+                          v-if="order.status === 'CREATED' && !isFullyVoided(item)"
+                          class="text-[11px] text-destructive hover:underline"
+                          @click="askVoid(order, item)"
+                        >
+                          退菜
+                        </button>
+                        <button
+                          v-else-if="canAdjust && paidStatus(order) && returnableQuantity(order, item) > 0"
+                          class="text-[11px] text-destructive hover:underline"
+                          @click="askReturn(order, item)"
+                        >
+                          退菜退款
+                        </button>
+                        <span
+                          class="w-16 text-right tabular-nums"
+                          :class="isFullyVoided(item) ? 'text-muted-foreground line-through' : ''"
+                        >
+                          {{ formatMoney(orderItemEffectiveAmount(item)) }}
+                        </span>
+                      </div>
                     </li>
                   </ul>
+
+                  <!-- 售后明细：退款/退菜/折扣逐条展示（谁、为什么、多少） -->
+                  <div v-if="(order.adjustments?.length ?? 0) > 0" class="mt-2 space-y-1 border-t border-dashed pt-1.5">
+                    <div
+                      v-for="adj in order.adjustments"
+                      :key="adj.id"
+                      class="flex items-start justify-between gap-2 text-[11px] text-muted-foreground"
+                    >
+                      <span class="min-w-0 flex-1">
+                        <span class="rounded bg-muted px-1 py-0.5 text-foreground">{{ ORDER_ADJUSTMENT_TYPE_LABELS[adj.type] }}</span>
+                        {{ adj.reason }} · {{ adj.operatorName }}
+                        <template v-if="adj.type === 'RETURN_ITEM' && adj.items && adj.items.length > 0">
+                          （{{ adj.items.map((l) => `${l.goodsName}×${l.quantity}`).join("、") }}）
+                        </template>
+                      </span>
+                      <span class="shrink-0 text-destructive tabular-nums">-{{ formatMoney(adj.amount) }}</span>
+                    </div>
+                  </div>
                 </div>
                 <div class="shrink-0 text-right">
-                  <div class="text-xl font-semibold tabular-nums">{{ formatMoney(order.totalAmount) }}</div>
+                  <div class="text-xl font-semibold tabular-nums" :class="order.status === 'CANCELLED' ? 'text-muted-foreground line-through' : ''">
+                    {{ formatMoney(order.status === "CANCELLED" ? order.totalAmount : orderNetAmount(order)) }}
+                  </div>
+                  <div v-if="orderAdjustmentTotal(order.adjustments) > 0" class="text-[11px] text-muted-foreground">
+                    原 {{ formatMoney(order.totalAmount) }} · 已退/减 {{ formatMoney(orderAdjustmentTotal(order.adjustments)) }}
+                  </div>
                   <button
                     v-if="order.status === 'CREATED'"
                     class="mt-2 h-10 rounded-lg bg-primary px-6 text-sm font-medium text-primary-foreground"
@@ -220,11 +351,20 @@ async function confirmClose() {
                   >
                     收款
                   </button>
-                  <div v-else-if="order.status !== 'CANCELLED'" class="mt-2 text-xs text-muted-foreground">
-                    {{ order.paymentMethod ? PAYMENT_METHOD_LABELS[order.paymentMethod] : "已收款" }}
-                    <template v-if="order.paidByName"> · {{ order.paidByName }}</template>
-                    <template v-if="order.changeAmount"> · 找零 {{ formatMoney(order.changeAmount) }}</template>
-                  </div>
+                  <template v-else-if="order.status !== 'CANCELLED'">
+                    <div class="mt-2 text-xs text-muted-foreground">
+                      {{ order.paymentMethod ? PAYMENT_METHOD_LABELS[order.paymentMethod] : "已收款" }}
+                      <template v-if="order.paidByName"> · {{ order.paidByName }}</template>
+                      <template v-if="order.changeAmount"> · 找零 {{ formatMoney(order.changeAmount) }}</template>
+                    </div>
+                    <button
+                      v-if="canAdjust && orderNetAmount(order) > 0"
+                      class="mt-1 text-xs text-muted-foreground hover:text-destructive hover:underline"
+                      @click="askRefund(order)"
+                    >
+                      整单退款
+                    </button>
+                  </template>
                 </div>
               </div>
             </article>
@@ -251,6 +391,14 @@ async function confirmClose() {
             <div class="flex justify-between">
               <span class="text-muted-foreground">已收合计</span>
               <span class="font-medium tabular-nums text-emerald-600">{{ formatMoney(bill.paidAmount) }}</span>
+            </div>
+            <div v-if="adjustmentTotal > 0" class="flex justify-between">
+              <span class="text-muted-foreground">已退 / 减免</span>
+              <span class="font-medium tabular-nums text-destructive">-{{ formatMoney(adjustmentTotal) }}</span>
+            </div>
+            <div class="flex justify-between border-t pt-2">
+              <span class="text-muted-foreground">净收合计</span>
+              <span class="font-medium tabular-nums">{{ formatMoney(netPaid) }}</span>
             </div>
             <div class="flex justify-between border-t pt-2">
               <span class="text-muted-foreground">未收合计</span>
@@ -281,23 +429,76 @@ async function confirmClose() {
             </button>
             <p class="text-center text-xs text-muted-foreground">{{ settleHint }}</p>
 
-            <button
-              v-if="session?.status === 'SETTLED'"
-              class="h-12 w-full rounded-lg border border-amber-500 bg-amber-50 text-base font-semibold text-amber-800 hover:bg-amber-100"
-              @click="closeOpen = true"
-            >
-              清台（翻台释放桌台）
-            </button>
+            <template v-if="session?.status === 'SETTLED'">
+              <button
+                class="h-11 w-full rounded-lg border text-sm font-medium hover:bg-muted disabled:opacity-50"
+                :disabled="reopening"
+                title="顾客结账后临时加菜：重新开台（留痕），加完需重新收款结账"
+                @click="reopenForAdd"
+              >
+                {{ reopening ? "重新开台中…" : "顾客加菜：继续加菜（重新开台）" }}
+              </button>
+              <button
+                class="h-12 w-full rounded-lg border border-amber-500 bg-amber-50 text-base font-semibold text-amber-800 hover:bg-amber-100"
+                @click="closeOpen = true"
+              >
+                清台（翻台释放桌台）
+              </button>
+            </template>
           </div>
         </div>
       </aside>
     </div>
 
     <PayDialog v-model:open="payOpen" :order="payTarget" @paid="onPaid" />
+    <ItemOpDialog
+      v-model:open="opOpen"
+      :mode="opMode"
+      :order="opOrder"
+      :item="opItem"
+      :returnable="opReturnable"
+      :submitting="opSubmitting"
+      @confirm="confirmOp"
+    />
+    <ConfirmDialog
+      v-model:open="refundOpen"
+      title="整单退款"
+      :description="`订单 ${refundTarget?.orderNo ?? ''} 实收 ${formatMoney(refundTarget?.totalAmount ?? 0)}，当前最多可退 ${formatMoney(refundTarget ? orderNetAmount(refundTarget) : 0)}。退款将计入售后与报表净额，提交后不可撤销。`"
+      :confirm-text="`确认退款 ${formatMoney(refundAmount)}`"
+      danger
+      :loading="refundSubmitting"
+      @confirm="confirmRefund"
+    >
+      <div class="mt-4 space-y-3">
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium">退款金额（元）</span>
+          <input
+            v-model.number="refundAmount"
+            type="number"
+            min="0.01"
+            step="0.01"
+            class="h-10 w-full rounded-md border px-3 text-base tabular-nums outline-none focus-visible:border-ring"
+            :disabled="refundSubmitting"
+          />
+        </label>
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium">退款原因</span>
+          <input
+            v-model="refundReason"
+            type="text"
+            maxlength="200"
+            placeholder="如：菜品问题协商整单退 / 顾客投诉（2-200 字）"
+            class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
+            :disabled="refundSubmitting"
+            @keydown.enter.prevent="confirmRefund"
+          />
+        </label>
+      </div>
+    </ConfirmDialog>
     <ConfirmDialog
       v-model:open="settleOpen"
       title="结账确认"
-      :description="`确认对 ${session?.tableName ?? ''} 结账？结账后会话进入待清台，不可再加菜。`"
+      :description="`确认对 ${session?.tableName ?? ''} 结账？结账后会话进入待清台；如顾客临时加菜，可在待清台状态点「继续加菜（重新开台）」，加完需重新收款结账。`"
       confirm-text="确认结账"
       :loading="settling"
       @confirm="confirmSettle"

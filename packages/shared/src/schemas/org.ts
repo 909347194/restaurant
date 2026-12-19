@@ -8,6 +8,7 @@ import {
   ORG_UNIT_TYPES,
   STORE_GOODS_STATUSES,
 } from "../constants/org.js";
+import { KITCHEN_PRINT_TIMINGS } from "../constants/print.js";
 import { phoneSchema } from "./employee.js";
 import { pageQuerySchema } from "./api.js";
 
@@ -66,6 +67,8 @@ export const storeSchema = z.object({
   address: z.string().nullable(),
   phone: z.string().nullable(),
   businessHours: z.string().nullable(),
+  /** 门店级出单时机：后厨单在落单时出（ON_ORDER）还是收款后出（ON_PAY） */
+  kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS),
   status: z.enum(ORG_UNIT_STATUSES),
   createdAt: z.string(),
 });
@@ -77,6 +80,7 @@ export const createStoreSchema = z.object({
   address: z.string().trim().max(200).nullable().optional(),
   phone: phoneSchema.nullable().optional(),
   businessHours: z.string().trim().max(100).nullable().optional(),
+  kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
 });
 export type CreateStoreInput = z.infer<typeof createStoreSchema>;
 
@@ -85,6 +89,8 @@ export const updateStoreSchema = z
     address: z.string().trim().max(200).nullable().optional(),
     phone: phoneSchema.nullable().optional(),
     businessHours: z.string().trim().max(100).nullable().optional(),
+    /** 出单时机（门店级开关）：店长/经理或超管可改，见 store.service 字段级权限 */
+    kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
     status: z.enum(ORG_UNIT_STATUSES).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });

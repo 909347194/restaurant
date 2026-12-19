@@ -1,12 +1,14 @@
 /** order route：只做路径映射，不写逻辑（route 与 controller 保持分离）。 */
 import { Router } from "express";
-import { authenticate, requirePasswordChanged } from "../auth/auth.middleware.js";
+import { PERMISSIONS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   createOrderHandler,
   getOrderHandler,
   listOrdersHandler,
   payOrderHandler,
   updateOrderStatusHandler,
+  voidOrderItemHandler,
 } from "./order.controller.js";
 
 export const orderRouter: Router = Router();
@@ -19,3 +21,9 @@ orderRouter.get("/:id", getOrderHandler);
 // 收款走专用接口，强制审计字段；通用状态接口不接受 PAID
 orderRouter.post("/:id/pay", payOrderHandler);
 orderRouter.patch("/:id/status", updateOrderStatusHandler);
+// 未收款订单行级退菜（划菜）：前厅操作（pos:floor:write：门店管理层 + 员工），后端另校验仅 CREATED 单可划
+orderRouter.post(
+  "/:id/items/:itemId/void",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  voidOrderItemHandler,
+);

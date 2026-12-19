@@ -135,7 +135,7 @@ UPDATE_FEED_URL=https://updates.example.com/pos pnpm --filter @restaurant/deskto
 - **打印协议**：见 `shared/print-contract.ts`（`socket:ready` / `print:client:register` / `print:task:dispatch` / `print:task:ack`）。
   事件名、载荷字段与后端 `socket.gateway.ts`、`print.service.ts` 保持一致；待云端 shared 稳定后可改为直接引用 `@restaurant/shared`。
 - **模板**：`templateId` 支持 `receipt-default` / `kitchen-default` / `refund-default` / `shift-default`；未知模板回执 `FAILED_BEFORE_PRINT`（重试耗尽后交人工）。
-  云端已接入业务事件钩子：**收款成功**同事务建后厨单 + 结账单（与 KDS 接单、库存扣减同一触发点），**交班成功**建交班单；下单不建任务，取消单不残留。
+  云端已接入业务事件钩子：**交班成功**建交班单；**结账单（RECEIPT）恒在收款成功**同事务建单。**后厨单（KITCHEN）按门店级「出单时机」开关**（`stores.kitchen_print_timing`，迁移 0024）：默认 `ON_ORDER` 落单即出后厨单（正餐先吃后付，加菜即出加菜单；收款时只出结账单，按 `bizNo` 查重不双打）；`ON_PAY` 落单不出纸、收款成功时同出后厨单 + 结账单（快餐/茶饮先付后吃）。店长/经理可在收银台「设置 → 门店出单设置」切换，超管可在管理端「组织与门店」切换。
   退款单模板已备但售后登记暂不自动出单（业务口径待定）。模板数据字段容忍多种命名（`orderNo/bizNo`、`totalAmount/amount`、`items/goods` 等），缺字段降级省略。
 - **打包环境 CORS**：渲染层来源为 `app://pos`，后端 `CORS_ORIGINS` 需包含 `app://pos`（并允许 credentials）；登录/刷新 Cookie 由主进程
   通过响应头捕获与手工 `Cookie` 头携带，不依赖浏览器跨站 Cookie 策略。

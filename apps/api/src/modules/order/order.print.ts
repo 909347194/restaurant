@@ -21,6 +21,15 @@ export interface PrintableOrderItem {
   skuName?: string | null;
   /** jsonb 快照，运行期按数组解析（兼容历史空值） */
   modifiersSnapshot?: unknown;
+  /** 未收款划菜累计（迁移 0025）：打印只出有效数量与有效金额，整行退完的不上票面 */
+  voidedQuantity?: number | null;
+  voidedAmount?: string | number | null;
+}
+
+/** 整行已退（划菜）完的订单行不再上票面（后厨单/结账单均同口径） */
+function isFullyVoided(item: PrintableOrderItem): boolean {
+  const qty = item.quantity ?? 1;
+  return qty - (item.voidedQuantity ?? 0) <= 0;
 }
 
 /**
@@ -29,7 +38,9 @@ export interface PrintableOrderItem {
  */
 function toPrintItem(item: PrintableOrderItem): Record<string, unknown> {
   const weighted = item.pricingType === "WEIGHTED" && item.weight !== null && item.weight !== undefined;
-  const qty = weighted ? Number(item.weight) : (item.quantity ?? 1);
+  const effectiveQty = Math.max(0, (item.quantity ?? 1) - (item.voidedQuantity ?? 0));
+  const qty = weighted ? Number(item.weight) : effectiveQty;
+  const effectiveAmount = Math.max(0, Number(item.lineAmount) - Number(item.voidedAmount ?? 0));
   const specParts: string[] = [];
   if (item.skuName) specParts.push(item.skuName);
   const modifiers = Array.isArray(item.modifiersSnapshot)
@@ -44,7 +55,7 @@ function toPrintItem(item: PrintableOrderItem): Record<string, unknown> {
   return {
     name: item.goodsName,
     qty,
-    amount: Number(item.lineAmount),
+    amount: Math.round(effectiveAmount * 100) / 100,
     ...(spec ? { spec } : {}),
     ...(item.remark ? { remark: item.remark } : {}),
   };
@@ -64,7 +75,7 @@ export function buildKitchenPrintPayload(order: KitchenPrintSource): Record<stri
     tableNo: order.tableNo ?? "外带",
     orderNo: order.orderNo,
     printedAt: beijingDateTime(order.createdAt),
-    items: order.items.map(toPrintItem),
+    items: order.items.filter((item) => !isFullyVoided(item)).map(toPrintItem),
     ...(order.remark ? { remark: order.remark } : {}),
   };
 }
@@ -92,7 +103,7 @@ export function buildReceiptPrintPayload(order: ReceiptPrintSource): Record<stri
     ...(order.tableNo ? { tableNo: order.tableNo } : {}),
     ...(order.paidByName ? { operatorName: order.paidByName } : {}),
     paidAt: beijingDateTime(order.paidAt),
-    items: order.items.map(toPrintItem),
+    items: order.items.filter((item) => !isFullyVoided(item)).map(toPrintItem),
     totalAmount: order.totalAmount,
     payMethodLabel: PAYMENT_METHOD_LABELS[method] ?? order.paymentMethod,
     paidAmount: order.receivedAmount,

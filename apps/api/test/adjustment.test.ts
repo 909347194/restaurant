@@ -247,7 +247,7 @@ describe("售后调整：金额与数量约束", () => {
 });
 
 describe("售后调整：权限与数据范围", () => {
-  it("财务可登记与查询，店长/普通员工 403，未登录 401", async () => {
+  it("财务可登记与查询；店长可在本店现场登记售后（收银线通道），但列表页与普通员工仍 403，未登录 401", async () => {
     const order = await newOrder(storeBId, storeGoodsBId, 1, true);
     const created = await adjust(
       { orderId: order.id, type: "DISCOUNT", amount: 3, reason: "测试财务折扣" },
@@ -261,13 +261,27 @@ describe("售后调整：权限与数据范围", () => {
     expect(list.status).toBe(200);
     expect(list.body.data.list.some((a: { id: string }) => a.id === created.body.data.id)).toBe(true);
 
+    // 收银线（店长/经理，pos:cashier:write）可在本店现场登记售后
+    const managerOrder = await newOrder(storeAId, storeGoodsAId, 1, true);
     const managerCreate = await adjust(
-      { orderId: order.id, type: "REFUND", amount: 1, reason: "测试店长越权" },
+      { orderId: managerOrder.id, type: "REFUND", amount: 1, reason: "测试店长现场退款" },
       managerToken,
     );
-    expect(managerCreate.status).toBe(403);
+    expect(managerCreate.status).toBe(201);
+    // 但数据范围仍限本店：店长（A 店）不能给 B 店订单登记售后
+    const managerCrossStore = await adjust(
+      { orderId: order.id, type: "REFUND", amount: 1, reason: "测试店长越店" },
+      managerToken,
+    );
+    expect(managerCrossStore.status).toBe(403);
+    // 列表页仍是财务/超管门槛（PAGE_ACCESS.orderAdjustments）
     const managerList = await request(app).get("/api/v1/order-adjustments").set(auth(managerToken));
     expect(managerList.status).toBe(403);
+    const staffCreate = await adjust(
+      { orderId: order.id, type: "REFUND", amount: 1, reason: "测试员工越权" },
+      staffToken,
+    );
+    expect(staffCreate.status).toBe(403);
     const staffList = await request(app).get("/api/v1/order-adjustments").set(auth(staffToken));
     expect(staffList.status).toBe(403);
     const anonymous = await request(app).get("/api/v1/order-adjustments");

@@ -16,6 +16,8 @@ import {
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PAGE_ACCESS,
+  orderItemEffectiveAmount,
+  orderItemEffectiveQuantity,
   type Order,
   type OrderStatus,
   type Store,
@@ -161,8 +163,21 @@ function goAdjustment() {
                   <div v-if="item.remark" class="text-xs text-muted-foreground">备注：{{ item.remark }}</div>
                 </td>
                 <td class="px-3 py-2">¥{{ item.unitPrice.toFixed(2) }}</td>
-                <td class="px-3 py-2">{{ item.pricingType === 'WEIGHTED' ? `${item.weight} ${item.unit}` : `${item.quantity} ${item.unit}` }}</td>
-                <td class="px-3 py-2">¥{{ item.lineAmount.toFixed(2) }}</td>
+                <td class="px-3 py-2">
+                  <template v-if="item.pricingType === 'WEIGHTED'">
+                    <span :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''">{{ item.weight }} {{ item.unit }}</span>
+                  </template>
+                  <template v-else>
+                    <span :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''">{{ orderItemEffectiveQuantity(item) }} {{ item.unit }}</span>
+                    <span v-if="(item.voidedQuantity ?? 0) > 0" class="ml-1 rounded bg-amber-100 px-1 text-[11px] text-amber-800">已退×{{ item.voidedQuantity }}</span>
+                  </template>
+                  <div v-if="item.pricingType === 'WEIGHTED' && (item.voidedQuantity ?? 0) > 0" class="text-[11px] text-amber-700">已退整行</div>
+                  <div v-if="item.voidReason" class="text-[11px] text-amber-700">未收款退菜：{{ item.voidReason }}</div>
+                </td>
+                <td class="px-3 py-2" :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''">
+                  ¥{{ orderItemEffectiveAmount(item).toFixed(2) }}
+                  <div v-if="(item.voidedAmount ?? 0) > 0" class="text-[11px] font-normal text-muted-foreground no-underline">原 ¥{{ item.lineAmount.toFixed(2) }}</div>
+                </td>
               </tr>
             </tbody>
           </table>
