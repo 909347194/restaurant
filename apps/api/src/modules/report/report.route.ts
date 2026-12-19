@@ -8,7 +8,11 @@
 import { Router } from "express";
 import { PAGE_ACCESS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
-import { getFundsDailyHandler, getSalesReportHandler } from "./report.controller.js";
+import {
+  getFundsDailyDetailsHandler,
+  getFundsDailyHandler,
+  getSalesReportHandler,
+} from "./report.controller.js";
 
 export const reportRouter: Router = Router();
 reportRouter.use(authenticate, requirePasswordChanged);
@@ -22,4 +26,9 @@ reportRouter.get(
   "/funds-daily",
   requireRoles(...PAGE_ACCESS.fundsDaily),
   getFundsDailyHandler,
+);
+reportRouter.get(
+  "/funds-daily/details",
+  requireRoles(...PAGE_ACCESS.fundsDaily),
+  getFundsDailyDetailsHandler,
 );

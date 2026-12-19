@@ -3,7 +3,11 @@
  */
 import request from "supertest";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ROLE_CODES, type FundsDailyReport } from "@restaurant/shared";
+import {
+  ROLE_CODES,
+  type FundsDailyDetailsReport,
+  type FundsDailyReport,
+} from "@restaurant/shared";
 import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
@@ -11,6 +15,7 @@ import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
 const FIXED_DAY = "2026-06-15";
+const beijingToday = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 let seq = 0;
 let superToken = "";
 let financeToken = "";
@@ -96,6 +101,17 @@ async function daily(query = "", token = financeToken): Promise<FundsDailyReport
   const res = await request(app).get(`/api/v1/reports/funds-daily${query}`).set(auth(token));
   expect(res.status).toBe(200);
   return res.body.data as FundsDailyReport;
+}
+
+async function dailyDetails(
+  query: string,
+  token = financeToken,
+): Promise<FundsDailyDetailsReport> {
+  const res = await request(app)
+    .get(`/api/v1/reports/funds-daily/details${query}`)
+    .set(auth(token));
+  expect(res.status).toBe(200);
+  return res.body.data as FundsDailyDetailsReport;
 }
 
 beforeAll(async () => {
@@ -251,5 +267,77 @@ describe("资金日报：真实口径", () => {
     const report = await daily(`?storeId=${storeAId}&startDate=${FIXED_DAY}&endDate=${FIXED_DAY}`);
     expect(report.rows.some((r) => r.date === FIXED_DAY && r.storeId === storeAId)).toBe(true);
     expect(report.rows.some((r) => r.date === "2026-06-14" && r.storeId === storeAId)).toBe(false);
+  });
+});
+
+describe("资金日报依据：权限与口径", () => {
+  it("依据接口沿用权限与数据范围，日期格式错误返回 400", async () => {
+    const today = beijingToday();
+    const own = await dailyDetails(`?date=${today}&storeId=${storeAId}`, managerToken);
+    expect(own.rows.every((r) => r.storeId === storeAId)).toBe(true);
+
+    const cross = await request(app)
+      .get(`/api/v1/reports/funds-daily/details?date=${today}&storeId=${storeBId}`)
+      .set(auth(managerToken));
+    expect(cross.status).toBe(403);
+
+    const staff = await request(app)
+      .get(`/api/v1/reports/funds-daily/details?date=${today}`)
+      .set(auth(staffToken));
+    expect(staff.status).toBe(403);
+
+    const anonymous = await request(app).get(
+      `/api/v1/reports/funds-daily/details?date=${today}`,
+    );
+    expect(anonymous.status).toBe(401);
+
+    const badDate = await request(app)
+      .get("/api/v1/reports/funds-daily/details?date=2026/06/15")
+      .set(auth(financeToken));
+    expect(badDate.status).toBe(400);
+  });
+
+  it("依据明细包含订单与调整，净影响和汇总与日报行一致", async () => {
+    const today = beijingToday();
+    const order = await newPaidOrder(storeAId, storeGoodsAId, 2); // 60
+    const refundId = await addAdjustment(order.id, "REFUND", 20);
+    const discountId = await addAdjustment(order.id, "DISCOUNT", 10);
+    const unpaid = await newPaidOrder(storeAId, storeGoodsAId, 1, false);
+
+    const details = await dailyDetails(`?date=${today}&storeId=${storeAId}`);
+    const orderRow = details.rows.find((r) => r.kind === "ORDER" && r.orderId === order.id);
+    expect(orderRow).toMatchObject({
+      orderNo: order.orderNo,
+      status: "PAID",
+      amount: 60,
+      netEffect: 60,
+    });
+    expect(details.rows.some((r) => r.kind === "ORDER" && r.orderId === unpaid.id)).toBe(false);
+
+    const refundRow = details.rows.find((r) => r.id === refundId);
+    expect(refundRow).toMatchObject({
+      kind: "ADJUSTMENT",
+      adjustmentType: "REFUND",
+      amount: 20,
+      netEffect: -20,
+    });
+    const discountRow = details.rows.find((r) => r.id === discountId);
+    expect(discountRow).toMatchObject({
+      kind: "ADJUSTMENT",
+      adjustmentType: "DISCOUNT",
+      amount: 10,
+      netEffect: -10,
+    });
+
+    const report = await daily(`?storeId=${storeAId}&startDate=${today}&endDate=${today}`);
+    const target = report.rows.find((r) => r.date === today && r.storeId === storeAId);
+    expect(details.summary).toEqual({
+      orderCount: target?.orderCount ?? 0,
+      grossAmount: target?.grossAmount ?? 0,
+      refundAmount: target?.refundAmount ?? 0,
+      discountAmount: target?.discountAmount ?? 0,
+      netAmount: target?.netAmount ?? 0,
+      adjustmentCount: target?.adjustmentCount ?? 0,
+    });
   });
 });

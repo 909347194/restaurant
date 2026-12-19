@@ -5,9 +5,13 @@
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
 import type {
+  FundsDailyDetail,
+  FundsDailyDetailsQuery,
+  FundsDailyDetailsReport,
   FundsDailyQuery,
   FundsDailyReport,
   FundsDailyRow,
+  OrderAdjustmentType,
   SalesGranularity,
   SalesReport,
   SalesReportQuery,
@@ -25,6 +29,21 @@ const weight = (n: number): number => Math.round((n + Number.EPSILON) * 1000) / 
 /** 默认日期同样按北京自然日取，与区间切分口径一致。 */
 const toISODate = (d: Date): string =>
   new Date(d.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+/** 日报依据展示北京时间，避免前端再猜时区。 */
+const toBeijingDateTime = (value: Date): string => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(value);
+  const pick = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+};
 
 /** 解析日期范围：YYYY-MM-DD 两端都包含（内部用次日零点作排他上界）；缺省近 30 天含今天。 */
 function resolveRange(query: SalesReportQuery): {
@@ -245,6 +264,109 @@ export async function getFundsDaily(query: FundsDailyQuery): Promise<FundsDailyR
       discountAmount: money(rows.reduce((sum, r) => sum + r.discountAmount, 0)),
       netAmount: money(rows.reduce((sum, r) => sum + r.netAmount, 0)),
       adjustmentCount: rows.reduce((sum, r) => sum + r.adjustmentCount, 0),
+    },
+  };
+}
+
+function emptyFundsDailyDetailsReport(date: string): FundsDailyDetailsReport {
+  return {
+    date,
+    rows: [],
+    summary: {
+      orderCount: 0,
+      grossAmount: 0,
+      refundAmount: 0,
+      discountAmount: 0,
+      netAmount: 0,
+      adjustmentCount: 0,
+    },
+  };
+}
+
+/**
+ * 日报依据：按同一北京自然日与门店范围，返回构成日报行的订单和售后调整。
+ * 与 getFundsDaily 共用 resolveRange / resolveStoreScope，保证汇总行与依据可交叉核对。
+ */
+export async function getFundsDailyDetails(
+  query: FundsDailyDetailsQuery,
+): Promise<FundsDailyDetailsReport> {
+  const { range } = resolveRange({ startDate: query.date, endDate: query.date });
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  if (storeIds.length === 0) return emptyFundsDailyDetailsReport(query.date);
+
+  const [salesRows, adjustmentRows] = await Promise.all([
+    reportRepo.listDailySalesDetails(range, storeIds),
+    reportRepo.listDailyAdjustmentDetails(range, storeIds),
+  ]);
+  const storeNames = new Map(
+    (await storeRepo.listByIds([...new Set([...salesRows, ...adjustmentRows].map((r) => r.storeId))])).map(
+      (s) => [s.id, s.name],
+    ),
+  );
+
+  const rows: FundsDailyDetail[] = [
+    ...salesRows.map((row) => {
+      const amount = money(Number(row.totalAmount));
+      return {
+        id: row.id,
+        kind: "ORDER" as const,
+        orderId: row.id,
+        orderNo: row.orderNo,
+        storeId: row.storeId,
+        storeName: storeNames.get(row.storeId) ?? "—",
+        occurredAt: toBeijingDateTime(row.createdAt),
+        tableNo: row.tableNo,
+        status: row.status,
+        amount,
+        netEffect: amount,
+      };
+    }),
+    ...adjustmentRows.map((row) => {
+      const amount = money(Number(row.amount));
+      return {
+        id: row.id,
+        kind: "ADJUSTMENT" as const,
+        orderId: row.orderId,
+        orderNo: row.orderNo,
+        storeId: row.storeId,
+        storeName: storeNames.get(row.storeId) ?? "—",
+        occurredAt: toBeijingDateTime(row.createdAt),
+        adjustmentType: row.type as OrderAdjustmentType,
+        reason: row.reason,
+        operatorName: row.operatorName,
+        amount,
+        netEffect: -amount,
+      };
+    }),
+  ].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.orderNo.localeCompare(b.orderNo));
+
+  const grossAmount = money(rows.reduce((sum, r) => sum + (r.kind === "ORDER" ? r.amount : 0), 0));
+  const refundAmount = money(
+    rows.reduce(
+      (sum, r) =>
+        sum + (r.kind === "ADJUSTMENT" && r.adjustmentType !== "DISCOUNT" ? r.amount : 0),
+      0,
+    ),
+  );
+  const discountAmount = money(
+    rows.reduce(
+      (sum, r) => sum + (r.kind === "ADJUSTMENT" && r.adjustmentType === "DISCOUNT" ? r.amount : 0),
+      0,
+    ),
+  );
+
+  return {
+    date: query.date,
+    rows,
+    summary: {
+      orderCount: salesRows.length,
+      grossAmount,
+      refundAmount,
+      discountAmount,
+      netAmount: money(grossAmount - refundAmount - discountAmount),
+      adjustmentCount: adjustmentRows.length,
     },
   };
 }

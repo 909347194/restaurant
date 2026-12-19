@@ -3,9 +3,17 @@
  * 资金日报：按北京自然日与门店查看真实订单及售后调整汇总。
  * 不做班次交接与日结锁定，所有数字来自订单和售后调整记录。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { FUNDS_DAILY_SCOPE_NOTE, ROLE_CODES, type FundsDailyReport } from '@restaurant/shared'
+import {
+  FUNDS_DAILY_SCOPE_NOTE,
+  ORDER_ADJUSTMENT_TYPE_LABELS,
+  ROLE_CODES,
+  type FundsDailyDetail,
+  type FundsDailyDetailsReport,
+  type FundsDailyReport,
+  type FundsDailyRow,
+} from '@restaurant/shared'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -41,6 +49,42 @@ const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   }),
 })
 const data = computed<FundsDailyReport | null>(() => report.value ?? null)
+
+const activeRow = ref<FundsDailyRow | null>(null)
+const detailReport = ref<FundsDailyDetailsReport | null>(null)
+const detailLoading = ref(false)
+const detailError = ref(false)
+
+// 日报区间或筛选变化后，旧的依据行不再对应当前表格，直接清空避免误读。
+watch(data, () => {
+  activeRow.value = null
+  detailReport.value = null
+  detailError.value = false
+})
+
+async function openDetails(row: FundsDailyRow) {
+  activeRow.value = row
+  detailReport.value = null
+  detailError.value = false
+  detailLoading.value = true
+  try {
+    detailReport.value = await reportApi.fundsDailyDetails({ date: row.date, storeId: row.storeId })
+  } catch {
+    detailError.value = true
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function refreshDetails() {
+  if (activeRow.value) await openDetails(activeRow.value)
+}
+
+const detailTypeLabel = (row: FundsDailyDetail) =>
+  row.kind === 'ORDER' ? '销售订单' : ORDER_ADJUSTMENT_TYPE_LABELS[row.adjustmentType ?? 'REFUND']
+const detailStatusText = (row: FundsDailyDetail) =>
+  row.kind === 'ORDER' ? (row.status ?? '—') : (ORDER_ADJUSTMENT_TYPE_LABELS[row.adjustmentType ?? 'REFUND'] ?? '—')
+const signedMoney = (n: number) => `${n >= 0 ? '+' : '-'}${money(Math.abs(n))}`
 
 const money = (n: number) => `¥${n.toFixed(2)}`
 const num = (n: number) => n.toLocaleString('zh-CN')
@@ -100,7 +144,7 @@ const byStore = computed(() => {
 async function onExport() {
   const d = data.value
   if (!d) return
-  await exportExcel(`资金日报_${d.range.startDate}_${d.range.endDate}.xlsx`, [
+  const sheets = [
     {
       name: '日报明细',
       headers: ['日期', '门店', '订单数', '原始销售额', '退款/退菜', '折扣', '净销售额', '调整笔数', '客单价'],
@@ -142,7 +186,29 @@ async function onExport() {
         { 指标: '售后调整笔数', 数值: d.summary.adjustmentCount },
       ],
     },
-  ])
+  ] as Array<{ name: string; headers: string[]; rows: Array<Record<string, string | number>> }>
+
+  if (activeRow.value && detailReport.value) {
+    sheets.push({
+      name: '日报依据',
+      headers: ['日期', '门店', '类型', '时间', '订单号', '桌号', '状态/调整类型', '说明', '金额', '净影响', '操作人'],
+      rows: detailReport.value.rows.map((r) => ({
+        日期: activeRow.value!.date,
+        门店: activeRow.value!.storeName,
+        类型: detailTypeLabel(r),
+        时间: r.occurredAt,
+        订单号: r.orderNo,
+        桌号: r.tableNo ?? '',
+        '状态/调整类型': detailStatusText(r),
+        说明: r.reason ?? '',
+        金额: r.amount,
+        净影响: r.netEffect,
+        操作人: r.operatorName ?? '',
+      })),
+    })
+  }
+
+  await exportExcel(`资金日报_${d.range.startDate}_${d.range.endDate}.xlsx`, sheets)
 }
 </script>
 
@@ -229,10 +295,11 @@ async function onExport() {
                 <TableHead class="text-right">净销售额</TableHead>
                 <TableHead class="text-right">调整笔数</TableHead>
                 <TableHead class="text-right">客单价</TableHead>
+                <TableHead class="text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow v-if="data.rows.length === 0"><TableCell colspan="9" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
+              <TableRow v-if="data.rows.length === 0"><TableCell colspan="10" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
               <TableRow v-for="row in data.rows" :key="`${row.date}-${row.storeId}`">
                 <TableCell>{{ row.date }}</TableCell>
                 <TableCell>{{ row.storeName }}</TableCell>
@@ -243,9 +310,69 @@ async function onExport() {
                 <TableCell class="text-right font-medium">{{ money(row.netAmount) }}</TableCell>
                 <TableCell class="text-right">{{ num(row.adjustmentCount) }}</TableCell>
                 <TableCell class="text-right">{{ money(row.averageOrderAmount) }}</TableCell>
+                <TableCell class="text-right">
+                  <Button variant="ghost" size="sm" @click="openDetails(row)">查看依据</Button>
+                </TableCell>
               </TableRow>
             </TableBody>
           </Table>
+        </CardContent>
+      </Card>
+
+      <Card v-if="activeRow">
+        <CardHeader class="pb-2">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <CardTitle class="text-sm">日报依据 · {{ activeRow.date }} · {{ activeRow.storeName }}</CardTitle>
+              <p class="mt-1 text-xs text-muted-foreground">销售订单按 +金额，售后调整按 -金额；下方汇总与日报行采用同一口径。</p>
+            </div>
+            <Button variant="outline" size="sm" :disabled="detailLoading" @click="refreshDetails">
+              {{ detailLoading ? '加载中…' : '刷新依据' }}
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div v-if="detailLoading" class="py-12 text-center text-sm text-muted-foreground">加载依据中…</div>
+          <div v-else-if="detailError" class="py-12 text-center text-sm text-destructive">依据加载失败，请重试</div>
+          <template v-else-if="detailReport">
+            <div class="mb-3 grid gap-2 text-xs md:grid-cols-6">
+              <div>订单：<span class="font-medium">{{ num(detailReport.summary.orderCount) }}</span></div>
+              <div>原始：<span class="font-medium">{{ money(detailReport.summary.grossAmount) }}</span></div>
+              <div>退款/退菜：<span class="font-medium text-destructive">{{ money(detailReport.summary.refundAmount) }}</span></div>
+              <div>折扣：<span class="font-medium text-destructive">{{ money(detailReport.summary.discountAmount) }}</span></div>
+              <div>净额：<span class="font-medium text-primary">{{ money(detailReport.summary.netAmount) }}</span></div>
+              <div>调整：<span class="font-medium">{{ num(detailReport.summary.adjustmentCount) }} 笔</span></div>
+            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>类型</TableHead>
+                  <TableHead>时间</TableHead>
+                  <TableHead>订单号</TableHead>
+                  <TableHead>桌号</TableHead>
+                  <TableHead>状态/调整类型</TableHead>
+                  <TableHead>说明</TableHead>
+                  <TableHead class="text-right">金额</TableHead>
+                  <TableHead class="text-right">净影响</TableHead>
+                  <TableHead>操作人</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-if="detailReport.rows.length === 0"><TableCell colspan="9" class="text-center text-muted-foreground">该日报行暂无构成依据</TableCell></TableRow>
+                <TableRow v-for="row in detailReport.rows" :key="`${row.kind}-${row.id}`">
+                  <TableCell>{{ detailTypeLabel(row) }}</TableCell>
+                  <TableCell>{{ row.occurredAt }}</TableCell>
+                  <TableCell>{{ row.orderNo }}</TableCell>
+                  <TableCell>{{ row.tableNo ?? '—' }}</TableCell>
+                  <TableCell>{{ detailStatusText(row) }}</TableCell>
+                  <TableCell>{{ row.reason ?? '—' }}</TableCell>
+                  <TableCell class="text-right">{{ money(row.amount) }}</TableCell>
+                  <TableCell class="text-right font-medium" :class="row.netEffect >= 0 ? 'text-primary' : 'text-destructive'">{{ signedMoney(row.netEffect) }}</TableCell>
+                  <TableCell>{{ row.operatorName ?? '—' }}</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </template>
         </CardContent>
       </Card>
 

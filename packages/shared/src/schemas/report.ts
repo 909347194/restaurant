@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ORDER_ADJUSTMENT_TYPES } from "../constants/order-adjustment.js";
 
 /** 趋势粒度：日 / 月 / 年，对应前端折线图与日/月/年销售额诉求 */
 export const SALES_GRANULARITIES = ["DAY", "MONTH", "YEAR"] as const;
@@ -114,6 +115,48 @@ export const fundsDailyReportSchema = z.object({
   }),
 });
 export type FundsDailyReport = z.infer<typeof fundsDailyReportSchema>;
+
+/** 日报依据查询：date 为必填北京自然日，storeId 受后端数据范围约束。 */
+export const fundsDailyDetailsQuerySchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日报日期格式须为 YYYY-MM-DD"),
+  storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
+});
+export type FundsDailyDetailsQuery = z.infer<typeof fundsDailyDetailsQuerySchema>;
+
+/** 日报依据行：一条销售订单或一笔售后调整；amount 为正数，netEffect 带资金方向。 */
+export const fundsDailyDetailSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["ORDER", "ADJUSTMENT"]),
+  orderId: z.string(),
+  orderNo: z.string(),
+  storeId: z.string(),
+  storeName: z.string(),
+  /** 北京时间 YYYY-MM-DD HH:mm，按日报归日时间字段格式化 */
+  occurredAt: z.string(),
+  tableNo: z.string().nullable().optional(),
+  status: z.string().optional(),
+  adjustmentType: z.enum(ORDER_ADJUSTMENT_TYPES).optional(),
+  reason: z.string().optional(),
+  operatorName: z.string().optional(),
+  amount: z.number(),
+  netEffect: z.number(),
+});
+export type FundsDailyDetail = z.infer<typeof fundsDailyDetailSchema>;
+
+/** 日报依据输出：明细 + 同日同店汇总，供前端核对日报行。 */
+export const fundsDailyDetailsReportSchema = z.object({
+  date: z.string(),
+  rows: z.array(fundsDailyDetailSchema),
+  summary: z.object({
+    orderCount: z.number().int(),
+    grossAmount: z.number(),
+    refundAmount: z.number(),
+    discountAmount: z.number(),
+    netAmount: z.number(),
+    adjustmentCount: z.number().int(),
+  }),
+});
+export type FundsDailyDetailsReport = z.infer<typeof fundsDailyDetailsReportSchema>;
 
 /**
  * 薪资核算：在职员工月薪按门店汇总（真实数据）。

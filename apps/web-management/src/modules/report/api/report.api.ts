@@ -1,4 +1,6 @@
 import type {
+  FundsDailyDetailsQuery,
+  FundsDailyDetailsReport,
   FundsDailyQuery,
   FundsDailyReport,
   SalesReport,
@@ -11,4 +13,6 @@ export const reportApi = {
   sales: (query: SalesReportQuery) => http.get<SalesReport>('/reports/sales', { params: query }),
   fundsDaily: (query: FundsDailyQuery) =>
     http.get<FundsDailyReport>('/reports/funds-daily', { params: query }),
+  fundsDailyDetails: (query: FundsDailyDetailsQuery) =>
+    http.get<FundsDailyDetailsReport>('/reports/funds-daily/details', { params: query }),
 }

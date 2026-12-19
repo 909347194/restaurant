@@ -3,9 +3,10 @@
  * 数据范围由 service 用 store.scope 解析后传入 storeIds；repo 不自行放宽范围。
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
-import { and, desc, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { REVENUE_ORDER_STATUSES, type SalesGranularity } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
+import { orderAdjustments } from "../order/order-adjustment.table.js";
 import { orderItems, orders } from "../order/order.table.js";
 
 /** 日期区间：start 含，endExclusive 不含（内部用次日零点实现自然日闭区间）。 */
@@ -47,6 +48,28 @@ export interface DailyAdjustmentAggregateRow {
   adjustmentCount: number;
   refundAmount: string;
   discountAmount: string;
+}
+
+export interface DailySalesDetailRow {
+  id: string;
+  orderNo: string;
+  tableNo: string | null;
+  storeId: string;
+  status: string;
+  totalAmount: string;
+  createdAt: Date;
+}
+
+export interface DailyAdjustmentDetailRow {
+  id: string;
+  orderId: string;
+  orderNo: string;
+  storeId: string;
+  type: string;
+  amount: string;
+  reason: string;
+  operatorName: string;
+  createdAt: Date;
 }
 
 /** 已收款 + 时间区间 + 门店集合，三处筛选口径唯一。 */
@@ -172,5 +195,56 @@ export const reportRepo = {
       order by bucket asc, store_id asc
     `)) as unknown as { rows: DailyAdjustmentAggregateRow[] };
     return result.rows;
+  },
+
+  /** 日报依据：列出构成当日原始销售额的已收款订单。 */
+  async listDailySalesDetails(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<DailySalesDetailRow[]> {
+    if (storeIds.length === 0) return [];
+    return db
+      .select({
+        id: orders.id,
+        orderNo: orders.orderNo,
+        tableNo: orders.tableNo,
+        storeId: orders.storeId,
+        status: orders.status,
+        totalAmount: orders.totalAmount,
+        createdAt: orders.createdAt,
+      })
+      .from(orders)
+      .where(buildWhere(range, storeIds))
+      .orderBy(desc(orders.createdAt), desc(orders.orderNo));
+  },
+
+  /** 日报依据：列出当日登记的售后调整，关联订单号便于穿透。 */
+  async listDailyAdjustmentDetails(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<DailyAdjustmentDetailRow[]> {
+    if (storeIds.length === 0) return [];
+    return db
+      .select({
+        id: orderAdjustments.id,
+        orderId: orderAdjustments.orderId,
+        orderNo: orders.orderNo,
+        storeId: orderAdjustments.storeId,
+        type: orderAdjustments.type,
+        amount: orderAdjustments.amount,
+        reason: orderAdjustments.reason,
+        operatorName: orderAdjustments.operatorName,
+        createdAt: orderAdjustments.createdAt,
+      })
+      .from(orderAdjustments)
+      .innerJoin(orders, eq(orders.id, orderAdjustments.orderId))
+      .where(
+        and(
+          gte(orderAdjustments.createdAt, range.start),
+          lt(orderAdjustments.createdAt, range.endExclusive),
+          inArray(orderAdjustments.storeId, storeIds),
+        ),
+      )
+      .orderBy(desc(orderAdjustments.createdAt), desc(orderAdjustments.id));
   },
 };
