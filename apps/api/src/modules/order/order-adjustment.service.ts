@@ -1,0 +1,143 @@
+/**
+ * 售后调整业务逻辑：资金调整事件，不改订单主状态机。
+ * 设计见 docs/design/2026-12-19-订单售后与净额报表设计.md。
+ */
+import {
+  ERROR_CODES,
+  type CreateOrderAdjustmentInput,
+  type ListOrderAdjustmentsQuery,
+  type OrderAdjustment,
+} from "@restaurant/shared";
+import { getContext } from "../../core/context/als.js";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { db } from "../../infra/db/client.js";
+import { employeeRepo } from "../employee/employee.repo.js";
+import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
+import { toOrderAdjustment } from "./order-adjustment.mapper.js";
+import { adjustmentRepo } from "./order-adjustment.repo.js";
+import type { NewOrderAdjustmentItemRow } from "./order-adjustment.table.js";
+
+/** 允许售后的订单状态：未收款与取消单不允许。 */
+const ADJUSTABLE_ORDER_STATUSES = new Set(["PAID", "PREPARING", "COMPLETED"]);
+
+function money(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * 登记售后调整。
+ * - 财务/超管由路由 PAGE_ACCESS 控制；这里仍校验门店数据范围；
+ * - 订单行加锁后校验累计金额与退菜数量，避免并发超额退款。
+ */
+export async function createOrderAdjustment(
+  input: CreateOrderAdjustmentInput,
+): Promise<OrderAdjustment> {
+  const scope = await resolveStoreScope();
+  const ctx = getContext();
+  if (!ctx.userId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别操作人", 401);
+  }
+  const operator = await employeeRepo.findById(ctx.userId);
+  if (!operator) {
+    throw new BusinessError(ERROR_CODES.NOT_FOUND, "操作人不存在", 404);
+  }
+
+  return db.transaction(async (tx) => {
+    const order = await adjustmentRepo.lockOrderInTx(tx, input.orderId);
+    if (!order) {
+      throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+    }
+    assertStoreInScope(scope, order.storeId);
+    if (!ADJUSTABLE_ORDER_STATUSES.has(order.status)) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `订单当前状态「${order.status}」不允许售后调整`,
+        409,
+      );
+    }
+
+    let amount = 0;
+    const itemRows: NewOrderAdjustmentItemRow[] = [];
+
+    if (input.type === "RETURN_ITEM") {
+      const items = input.items ?? [];
+      const itemIds = items.map((i) => i.orderItemId);
+      if (new Set(itemIds).size !== itemIds.length) {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "同一订单行不可重复退菜", 400);
+      }
+
+      const orderItemRows = await adjustmentRepo.listOrderItemsInTx(tx, order.id, itemIds);
+      const byId = new Map(orderItemRows.map((row) => [row.id, row]));
+      const returnedQuantities = await adjustmentRepo.sumReturnedQuantityInTx(tx, itemIds);
+
+      for (const item of items) {
+        const orderItem = byId.get(item.orderItemId);
+        if (!orderItem) {
+          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "退菜订单行不存在", 400);
+        }
+        const already = returnedQuantities.get(item.orderItemId) ?? 0;
+        if (already + item.quantity > orderItem.quantity) {
+          throw new BusinessError(
+            ERROR_CODES.CONFLICT,
+            `订单行「${orderItem.goodsName}」可退数量不足`,
+            409,
+          );
+        }
+        const itemAmount = money((Number(orderItem.lineAmount) * item.quantity) / orderItem.quantity);
+        amount = money(amount + itemAmount);
+        itemRows.push({
+          adjustmentId: "", // 调整单写完后回填
+          orderItemId: orderItem.id,
+          lineNo: orderItem.lineNo,
+          goodsName: orderItem.goodsName,
+          quantity: item.quantity,
+          amount: String(itemAmount),
+        });
+      }
+    } else {
+      amount = money(input.amount ?? 0);
+      if (amount <= 0) {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "调整金额须大于 0", 400);
+      }
+    }
+
+    const existing = await adjustmentRepo.sumAmountByOrderIdInTx(tx, order.id);
+    if (money(existing + amount) > Number(order.totalAmount)) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `累计售后金额不能超过订单实收 ${money(Number(order.totalAmount)).toFixed(2)} 元`,
+        409,
+      );
+    }
+
+    const row = await adjustmentRepo.insertInTx(tx, {
+      orderId: order.id,
+      storeId: order.storeId,
+      type: input.type,
+      amount: String(amount),
+      reason: input.reason,
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+    const persistedItems = await adjustmentRepo.insertItemsInTx(
+      tx,
+      itemRows.map((item) => ({ ...item, adjustmentId: row.id })),
+    );
+    return toOrderAdjustment(row, persistedItems);
+  });
+}
+
+/** 售后调整列表（数据范围内）。 */
+export async function listOrderAdjustments(
+  query: ListOrderAdjustmentsQuery,
+): Promise<{ list: OrderAdjustment[]; total: number }> {
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  const { rows, total } = await adjustmentRepo.list(query, storeIds);
+  const itemMap = await adjustmentRepo.listItemsByAdjustmentIds(rows.map((row) => row.id));
+  return {
+    list: rows.map((row) => toOrderAdjustment(row, itemMap.get(row.id))),
+    total,
+  };
+}

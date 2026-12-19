@@ -7,6 +7,7 @@ import {
 } from "../constants/order.js";
 import { pageQuerySchema } from "./api.js";
 import { modifierSnapshotSchema } from "./goods-option.js";
+import { orderAdjustmentSchema } from "./order-adjustment.js";
 
 /** 订单行入参：指定门店商品 + 数量或重量；金额由后端按门店售价算，不信任前端 */
 export const createOrderItemSchema = z
@@ -76,6 +77,8 @@ export const orderSchema = z.object({
   completedAt: z.string().nullable(),
   cancelledAt: z.string().nullable(),
   items: z.array(orderItemSchema).optional(),
+  /** 详情附带售后记录；列表不返回，避免大对象 */
+  adjustments: z.array(orderAdjustmentSchema).optional(),
 });
 export type Order = z.infer<typeof orderSchema>;
 

@@ -6,7 +6,7 @@
  * 2. 两端都引用矩阵——防止有人绕过矩阵把角色写死在 routes.ts / *.route.ts；
  * 3. 运行时行为符合矩阵——防止 middleware 挂错、顺序错、矩阵改了但实现没跟上。
  *
- * 边界：只覆盖「有明确角色门槛、前后端一一对应」的三个模块。
+ * 边界：只覆盖「有明确角色门槛、前后端一一对应」的四个模块。
  * store / order / kds 靠 resolveStoreScope 按数据范围动态过滤，由各自集成测试的越店用例覆盖。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上，文件串行执行。
  */
@@ -101,6 +101,7 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,
     ]);
+    expect([...PAGE_ACCESS.orderAdjustments]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
 
     for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -121,18 +122,20 @@ describe("权限对齐：防硬编码漂移", () => {
   const read = (relative: string): string =>
     readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 
-  it("前端 routes.ts 的三个页面 roles 均引用 PAGE_ACCESS", () => {
+  it("前端 routes.ts 的四个页面 roles 均引用 PAGE_ACCESS", () => {
     const src = read("../../web-management/src/router/routes.ts");
     expect(src).toContain("PAGE_ACCESS.employees");
     expect(src).toContain("PAGE_ACCESS.financePayroll");
     expect(src).toContain("PAGE_ACCESS.reportSales");
+    expect(src).toContain("PAGE_ACCESS.orderAdjustments");
   });
 
-  it("后端三个路由的 requireRoles 均引用 PAGE_ACCESS", () => {
+  it("后端四个路由的 requireRoles 均引用 PAGE_ACCESS", () => {
     const cases: Array<[string, string]> = [
       ["../src/modules/employee/employee.route.ts", "PAGE_ACCESS.employees"],
       ["../src/modules/finance/finance.route.ts", "PAGE_ACCESS.financePayroll"],
       ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportSales"],
+      ["../src/modules/order/order-adjustment.route.ts", "PAGE_ACCESS.orderAdjustments"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);
@@ -145,6 +148,7 @@ describe("权限对齐：运行时行为", () => {
     ["employees", [...PAGE_ACCESS.employees]],
     ["financePayroll", [...PAGE_ACCESS.financePayroll]],
     ["reportSales", [...PAGE_ACCESS.reportSales]],
+    ["orderAdjustments", [...PAGE_ACCESS.orderAdjustments]],
   ];
 
   it("矩阵内角色放行、矩阵外角色 403——全部角色逐一验证", async () => {

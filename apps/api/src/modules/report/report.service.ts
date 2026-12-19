@@ -6,6 +6,7 @@
  */
 import type { SalesGranularity, SalesReport, SalesReportQuery } from "@restaurant/shared";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
+import { adjustmentRepo } from "../order/order-adjustment.repo.js";
 import { storeRepo } from "../store/store.repo.js";
 import { reportRepo, type SalesReportRange } from "./report.repo.js";
 
@@ -46,7 +47,14 @@ function emptyReport(startDate: string, endDate: string, granularity: SalesGranu
   return {
     range: { startDate, endDate },
     granularity,
-    summary: { orderCount: 0, totalAmount: 0, averageOrderAmount: 0 },
+    summary: {
+      orderCount: 0,
+      totalAmount: 0,
+      averageOrderAmount: 0,
+      refundAmount: 0,
+      discountAmount: 0,
+      netAmount: 0,
+    },
     trend: [],
     byStore: [],
     byGoods: [],
@@ -65,20 +73,49 @@ export async function getSalesReport(query: SalesReportQuery): Promise<SalesRepo
   const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
   if (storeIds.length === 0) return emptyReport(startDate, endDate, granularity);
 
-  const [byStoreRows, trendRows, orderIds] = await Promise.all([
+  const [byStoreRows, trendRows, orderIds, adjustmentRows] = await Promise.all([
     reportRepo.aggregateByStore(range, storeIds),
     reportRepo.aggregateTrend(range, storeIds, granularity),
     reportRepo.listOrderIds(range, storeIds),
+    adjustmentRepo.aggregateByStore(range, storeIds),
   ]);
   const byGoodsRows = await reportRepo.aggregateByGoods(orderIds);
 
   // 门店名取主数据：门店本身不是历史敏感项，只有订单行快照才不 JOIN
+  const adjustmentByStore = new Map(
+    adjustmentRows.map((r) => [
+      r.storeId,
+      { refundAmount: Number(r.refundAmount), discountAmount: Number(r.discountAmount) },
+    ]),
+  );
+  const allStoreIds = [
+    ...new Set([...byStoreRows.map((r) => r.storeId), ...adjustmentRows.map((r) => r.storeId)]),
+  ];
   const storeNames = new Map(
-    (await storeRepo.listByIds(byStoreRows.map((r) => r.storeId))).map((s) => [s.id, s.name]),
+    (await storeRepo.listByIds(allStoreIds)).map((s) => [s.id, s.name]),
   );
 
-  const orderCount = byStoreRows.reduce((sum, r) => sum + r.orderCount, 0);
-  const totalAmount = money(byStoreRows.reduce((sum, r) => sum + Number(r.totalAmount), 0));
+  const byStore = allStoreIds.map((storeId) => {
+    const sales = byStoreRows.find((r) => r.storeId === storeId);
+    const adjustment = adjustmentByStore.get(storeId) ?? { refundAmount: 0, discountAmount: 0 };
+    const totalAmount = money(Number(sales?.totalAmount ?? 0));
+    const refundAmount = money(adjustment.refundAmount);
+    const discountAmount = money(adjustment.discountAmount);
+    return {
+      storeId,
+      storeName: storeNames.get(storeId) ?? "—",
+      orderCount: sales?.orderCount ?? 0,
+      totalAmount,
+      refundAmount,
+      discountAmount,
+      netAmount: money(totalAmount - refundAmount - discountAmount),
+    };
+  });
+
+  const orderCount = byStore.reduce((sum, r) => sum + r.orderCount, 0);
+  const totalAmount = money(byStore.reduce((sum, r) => sum + r.totalAmount, 0));
+  const refundAmount = money(byStore.reduce((sum, r) => sum + r.refundAmount, 0));
+  const discountAmount = money(byStore.reduce((sum, r) => sum + r.discountAmount, 0));
 
   return {
     range: { startDate, endDate },
@@ -87,18 +124,16 @@ export async function getSalesReport(query: SalesReportQuery): Promise<SalesRepo
       orderCount,
       totalAmount,
       averageOrderAmount: orderCount > 0 ? money(totalAmount / orderCount) : 0,
+      refundAmount,
+      discountAmount,
+      netAmount: money(totalAmount - refundAmount - discountAmount),
     },
     trend: trendRows.map((r) => ({
       label: r.bucket,
       orderCount: r.orderCount,
       totalAmount: money(Number(r.totalAmount)),
     })),
-    byStore: byStoreRows.map((r) => ({
-      storeId: r.storeId,
-      storeName: storeNames.get(r.storeId) ?? "—",
-      orderCount: r.orderCount,
-      totalAmount: money(Number(r.totalAmount)),
-    })),
+    byStore,
     byGoods: byGoodsRows.map((r) => ({
       goodsName: r.goodsName,
       unit: r.unit,

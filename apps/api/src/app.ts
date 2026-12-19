@@ -16,6 +16,7 @@ import { authRouter } from "./modules/auth/auth.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
+import { orderAdjustmentRouter } from "./modules/order/order-adjustment.route.js";
 import { orderRouter } from "./modules/order/order.index.js";
 import { reportRouter } from "./modules/report/report.index.js";
 import { storeRouter } from "./modules/store/store.index.js";
@@ -54,6 +55,7 @@ export function createApp(): Express {
   app.use(`${api}/finance`, financeRouter);
   app.use(`${api}/store`, storeRouter);
   app.use(`${api}/orders`, orderRouter);
+  app.use(`${api}/order-adjustments`, orderAdjustmentRouter);
   app.use(`${api}/kds`, kdsRouter);
   app.use(`${api}/reports`, reportRouter);
 

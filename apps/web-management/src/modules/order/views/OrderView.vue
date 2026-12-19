@@ -4,12 +4,15 @@
  * 下单按门店当前售价写死快照；称重商品录入重量，金额由后端计算。
  */
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
+  ORDER_ADJUSTMENT_TYPE_LABELS,
   ORDER_DINE_TYPE_LABELS,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_TRANSITIONS,
+  PAGE_ACCESS,
   SELECT_MODE_LABELS,
   type CreateOrderInput,
   type GoodsSku,
@@ -21,10 +24,14 @@ import {
   type StoreGoods,
 } from '@restaurant/shared'
 import { storeApi } from '@/modules/store/api/store.api'
+import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { orderApi } from '../api/order.api'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 
 const queryClient = useQueryClient()
+const router = useRouter()
+const authStore = useAuthStore()
+const canManageAdjustment = computed(() => authStore.hasAnyRole([...PAGE_ACCESS.orderAdjustments]))
 
 // 门店列表（下单与筛选共用）
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
@@ -258,6 +265,12 @@ async function openDetail(id: string) {
   }
 }
 
+function goAdjustment() {
+  if (!detail.value) return
+  detailOpen.value = false
+  void router.push({ name: 'finance-adjustments', query: { orderId: detail.value.id } })
+}
+
 // ---------- 状态流转 ----------
 const confirmOpen = ref(false)
 /** 流转目标不含 CREATED（不可回退到待收款），与接口契约一致 */
@@ -487,8 +500,35 @@ const statusActionLabel: Record<OrderStatus, string> = {
             </tbody>
           </table>
         </div>
-        <div class="mt-3 text-right text-sm font-semibold">合计 ¥{{ detail.totalAmount.toFixed(2) }}</div>
+        <div v-if="detail.adjustments?.length" class="mt-3 rounded-md border">
+          <p class="border-b bg-muted/40 px-3 py-2 text-xs font-medium">售后调整（{{ detail.adjustments.length }}）</p>
+          <div v-for="adj in detail.adjustments" :key="adj.id" class="border-b px-3 py-2 text-xs last:border-b-0">
+            <div class="flex flex-wrap justify-between gap-2">
+              <span>
+                {{ ORDER_ADJUSTMENT_TYPE_LABELS[adj.type] }}
+                <span class="font-medium">-¥{{ adj.amount.toFixed(2) }}</span>
+              </span>
+              <span class="text-muted-foreground">{{ adj.operatorName }} · {{ new Date(adj.createdAt).toLocaleString() }}</span>
+            </div>
+            <div class="mt-1 text-muted-foreground">{{ adj.reason }}</div>
+            <div v-if="adj.items?.length" class="mt-1 text-muted-foreground">
+              退菜：{{ adj.items.map((i) => `${i.goodsName} ×${i.quantity}`).join('，') }}
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-3 flex items-center justify-between text-sm">
+          <span class="text-muted-foreground">订单金额 ¥{{ detail.totalAmount.toFixed(2) }}</span>
+          <span class="font-semibold">
+            净额 ¥{{ (detail.totalAmount - (detail.adjustments ?? []).reduce((sum, a) => sum + a.amount, 0)).toFixed(2) }}
+          </span>
+        </div>
         <div class="mt-4 flex flex-wrap justify-end gap-2">
+          <button
+            v-if="canManageAdjustment"
+            class="h-9 rounded-md border px-4 text-sm"
+            @click="goAdjustment"
+          >登记售后</button>
           <button
             v-for="next in (ORDER_STATUS_TRANSITIONS[detail.status] ?? [])"
             :key="next"

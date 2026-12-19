@@ -22,7 +22,14 @@ export const storeSalesSchema = z.object({
   storeId: z.string(),
   storeName: z.string(),
   orderCount: z.number().int(),
+  /** 原始销售额：已收款订单金额，历史口径不变 */
   totalAmount: z.number(),
+  /** 退款 + 退菜金额（按登记时间计入） */
+  refundAmount: z.number(),
+  /** 折扣金额（按登记时间计入） */
+  discountAmount: z.number(),
+  /** 净销售额 = totalAmount - refundAmount - discountAmount */
+  netAmount: z.number(),
 });
 export type StoreSales = z.infer<typeof storeSalesSchema>;
 
@@ -49,8 +56,15 @@ export const salesReportSchema = z.object({
   granularity: z.enum(SALES_GRANULARITIES),
   summary: z.object({
     orderCount: z.number().int(),
+    /** 原始销售额，历史口径不变 */
     totalAmount: z.number(),
     averageOrderAmount: z.number(),
+    /** 退款 + 退菜 */
+    refundAmount: z.number(),
+    /** 折扣 */
+    discountAmount: z.number(),
+    /** 净销售额 */
+    netAmount: z.number(),
   }),
   trend: z.array(salesTrendPointSchema),
   byStore: z.array(storeSalesSchema),

@@ -70,6 +70,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: '薪资核算', group: '资金管理', roles: [...PAGE_ACCESS.financePayroll] },
   },
   {
+    path: 'finance/adjustments',
+    name: 'finance-adjustments',
+    component: () => import('@/modules/finance/views/AdjustmentView.vue'),
+    meta: { title: '售后调整', group: '资金管理', roles: [...PAGE_ACCESS.orderAdjustments] },
+  },
+  {
     path: 'reports/sales',
     name: 'report-sales',
     component: () => import('@/modules/report/views/ReportView.vue'),

@@ -8,6 +8,7 @@
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import {
+  NET_SCOPE_NOTE,
   REVENUE_SCOPE_NOTE,
   ROLE_CODES,
   SALES_GRANULARITIES,
@@ -73,14 +74,24 @@ async function onExport() {
       rows: [
         { 指标: '统计区间', 数值: `${d.range.startDate} ~ ${d.range.endDate}` },
         { 指标: '已收款订单数', 数值: d.summary.orderCount },
-        { 指标: '营收合计', 数值: d.summary.totalAmount },
+        { 指标: '原始销售额', 数值: d.summary.totalAmount },
+        { 指标: '退款/退菜', 数值: d.summary.refundAmount },
+        { 指标: '折扣', 数值: d.summary.discountAmount },
+        { 指标: '净销售额', 数值: d.summary.netAmount },
         { 指标: '客单价', 数值: d.summary.averageOrderAmount },
       ],
     },
     {
       name: '门店对比',
-      headers: ['门店', '订单数', '营收'],
-      rows: d.byStore.map((s) => ({ 门店: s.storeName, 订单数: s.orderCount, 营收: s.totalAmount })),
+      headers: ['门店', '订单数', '原始销售额', '退款/退菜', '折扣', '净销售额'],
+      rows: d.byStore.map((s) => ({
+        门店: s.storeName,
+        订单数: s.orderCount,
+        原始销售额: s.totalAmount,
+        '退款/退菜': s.refundAmount,
+        折扣: s.discountAmount,
+        净销售额: s.netAmount,
+      })),
     },
     {
       name: '商品排行',
@@ -102,7 +113,7 @@ async function onExport() {
       <div>
         <h2 class="text-lg font-semibold">销售报表</h2>
         <p class="text-xs text-muted-foreground">
-          {{ REVENUE_SCOPE_NOTE }} · 商品名与单位取下单快照，不随改名变化。
+          {{ REVENUE_SCOPE_NOTE }} · {{ NET_SCOPE_NOTE }}。
           <span v-if="!isCrossStore">当前仅展示本店数据。</span>
         </p>
       </div>
@@ -132,20 +143,30 @@ async function onExport() {
     <div v-if="isPending" class="rounded-lg border bg-card px-3 py-12 text-center text-sm text-muted-foreground">加载中…</div>
     <div v-else-if="isError" class="rounded-lg border bg-card px-3 py-12 text-center text-sm text-destructive">加载失败</div>
     <template v-else-if="data">
-      <div class="grid gap-3 md:grid-cols-3">
+      <div class="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">已收款订单</CardTitle></CardHeader>
           <CardContent><p class="text-2xl font-semibold">{{ num(data.summary.orderCount) }}</p></CardContent>
         </Card>
         <Card>
-          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">营收合计</CardTitle></CardHeader>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">原始销售额</CardTitle></CardHeader>
           <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.totalAmount) }}</p></CardContent>
         </Card>
         <Card>
-          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">客单价</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.averageOrderAmount) }}</p></CardContent>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">退款/退菜</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.refundAmount) }}</p></CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">折扣</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.discountAmount) }}</p></CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">净销售额</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold text-primary">{{ money(data.summary.netAmount) }}</p></CardContent>
         </Card>
       </div>
+
+      <p class="text-xs text-muted-foreground">客单价：{{ money(data.summary.averageOrderAmount) }}（按原始销售额 / 已收款订单数）</p>
 
       <Card>
         <CardHeader class="pb-2"><CardTitle class="text-sm">销售额趋势 <span class="text-xs font-normal text-muted-foreground">按{{ granularityLabel[data.granularity] }}</span></CardTitle></CardHeader>
@@ -186,15 +207,23 @@ async function onExport() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>门店</TableHead><TableHead class="text-right">订单数</TableHead><TableHead class="text-right">营收</TableHead>
+                <TableHead>门店</TableHead>
+                <TableHead class="text-right">订单数</TableHead>
+                <TableHead class="text-right">原始销售额</TableHead>
+                <TableHead class="text-right">退款/退菜</TableHead>
+                <TableHead class="text-right">折扣</TableHead>
+                <TableHead class="text-right">净销售额</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow v-if="data.byStore.length === 0"><TableCell colspan="3" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
+              <TableRow v-if="data.byStore.length === 0"><TableCell colspan="6" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
               <TableRow v-for="s in data.byStore" :key="s.storeId">
                 <TableCell>{{ s.storeName }}</TableCell>
                 <TableCell class="text-right">{{ num(s.orderCount) }}</TableCell>
-                <TableCell class="text-right font-medium">{{ money(s.totalAmount) }}</TableCell>
+                <TableCell class="text-right">{{ money(s.totalAmount) }}</TableCell>
+                <TableCell class="text-right text-destructive">-{{ money(s.refundAmount) }}</TableCell>
+                <TableCell class="text-right text-destructive">-{{ money(s.discountAmount) }}</TableCell>
+                <TableCell class="text-right font-medium">{{ money(s.netAmount) }}</TableCell>
               </TableRow>
             </TableBody>
           </Table>

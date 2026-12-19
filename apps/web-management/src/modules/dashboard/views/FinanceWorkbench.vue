@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 财务工作台：跨店只读视角——今日营收/客单价、近 30 天趋势、在职月薪合计。
+ * 财务工作台：跨店视角——今日营业额/净销售额、近 30 天趋势、在职月薪合计。
  * 成本相关指标因缺采购/库存/BOM 数据，明确显示「待接入」，不造假数据。
  * 仅财务角色挂载（超管优先渲染 SuperAdminWorkbench），接口均为财务可读。
  */
@@ -36,7 +36,8 @@ const num = (n: number) => n.toLocaleString('zh-CN')
 const trendOpt = computed(() => trendOption(trendReport.value?.trend ?? []))
 
 const shortcuts: Shortcut[] = [
-  { name: 'report-sales', title: '销售报表', desc: '门店营收与商品排行' },
+  { name: 'report-sales', title: '销售报表', desc: '原始销售额与净销售额' },
+  { name: 'finance-adjustments', title: '售后调整', desc: '退款、退菜与折扣登记' },
   { name: 'finance-payroll', title: '薪资核算', desc: '在职员工月薪汇总' },
   { name: 'report-cost', title: '成本分析', desc: '食材成本与毛利（待接入）' },
   { name: 'orders', title: '订单管理', desc: '已收款订单与状态' },
@@ -50,8 +51,19 @@ const shortcuts: Shortcut[] = [
       <p class="text-xs text-muted-foreground">跨店经营与人力成本快照 · 数据覆盖全部门店</p>
     </div>
 
-    <div class="grid gap-3 md:grid-cols-4">
-      <MetricCard label="今日营业额" :value="money(todayReport?.summary.totalAmount ?? 0)" to="report-sales" />
+    <div class="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <MetricCard
+        label="今日营业额"
+        :value="money(todayReport?.summary.totalAmount ?? 0)"
+        hint="原始销售额"
+        to="report-sales"
+      />
+      <MetricCard
+        label="今日净销售额"
+        :value="money(todayReport?.summary.netAmount ?? 0)"
+        :hint="`退折 ${money((todayReport?.summary.refundAmount ?? 0) + (todayReport?.summary.discountAmount ?? 0))}`"
+        to="finance-adjustments"
+      />
       <MetricCard label="今日客单价" :value="money(todayReport?.summary.averageOrderAmount ?? 0)" to="report-sales" />
       <MetricCard label="在职员工" :value="num(payroll?.totalEmployees ?? 0)" to="finance-payroll" />
       <MetricCard label="在职月薪合计" :value="money(payroll?.totalMonthlySalary ?? 0)" to="finance-payroll" />

@@ -1,5 +1,5 @@
 /** 订单行/订单头 → 前后端共享契约类型的映射（service 与 kds 共用，避免两处重复）。 */
-import type { ModifierSnapshot, Order, OrderItem } from "@restaurant/shared";
+import type { ModifierSnapshot, Order, OrderAdjustment, OrderItem } from "@restaurant/shared";
 import type { OrderItemRow, OrderRow } from "./order.table.js";
 
 export function timestamp(value: Date | null): string | null {
@@ -27,7 +27,11 @@ export function toOrderItem(row: OrderItemRow): OrderItem {
   };
 }
 
-export function toOrder(row: OrderRow, items?: OrderItemRow[]): Order {
+export function toOrder(
+  row: OrderRow,
+  items?: OrderItemRow[],
+  adjustments?: OrderAdjustment[],
+): Order {
   return {
     id: row.id,
     orderNo: row.orderNo,
@@ -44,5 +48,6 @@ export function toOrder(row: OrderRow, items?: OrderItemRow[]): Order {
     completedAt: timestamp(row.completedAt),
     cancelledAt: timestamp(row.cancelledAt),
     ...(items ? { items: items.map(toOrderItem) } : {}),
+    ...(adjustments ? { adjustments } : {}),
   };
 }

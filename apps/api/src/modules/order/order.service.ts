@@ -19,6 +19,8 @@ import { db } from "../../infra/db/client.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, storeGoods } from "../store/store.table.js";
+import { adjustmentRepo } from "./order-adjustment.repo.js";
+import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
 import { orderRepo } from "./order.repo.js";
 import { orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
@@ -249,8 +251,18 @@ export async function getOrder(id: string): Promise<Order> {
   const row = await orderRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
   assertStoreInScope(scope, row.storeId);
-  const items = await orderRepo.listItems(id);
-  return toOrder(row, items);
+  const [items, adjustmentsByOrder] = await Promise.all([
+    orderRepo.listItems(id),
+    adjustmentRepo.listByOrderIds([id]),
+  ]);
+  const adjustmentRows = adjustmentsByOrder.get(id) ?? [];
+  const adjustmentItems = await adjustmentRepo.listItemsByAdjustmentIds(
+    adjustmentRows.map((row) => row.id),
+  );
+  const adjustments = adjustmentRows.map((row) =>
+    toOrderAdjustment(row, adjustmentItems.get(row.id)),
+  );
+  return toOrder(row, items, adjustments);
 }
 
 /**
