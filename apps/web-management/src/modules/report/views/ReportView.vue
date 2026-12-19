@@ -20,19 +20,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import EChart from '@/shared/charts/EChart.vue'
 import { goodsTopBarOption, storeBarOption, storePieOption, trendOption } from '@/shared/charts/options'
 import { exportExcel } from '@/shared/utils/export-excel'
+import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { reportApi } from '../api/report.api'
 
-const DAY_MS = 86_400_000
-/** 与后端同口径：按北京自然日取日期，避免浏览器时区影响默认区间。 */
-function isoDate(d: Date): string {
-  const bj = new Date(d.getTime() + 8 * 3_600_000)
-  return `${bj.getUTCFullYear()}-${String(bj.getUTCMonth() + 1).padStart(2, '0')}-${String(bj.getUTCDate()).padStart(2, '0')}`
-}
-const today = new Date()
-const startDate = ref(isoDate(new Date(today.getTime() - 29 * DAY_MS)))
-const endDate = ref(isoDate(today))
+/** 与后端同口径：日期工具统一按北京自然日切分（见 shared/utils/date.ts）。 */
+const startDate = ref(lastNDaysISO(30))
+const endDate = ref(todayISO())
 const storeId = ref<string>('')
 const granularity = ref<SalesGranularity>('DAY')
 
