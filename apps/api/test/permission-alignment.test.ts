@@ -1,0 +1,165 @@
+/**
+ * 权限对齐验证：前端菜单可见性 ↔ 后端接口准入 ↔ PAGE_ACCESS 单一事实源。
+ *
+ * 三层防线：
+ * 1. 矩阵内容精确——防止误加/误删角色（未来加新职能角色时，这里会强制显式登记）；
+ * 2. 两端都引用矩阵——防止有人绕过矩阵把角色写死在 routes.ts / *.route.ts；
+ * 3. 运行时行为符合矩阵——防止 middleware 挂错、顺序错、矩阵改了但实现没跟上。
+ *
+ * 边界：只覆盖「有明确角色门槛、前后端一一对应」的三个模块。
+ * store / order / kds 靠 resolveStoreScope 按数据范围动态过滤，由各自集成测试的越店用例覆盖。
+ * 跑在真实 PostgreSQL 测试库（restaurant_test）上，文件串行执行。
+ */
+import request from "supertest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  ALL_ROLE_CODES,
+  PAGE_ACCESS,
+  PAGE_ACCESS_ENDPOINTS,
+  ROLE_CODES,
+  STORE_MANAGEMENT_ROLES,
+  type PageAccessKey,
+  type RoleCode,
+} from "@restaurant/shared";
+import { createApp } from "../src/app.js";
+import { pool } from "../src/infra/db/client.js";
+import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
+
+const app = createApp();
+const SUPER_PASSWORD = "Admin@123456";
+let seq = 0;
+
+const tokenByRole = new Map<RoleCode, string>();
+
+function auth(token: string) {
+  return { Authorization: `Bearer ${token}` };
+}
+
+async function login(employeeNo: string, password: string): Promise<string> {
+  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+  if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
+  return res.body.data.accessToken as string;
+}
+
+/** 建员工 → 首次登录改初始密码 → 用新密码登录，拿到可访问业务接口的令牌。 */
+async function newActiveEmployee(name: string, role: RoleCode, storeId?: string): Promise<string> {
+  seq += 1;
+  const phone = `138${String(Date.now()).slice(-6)}${String(seq).padStart(2, "0")}`;
+  const created = await request(app).post("/api/v1/employees").set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!)).send({
+    name,
+    phone,
+    roles: [role],
+    ...(storeId ? { storeId } : {}),
+    hireDate: "2026-01-01",
+    monthlySalary: 8000,
+    initialPassword: "Init@123456",
+  });
+  expect(created.status).toBe(201);
+  const employeeNo = created.body.data.employeeNo as string;
+  const first = await login(employeeNo, "Init@123456");
+  const changed = await request(app).post("/api/v1/auth/change-password").set(auth(first)).send({
+    oldPassword: "Init@123456",
+    newPassword: "Active@123456",
+  });
+  expect(changed.status).toBe(200);
+  return login(employeeNo, "Active@123456");
+}
+
+beforeAll(async () => {
+  await pool.query(
+    "TRUNCATE TABLE order_items, orders, store_goods, goods_scope, goods, categories, stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE",
+  );
+  const seeded = await seedSuperAdmin();
+  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [seeded.employeeNo]);
+  tokenByRole.set(ROLE_CODES.SUPER_ADMIN, await login(seeded.employeeNo, SUPER_PASSWORD));
+
+  const hq = await seedHq();
+  const unit = await request(app).post("/api/v1/store/org-units").set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
+    .send({ code: "PA_STORE", name: "权限对齐测试店", type: "STORE", parentId: hq.id });
+  expect(unit.status).toBe(201);
+  const store = await request(app).post("/api/v1/store/stores").set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
+    .send({ orgUnitId: unit.body.data.id });
+  expect(store.status).toBe(201);
+  const storeId = store.body.data.id as string;
+
+  tokenByRole.set(ROLE_CODES.FINANCE, await newActiveEmployee("对齐财务", ROLE_CODES.FINANCE));
+  tokenByRole.set(ROLE_CODES.STORE_MANAGER, await newActiveEmployee("对齐店长", ROLE_CODES.STORE_MANAGER, storeId));
+  tokenByRole.set(ROLE_CODES.MANAGER, await newActiveEmployee("对齐经理", ROLE_CODES.MANAGER, storeId));
+  tokenByRole.set(ROLE_CODES.HEAD_CHEF, await newActiveEmployee("对齐厨师长", ROLE_CODES.HEAD_CHEF, storeId));
+  tokenByRole.set(ROLE_CODES.DEPUTY_HEAD_CHEF, await newActiveEmployee("对齐副厨师长", ROLE_CODES.DEPUTY_HEAD_CHEF, storeId));
+  tokenByRole.set(ROLE_CODES.STAFF, await newActiveEmployee("对齐员工", ROLE_CODES.STAFF, storeId));
+});
+
+describe("权限对齐：矩阵内容", () => {
+  it("每个条目精确等于预期的角色集合，且角色均合法", () => {
+    expect([...PAGE_ACCESS.employees]).toEqual([ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_ACCESS.financePayroll]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_ACCESS.reportSales]).toEqual([
+      ROLE_CODES.FINANCE,
+      ROLE_CODES.SUPER_ADMIN,
+      ...STORE_MANAGEMENT_ROLES,
+    ]);
+
+    for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
+      expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
+      for (const role of roles) {
+        expect(ALL_ROLE_CODES, `${key} 含非法角色 ${role}`).toContain(role);
+      }
+    }
+  });
+
+  it("每个矩阵条目都有对应的后端接口路径", () => {
+    for (const key of Object.keys(PAGE_ACCESS) as PageAccessKey[]) {
+      expect(PAGE_ACCESS_ENDPOINTS[key], `${key} 缺少端点定义`).toBeTruthy();
+    }
+  });
+});
+
+describe("权限对齐：防硬编码漂移", () => {
+  const read = (relative: string): string =>
+    readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
+
+  it("前端 routes.ts 的三个页面 roles 均引用 PAGE_ACCESS", () => {
+    const src = read("../../web-management/src/router/routes.ts");
+    expect(src).toContain("PAGE_ACCESS.employees");
+    expect(src).toContain("PAGE_ACCESS.financePayroll");
+    expect(src).toContain("PAGE_ACCESS.reportSales");
+  });
+
+  it("后端三个路由的 requireRoles 均引用 PAGE_ACCESS", () => {
+    const cases: Array<[string, string]> = [
+      ["../src/modules/employee/employee.route.ts", "PAGE_ACCESS.employees"],
+      ["../src/modules/finance/finance.route.ts", "PAGE_ACCESS.financePayroll"],
+      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportSales"],
+    ];
+    for (const [file, token] of cases) {
+      expect(read(file), `${file} 应引用 ${token}`).toContain(token);
+    }
+  });
+});
+
+describe("权限对齐：运行时行为", () => {
+  const matrix: Array<[PageAccessKey, RoleCode[]]> = [
+    ["employees", [...PAGE_ACCESS.employees]],
+    ["financePayroll", [...PAGE_ACCESS.financePayroll]],
+    ["reportSales", [...PAGE_ACCESS.reportSales]],
+  ];
+
+  it("矩阵内角色放行、矩阵外角色 403——全部角色逐一验证", async () => {
+    for (const [key, allowed] of matrix) {
+      const endpoint = PAGE_ACCESS_ENDPOINTS[key];
+      for (const role of ALL_ROLE_CODES) {
+        const token = tokenByRole.get(role);
+        expect(token, `缺少角色 ${role} 的测试令牌`).toBeTruthy();
+        const res = await request(app).get(endpoint).set(auth(token!));
+        if (allowed.includes(role)) {
+          expect(res.status, `${endpoint} 应放行 ${role}`).toBe(200);
+        } else {
+          expect(res.status, `${endpoint} 应拒绝 ${role}`).toBe(403);
+        }
+      }
+    }
+  });
+});

@@ -3,7 +3,7 @@
  * meta 字段约定见 src/types/router.d.ts。
  */
 import type { RouteRecordRaw } from 'vue-router'
-import { ROLE_CODES, STORE_MANAGEMENT_ROLES } from '@restaurant/shared'
+import { ROLE_CODES, STORE_MANAGEMENT_ROLES, PAGE_ACCESS } from '@restaurant/shared'
 
 /** 管理后台主布局下的业务路由（同时也是菜单来源） */
 export const adminChildrenRoutes: RouteRecordRaw[] = [
@@ -23,7 +23,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'employees',
     name: 'employees',
     component: () => import('@/modules/employee/views/EmployeeListView.vue'),
-    meta: { title: '员工管理', group: '人员管理', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '员工管理', group: '人员管理', roles: [...PAGE_ACCESS.employees] },
   },
   {
     path: 'store/org',
@@ -67,7 +67,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'finance/payroll',
     name: 'finance-payroll',
     component: () => import('@/modules/finance/views/PayrollView.vue'),
-    meta: { title: '薪资核算', group: '资金管理', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '薪资核算', group: '资金管理', roles: [...PAGE_ACCESS.financePayroll] },
   },
   {
     path: 'reports/sales',
@@ -76,7 +76,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: {
       title: '销售报表',
       group: '数据分析',
-      roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES],
+      roles: [...PAGE_ACCESS.reportSales],
     },
   },
   {

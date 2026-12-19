@@ -5,7 +5,7 @@
  *   指定他店由 assertStoreInScope 拦 403；普通员工与其他总部职能仍 403。
  */
 import { Router } from "express";
-import { ROLE_CODES, STORE_MANAGEMENT_ROLES } from "@restaurant/shared";
+import { PAGE_ACCESS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
 import { getSalesReportHandler } from "./report.controller.js";
 
@@ -13,7 +13,7 @@ export const reportRouter: Router = Router();
 reportRouter.use(
   authenticate,
   requirePasswordChanged,
-  requireRoles(ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES),
+  requireRoles(...PAGE_ACCESS.reportSales),
 );
 
 reportRouter.get("/sales", getSalesReportHandler);
