@@ -133,8 +133,8 @@ beforeAll(async () => {
   cashierToken = await activeEmployee("钩子收银", [ROLE_CODES.MANAGER], storeAId);
 });
 
-describe("下单 → 后厨单", () => {
-  it("堂食下单生成 KITCHEN 任务：路由到后厨机、模板 kitchen-default、载荷含桌台与行项目", async () => {
+describe("打印触发时机：收款才出单", () => {
+  it("下单不出单；收款才同时生成后厨单与结账单（与 KDS/库存同一触发点）", async () => {
     const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
       storeId: storeAId,
       dineType: "DINE_IN",
@@ -147,36 +147,59 @@ describe("下单 → 后厨单", () => {
     });
     expect(res.status).toBe(201);
     const order = res.body.data;
+    expect(await tasksByBizNo(storeAId, order.orderNo)).toHaveLength(0);
+
+    const paid = await request(app).post(`/api/v1/orders/${order.id}/pay`).set(auth(superToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 200 });
+    expect(paid.status).toBe(200);
 
     const tasks = await tasksByBizNo(storeAId, order.orderNo);
-    expect(tasks).toHaveLength(1);
-    const task = tasks[0]!;
-    expect(task.bizType).toBe(PRINT_BIZ_TYPE.KITCHEN);
-    expect(task.printerId).toBe(kitchenPrinterAId);
-    expect(task.templateId).toBe(PRINT_TEMPLATE_IDS.KITCHEN);
-    expect(task.status).toBe(PRINT_TASK_STATUS.PENDING);
-    expect(task.payload).toMatchObject({
+    expect(tasks).toHaveLength(2);
+    const kitchen = tasks.find((t) => t.bizType === PRINT_BIZ_TYPE.KITCHEN)!;
+    expect(kitchen).toBeTruthy();
+    expect(kitchen.printerId).toBe(kitchenPrinterAId);
+    expect(kitchen.templateId).toBe(PRINT_TEMPLATE_IDS.KITCHEN);
+    expect(kitchen.status).toBe(PRINT_TASK_STATUS.PENDING);
+    expect(kitchen.payload).toMatchObject({
       tableNo: "A08",
       orderNo: order.orderNo,
       remark: "少盐",
     });
-    const items = task.payload.items as Array<Record<string, any>>;
+    const items = kitchen.payload.items as Array<Record<string, any>>;
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ name: "宫保鸡丁", qty: 2, amount: 60, remark: "不要辣" });
-    // 称重行：数量列打重量，单位并入 spec（后厨单不打金额，但载荷仍带 amount 供结账复用）
+    // 称重行：数量列打重量，单位并入 spec（后厨单不打金额，但载荷仍带 amount 供复核）
     expect(items[1]).toMatchObject({ name: "酱牛肉", qty: 1.5, amount: 90, spec: "斤" });
+
+    expect(tasks.find((t) => t.bizType === PRINT_BIZ_TYPE.RECEIPT)).toBeTruthy();
   });
 
-  it("外带单无桌台：载荷 tableNo 回落为「外带」", async () => {
+  it("外带单无桌台：收款后厨单载荷 tableNo 回落为「外带」", async () => {
     const res = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
       storeId: storeAId,
       dineType: "TAKEOUT",
       items: [{ storeGoodsId: fixedSgId, quantity: 1 }],
     });
     expect(res.status).toBe(201);
+    const paid = await request(app).post(`/api/v1/orders/${res.body.data.id}/pay`).set(auth(superToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 30 });
+    expect(paid.status).toBe(200);
     const tasks = await tasksByBizNo(storeAId, res.body.data.orderNo);
-    expect(tasks).toHaveLength(1);
-    expect(tasks[0]!.payload).toMatchObject({ tableNo: "外带" });
+    const kitchen = tasks.find((t) => t.bizType === PRINT_BIZ_TYPE.KITCHEN)!;
+    expect(kitchen.payload).toMatchObject({ tableNo: "外带" });
+  });
+
+  it("取消单不残留未下发打印任务", async () => {
+    const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId,
+      items: [{ storeGoodsId: fixedSgId, quantity: 1 }],
+    });
+    expect(created.status).toBe(201);
+    const cancelled = await request(app).patch(`/api/v1/orders/${created.body.data.id}/status`)
+      .set(auth(superToken)).send({ status: "CANCELLED" });
+    expect(cancelled.status).toBe(200);
+    const tasks = await tasksByBizNo(storeAId, created.body.data.orderNo);
+    expect(tasks).toHaveLength(0);
   });
 });
 
@@ -195,7 +218,7 @@ describe("收款 → 结账单", () => {
     expect(paid.status).toBe(200);
 
     const tasks = await tasksByBizNo(storeAId, order.orderNo);
-    // 下单一张后厨单 + 收款一张结账单
+    // 收款一次出两张：后厨单 + 结账单
     expect(tasks).toHaveLength(2);
     const receipt = tasks.find((t) => t.bizType === PRINT_BIZ_TYPE.RECEIPT)!;
     expect(receipt).toBeTruthy();
@@ -250,12 +273,15 @@ describe("无设备 / 设备停用：不阻断业务", () => {
     expect(tasks).toHaveLength(0);
   });
 
-  it("设备已停用：不自动建单（不把任务塞给停用设备）", async () => {
+  it("设备已停用：收款不自动建单（不把任务塞给停用设备）", async () => {
     const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
       storeId: storeCId,
       items: [{ storeGoodsId: fixedSgCId, quantity: 1 }],
     });
     expect(created.status).toBe(201);
+    const paid = await request(app).post(`/api/v1/orders/${created.body.data.id}/pay`).set(auth(superToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 30 });
+    expect(paid.status).toBe(200);
     const tasks = await tasksByBizNo(storeCId, created.body.data.orderNo);
     expect(tasks).toHaveLength(0);
   });

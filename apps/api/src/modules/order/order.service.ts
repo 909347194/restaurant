@@ -257,29 +257,13 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       tx,
       itemRows.map((r) => ({ ...r, orderId: orderRow.id })),
     );
-
-    // 业务事件：下单即出后厨单（门店未配置后厨设备时自动跳过，不阻断下单）
-    const printTaskNo = await safeEnqueueBizTaskTx(tx, {
-      storeId: orderRow.storeId,
-      bizType: PRINT_BIZ_TYPE.KITCHEN,
-      bizNo: orderRow.orderNo,
-      payload: buildKitchenPrintPayload({
-        orderNo: orderRow.orderNo,
-        tableNo: orderRow.tableNo,
-        remark: orderRow.remark,
-        items: itemRows,
-        createdAt: now,
-      }),
-      operatorId: createdBy,
-    });
-    return { orderRow, printTaskNo };
+    // 下单不打印：后厨单与 KDS 接单、库存扣减一样以「收款成功」为触发点，
+    // 避免未收款先出餐、取消单残留未下发任务。
+    return orderRow;
   });
 
-  // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功下单）
-  if (result.printTaskNo) await pushPendingToStore(input.storeId);
-
-  const items = await orderRepo.listItems(result.orderRow.id);
-  return toOrder(result.orderRow, items);
+  const items = await orderRepo.listItems(result.id);
+  return toOrder(result, items);
 }
 
 /** 订单列表（数据范围内）；详情通过 getOrder 单独取 */
@@ -392,16 +376,33 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       pinoLogger.warn({ err, orderId: id }, "stock deduction event failed; payment kept");
     }
 
-    // 业务事件：收款成功即出结账单（门店未配置前台设备时自动跳过，不阻断收款）
+    // 业务事件：收款成功才出后厨单 + 结账单（与 KDS 接单、库存扣减同一触发点）。
+    // 门店未配置对应设备时跳过该张，不阻断收款。
     const [storeRow] = await tx
       .select({ name: stores.name })
       .from(stores)
       .where(eq(stores.id, row.storeId))
       .limit(1);
-    const printTaskNo = await safeEnqueueBizTaskTx(tx, {
+    const printInput = {
       storeId: row.storeId,
-      bizType: PRINT_BIZ_TYPE.RECEIPT,
       bizNo: row.orderNo,
+      operatorId: paidBy,
+      operatorName: operator.name,
+    };
+    const kitchenTaskNo = await safeEnqueueBizTaskTx(tx, {
+      ...printInput,
+      bizType: PRINT_BIZ_TYPE.KITCHEN,
+      payload: buildKitchenPrintPayload({
+        orderNo: row.orderNo,
+        tableNo: row.tableNo,
+        remark: row.remark,
+        items: itemRows,
+        createdAt: row.createdAt,
+      }),
+    });
+    const receiptTaskNo = await safeEnqueueBizTaskTx(tx, {
+      ...printInput,
+      bizType: PRINT_BIZ_TYPE.RECEIPT,
       payload: buildReceiptPrintPayload({
         storeName: storeRow?.name ?? "门店",
         orderNo: row.orderNo,
@@ -415,14 +416,12 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
         remark: row.remark,
         items: itemRows,
       }),
-      operatorId: paidBy,
-      operatorName: operator.name,
     });
-    return { updated: updated!, printTaskNo };
+    return { updated: updated!, kitchenTaskNo, receiptTaskNo };
   });
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功的收款）
-  if (result.printTaskNo) await pushPendingToStore(result.updated.storeId);
+  if (result.kitchenTaskNo || result.receiptTaskNo) await pushPendingToStore(result.updated.storeId);
 
   const items = await orderRepo.listItems(id);
   const order = toOrder(result.updated, items);
