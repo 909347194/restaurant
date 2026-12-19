@@ -4,7 +4,7 @@
  * 页面角色门槛统一引用 shared 的 PAGE_ACCESS / PAGE_VISIBILITY，不在这里写角色数组。
  */
 import type { RouteRecordRaw } from 'vue-router'
-import { PAGE_ACCESS, PAGE_VISIBILITY } from '@restaurant/shared'
+import { PAGE_ACCESS, PAGE_VISIBILITY, POS_ACCESS } from '@restaurant/shared'
 
 /** 管理后台主布局下的业务路由（同时也是菜单来源） */
 export const adminChildrenRoutes: RouteRecordRaw[] = [
@@ -55,6 +55,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'store/tables',
+    name: 'store-tables',
+    component: () => import('@/modules/store/views/TableManageView.vue'),
+    meta: { title: '桌台管理', group: '资源管理', roles: [...PAGE_VISIBILITY.diningTables] },
+  },
+  {
     path: 'stock/inventories',
     name: 'stock-inventories',
     component: () => import('@/modules/stock/views/InventoryView.vue'),
@@ -93,6 +99,13 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     name: 'finance-settlements',
     component: () => import('@/modules/settlement/views/SettlementsView.vue'),
     meta: { title: '日结单', group: '资金管理', roles: [...PAGE_ACCESS.dailySettlementRead] },
+  },
+  {
+    path: 'finance/shifts',
+    name: 'finance-shifts',
+    component: () => import('@/modules/cash-shift/views/ShiftRecordsView.vue'),
+    // 交班记录只读：与后端 GET /cash-shifts 同源引用 POS_ACCESS.shiftRead（店长/经理/财务/超管）
+    meta: { title: '交班记录', group: '资金管理', roles: [...POS_ACCESS.shiftRead] },
   },
   {
     path: 'finance/payroll',

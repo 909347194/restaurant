@@ -1,6 +1,6 @@
 /** store route：只做路径映射；全部挂在 authenticate + requirePasswordChanged 之后。 */
 import { Router } from "express";
-import { ROLE_CODES } from "@restaurant/shared";
+import { PAGE_ACCESS, ROLE_CODES } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
 import {
   createOptionHandler,
@@ -18,6 +18,7 @@ import {
 import {
   addStoreGoodsHandler,
   createCategoryHandler,
+  createDiningTableHandler,
   createGoodsHandler,
   createOrgUnitHandler,
   createStoreHandler,
@@ -27,12 +28,14 @@ import {
   getStoreHandler,
   listAvailableGoodsHandler,
   listCategoriesHandler,
+  listDiningTablesHandler,
   listGoodsHandler,
   listOrgUnitsHandler,
   listStoreGoodsHandler,
   listStoresHandler,
   setGoodsScopesHandler,
   updateCategoryHandler,
+  updateDiningTableHandler,
   updateGoodsHandler,
   updateOrgUnitHandler,
   updateStoreGoodsHandler,
@@ -90,3 +93,17 @@ storeRouter.get("/stores/:storeId/available-goods", listAvailableGoodsHandler);
 storeRouter.get("/stores/:storeId/goods", listStoreGoodsHandler);
 storeRouter.post("/stores/:storeId/goods", addStoreGoodsHandler);
 storeRouter.patch("/stores/:storeId/goods/:goodsId", updateStoreGoodsHandler);
+
+// 桌台档案（管理端配置：写门槛 PAGE_ACCESS.diningTables + store.scope；读登录即用、按数据范围过滤）
+// 桌面端桌图与扫码点餐只读消费同一份档案，不各自维护
+storeRouter.get("/stores/:storeId/tables", listDiningTablesHandler);
+storeRouter.post(
+  "/stores/:storeId/tables",
+  requireRoles(...PAGE_ACCESS.diningTables),
+  createDiningTableHandler,
+);
+storeRouter.patch(
+  "/tables/:id",
+  requireRoles(...PAGE_ACCESS.diningTables),
+  updateDiningTableHandler,
+);

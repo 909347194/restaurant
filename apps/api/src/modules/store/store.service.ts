@@ -10,6 +10,8 @@ import {
   type AvailableGoodsQuery,
   type Category,
   type CreateCategoryInput,
+  type CreateDiningTableInput,
+  type DiningTable,
   type CreateGoodsInput,
   type CreateOrgUnitInput,
   type CreateStoreGoodsInput,
@@ -26,6 +28,7 @@ import {
   type StoreGoods,
   type UpdateGoodsInput,
   type UpdateCategoryInput,
+  type UpdateDiningTableInput,
   type UpdateOrgUnitInput,
   type UpdateStoreGoodsInput,
   type UpdateStoreInput,
@@ -37,6 +40,7 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import {
   categoryRepo,
+  diningTableRepo,
   goodsRepo,
   goodsScopeRepo,
   orgUnitRepo,
@@ -53,6 +57,7 @@ import {
   goods,
   storeGoods,
   type CategoryRow,
+  type DiningTableRow,
   type GoodsRow,
   type GoodsScopeRow,
   type OrgUnitRow,
@@ -637,4 +642,87 @@ export async function updateStoreGoods(
   });
   // 带上 goods 才能按品牌层最新价格范围算出 priceOutOfRange，避免返回值恒为 false
   return toStoreGoods(result.updated, result.goods);
+}
+
+
+// ---------- 桌台档案（管理端配置，桌面端/扫码只读消费） ----------
+
+function toDiningTable(row: DiningTableRow): DiningTable {
+  return {
+    id: row.id,
+    storeId: row.storeId,
+    name: row.name,
+    zone: row.zone,
+    capacity: row.capacity,
+    status: row.status as DiningTable["status"],
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** 桌台列表：读按数据范围（登录即可，范围外 403）；桌面端桌图与扫码点餐共用 */
+export async function listDiningTables(storeId: string): Promise<DiningTable[]> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, storeId);
+  const rows = await diningTableRepo.listByStore(storeId);
+  return rows.map(toDiningTable);
+}
+
+/** 新增桌台：写门槛由路由 requireRoles(PAGE_ACCESS.diningTables) + store.scope 双重把关 */
+export async function createDiningTable(
+  storeId: string,
+  input: CreateDiningTableInput,
+): Promise<DiningTable> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  assertStoreInScope(scope, storeId);
+  const store = await storeRepo.findById(storeId);
+  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+
+  try {
+    const row = await diningTableRepo.insert({
+      storeId,
+      name: input.name,
+      zone: input.zone?.trim() ? input.zone.trim() : null,
+      capacity: input.capacity,
+      status: input.status,
+      sortOrder: input.sortOrder,
+    });
+    return toDiningTable(row);
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, `桌台「${input.name}」在本店已存在`, 409);
+    }
+    throw err;
+  }
+}
+
+/** 修改桌台：名称同店唯一；停用只影响新开台，不影响进行中的会话 */
+export async function updateDiningTable(
+  id: string,
+  input: UpdateDiningTableInput,
+): Promise<DiningTable> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const current = await diningTableRepo.findById(id);
+  if (!current) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在", 404);
+  assertStoreInScope(scope, current.storeId);
+
+  const patch: Partial<DiningTableRow> = {};
+  if (input.name !== undefined) patch.name = input.name;
+  if (input.zone !== undefined) patch.zone = input.zone?.trim() ? input.zone.trim() : null;
+  if (input.capacity !== undefined) patch.capacity = input.capacity;
+  if (input.status !== undefined) patch.status = input.status;
+  if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder;
+
+  try {
+    const row = await diningTableRepo.updateById(id, patch);
+    if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在", 404);
+    return toDiningTable(row);
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, `桌台「${input.name ?? current.name}」在本店已存在`, 409);
+    }
+    throw err;
+  }
 }

@@ -39,6 +39,7 @@ export function toOrder(
     status: row.status as Order["status"],
     dineType: row.dineType as Order["dineType"],
     tableNo: row.tableNo,
+    tableSessionId: row.tableSessionId ?? null,
     totalAmount: Number(row.totalAmount),
     createdBy: row.createdBy,
     remark: row.remark,

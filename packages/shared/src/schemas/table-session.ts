@@ -22,6 +22,28 @@ export const diningTableSchema = z.object({
 });
 export type DiningTable = z.infer<typeof diningTableSchema>;
 
+/** 桌台档案新增（管理端配置；桌面端/扫码只读消费） */
+export const createDiningTableSchema = z.object({
+  name: z.string().trim().min(1, "桌台名称不能为空").max(32, "桌台名称最多 32 字"),
+  zone: z.string().trim().max(32, "区域最多 32 字").optional(),
+  capacity: z.number().int("座位数须为整数").min(1, "座位数至少 1").max(99, "座位数超出上限").default(4),
+  status: z.enum(DINING_TABLE_STATUSES).default("ENABLED"),
+  sortOrder: z.number().int().min(0).max(9999).default(0),
+});
+export type CreateDiningTableInput = z.infer<typeof createDiningTableSchema>;
+
+/** 桌台档案修改：至少一项；zone 传 null 表示清空区域 */
+export const updateDiningTableSchema = z
+  .object({
+    name: z.string().trim().min(1, "桌台名称不能为空").max(32, "桌台名称最多 32 字").optional(),
+    zone: z.string().trim().max(32, "区域最多 32 字").nullable().optional(),
+    capacity: z.number().int("座位数须为整数").min(1, "座位数至少 1").max(99, "座位数超出上限").optional(),
+    status: z.enum(DINING_TABLE_STATUSES).optional(),
+    sortOrder: z.number().int().min(0).max(9999).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
+export type UpdateDiningTableInput = z.infer<typeof updateDiningTableSchema>;
+
 /** 开台入参：桌台 + 就餐人数（1–99）；同桌已有 OPEN 会话由后端返回 409 */
 export const createTableSessionSchema = z.object({
   tableId: z.string().uuid("桌台 ID 须为 UUID"),

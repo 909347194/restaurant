@@ -50,6 +50,10 @@ export const PAGE_ACCESS = {
   printManagement: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
   ),
+  /** 桌台档案配置写（新增/修改桌台）：门店前厅配置，超管 + 店长；读走 store.scope，桌面端只读消费 */
+  diningTables: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
   /** 日结锁定/反结写（资金闸门）：超管 + 店长；数据范围仍由 store.scope 控制 */
   dailySettlement: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
@@ -74,6 +78,7 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   stockPurchasesRead: "/api/v1/stock/purchases",
   stockAdjust: "/api/v1/stock/inventories/adjust",
   printManagement: "/api/v1/print/tasks",
+  diningTables: "/api/v1/store/stores/:storeId/tables",
   dailySettlement: "/api/v1/settlements",
   dailySettlementRead: "/api/v1/settlements",
 };
@@ -108,6 +113,10 @@ export const PAGE_VISIBILITY = {
   /** 库存台账：超管/财务跨店只读，门店管理层本店可见（数据范围由后端控制） */
   stockInventories: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
+  ),
+  /** 桌台管理：超管 + 门店管理层（写门槛另见 PAGE_ACCESS.diningTables，财务不参与前厅配置） */
+  diningTables: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /** 后厨大屏：门店管理层中的后厨职能线 + 超管 */
   kds: Object.freeze(

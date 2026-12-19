@@ -3,7 +3,7 @@
  * 事务编排在 service（跨表 + 行锁）；repo 提供可组合的查询/写入单元。
  * 数据范围由 service 用 store.scope 校验后再调用，repo 不自行放宽。
  */
-import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import type { ListOrdersQuery, OrderStatus } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import {
@@ -97,6 +97,100 @@ export const orderRepo = {
   async insertItemsInTx(tx: Tx, values: NewOrderItemRow[]): Promise<OrderItemRow[]> {
     if (values.length === 0) return [];
     return tx.insert(orderItems).values(values).returning();
+  },
+
+  /** 按桌台会话聚合订单：会话列表/详情共用同一口径，避免两端各算一套 */
+  async aggregateBySessions(sessionIds: string[]): Promise<
+    Map<
+      string,
+      {
+        orderCount: number;
+        totalAmount: number;
+        paidAmount: number;
+        unpaidAmount: number;
+        unpaidCount: number;
+      }
+    >
+  > {
+    const map = new Map<
+      string,
+      { orderCount: number; totalAmount: number; paidAmount: number; unpaidAmount: number; unpaidCount: number }
+    >();
+    if (sessionIds.length === 0) return map;
+    const rows = await db
+      .select({
+        sessionId: orders.tableSessionId,
+        // 已取消订单不计入订单数与金额：取消是作废，不是消费
+        orderCount: sql<number>`count(*) filter (where ${orders.status} <> 'CANCELLED')::int`,
+        totalAmount: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.status} <> 'CANCELLED'), 0)`,
+        paidAmount: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.status} in ('PAID','PREPARING','COMPLETED')), 0)`,
+        unpaidAmount: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.status} = 'CREATED'), 0)`,
+        unpaidCount: sql<number>`count(*) filter (where ${orders.status} = 'CREATED')::int`,
+      })
+      .from(orders)
+      .where(inArray(orders.tableSessionId, sessionIds))
+      .groupBy(orders.tableSessionId);
+    for (const row of rows) {
+      if (!row.sessionId) continue;
+      map.set(row.sessionId, {
+        orderCount: Number(row.orderCount),
+        totalAmount: Number(row.totalAmount),
+        paidAmount: Number(row.paidAmount),
+        unpaidAmount: Number(row.unpaidAmount),
+        unpaidCount: Number(row.unpaidCount),
+      });
+    }
+    return map;
+  },
+
+  /** 时间窗内已收款订单按支付方式聚合（交班渠道汇总唯一口径：半开区间 [startedAt, endedAt)） */
+  async aggregatePaidByChannel(
+    storeId: string,
+    startedAt: Date,
+    endedAt: Date,
+  ): Promise<Array<{ method: string | null; count: number; amount: number; changeAmount: number }>> {
+    const rows = await db
+      .select({
+        method: orders.paymentMethod,
+        count: sql<number>`count(*)::int`,
+        amount: sql<string>`coalesce(sum(${orders.totalAmount}), 0)`,
+        changeAmount: sql<string>`coalesce(sum(${orders.changeAmount}), 0)`,
+      })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.storeId, storeId),
+          inArray(orders.status, ["PAID", "PREPARING", "COMPLETED"]),
+          gte(orders.paidAt, startedAt),
+          lt(orders.paidAt, endedAt),
+        ),
+      )
+      .groupBy(orders.paymentMethod);
+    return rows.map((r) => ({
+      method: r.method,
+      count: Number(r.count),
+      amount: Number(r.amount),
+      changeAmount: Number(r.changeAmount),
+    }));
+  },
+
+  /** 批量查哪些会话存在有效（未取消）订单：幽灵会话释放判断用 */
+  async listSessionIdsWithActiveOrders(sessionIds: string[]): Promise<string[]> {
+    if (sessionIds.length === 0) return [];
+    const rows = await db
+      .selectDistinct({ sessionId: orders.tableSessionId })
+      .from(orders)
+      .where(and(inArray(orders.tableSessionId, sessionIds), sql`${orders.status} <> 'CANCELLED'`));
+    return rows.map((r) => r.sessionId).filter((id): id is string => Boolean(id));
+  },
+
+  /** 会话内全部订单（按时间升序；取消单保留，供前端区分展示） */
+  async listBySession(sessionId: string): Promise<OrderRow[]> {
+    return db
+      .select()
+      .from(orders)
+      .where(eq(orders.tableSessionId, sessionId))
+      .orderBy(asc(orders.createdAt), asc(orders.id));
   },
 
   async listItems(orderId: string): Promise<OrderItemRow[]> {

@@ -12,6 +12,7 @@ import { toast } from "vue-sonner";
 import { ChevronLeft, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next";
 import {
   POS_ACCESS,
+  TABLE_SESSION_ACTIVE_STATUSES,
   TABLE_SESSION_SOURCE_LABELS,
   TABLE_SESSION_STATUS_LABELS,
   type GoodsSku,
@@ -197,7 +198,7 @@ async function submitOrder(remark: string) {
       items,
       ...(remark.trim() ? { remark: remark.trim() } : {}),
     });
-    toast.success(`已落单 ${order.orderNo} · 后厨单已发送打印`);
+    toast.success(`已落单 ${order.orderNo}`);
     cart.value = [];
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
@@ -259,7 +260,8 @@ const occupiedOpenTableIds = computed(
   () =>
     new Set(
       (sessionsQuery.data.value ?? [])
-        .filter((s) => s.status === "OPEN" && s.id !== sessionId.value)
+        // 占用态含「待清台（SETTLED）」：与后端唯一占用约束一致，避免换桌选到待清台桌被 409
+        .filter((s) => TABLE_SESSION_ACTIVE_STATUSES.includes(s.status) && s.id !== sessionId.value)
         .map((s) => s.tableId),
     ),
 );

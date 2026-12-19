@@ -159,6 +159,30 @@ export const goodsScopes = pgTable(
   ],
 );
 
+/** 桌台档案（门店前厅配置；占用态是派生态不落库） */
+export const diningTables = pgTable(
+  "dining_tables",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id),
+    name: varchar("name", { length: 32 }).notNull(),
+    zone: varchar("zone", { length: 32 }),
+    capacity: integer("capacity").notNull().default(4),
+    status: varchar("status", { length: 16 }).notNull().default("ENABLED"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("uq_dining_table_store_name").on(t.storeId, t.name),
+    index("idx_dining_tables_store").on(t.storeId, t.sortOrder),
+    check("chk_dining_table_status", sql`${t.status} in ('ENABLED','DISABLED')`),
+    check("chk_dining_table_capacity", sql`${t.capacity} between 1 and 99`),
+  ],
+);
+
 export type OrgUnitRow = typeof orgUnits.$inferSelect;
 export type NewOrgUnitRow = typeof orgUnits.$inferInsert;
 export type OrgClosureRow = typeof orgClosure.$inferSelect;
@@ -172,3 +196,5 @@ export type GoodsScopeRow = typeof goodsScopes.$inferSelect;
 export type NewGoodsScopeRow = typeof goodsScopes.$inferInsert;
 export type StoreGoodsRow = typeof storeGoods.$inferSelect;
 export type NewStoreGoodsRow = typeof storeGoods.$inferInsert;
+export type DiningTableRow = typeof diningTables.$inferSelect;
+export type NewDiningTableRow = typeof diningTables.$inferInsert;

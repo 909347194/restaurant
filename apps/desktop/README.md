@@ -135,10 +135,13 @@ UPDATE_FEED_URL=https://updates.example.com/pos pnpm --filter @restaurant/deskto
 - **打印协议**：见 `shared/print-contract.ts`（`socket:ready` / `print:client:register` / `print:task:dispatch` / `print:task:ack`）。
   事件名、载荷字段与后端 `socket.gateway.ts`、`print.service.ts` 保持一致；待云端 shared 稳定后可改为直接引用 `@restaurant/shared`。
 - **模板**：`templateId` 支持 `receipt-default` / `kitchen-default` / `refund-default`；未知模板回执 `FAILED_BEFORE_PRINT`（重试耗尽后交人工）。
+  说明：订单/交班事件自动建打印任务的触发钩子尚未接入云端（当前任务由打印管理端手工创建/补打），桌面端因此不再提示「已发送打印」。
   模板数据字段容忍多种命名（`orderNo/bizNo`、`totalAmount/amount`、`items/goods` 等），缺字段降级省略。
 - **打包环境 CORS**：渲染层来源为 `app://pos`，后端 `CORS_ORIGINS` 需包含 `app://pos`（并允许 credentials）；登录/刷新 Cookie 由主进程
   通过响应头捕获与手工 `Cookie` 头携带，不依赖浏览器跨站 Cookie 策略。
-- **未落地的后端接口**：桌台会话/交班相关接口（`/table-sessions`、`/cash-shifts`）尚未由后端线提供时，对应页面显式报错/空态，不造假数据。
+- **后端接口（已落地，多端共用）**：桌台档案 `GET /store/stores/:storeId/tables`、桌台会话 `/table-sessions`（开台/换桌/并台/结账/清台/列表详情）、
+  交班 `/cash-shifts`（创建/列表/详情）均已由后端提供，桌面端直接消费；桌台档案的增改在管理端「资源管理 → 桌台管理」，
+  交班记录在管理端「资金管理 → 交班记录」只读核对（财务/管理端共用同一份数据与口径）。
 
 ## 测试
 

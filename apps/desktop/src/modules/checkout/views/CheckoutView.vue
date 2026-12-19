@@ -77,7 +77,7 @@ const settling = ref(false);
 const closing = ref(false);
 
 const canSettle = computed(
-  () => session.value?.status === "OPEN" && bill.value.unpaidCount === 0 && bill.value.orderCount > 0,
+  () => session.value?.status === "OPEN" && bill.value.unpaidCount === 0,
 );
 const settleHint = computed(() => {
   if (!session.value) return "";
@@ -85,7 +85,7 @@ const settleHint = computed(() => {
   if (session.value.status === "CLOSED") return "会话已清台";
   if (session.value.status === "ABANDONED") return "会话已放弃";
   if (bill.value.unpaidCount > 0) return `还有 ${bill.value.unpaidCount} 张未收款订单`;
-  if (bill.value.orderCount === 0) return "会话内没有订单";
+  if (bill.value.orderCount === 0) return "会话内没有有效订单，可直接结账清台";
   return "全部订单已收款，可以结账";
 });
 

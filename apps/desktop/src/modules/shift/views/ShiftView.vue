@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 交班页（D7）：时间段 + 收银员 → 分渠道汇总（服务端自动算）+ 现金盘点（备用金/实收手输）
- * → 长短款 = 实收 - 备用金 - 应收（服务端算）→ 交班单由云端任务链路自动打印。
+ * → 长短款 = 实收 - 备用金 - 应收（服务端算）。
  * 权限：店长/经理（路由 meta.roles 引用 POS_ACCESS.cashier）。
  */
 import { computed, ref, watch } from "vue";
@@ -95,7 +95,7 @@ async function submit() {
   try {
     const report = await shiftApi.create(parsed.data);
     latest.value = report;
-    toast.success(`交班完成 · ${describeCashDiff(report.cashDiff)} · 交班单已发送打印`);
+    toast.success(`交班完成 · ${describeCashDiff(report.cashDiff)}`);
     await queryClient.invalidateQueries({ queryKey: ["cash-shifts", storeId.value] });
   } catch {
     // 请求层统一提示
@@ -116,7 +116,7 @@ const channelRows = computed(() => {
       <div>
         <h1 class="text-lg font-semibold">交班</h1>
         <p class="text-xs text-muted-foreground">
-          收银员 {{ authStore.user?.name }} · 渠道汇总与长短款由服务端计算 · 交班单自动打印
+          收银员 {{ authStore.user?.name }} · 渠道汇总与长短款由服务端计算
         </p>
       </div>
     </header>

@@ -6,6 +6,7 @@ import { createApp } from "./app.js";
 import { env } from "./core/config/env.js";
 import { startTokenCleanup, stopTokenCleanup } from "./core/jobs/token-cleanup.js";
 import { startPrintJobs, stopPrintJobs } from "./core/jobs/print-timeout.js";
+import { startSessionIdle, stopSessionIdle } from "./core/jobs/session-idle.js";
 import { pinoLogger } from "./core/middleware/logger.js";
 import { closeDb } from "./infra/db/client.js";
 import { closeSocket, initSocket } from "./infra/socket/socket.gateway.js";
@@ -13,6 +14,7 @@ import { closeSocket, initSocket } from "./infra/socket/socket.gateway.js";
 const app = createApp();
 startTokenCleanup();
 startPrintJobs();
+startSessionIdle();
 const server = app.listen(env.PORT, () => {
   // HTTP server 起来后挂 Socket.IO：共用同一端口，握手鉴权见 infra/socket。
   initSocket(server);
@@ -29,6 +31,7 @@ async function shutdown(signal: string) {
     // 2. 停定时任务 → 排空后关闭外部连接：先断 Socket.IO 新推送，再关库（顺序见后端规范 8 节）
     stopTokenCleanup();
     stopPrintJobs();
+    stopSessionIdle();
     try {
       await closeSocket();
     } catch (err) {

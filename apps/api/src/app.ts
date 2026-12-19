@@ -13,6 +13,7 @@ import { errorHandler } from "./core/errors/error.middleware.js";
 import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
+import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
@@ -22,6 +23,7 @@ import { printRouter } from "./modules/print/print.index.js";
 import { reportRouter } from "./modules/report/report.index.js";
 import { stockRouter } from "./modules/stock/stock.index.js";
 import { settlementRouter } from "./modules/settlement/settlement.index.js";
+import { tableSessionRouter } from "./modules/session/table-session.index.js";
 import { storeRouter } from "./modules/store/store.index.js";
 
 export function createApp(): Express {
@@ -64,6 +66,8 @@ export function createApp(): Express {
   app.use(`${api}/stock`, stockRouter);
   app.use(`${api}/print`, printRouter);
   app.use(`${api}/settlements`, settlementRouter);
+  app.use(`${api}/table-sessions`, tableSessionRouter);
+  app.use(`${api}/cash-shifts`, cashShiftRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

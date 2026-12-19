@@ -12,6 +12,7 @@ import type {
 import { db } from "../../infra/db/client.js";
 import {
   categories,
+  diningTables,
   goods,
   goodsScopes,
   orgClosure,
@@ -19,7 +20,9 @@ import {
   storeGoods,
   stores,
   type CategoryRow,
+  type DiningTableRow,
   type NewCategoryRow,
+  type NewDiningTableRow,
   type GoodsRow,
   type GoodsScopeRow,
   type NewGoodsRow,
@@ -450,6 +453,39 @@ export const storeGoodsRepo = {
       .update(storeGoods)
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(storeGoods.id, id))
+      .returning();
+    return row ?? null;
+  },
+};
+
+// ---------- 桌台档案 ----------
+
+export const diningTableRepo = {
+  async findById(id: string): Promise<DiningTableRow | null> {
+    const [row] = await db.select().from(diningTables).where(eq(diningTables.id, id)).limit(1);
+    return row ?? null;
+  },
+
+  /** 按门店列出桌台档案：排序号升序、同名兜底，桌面端按 zone 分组展示 */
+  async listByStore(storeId: string): Promise<DiningTableRow[]> {
+    return db
+      .select()
+      .from(diningTables)
+      .where(eq(diningTables.storeId, storeId))
+      .orderBy(asc(diningTables.sortOrder), asc(diningTables.name));
+  },
+
+  async insert(values: NewDiningTableRow): Promise<DiningTableRow> {
+    const [row] = await db.insert(diningTables).values(values).returning();
+    if (!row) throw new Error("创建桌台失败");
+    return row;
+  },
+
+  async updateById(id: string, patch: Partial<NewDiningTableRow>): Promise<DiningTableRow | null> {
+    const [row] = await db
+      .update(diningTables)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(diningTables.id, id))
       .returning();
     return row ?? null;
   },

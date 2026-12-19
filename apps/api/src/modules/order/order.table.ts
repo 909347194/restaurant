@@ -25,6 +25,8 @@ export const orders = pgTable(
     status: varchar("status", { length: 16 }).notNull().default("CREATED"),
     dineType: varchar("dine_type", { length: 16 }).notNull().default("DINE_IN"),
     tableNo: varchar("table_no", { length: 16 }),
+    /** 挂接的桌台会话（外键由迁移 0020 保证同店；外带单/历史订单为空） */
+    tableSessionId: uuid("table_session_id"),
     totalAmount: numeric("total_amount", { precision: 10, scale: 2 }).notNull(),
     createdBy: uuid("created_by").notNull().references(() => employees.id),
     remark: varchar("remark", { length: 200 }),
@@ -43,6 +45,7 @@ export const orders = pgTable(
   },
   (t) => [
     index("idx_orders_store").on(t.storeId),
+    index("idx_orders_table_session").on(t.tableSessionId),
     index("idx_orders_status").on(t.status),
     index("idx_orders_created_at").on(t.createdAt),
     check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','PREPARING','COMPLETED','CANCELLED')`),

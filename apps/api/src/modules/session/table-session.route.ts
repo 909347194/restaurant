@@ -1,0 +1,30 @@
+/**
+ * session route：桌台会话（前厅开台/换桌/并台/结账/清台）。
+ * 角色门槛与收银台共用 POS_ACCESS 单一事实源：
+ * - 开台/换桌/并台：POS_ACCESS.floor（门店管理层 + 员工）；
+ * - 结账/清台：POS_ACCESS.cashier（店长 + 经理）；
+ * - 列表/详情：登录即可，按 store.scope 数据范围过滤（财务/超管可跨店只读）。
+ */
+import { Router } from "express";
+import { POS_ACCESS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import {
+  closeTableSessionHandler,
+  createTableSessionHandler,
+  getTableSessionHandler,
+  listTableSessionsHandler,
+  mergeTableSessionHandler,
+  settleTableSessionHandler,
+  updateTableSessionHandler,
+} from "./table-session.controller.js";
+
+export const tableSessionRouter: Router = Router();
+tableSessionRouter.use(authenticate, requirePasswordChanged);
+
+tableSessionRouter.get("/", listTableSessionsHandler);
+tableSessionRouter.post("/", requireRoles(...POS_ACCESS.floor), createTableSessionHandler);
+tableSessionRouter.get("/:id", getTableSessionHandler);
+tableSessionRouter.patch("/:id", requireRoles(...POS_ACCESS.floor), updateTableSessionHandler);
+tableSessionRouter.post("/:id/merge", requireRoles(...POS_ACCESS.floor), mergeTableSessionHandler);
+tableSessionRouter.post("/:id/settle", requireRoles(...POS_ACCESS.cashier), settleTableSessionHandler);
+tableSessionRouter.post("/:id/close", requireRoles(...POS_ACCESS.cashier), closeTableSessionHandler);

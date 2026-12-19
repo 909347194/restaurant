@@ -15,13 +15,14 @@ import {
   type PayOrderInput,
   type UpdateOrderStatusInput,
 } from "@restaurant/shared";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { emitToStore } from "../../infra/socket/socket.gateway.js";
 import { deductForOrderTx } from "../stock/stock.index.js";
+import { attachOrderToSessionTx } from "../session/session.guard.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
@@ -32,6 +33,8 @@ import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
 import { orderRepo } from "./order.repo.js";
 import { orderItems, orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
+
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** 金额保留两位小数（四舍五入） */
 function money(value: number): number {
@@ -64,6 +67,19 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
 
   const now = new Date();
   const result = await db.transaction(async (tx) => {
+    // 堂食点单/加菜挂接桌台会话：锁会话行校验 OPEN 且同店，桌号快照跟随会话桌台
+    let tableSessionId: string | null = null;
+    let tableNo = input.tableNo ?? null;
+    if (input.tableSessionId) {
+      const attached = await attachOrderToSessionTx(tx, {
+        sessionId: input.tableSessionId,
+        storeId: input.storeId,
+        dineType: input.dineType,
+      });
+      tableSessionId = attached.sessionId;
+      tableNo = attached.tableName;
+    }
+
     // 单号序号取数据库序列：并发安全，且不受历史订单 created_at 调整影响
     const orderSeq = await orderRepo.nextOrderNoSeqInTx(tx);
 
@@ -227,7 +243,8 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       storeId: input.storeId,
       status: "CREATED",
       dineType: input.dineType,
-      tableNo: input.tableNo ?? null,
+      tableNo,
+      tableSessionId,
       totalAmount: String(total),
       createdBy,
       remark: input.remark ?? null,
@@ -434,4 +451,99 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   // 事务已提交 → 广播状态变更给同店所有 KDS 大屏（多屏同步接单/完成）。
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
   return order;
+}
+
+
+// ---------- 供 session 模块复用的会话订单视图（跨模块经 order.index 门面） ----------
+
+export interface SessionOrderAggregate {
+  orderCount: number;
+  totalAmount: number;
+  paidAmount: number;
+  unpaidAmount: number;
+  unpaidCount: number;
+}
+
+const EMPTY_AGGREGATE: SessionOrderAggregate = {
+  orderCount: 0,
+  totalAmount: 0,
+  paidAmount: 0,
+  unpaidAmount: 0,
+  unpaidCount: 0,
+};
+
+/** 批量聚合多个会话的订单数/总额/已收/未收；空数组直接返回空 Map，不发查询 */
+export async function aggregateOrdersBySessions(
+  sessionIds: string[],
+): Promise<Map<string, SessionOrderAggregate>> {
+  return orderRepo.aggregateBySessions(sessionIds);
+}
+
+export function emptySessionAggregate(): SessionOrderAggregate {
+  return { ...EMPTY_AGGREGATE };
+}
+
+/** 会话内订单（含行快照与售后调整），按时间升序；详情接口使用 */
+export async function listOrdersBySession(sessionId: string): Promise<Order[]> {
+  const rows = await orderRepo.listBySession(sessionId);
+  if (rows.length === 0) return [];
+  const orderIds = rows.map((r) => r.id);
+  const [itemsByOrder, adjustmentsByOrder] = await Promise.all([
+    orderRepo.listItemsByOrderIds(orderIds),
+    adjustmentRepo.listByOrderIds(orderIds),
+  ]);
+  const adjustmentRows = orderIds.flatMap((id) => adjustmentsByOrder.get(id) ?? []);
+  const adjustmentItems = await adjustmentRepo.listItemsByAdjustmentIds(
+    adjustmentRows.map((row) => row.id),
+  );
+  const adjustmentsByOrderId = new Map<string, ReturnType<typeof toOrderAdjustment>[]>();
+  for (const row of adjustmentRows) {
+    const list = adjustmentsByOrderId.get(row.orderId) ?? [];
+    list.push(toOrderAdjustment(row, adjustmentItems.get(row.id)));
+    adjustmentsByOrderId.set(row.orderId, list);
+  }
+  return rows.map((row: OrderRow) =>
+    toOrder(row, itemsByOrder.get(row.id), adjustmentsByOrderId.get(row.id)),
+  );
+}
+
+
+/** 会话内未收款（CREATED）订单数：结账守卫使用，须在锁住会话行的事务内调用 */
+export async function countUnpaidOrdersInTx(tx: DbTx, sessionId: string): Promise<number> {
+  const [row] = await tx
+    .select({ total: count() })
+    .from(orders)
+    .where(and(eq(orders.tableSessionId, sessionId), eq(orders.status, "CREATED")));
+  return row?.total ?? 0;
+}
+
+/**
+ * 并台：把源会话的全部订单迁移到目标会话（含桌号快照）。
+ * 菜随桌走：订单 table_no 更新为目标桌名，KDS 与后厨单看到的是实际上菜桌。
+ */
+export async function moveOrdersToSessionInTx(
+  tx: DbTx,
+  input: { fromSessionId: string; toSessionId: string; tableNo: string },
+): Promise<number> {
+  const updated = await tx
+    .update(orders)
+    .set({ tableSessionId: input.toSessionId, tableNo: input.tableNo, updatedAt: new Date() })
+    .where(eq(orders.tableSessionId, input.fromSessionId))
+    .returning({ id: orders.id });
+  return updated.length;
+}
+
+/** 交班渠道汇总：时间窗内已收款订单按支付方式聚合（服务端算，不信任前端） */
+export async function aggregatePaidOrdersByChannel(
+  storeId: string,
+  startedAt: Date,
+  endedAt: Date,
+): Promise<Array<{ method: string | null; count: number; amount: number; changeAmount: number }>> {
+  return orderRepo.aggregatePaidByChannel(storeId, startedAt, endedAt);
+}
+
+
+/** 批量判断会话是否仍有有效（未取消）订单：幽灵会话释放使用 */
+export async function listSessionIdsWithActiveOrders(sessionIds: string[]): Promise<string[]> {
+  return orderRepo.listSessionIdsWithActiveOrders(sessionIds);
 }

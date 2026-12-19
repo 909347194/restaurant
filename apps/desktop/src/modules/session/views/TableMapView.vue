@@ -193,7 +193,7 @@ const badgeClass: Record<TableOccupancyState, string> = {
       <p v-else-if="loading" class="p-16 text-center text-sm text-muted-foreground">加载桌台…</p>
       <div v-else-if="hasError" class="rounded-xl border border-destructive/30 bg-destructive/5 p-8 text-center">
         <p class="text-sm text-destructive">桌台/会话加载失败</p>
-        <p class="mt-1 text-xs text-muted-foreground">请确认后端已提供桌台档案与桌台会话接口</p>
+        <p class="mt-1 text-xs text-muted-foreground">请检查网络或稍后重试</p>
         <button class="mt-3 rounded-md border bg-card px-4 py-1.5 text-sm" @click="refresh">重试</button>
       </div>
       <p v-else-if="cards.length === 0" class="rounded-xl border bg-card p-12 text-center text-sm text-muted-foreground">

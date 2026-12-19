@@ -137,6 +137,10 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.STORE_MANAGER,
       ROLE_CODES.FINANCE,
     ]);
+    expect([...PAGE_ACCESS.diningTables]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
 
     for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -171,6 +175,10 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.STORE_MANAGER,
       ROLE_CODES.HEAD_CHEF,
       ROLE_CODES.DEPUTY_HEAD_CHEF,
+    ]);
+    expect([...PAGE_VISIBILITY.diningTables]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ...STORE_MANAGEMENT_ROLES,
     ]);
 
     for (const [key, roles] of Object.entries(PAGE_VISIBILITY)) {
@@ -235,6 +243,7 @@ describe("权限对齐：防硬编码漂移", () => {
       ["../src/modules/print/print.route.ts", "PAGE_ACCESS.printManagement"],
       ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlement"],
       ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlementRead"],
+      ["../src/modules/store/store.route.ts", "PAGE_ACCESS.diningTables"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);

@@ -6,6 +6,7 @@ import {
   createCategorySchema,
   createGoodsSchema,
   createOrgUnitSchema,
+  createDiningTableSchema,
   createStoreGoodsSchema,
   createStoreSchema,
   listGoodsQuerySchema,
@@ -14,6 +15,7 @@ import {
   updateCategorySchema,
   updateGoodsSchema,
   updateOrgUnitSchema,
+  updateDiningTableSchema,
   updateStoreGoodsSchema,
   updateStoreSchema,
 } from "./store.schema.js";
@@ -22,18 +24,21 @@ import {
   createCategory,
   createGoods,
   createOrgUnit,
+  createDiningTable,
   createStore,
   getGoodsScopes,
   getOrgSubtree,
   getStore,
   listAvailableGoods,
   listCategories,
+  listDiningTables,
   listGoods,
   listOrgUnits,
   listStoreGoods,
   listStores,
   setGoodsScopes,
   updateCategory,
+  updateDiningTable,
   deleteCategory,
   updateGoods,
   updateOrgUnit,
@@ -156,4 +161,22 @@ export async function updateStoreGoodsHandler(req: Request, res: Response): Prom
       updateStoreGoodsSchema.parse(req.body),
     ),
   );
+}
+
+// ---------- 桌台档案 ----------
+
+export async function listDiningTablesHandler(req: Request, res: Response): Promise<void> {
+  success(res, await listDiningTables(String(req.params.storeId)));
+}
+
+export async function createDiningTableHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await createDiningTable(String(req.params.storeId), createDiningTableSchema.parse(req.body)),
+    201,
+  );
+}
+
+export async function updateDiningTableHandler(req: Request, res: Response): Promise<void> {
+  success(res, await updateDiningTable(String(req.params.id), updateDiningTableSchema.parse(req.body)));
 }
