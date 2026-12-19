@@ -15,6 +15,7 @@ import {
   ERROR_CODES,
   PRINT_ACK_RESULT,
   PRINT_ACK_TIMEOUT_MS,
+  PRINT_BIZ_ROUTING,
   PRINT_RESOLVE_DECISION,
   PRINT_TASK_STATUS,
   canTransitionPrintTask,
@@ -23,6 +24,7 @@ import {
   type ListPrintTasksQuery,
   type ListPrintersQuery,
   type PrintAckPayload,
+  type PrintBizType,
   type PrintDispatchPayload,
   type PrintPrinter,
   type PrintTask,
@@ -31,7 +33,7 @@ import {
   type ResolveTaskInput,
   type UpdatePrinterInput,
 } from "@restaurant/shared";
-import { eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -74,10 +76,10 @@ async function currentOperator(): Promise<{ id: string; name: string }> {
 }
 
 /** 单号 PT-YYYYMMDD-6位序号，DB 序列兜底全局唯一（与采购单号同口径，北京自然日）。 */
-async function nextTaskNo(): Promise<string> {
+async function nextTaskNo(exec: Pick<typeof db, "execute"> = db): Promise<string> {
   const d = new Date(Date.now() + 8 * 3_600_000);
   const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
-  const result = await db.execute<{ seq: number }>(sql`select nextval('print_task_no_seq')::int as seq`);
+  const result = await exec.execute<{ seq: number }>(sql`select nextval('print_task_no_seq')::int as seq`);
   const seq = (result as unknown as { rows: Array<{ seq: number }> }).rows[0]!.seq;
   return `PT-${ymd}-${String(seq).padStart(6, "0")}`;
 }
@@ -312,6 +314,81 @@ export async function createPrintTask(
     return created!;
   });
   return toTask(row);
+}
+
+// ---------- 业务事件钩子（下单 / 收款 / 交班等，同事务建单） ----------
+
+export interface BizPrintTaskInput {
+  storeId: string;
+  bizType: PrintBizType;
+  bizNo: string;
+  payload: Record<string, unknown>;
+  operatorId?: string | null;
+  operatorName?: string | null;
+}
+
+/**
+ * 业务事件钩子：同事务创建 PENDING 打印任务，返回 taskNo（未建单返回 null）。
+ * - 路由（设备类型 + 模板）读 shared 的 PRINT_BIZ_ROUTING，业务模块不硬编码模板名；
+ * - 门店没有启用中的对应设备时返回 null——打印是可选能力，不阻断业务；
+ * - 调用方应走 safeEnqueueBizTaskTx 包 savepoint，建单失败不影响业务事务。
+ */
+export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Promise<string | null> {
+  const route = PRINT_BIZ_ROUTING[input.bizType];
+  if (!route) return null;
+
+  // 多台同类型设备取最早配置的一台（确定性路由）；停用设备不参与自动建单
+  const [printer] = await tx
+    .select()
+    .from(printPrinters)
+    .where(
+      and(
+        eq(printPrinters.storeId, input.storeId),
+        eq(printPrinters.kind, route.printerKind),
+        eq(printPrinters.status, "ENABLED"),
+      ),
+    )
+    .orderBy(asc(printPrinters.createdAt), asc(printPrinters.id))
+    .limit(1);
+  if (!printer) return null;
+
+  const taskNo = await nextTaskNo(tx);
+  const [created] = await tx
+    .insert(printTasks)
+    .values({
+      taskNo,
+      storeId: input.storeId,
+      printerId: printer.id,
+      bizType: input.bizType,
+      bizNo: input.bizNo,
+      templateId: route.templateId,
+      payload: input.payload,
+      status: PRINT_TASK_STATUS.PENDING,
+      operatorId: input.operatorId ?? null,
+      operatorName: input.operatorName ?? null,
+    })
+    .returning();
+  await tx.insert(printTaskEvents).values({
+    taskId: created!.id,
+    fromStatus: null,
+    toStatus: PRINT_TASK_STATUS.PENDING,
+    reason: "业务事件自动建单",
+    actor: input.operatorName ?? "system",
+  });
+  return created!.taskNo;
+}
+
+/** 业务事件钩子安全版：savepoint 包裹，建单失败只告警，绝不让业务事务回滚。 */
+export async function safeEnqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Promise<string | null> {
+  try {
+    return await tx.transaction(async (sp) => enqueueBizTaskTx(sp as unknown as DbTx, input));
+  } catch (err) {
+    pinoLogger.warn(
+      { err, bizType: input.bizType, bizNo: input.bizNo },
+      "print hook failed; business event kept",
+    );
+    return null;
+  }
 }
 
 // ---------- 下发（Socket 网关调用） ----------

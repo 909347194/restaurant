@@ -100,6 +100,35 @@ export const PRINT_BIZ_TYPE_LABELS: Readonly<Record<PrintBizType, string>> = Obj
   OTHER: "其他",
 });
 
+/** 打印模板 ID：云端只下发 ID + 业务数据，渲染在门店端同源完成（desktop print-bridge/templates.ts） */
+export const PRINT_TEMPLATE_IDS = Object.freeze({
+  RECEIPT: "receipt-default",
+  KITCHEN: "kitchen-default",
+  REFUND: "refund-default",
+} as const);
+export type PrintTemplateId = (typeof PRINT_TEMPLATE_IDS)[keyof typeof PRINT_TEMPLATE_IDS];
+
+/**
+ * 业务事件 → 打印路由（单一事实源）：该事件用哪类门店设备、哪张模板。
+ * 未登记的类型（OTHER）不自动建单，只能由管理端人工创建/补打。
+ */
+export const PRINT_BIZ_ROUTING: Readonly<
+  Partial<Record<PrintBizType, { printerKind: PrintPrinterKind; templateId: string }>>
+> = Object.freeze({
+  [PRINT_BIZ_TYPE.RECEIPT]: {
+    printerKind: PRINT_PRINTER_KIND.FRONT,
+    templateId: PRINT_TEMPLATE_IDS.RECEIPT,
+  },
+  [PRINT_BIZ_TYPE.KITCHEN]: {
+    printerKind: PRINT_PRINTER_KIND.KITCHEN,
+    templateId: PRINT_TEMPLATE_IDS.KITCHEN,
+  },
+  [PRINT_BIZ_TYPE.REFUND]: {
+    printerKind: PRINT_PRINTER_KIND.FRONT,
+    templateId: PRINT_TEMPLATE_IDS.REFUND,
+  },
+});
+
 /** 门店回执结果：L2 之前失败可重试；L2 之后无回执只能 UNKNOWN。 */
 export const PRINT_ACK_RESULT = Object.freeze({
   /** 已出纸成功 */

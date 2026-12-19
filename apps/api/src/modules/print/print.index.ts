@@ -9,4 +9,6 @@ export {
   findTaskStoreByTaskNo,
   handlePrintAck,
   markStaleSentAsUnknown,
+  safeEnqueueBizTaskTx,
+  type BizPrintTaskInput,
 } from "./print.service.js";

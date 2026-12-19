@@ -5,6 +5,7 @@
 import {
   ERROR_CODES,
   ORDER_STATUS_TRANSITIONS,
+  PRINT_BIZ_TYPE,
   SOCKET_EVENTS,
   beijingBizDate,
   type CreateOrderInput,
@@ -20,17 +21,19 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
-import { emitToStore } from "../../infra/socket/socket.gateway.js";
+import { emitToStore, pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { deductForOrderTx } from "../stock/stock.index.js";
 import { attachOrderToSessionTx } from "../session/session.guard.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
-import { goods, storeGoods } from "../store/store.table.js";
+import { goods, stores, storeGoods } from "../store/store.table.js";
 import { employees } from "../employee/employee.table.js";
+import { safeEnqueueBizTaskTx } from "../print/print.index.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
+import { buildKitchenPrintPayload, buildReceiptPrintPayload } from "./order.print.js";
 import { orderRepo } from "./order.repo.js";
 import { orderItems, orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
 
@@ -254,11 +257,38 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       tx,
       itemRows.map((r) => ({ ...r, orderId: orderRow.id })),
     );
-    return orderRow;
+
+    // 业务事件：下单即出后厨单（门店未配置后厨设备时自动跳过，不阻断下单）
+    const printTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: orderRow.storeId,
+      bizType: PRINT_BIZ_TYPE.KITCHEN,
+      bizNo: orderRow.orderNo,
+      payload: buildKitchenPrintPayload({
+        orderNo: orderRow.orderNo,
+        tableNo: orderRow.tableNo,
+        remark: orderRow.remark,
+        items: itemRows,
+        createdAt: now,
+      }),
+      operatorId: createdBy,
+    });
+    return { orderRow, printTaskNo };
   });
 
-  const items = await orderRepo.listItems(result.id);
-  return toOrder(result, items);
+  // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功下单）
+  if (result.printTaskNo) await pushPendingQuietly(input.storeId);
+
+  const items = await orderRepo.listItems(result.orderRow.id);
+  return toOrder(result.orderRow, items);
+}
+
+/** 打印任务实时下发（Best-Effort）：网关未初始化 / 无在线客户端 / 异常都不影响已提交业务 */
+async function pushPendingQuietly(storeId: string): Promise<void> {
+  try {
+    await pushPendingToStore(storeId);
+  } catch (err) {
+    pinoLogger.warn({ err, storeId }, "print dispatch push failed; business kept");
+  }
 }
 
 /** 订单列表（数据范围内）；详情通过 getOrder 单独取 */
@@ -370,13 +400,43 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
     } catch (err) {
       pinoLogger.warn({ err, orderId: id }, "stock deduction event failed; payment kept");
     }
-    return updated!;
+
+    // 业务事件：收款成功即出结账单（门店未配置前台设备时自动跳过，不阻断收款）
+    const [storeRow] = await tx
+      .select({ name: stores.name })
+      .from(stores)
+      .where(eq(stores.id, row.storeId))
+      .limit(1);
+    const printTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: row.storeId,
+      bizType: PRINT_BIZ_TYPE.RECEIPT,
+      bizNo: row.orderNo,
+      payload: buildReceiptPrintPayload({
+        storeName: storeRow?.name ?? "门店",
+        orderNo: row.orderNo,
+        tableNo: row.tableNo,
+        paidAt: updated!.paidAt ?? new Date(),
+        paidByName: updated!.paidByName ?? operator.name,
+        paymentMethod: input.paymentMethod,
+        totalAmount: total,
+        receivedAmount: received,
+        changeAmount: money(received - total),
+        remark: row.remark,
+        items: itemRows,
+      }),
+      operatorId: paidBy,
+      operatorName: operator.name,
+    });
+    return { updated: updated!, printTaskNo };
   });
 
-  const items = await orderRepo.listItems(id);
-  const order = toOrder(result, items);
+  // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功的收款）
+  if (result.printTaskNo) await pushPendingQuietly(result.updated.storeId);
 
-  // 事务已提交 → 推送新单到本店 KDS Room。传输异常不影响已成功的收款。
+  const items = await orderRepo.listItems(id);
+  const order = toOrder(result.updated, items);
+
+  // 推送新单到本店 KDS Room。传输异常不影响已成功的收款。
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_NEW);
   return order;
 }
