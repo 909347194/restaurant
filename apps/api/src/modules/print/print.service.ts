@@ -398,7 +398,17 @@ export async function safeEnqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): 
  * 调用方（网关）拿到 payload 后 emit；若 emit 失败/无客户端，任务停在 SENT，
  * 由超时扫描转 UNKNOWN，绝不自动重投已下发任务。
  */
-export async function dispatchPending(storeId: string): Promise<PrintDispatchPayload[]> {
+/**
+ * 拉取本店 PENDING 任务并原子置 SENT，返回下发载荷。
+ * @param printerCodes 仅下发这些编码的打印机任务（网关按在线客户端声明的可处理集合传入）。
+ *   undefined 表示调用方未上报编码（兼容老客户端/直接调用），不过滤；
+ *   空数组表示当前没有任何可处理设备，全部跳过（任务留 PENDING 等重连补发）。
+ * 这是「同店多机不重复出纸」的源头闸门：没有客户端声明能打的打印机，绝不置 SENT。
+ */
+export async function dispatchPending(
+  storeId: string,
+  printerCodes?: readonly string[],
+): Promise<PrintDispatchPayload[]> {
   const pending = await printTaskRepo.listPendingByStore(storeId);
   if (pending.length === 0) return [];
   const payloads: PrintDispatchPayload[] = [];
@@ -410,6 +420,7 @@ export async function dispatchPending(storeId: string): Promise<PrintDispatchPay
         .where(eq(printPrinters.id, task.printerId))
         .limit(1);
       if (!printer[0] || printer[0].status !== "ENABLED") continue;
+      if (printerCodes !== undefined && !printerCodes.includes(printer[0].code)) continue;
       await transitionTx(tx, task, PRINT_TASK_STATUS.SENT, {
         reason: "下发门店",
         actor: "socket-gateway",

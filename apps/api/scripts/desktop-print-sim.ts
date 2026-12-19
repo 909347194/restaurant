@@ -94,7 +94,7 @@ async function main(): Promise<void> {
 
   try {
     const result = await runUnknownAfterSendScenario({
-      app, port, superToken, clientToken, storeId, printerId, clientId: "SIM-POS-01",
+      app, port, superToken, clientToken, storeId, printerId, printerCode: "SIM-FRONT-01", clientId: "SIM-POS-01",
     });
 
     console.log("\n=== 模拟结果 ===");

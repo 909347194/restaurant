@@ -44,6 +44,38 @@ interface SocketIdentity {
 
 let io: SocketServer | null = null;
 
+/**
+ * 在线打印客户端注册表：clientId → 该客户端声明可处理的打印机编码。
+ * 用于精确路由——任务只发给声明了目标 printerCode 的那台，避免同店多机重复出纸。
+ * 断连时按 socket.id 反查清理，防止残留导致任务发给已离线客户端。
+ */
+const printClients = new Map<string, { socketId: string; storeId: string; printerCodes: string[] }>();
+
+/** 取本店在线客户端声明过的打印机编码并集（去重） */
+function onlinePrinterCodes(storeId: string): string[] {
+  const codes = new Set<string>();
+  for (const c of printClients.values()) {
+    if (c.storeId !== storeId) continue;
+    for (const code of c.printerCodes) codes.add(code);
+  }
+  return [...codes];
+}
+
+/** 找本店声明了某编码且在线的客户端（取最早注册的一台，保证一单一机出纸） */
+function clientForPrinter(storeId: string, printerCode: string): string | null {
+  for (const [clientId, c] of printClients) {
+    if (c.storeId === storeId && c.printerCodes.includes(printerCode)) return clientId;
+  }
+  return null;
+}
+
+/** 断开连接时移除所有归属该 socket 的客户端注册（同 socket 可能注册多次） */
+function unregisterBySocket(socketId: string): void {
+  for (const [clientId, c] of printClients) {
+    if (c.socketId === socketId) printClients.delete(clientId);
+  }
+}
+
 /** 从握手参数里取 access token（authorization 头或 auth.token） */
 function extractToken(socket: Socket): string {
   const fromAuth = socket.handshake.auth?.token;
@@ -162,16 +194,19 @@ export function initSocket(httpServer: HttpServer): SocketServer {
             ack?.({ ok: false, dispatched: 0 });
             return;
           }
-          const { clientId, storeId } = parsed.data;
+          const { clientId, storeId, printerCodes } = parsed.data;
           await socket.join(printClientRoom(clientId));
           await socket.join(storeRoom(storeId));
 
-          // 重连补发：只取该门店 PENDING 任务；dispatchPending 原子置 SENT 并返回 payload
+          // 登记该客户端可处理的打印机编码（重复注册以最近一次为准）
+          printClients.set(clientId, { socketId: socket.id, storeId, printerCodes: printerCodes ?? [] });
+
+          // 重连补发：只取本客户端声明能处理的 PENDING 任务；dispatchPending 原子置 SENT 并返回 payload。
+          // 未声明 printerCodes 的老客户端传 undefined → 不过滤（兼容），但只推给注册的这台。
           const payloads = await withIdentity(
             { userId: identity.userId, storeId: identity.storeId, roles: identity.roles },
-            () => dispatchPending(storeId),
+            () => dispatchPending(storeId, printerCodes),
           );
-          // 补发只推给注册的这台客户端（精确路由），避免同店多机重复出纸
           for (const p of payloads) {
             socket.emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
           }
@@ -207,6 +242,9 @@ export function initSocket(httpServer: HttpServer): SocketServer {
       },
     );
 
+    // 断连清理：离线客户端不得再被选为下发目标，否则任务发给无人接收的机器卡在 SENT
+    socket.on("disconnect", () => unregisterBySocket(socket.id));
+
     socket.emit(SOCKET_EVENTS.READY, { storeIds: identity.storeIds });
   });
 
@@ -224,18 +262,23 @@ export function emitToStore(storeId: string, event: string, payload: KdsTicketEv
 }
 
 /**
- * 新任务/补打任务的实时下发：仅当目标门店 Room 有在线客户端时才 dispatch，
- * 否则保持 PENDING 等重连补发——避免把任务标记成 SENT 却无人接收、最终误转 UNKNOWN。
- * dispatchPending 原子置 SENT 并返回 payload，随后向门店 Room 广播（客户端按 printerCode/clientId 过滤）。
+ * 新任务/补打任务的实时下发。
+ * 只把「本店在线客户端声明可处理的打印机」对应的 PENDING 置 SENT 并精确投递：
+ * - 源头过滤：dispatchPending 只取在线编码并集，无人能打的任务保持 PENDING 等重连补发；
+ * - 精确路由：每个 payload 只发给声明了该 printerCode 的一台客户端（printClientRoom），
+ *   不再向门店 Room 广播——避免同店多机重复出纸及 FAILED/PRINTED 回执竞态。
+ * 未声明 printerCodes 的老客户端不参与实时下发（仍可经 register 补发路径拿到任务）。
  */
 export async function pushPendingToStore(storeId: string): Promise<number> {
   if (!io) return 0;
   try {
-    const room = io.sockets.adapter.rooms.get(storeRoom(storeId));
-    if (!room || room.size === 0) return 0;
-    const payloads = await dispatchPending(storeId);
+    const codes = onlinePrinterCodes(storeId);
+    if (codes.length === 0) return 0;
+    const payloads = await dispatchPending(storeId, codes);
     for (const p of payloads) {
-      io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
+      const clientId = clientForPrinter(storeId, p.printerCode);
+      if (!clientId) continue;
+      io.to(printClientRoom(clientId)).emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
     }
     return payloads.length;
   } catch (err) {

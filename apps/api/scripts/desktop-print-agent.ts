@@ -37,6 +37,8 @@ export interface DesktopPrintAgentOptions {
   token: string;
   clientId: string;
   storeId: string;
+  /** 本机可处理的打印机编码（注册时上报，供服务端精确路由；与真实桌面端一致） */
+  printerCodes?: string[];
   /** 每张任务如何处理；默认全部按「已出纸」回执。 */
   decide?: (payload: PrintDispatchPayload, seq: number) => PrintOutcome;
   /** 处理完成后回调（供场景断言/日志）。 */
@@ -135,7 +137,11 @@ export class DesktopPrintAgent {
     const result = await new Promise<{ ok: boolean; dispatched: number }>((resolve) => {
       this.socket?.emit(
         SOCKET_CLIENT_EVENTS.REGISTER_PRINT_CLIENT,
-        { clientId: this.opts.clientId, storeId: this.opts.storeId },
+        {
+          clientId: this.opts.clientId,
+          storeId: this.opts.storeId,
+          printerCodes: this.opts.printerCodes ?? [],
+        },
         resolve,
       );
     });
@@ -158,6 +164,8 @@ export interface ScenarioContext {
   clientToken: string;
   storeId: string;
   printerId: string;
+  /** 该打印机的编码（真实桌面端注册时上报，供服务端精确路由）；不传则走兼容路径 */
+  printerCode?: string;
   clientId: string;
   silent?: boolean;
 }
@@ -210,6 +218,7 @@ export async function runUnknownAfterSendScenario(ctx: ScenarioContext): Promise
     token: ctx.clientToken,
     clientId: ctx.clientId,
     storeId: ctx.storeId,
+    printerCodes: ctx.printerCode ? [ctx.printerCode] : undefined,
     decide: (_p, seq) => (seq === 0 ? PRINT_ACK_RESULT.UNKNOWN_AFTER_SEND : PRINT_ACK_RESULT.PRINTED),
     silent,
   });
@@ -236,6 +245,7 @@ export async function runUnknownAfterSendScenario(ctx: ScenarioContext): Promise
     token: ctx.clientToken,
     clientId: ctx.clientId,
     storeId: ctx.storeId,
+    printerCodes: ctx.printerCode ? [ctx.printerCode] : undefined,
     decide: () => PRINT_ACK_RESULT.PRINTED,
     silent,
   });
