@@ -6,7 +6,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { ROLE_CODES } from '@restaurant/shared'
+import { ROLE_CODES, STORE_MANAGEMENT_ROLES } from '@restaurant/shared'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import EChart from '@/shared/charts/EChart.vue'
 import { storeBarOption, trendOption } from '@/shared/charts/options'
@@ -15,8 +15,16 @@ import { reportApi } from '@/modules/report/api/report.api'
 
 const router = useRouter()
 const authStore = useAuthStore()
-/** 经营分析仅财务/超管可见（与后端 /reports 权限一致）；其余角色看快捷入口，避免 403 空图表。 */
-const canViewAnalytics = computed(() => authStore.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]))
+/**
+ * 经营分析可见 = 财务/超管（跨店）或门店管理层（本店），与后端 /reports 角色口径一致。
+ * 数据范围由后端 resolveStoreScope 锁定，门店角色看不到别店；普通员工等看快捷入口，避免 403 空图表。
+ */
+const canViewAnalytics = computed(() =>
+  authStore.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES]),
+)
+/** 跨店视角才显示「门店数」类指标；门店角色只关心本店。 */
+const isCrossStore = computed(() => authStore.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]))
+const scopeLabel = computed(() => (isCrossStore.value ? '全部门店' : '本店'))
 const DAY_MS = 86_400_000
 function isoDate(d: Date): string {
   const bj = new Date(d.getTime() + 8 * 3_600_000)
@@ -53,9 +61,10 @@ function goToReports(query?: Record<string, string>) {
 /** 非财务角色的快捷入口：按角色过滤，避免点到无权页面 */
 const shortcuts = computed(() => {
   const all = [
-    { name: 'orders', title: '订单管理', desc: '代客下单、收款与状态流转', roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ROLE_CODES.STORE_MANAGER, ROLE_CODES.MANAGER, ROLE_CODES.HEAD_CHEF, ROLE_CODES.DEPUTY_HEAD_CHEF] },
-    { name: 'store-menu', title: '门店菜品', desc: '查看本店可售菜品与价格', roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.MANAGER, ROLE_CODES.HEAD_CHEF, ROLE_CODES.DEPUTY_HEAD_CHEF] },
+    { name: 'orders', title: '订单管理', desc: '代客下单、收款与状态流转', roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] },
+    { name: 'store-menu', title: '门店菜品', desc: '查看本店可售菜品与价格', roles: [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] },
     { name: 'kds', title: '后厨大屏', desc: '工单队列与接单出餐', roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.HEAD_CHEF, ROLE_CODES.DEPUTY_HEAD_CHEF] },
+    { name: 'report-sales', title: '销售报表', desc: '本店营收趋势与商品排行', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] },
   ]
   return all.filter((s) => authStore.hasAnyRole(s.roles))
 })
@@ -63,11 +72,11 @@ const shortcuts = computed(() => {
 
 <template>
   <section class="space-y-4">
-    <!-- 财务/超管：经营概览 -->
+    <!-- 财务/超管跨店、门店管理层本店：经营概览（数据范围由后端锁定） -->
     <template v-if="canViewAnalytics">
       <div>
         <h2 class="text-lg font-semibold">经营概览</h2>
-        <p class="text-xs text-muted-foreground">今日经营快照与近 30 天走势 · 点击指标可下钻明细</p>
+        <p class="text-xs text-muted-foreground">{{ scopeLabel }}今日经营快照与近 30 天走势 · 点击指标可下钻明细</p>
       </div>
 
       <div class="grid gap-3 md:grid-cols-4">
@@ -84,15 +93,15 @@ const shortcuts = computed(() => {
           <CardContent><p class="text-2xl font-semibold">{{ money(kpi.averageOrderAmount) }}</p></CardContent>
         </Card>
         <Card class="cursor-pointer transition-colors hover:border-primary" @click="goToReports()">
-          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">活跃门店</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ activeStores }}</p></CardContent>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">{{ isCrossStore ? '活跃门店' : '本店营业状态' }}</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold">{{ isCrossStore ? activeStores : (activeStores > 0 ? '营业中' : '暂无数据') }}</p></CardContent>
         </Card>
       </div>
 
       <Card>
         <CardHeader class="pb-2">
           <div class="flex items-center justify-between">
-            <CardTitle class="text-sm">近 30 天销售额趋势</CardTitle>
+            <CardTitle class="text-sm">{{ scopeLabel }}近 30 天销售额趋势</CardTitle>
             <button class="text-xs text-primary hover:underline" @click="goToReports()">查看报表 →</button>
           </div>
         </CardHeader>
@@ -103,7 +112,7 @@ const shortcuts = computed(() => {
       </Card>
 
       <Card>
-        <CardHeader class="pb-2"><CardTitle class="text-sm">今日门店销售额</CardTitle></CardHeader>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">{{ isCrossStore ? '今日门店销售额' : '今日本店销售额' }}</CardTitle></CardHeader>
         <CardContent>
           <div v-if="todayReport?.byStore.length"><EChart :option="storeBarOpt" :height="260" /></div>
           <div v-else class="py-20 text-center text-sm text-muted-foreground">暂无数据</div>
@@ -111,7 +120,7 @@ const shortcuts = computed(() => {
       </Card>
     </template>
 
-    <!-- 其余角色：欢迎 + 快捷入口（经营分析为财务职能，不开放，避免 403 空图表） -->
+    <!-- 普通员工与其他总部职能：欢迎 + 快捷入口（经营分析需财务/超管/门店管理层，避免 403 空图表） -->
     <template v-else>
       <div>
         <h2 class="text-lg font-semibold">你好，{{ authStore.user?.name }}</h2>

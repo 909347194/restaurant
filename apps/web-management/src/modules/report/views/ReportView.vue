@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 销售报表：财务跨店只读，按时间/门店/粒度汇总营收与商品排行。
+ * 销售报表：财务/超管跨店、门店管理层本店只读，按时间/门店/粒度汇总营收与商品排行。
+ * 数据范围由后端 resolveStoreScope 锁定；门店角色的门店下拉只显示本店，避免选到他店触发 403。
  * 图表看趋势/对比/占比，表格看明细，Excel 导出多 sheet。
  * 读订单快照，商品改名不影响历史报表。设计见 docs/design/2026-12-19-后台管理信息架构与数据分析设计.md。
  */
@@ -8,6 +9,7 @@ import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import {
   REVENUE_SCOPE_NOTE,
+  ROLE_CODES,
   SALES_GRANULARITIES,
   type SalesGranularity,
   type SalesReport,
@@ -19,6 +21,7 @@ import EChart from '@/shared/charts/EChart.vue'
 import { goodsTopBarOption, storeBarOption, storePieOption, trendOption } from '@/shared/charts/options'
 import { exportExcel } from '@/shared/utils/export-excel'
 import { storeApi } from '@/modules/store/api/store.api'
+import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { reportApi } from '../api/report.api'
 
 const DAY_MS = 86_400_000
@@ -33,8 +36,17 @@ const endDate = ref(isoDate(today))
 const storeId = ref<string>('')
 const granularity = ref<SalesGranularity>('DAY')
 
+const authStore = useAuthStore()
+/** 财务/超管跨店，门店管理层本店；后端 range 已锁定，前端收敛下拉只是避免误选他店触发 403。 */
+const isCrossStore = computed(() => authStore.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]))
+
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
+const storeList = computed(() => {
+  const all = stores.value ?? []
+  if (isCrossStore.value) return all
+  const ownId = authStore.user?.storeId
+  return ownId ? all.filter((s) => s.id === ownId) : []
+})
 
 const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['sales-report', startDate.value, endDate.value, storeId.value, granularity.value]),
@@ -56,10 +68,10 @@ const goodsTopOpt = computed(() => goodsTopBarOption(data.value?.byGoods ?? []))
 
 const granularityLabel: Record<SalesGranularity, string> = { DAY: '按日', MONTH: '按月', YEAR: '按年' }
 
-function onExport() {
+async function onExport() {
   const d = data.value
   if (!d) return
-  exportExcel(`销售报表_${d.range.startDate}_${d.range.endDate}.xlsx`, [
+  await exportExcel(`销售报表_${d.range.startDate}_${d.range.endDate}.xlsx`, [
     {
       name: '汇总',
       headers: ['指标', '数值'],
@@ -94,7 +106,10 @@ function onExport() {
     <div class="flex items-center justify-between">
       <div>
         <h2 class="text-lg font-semibold">销售报表</h2>
-        <p class="text-xs text-muted-foreground">{{ REVENUE_SCOPE_NOTE }} · 商品名与单位取下单快照，不随改名变化。</p>
+        <p class="text-xs text-muted-foreground">
+          {{ REVENUE_SCOPE_NOTE }} · 商品名与单位取下单快照，不随改名变化。
+          <span v-if="!isCrossStore">当前仅展示本店数据。</span>
+        </p>
       </div>
       <div class="flex items-center gap-2">
         <Button variant="outline" size="sm" :disabled="isFetching" @click="refetch()">
@@ -110,7 +125,7 @@ function onExport() {
       <label class="text-muted-foreground">结束</label>
       <input v-model="endDate" type="date" class="h-9 rounded-md border bg-background px-2" />
       <select v-model="storeId" class="h-9 rounded-md border bg-background px-2">
-        <option value="">全部门店</option>
+        <option value="">{{ isCrossStore ? '全部门店' : '本店' }}</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <select v-model="granularity" class="h-9 rounded-md border bg-background px-2" aria-label="趋势粒度">

@@ -1,6 +1,7 @@
 /**
- * 财务跨店报表业务逻辑：复用 resolveStoreScope（财务/超管跨店只读）。
- * 营收只算已收款订单；商品排行读订单行快照，不随商品改名变化。
+ * 销售报表业务逻辑：复用 resolveStoreScope 统一解析数据范围——
+ * 财务/超管跨店，门店管理层（店长/经理/厨师长/副厨师长）按组织子树锁定本店。
+ *  revenue 只算已收款订单；商品排行读订单行快照，不随商品改名变化。
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
 import type { SalesGranularity, SalesReport, SalesReportQuery } from "@restaurant/shared";

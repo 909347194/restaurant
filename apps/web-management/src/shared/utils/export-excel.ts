@@ -1,8 +1,8 @@
 /**
  * Excel 导出：基于 SheetJS，把多张表（sheet）写成一个 .xlsx 并触发浏览器下载。
  * 表头用中文、列宽按内容自适应；数字保持数值类型，便于财务二次计算。
+ * SheetJS 只在用户点导出时动态 import，不进首屏 chunk。
  */
-import * as XLSX from 'xlsx'
 
 export interface ExcelSheet {
   /** sheet 名（Excel 限 31 字符） */
@@ -13,7 +13,8 @@ export interface ExcelSheet {
   rows: Array<Record<string, string | number | null>>
 }
 
-export function exportExcel(filename: string, sheets: ExcelSheet[]): void {
+export async function exportExcel(filename: string, sheets: ExcelSheet[]): Promise<void> {
+  const XLSX = await import('xlsx')
   const book = XLSX.utils.book_new()
   for (const sheet of sheets) {
     // 按 headers 顺序组织成二维数组，缺失值留空

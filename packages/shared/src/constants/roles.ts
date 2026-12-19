@@ -23,6 +23,18 @@ export type RoleCode = (typeof ROLE_CODES)[keyof typeof ROLE_CODES];
 
 export const ALL_ROLE_CODES: readonly RoleCode[] = Object.values(ROLE_CODES);
 
+/**
+ * 门店管理层：看本店经营数据（销售报表/经营概览）、订单、门店菜品。
+ * 与「总部职能（超管/财务）跨店」相对；普通员工 STAFF 不在内。
+ * 前后端共用，避免报表 / 概览 / 菜单的可见角色口径漂移。
+ */
+export const STORE_MANAGEMENT_ROLES: readonly RoleCode[] = [
+  ROLE_CODES.STORE_MANAGER,
+  ROLE_CODES.MANAGER,
+  ROLE_CODES.HEAD_CHEF,
+  ROLE_CODES.DEPUTY_HEAD_CHEF,
+];
+
 /** 角色中文名（管理端展示统一口径） */
 export const ROLE_LABELS: Record<RoleCode, string> = {
   STAFF: "员工",

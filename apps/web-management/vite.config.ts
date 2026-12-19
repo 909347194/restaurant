@@ -22,4 +22,10 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    // echarts / xlsx 已拆成独立异步 chunk：只在图表页挂载、点导出时下载，不进首屏。
+    // 首屏 index 约 295 kB（gzip 98 kB）；echarts 约 575 kB（gzip 195 kB）、xlsx 约 418 kB（gzip 140 kB）。
+    // 二者是模块化引入后的必要体积，按需加载已达成，故把 Vite 通用 500 kB 警告阈值上调到 600 kB。
+    chunkSizeWarningLimit: 600,
+  },
 })

@@ -1,6 +1,6 @@
 /** 各页面共享的 ECharts option 生成器：口径统一、配色统一，避免页面里散落图表配置。 */
-import type { EChartsCoreOption } from './echarts'
-import { chartColors, lineSeriesBase } from './echarts'
+import type { EChartsCoreOption } from './chart-utils'
+import { chartColors, lineSeriesBase } from './chart-utils'
 
 const axisLabel = { color: '#8b8f9a', fontSize: 11 }
 const splitLine = { lineStyle: { color: 'rgba(128,128,128,0.12)' } }

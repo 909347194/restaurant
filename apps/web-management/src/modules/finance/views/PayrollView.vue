@@ -21,10 +21,10 @@ const data = computed(() => report.value ?? null)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const num = (n: number) => n.toLocaleString('zh-CN')
 
-function onExport() {
+async function onExport() {
   const d = data.value
   if (!d) return
-  exportExcel(`薪资核算_${new Date().toISOString().slice(0, 10)}.xlsx`, [
+  await exportExcel(`薪资核算_${new Date().toISOString().slice(0, 10)}.xlsx`, [
     {
       name: '门店汇总',
       headers: ['门店', '在职人数', '月薪合计'],

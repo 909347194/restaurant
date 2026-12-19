@@ -3,7 +3,7 @@
  * meta 字段约定见 src/types/router.d.ts。
  */
 import type { RouteRecordRaw } from 'vue-router'
-import { ROLE_CODES } from '@restaurant/shared'
+import { ROLE_CODES, STORE_MANAGEMENT_ROLES } from '@restaurant/shared'
 
 /** 管理后台主布局下的业务路由（同时也是菜单来源） */
 export const adminChildrenRoutes: RouteRecordRaw[] = [
@@ -50,13 +50,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: {
       title: '门店菜品',
       group: '资源管理',
-      roles: [
-        ROLE_CODES.SUPER_ADMIN,
-        ROLE_CODES.STORE_MANAGER,
-        ROLE_CODES.MANAGER,
-        ROLE_CODES.HEAD_CHEF,
-        ROLE_CODES.DEPUTY_HEAD_CHEF,
-      ],
+      roles: [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES],
     },
   },
   {
@@ -66,14 +60,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: {
       title: '订单管理',
       group: '资金管理',
-      roles: [
-        ROLE_CODES.SUPER_ADMIN,
-        ROLE_CODES.FINANCE,
-        ROLE_CODES.STORE_MANAGER,
-        ROLE_CODES.MANAGER,
-        ROLE_CODES.HEAD_CHEF,
-        ROLE_CODES.DEPUTY_HEAD_CHEF,
-      ],
+      roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES],
     },
   },
   {
@@ -86,7 +73,11 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'reports/sales',
     name: 'report-sales',
     component: () => import('@/modules/report/views/ReportView.vue'),
-    meta: { title: '销售报表', group: '数据分析', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+    meta: {
+      title: '销售报表',
+      group: '数据分析',
+      roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES],
+    },
   },
   {
     path: 'reports/cost',

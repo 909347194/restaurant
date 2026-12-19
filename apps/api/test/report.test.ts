@@ -17,6 +17,8 @@ const FIXED_DAY = "2026-06-15";
 let superToken = "";
 let financeToken = "";
 let chefToken = "";
+let managerToken = "";
+let staffToken = "";
 let storeAId = "";
 let storeBId = "";
 let storeGoodsAId = "";
@@ -126,6 +128,14 @@ beforeAll(async () => {
     name: "报表后厨", roles: [ROLE_CODES.HEAD_CHEF], storeId: storeAId,
     initialPassword: "Chef@123456", newPassword: "NewChef@123",
   });
+  managerToken = await newActiveEmployee({
+    name: "报表店长", roles: [ROLE_CODES.STORE_MANAGER], storeId: storeAId,
+    initialPassword: "Manager@123", newPassword: "NewMgr@123",
+  });
+  staffToken = await newActiveEmployee({
+    name: "报表员工", roles: [ROLE_CODES.STAFF], storeId: storeAId,
+    initialPassword: "Staff@123456", newPassword: "NewStaff@123",
+  });
 });
 
 describe("报表：权限", () => {
@@ -146,9 +156,28 @@ describe("报表：权限", () => {
     expect(one.byStore[0]!.storeId).toBe(storeAId);
   });
 
-  it("门店职能线访问报表 → 403；未登录 → 401", async () => {
-    const chef = await request(app).get("/api/v1/reports/sales").set(auth(chefToken));
-    expect(chef.status).toBe(403);
+  it("门店管理层可读本店报表（只含本店）；指定他店 403；普通员工 403；未登录 401", async () => {
+    await newPaidOrder(storeAId, storeGoodsAId);
+
+    // 厨师长 / 店长：自动按组织子树锁定本店，看不到 B 店
+    for (const token of [chefToken, managerToken]) {
+      const own = await sales("", token);
+      expect(own.byStore.length).toBeGreaterThan(0);
+      expect(own.byStore.every((s) => s.storeId === storeAId)).toBe(true);
+      expect(own.byStore.some((s) => s.storeId === storeBId)).toBe(false);
+    }
+    // 显式指定本店允许
+    const ownExplicit = await sales(`?storeId=${storeAId}`, chefToken);
+    expect(ownExplicit.byStore.length).toBe(1);
+    expect(ownExplicit.byStore[0]!.storeId).toBe(storeAId);
+
+    // 越店、普通员工、未登录
+    const cross = await request(app)
+      .get(`/api/v1/reports/sales?storeId=${storeBId}`)
+      .set(auth(managerToken));
+    expect(cross.status).toBe(403);
+    const staff = await request(app).get("/api/v1/reports/sales").set(auth(staffToken));
+    expect(staff.status).toBe(403);
     const anonymous = await request(app).get("/api/v1/reports/sales");
     expect(anonymous.status).toBe(401);
   });
