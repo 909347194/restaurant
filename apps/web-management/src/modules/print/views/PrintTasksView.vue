@@ -103,6 +103,8 @@ async function submitResolve(): Promise<void> {
     resolveOpen.value = false
     await queryClient.invalidateQueries({ queryKey: ['print-tasks'] })
     if (detailOpen.value) await refetchDetail()
+  } catch {
+    // 请求层统一 toast，这里只吞掉避免 unhandled rejection
   } finally {
     resolving.value = false
   }
@@ -127,6 +129,8 @@ async function submitReprint(): Promise<void> {
     toast.success('补打任务已创建，将下发到门店')
     reprintOpen.value = false
     await queryClient.invalidateQueries({ queryKey: ['print-tasks'] })
+  } catch {
+    // 请求层统一 toast，这里只吞掉避免 unhandled rejection
   } finally {
     reprinting.value = false
   }

@@ -22,11 +22,15 @@ watch(storeList, (list) => {
 const storeId = computed(() => selectedStoreId.value)
 const keyword = ref('')
 const statusFilter = ref<'' | StoreGoodsStatus>('')
-const { data, isPending } = useQuery({
-  queryKey: computed(() => ['store-goods', storeId.value, keyword.value, statusFilter.value]),
+const page = ref(1)
+const pageSize = 20
+// 筛选变更回到第一页，避免停留在越界页导致空列表
+watch([storeId, keyword, statusFilter], () => { page.value = 1 })
+const { data, isPending, isFetching } = useQuery({
+  queryKey: computed(() => ['store-goods', storeId.value, keyword.value, statusFilter.value, page.value]),
   queryFn: () => storeId.value
     ? storeApi.storeGoods(storeId.value, {
-        page: 1, pageSize: 100,
+        page: page.value, pageSize,
         keyword: keyword.value || undefined,
         status: statusFilter.value || undefined,
       })
@@ -34,6 +38,12 @@ const { data, isPending } = useQuery({
   enabled: computed(() => !!storeId.value),
 })
 const rows = computed(() => data.value?.list ?? [])
+const total = computed(() => data.value?.total ?? 0)
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+function goPage(next: number): void {
+  if (next < 1 || next > totalPages.value || next === page.value) return
+  page.value = next
+}
 
 const selectedStore = computed<Store | null>(() =>
   storeList.value.find((s) => s.id === storeId.value) ?? null,
@@ -48,16 +58,36 @@ const addOpen = ref(false)
 const addKeyword = ref('')
 const addForm = ref({ goodsId: '', price: undefined as number | undefined })
 const addError = ref('')
-const { data: available, isPending: availablePending } = useQuery({
-  queryKey: computed(() => ['available-goods', storeId.value, addKeyword.value]),
+// 候选商品翻页累加（后端 pageSize 上限 100，候选项往往超过 100，只取首页会漏）
+const availablePage = ref(1)
+const availableTotal = ref(0)
+const allAvailable = ref<Awaited<ReturnType<typeof storeApi.availableGoods>>['list']>([])
+const { data: available, isPending: availablePending, isFetching: availableFetching } = useQuery({
+  queryKey: computed(() => ['available-goods', storeId.value, addKeyword.value, availablePage.value]),
   queryFn: () => storeId.value
     ? storeApi.availableGoods(storeId.value, {
-        page: 1, pageSize: 100, keyword: addKeyword.value || undefined,
+        page: availablePage.value, pageSize: 100, keyword: addKeyword.value || undefined,
       })
     : Promise.resolve({ list: [], total: 0 }),
   enabled: computed(() => addOpen.value && !!storeId.value),
 })
-const availableList = computed(() => available.value?.list ?? [])
+watch(available, (d) => {
+  if (!d) return
+  availableTotal.value = d.total
+  const seen = new Set(allAvailable.value.map((g) => g.id))
+  allAvailable.value = [...allAvailable.value, ...d.list.filter((g) => !seen.has(g.id))]
+})
+watch(addKeyword, () => {
+  availablePage.value = 1
+  allAvailable.value = []
+  availableTotal.value = 0
+})
+const availableList = computed(() => allAvailable.value)
+const hasMoreAvailable = computed(() => allAvailable.value.length < availableTotal.value)
+function loadMoreAvailable(): void {
+  if (!hasMoreAvailable.value || availableFetching.value) return
+  availablePage.value += 1
+}
 const selectedGoods = computed(() => availableList.value.find((d) => d.id === addForm.value.goodsId) ?? null)
 
 watch(
@@ -67,6 +97,9 @@ watch(
 function openAdd() {
   addForm.value = { goodsId: '', price: undefined }
   addKeyword.value = ''
+  availablePage.value = 1
+  allAvailable.value = []
+  availableTotal.value = 0
   addError.value = ''
   addOpen.value = true
 }
@@ -176,6 +209,13 @@ async function toggleStatus(sd: StoreGoods) {
         </tbody>
       </table>
     </div>
+    <div class="flex items-center justify-between text-sm text-muted-foreground">
+      <span>共 {{ total }} 条 · 第 {{ page }} / {{ totalPages }} 页</span>
+      <div class="flex gap-2">
+        <button class="rounded border px-3 py-1 disabled:opacity-40" :disabled="page <= 1 || isFetching" @click="goPage(page - 1)">上一页</button>
+        <button class="rounded border px-3 py-1 disabled:opacity-40" :disabled="page >= totalPages || isFetching" @click="goPage(page + 1)">下一页</button>
+      </div>
+    </div>
 
     <div v-if="addOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <form class="flex max-h-[80vh] w-[520px] flex-col rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitAdd">
@@ -197,6 +237,15 @@ async function toggleStatus(sd: StoreGoods) {
             <span class="shrink-0 text-xs text-muted-foreground">
               {{ d.category ?? '—' }} · 指导价 ¥{{ d.guidePrice.toFixed(2) }} · ¥{{ d.minPrice.toFixed(2) }}~{{ d.maxPrice.toFixed(2) }}
             </span>
+          </button>
+          <button
+            v-if="hasMoreAvailable"
+            type="button"
+            class="w-full border-t py-2 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
+            :disabled="availableFetching"
+            @click="loadMoreAvailable"
+          >
+            {{ availableFetching ? '加载中…' : `加载更多（已显示 ${availableList.length} / ${availableTotal}）` }}
           </button>
         </div>
         <label class="mt-3 flex flex-col gap-1 text-sm">
