@@ -29,6 +29,34 @@ export function trendOption(points: Array<{ label: string; totalAmount: number }
   }
 }
 
+/** 资金日报净额趋势折线图：按北京自然日汇总当前可见门店。 */
+export function netTrendOption(points: Array<{ date: string; netAmount: number }>): EChartsCoreOption {
+  const colors = chartColors()
+  return {
+    tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `¥${Number(v).toFixed(2)}` },
+    grid: { left: 56, right: 16, top: 24, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: points.map((p) => p.date),
+      boundaryGap: false,
+      axisLabel: { ...axisLabel, rotate: points.length > 12 ? 30 : 0 },
+      axisLine: { lineStyle: { color: 'rgba(128,128,128,0.25)' } },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { ...axisLabel, formatter: (v: number) => (Math.abs(v) >= 10000 ? `${(v / 10000).toFixed(0)}万` : String(v)) },
+      splitLine,
+    },
+    series: [
+      {
+        ...lineSeriesBase(colors[1]!),
+        name: '净销售额',
+        data: points.map((p) => p.netAmount),
+      },
+    ],
+  }
+}
+
 /** 门店销售额柱状图：门店名短、数量少时最直观；从 0 起保证比例不失真。 */
 export function storeBarOption(rows: Array<{ storeName: string; totalAmount: number }>): EChartsCoreOption {
   const colors = chartColors()

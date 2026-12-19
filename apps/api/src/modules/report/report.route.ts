@@ -1,19 +1,25 @@
 /**
  * report route：独立前缀 /api/v1/reports，全部只读。
- * - 财务 / 超管：跨店（resolveStoreScope 返回全部门店）；
- * - 门店管理层（店长/经理/厨师长/副厨师长）：本店，数据范围由 resolveStoreScope 按组织子树锁定，
- *   指定他店由 assertStoreInScope 拦 403；普通员工与其他总部职能仍 403。
+ * 每个路由单独挂 requireRoles，静态门槛来自 PAGE_ACCESS：
+ * - 销售报表 / 资金日报：财务 / 超管 / 门店管理层；
+ * - 数据范围由 resolveStoreScope 按组织子树锁定，指定他店由 assertStoreInScope 拦 403；
+ * - 普通员工与其他总部职能 403。
  */
 import { Router } from "express";
 import { PAGE_ACCESS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
-import { getSalesReportHandler } from "./report.controller.js";
+import { getFundsDailyHandler, getSalesReportHandler } from "./report.controller.js";
 
 export const reportRouter: Router = Router();
-reportRouter.use(
-  authenticate,
-  requirePasswordChanged,
-  requireRoles(...PAGE_ACCESS.reportSales),
-);
+reportRouter.use(authenticate, requirePasswordChanged);
 
-reportRouter.get("/sales", getSalesReportHandler);
+reportRouter.get(
+  "/sales",
+  requireRoles(...PAGE_ACCESS.reportSales),
+  getSalesReportHandler,
+);
+reportRouter.get(
+  "/funds-daily",
+  requireRoles(...PAGE_ACCESS.fundsDaily),
+  getFundsDailyHandler,
+);

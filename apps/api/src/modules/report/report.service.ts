@@ -4,7 +4,14 @@
  *  revenue 只算已收款订单；商品排行读订单行快照，不随商品改名变化。
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
-import type { SalesGranularity, SalesReport, SalesReportQuery } from "@restaurant/shared";
+import type {
+  FundsDailyQuery,
+  FundsDailyReport,
+  FundsDailyRow,
+  SalesGranularity,
+  SalesReport,
+  SalesReportQuery,
+} from "@restaurant/shared";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { adjustmentRepo } from "../order/order-adjustment.repo.js";
 import { storeRepo } from "../store/store.repo.js";
@@ -141,5 +148,103 @@ export async function getSalesReport(query: SalesReportQuery): Promise<SalesRepo
       weight: weight(Number(r.weight)),
       lineAmount: money(Number(r.lineAmount)),
     })),
+  };
+}
+
+function emptyFundsDailyReport(startDate: string, endDate: string): FundsDailyReport {
+  return {
+    range: { startDate, endDate },
+    rows: [],
+    summary: {
+      orderCount: 0,
+      grossAmount: 0,
+      refundAmount: 0,
+      discountAmount: 0,
+      netAmount: 0,
+      adjustmentCount: 0,
+    },
+  };
+}
+
+/**
+ * 门店资金日报：按北京自然日 + 门店输出真实订单与售后调整汇总。
+ * 不做日结锁定、班次交接或支付流水，只解释已有订单和调整记录。
+ */
+export async function getFundsDaily(query: FundsDailyQuery): Promise<FundsDailyReport> {
+  const { startDate, endDate, range } = resolveRange(query);
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  if (storeIds.length === 0) return emptyFundsDailyReport(startDate, endDate);
+
+  const [salesRows, adjustmentRows] = await Promise.all([
+    reportRepo.aggregateDailySales(range, storeIds),
+    reportRepo.aggregateDailyAdjustments(range, storeIds),
+  ]);
+
+  const dailyKey = (date: string, storeId: string): string => `${date}|${storeId}`;
+  const salesByKey = new Map(
+    salesRows.map((row) => [
+      dailyKey(row.bucket, row.storeId),
+      { orderCount: row.orderCount, grossAmount: Number(row.grossAmount) },
+    ]),
+  );
+  const adjustmentByKey = new Map(
+    adjustmentRows.map((row) => [
+      dailyKey(row.bucket, row.storeId),
+      {
+        adjustmentCount: row.adjustmentCount,
+        refundAmount: Number(row.refundAmount),
+        discountAmount: Number(row.discountAmount),
+      },
+    ]),
+  );
+
+  const allKeys = [...new Set([...salesByKey.keys(), ...adjustmentByKey.keys()])];
+  const allStoreIds = [
+    ...new Set([...salesRows.map((r) => r.storeId), ...adjustmentRows.map((r) => r.storeId)]),
+  ];
+  const storeNames = new Map(
+    (await storeRepo.listByIds(allStoreIds)).map((s) => [s.id, s.name]),
+  );
+
+  const rows: FundsDailyRow[] = allKeys
+    .map((key) => {
+      const [date = "", storeId = ""] = key.split("|");
+      const sales = salesByKey.get(key) ?? { orderCount: 0, grossAmount: 0 };
+      const adjustment = adjustmentByKey.get(key) ?? {
+        adjustmentCount: 0,
+        refundAmount: 0,
+        discountAmount: 0,
+      };
+      const grossAmount = money(sales.grossAmount);
+      const refundAmount = money(adjustment.refundAmount);
+      const discountAmount = money(adjustment.discountAmount);
+      return {
+        date,
+        storeId,
+        storeName: storeNames.get(storeId) ?? "—",
+        orderCount: sales.orderCount,
+        grossAmount,
+        refundAmount,
+        discountAmount,
+        netAmount: money(grossAmount - refundAmount - discountAmount),
+        adjustmentCount: adjustment.adjustmentCount,
+        averageOrderAmount: sales.orderCount > 0 ? money(grossAmount / sales.orderCount) : 0,
+      };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.storeName.localeCompare(b.storeName));
+
+  return {
+    range: { startDate, endDate },
+    rows,
+    summary: {
+      orderCount: rows.reduce((sum, r) => sum + r.orderCount, 0),
+      grossAmount: money(rows.reduce((sum, r) => sum + r.grossAmount, 0)),
+      refundAmount: money(rows.reduce((sum, r) => sum + r.refundAmount, 0)),
+      discountAmount: money(rows.reduce((sum, r) => sum + r.discountAmount, 0)),
+      netAmount: money(rows.reduce((sum, r) => sum + r.netAmount, 0)),
+      adjustmentCount: rows.reduce((sum, r) => sum + r.adjustmentCount, 0),
+    },
   };
 }

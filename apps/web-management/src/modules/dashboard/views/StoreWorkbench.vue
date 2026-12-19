@@ -36,6 +36,7 @@ const shortcuts: Shortcut[] = [
   { name: 'store-menu', title: '门店菜品', desc: '本店可售菜品与价格' },
   { name: 'kds', title: '后厨大屏', desc: '工单队列与接单出餐' },
   { name: 'report-sales', title: '本店销售报表', desc: '本店营收趋势与商品排行' },
+  { name: 'funds-daily', title: '本店资金日报', desc: '本店按日净额与售后调整汇总' },
 ]
 </script>
 

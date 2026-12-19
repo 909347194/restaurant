@@ -34,6 +34,21 @@ export interface TrendAggregateRow {
   totalAmount: string;
 }
 
+export interface DailySalesAggregateRow {
+  bucket: string;
+  storeId: string;
+  orderCount: number;
+  grossAmount: string;
+}
+
+export interface DailyAdjustmentAggregateRow {
+  bucket: string;
+  storeId: string;
+  adjustmentCount: number;
+  refundAmount: string;
+  discountAmount: string;
+}
+
 /** 已收款 + 时间区间 + 门店集合，三处筛选口径唯一。 */
 function buildWhere(range: SalesReportRange, storeIds: string[]): SQL {
   return and(
@@ -113,5 +128,49 @@ export const reportRepo = {
       .groupBy(orderItems.goodsName, orderItems.unit)
       .orderBy(desc(sql`sum(${orderItems.lineAmount})`))
       .limit(20);
+  },
+
+  /**
+   * 资金日报：按北京自然日 + 门店聚合已收款订单。
+   * 用原生 SQL 固定 'YYYY-MM-DD' 分桶，避免 drizzle 对 to_char groupBy 的展开不稳定。
+   */
+  async aggregateDailySales(range: SalesReportRange, storeIds: string[]): Promise<DailySalesAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const result = (await db.execute(sql`
+      select to_char(created_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as bucket,
+             store_id::text as "storeId",
+             count(*)::int as "orderCount",
+             coalesce(sum(total_amount), 0)::text as "grossAmount"
+      from orders
+      where status in (${sql.join(REVENUE_ORDER_STATUSES.map((s) => sql`${s}`), sql`, `)})
+        and created_at >= ${range.start}
+        and created_at < ${range.endExclusive}
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by bucket, store_id
+      order by bucket asc, store_id asc
+    `)) as unknown as { rows: DailySalesAggregateRow[] };
+    return result.rows;
+  },
+
+  /** 资金日报：按北京自然日 + 门店聚合售后调整。退款/退菜合并，折扣单列。 */
+  async aggregateDailyAdjustments(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<DailyAdjustmentAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const result = (await db.execute(sql`
+      select to_char(created_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as bucket,
+             store_id::text as "storeId",
+             count(*)::int as "adjustmentCount",
+             coalesce(sum(case when type in ('REFUND','RETURN_ITEM') then amount else 0 end), 0)::text as "refundAmount",
+             coalesce(sum(case when type = 'DISCOUNT' then amount else 0 end), 0)::text as "discountAmount"
+      from order_adjustments
+      where created_at >= ${range.start}
+        and created_at < ${range.endExclusive}
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by bucket, store_id
+      order by bucket asc, store_id asc
+    `)) as unknown as { rows: DailyAdjustmentAggregateRow[] };
+    return result.rows;
   },
 };

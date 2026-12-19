@@ -86,6 +86,16 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'reports/funds-daily',
+    name: 'funds-daily',
+    component: () => import('@/modules/report/views/FundsDailyView.vue'),
+    meta: {
+      title: '资金日报',
+      group: '数据分析',
+      roles: [...PAGE_ACCESS.fundsDaily],
+    },
+  },
+  {
     path: 'reports/cost',
     name: 'report-cost',
     component: () => import('@/modules/report/views/CostView.vue'),

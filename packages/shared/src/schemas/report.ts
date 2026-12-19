@@ -72,6 +72,49 @@ export const salesReportSchema = z.object({
 });
 export type SalesReport = z.infer<typeof salesReportSchema>;
 
+/** 资金日报查询：按北京自然日，缺省今天；不提供粒度，日报固定按日聚合。 */
+export const fundsDailyQuerySchema = z
+  .object({
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "开始日期格式须为 YYYY-MM-DD").optional(),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "结束日期格式须为 YYYY-MM-DD").optional(),
+    storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
+  })
+  .refine((v) => !v.startDate || !v.endDate || v.startDate <= v.endDate, {
+    message: "开始日期不能晚于结束日期",
+    path: ["startDate"],
+  });
+export type FundsDailyQuery = z.infer<typeof fundsDailyQuerySchema>;
+
+/** 资金日报明细：日期 × 门店；金额均来自订单与售后调整记录。 */
+export const fundsDailyRowSchema = z.object({
+  date: z.string(),
+  storeId: z.string(),
+  storeName: z.string(),
+  orderCount: z.number().int(),
+  grossAmount: z.number(),
+  refundAmount: z.number(),
+  discountAmount: z.number(),
+  netAmount: z.number(),
+  adjustmentCount: z.number().int(),
+  averageOrderAmount: z.number(),
+});
+export type FundsDailyRow = z.infer<typeof fundsDailyRowSchema>;
+
+/** 资金日报输出：明细 + 区间合计；门店汇总由前端按 rows 聚合，避免契约冗余。 */
+export const fundsDailyReportSchema = z.object({
+  range: z.object({ startDate: z.string(), endDate: z.string() }),
+  rows: z.array(fundsDailyRowSchema),
+  summary: z.object({
+    orderCount: z.number().int(),
+    grossAmount: z.number(),
+    refundAmount: z.number(),
+    discountAmount: z.number(),
+    netAmount: z.number(),
+    adjustmentCount: z.number().int(),
+  }),
+});
+export type FundsDailyReport = z.infer<typeof fundsDailyReportSchema>;
+
 /**
  * 薪资核算：在职员工月薪按门店汇总（真实数据）。
  * 银行卡等敏感字段不在报表内展示，避免财务报表扩散敏感信息。

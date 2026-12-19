@@ -37,6 +37,7 @@ const trendOpt = computed(() => trendOption(trendReport.value?.trend ?? []))
 
 const shortcuts: Shortcut[] = [
   { name: 'report-sales', title: '销售报表', desc: '原始销售额与净销售额' },
+  { name: 'funds-daily', title: '资金日报', desc: '跨店按日净额与售后调整汇总' },
   { name: 'finance-adjustments', title: '售后调整', desc: '退款、退菜与折扣登记' },
   { name: 'finance-payroll', title: '薪资核算', desc: '在职员工月薪汇总' },
   { name: 'report-cost', title: '成本分析', desc: '食材成本与毛利（待接入）' },
