@@ -4,18 +4,19 @@
  * 快捷入口按角色过滤——员工能看到什么由 authStore 的角色决定，与路由 meta.roles 同源。
  */
 import { computed } from 'vue'
-import { ROLE_CODES, STORE_MANAGEMENT_ROLES, type RoleCode } from '@restaurant/shared'
+import { PAGE_ACCESS, PAGE_VISIBILITY, type RoleCode } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import ShortcutGrid, { type Shortcut } from '../components/ShortcutGrid.vue'
 
 const authStore = useAuthStore()
 
 const shortcuts = computed<Shortcut[]>(() => {
-  const all: Array<Shortcut & { roles: RoleCode[] }> = [
-    { name: 'orders', title: '订单管理', desc: '代客下单、收款与状态流转', roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] },
-    { name: 'store-menu', title: '门店菜品', desc: '查看本店可售菜品与价格', roles: [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] },
-    { name: 'kds', title: '后厨大屏', desc: '工单队列与接单出餐', roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.HEAD_CHEF, ROLE_CODES.DEPUTY_HEAD_CHEF] },
-    { name: 'report-sales', title: '本店销售报表', desc: '本店营收趋势与商品排行', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] },
+  // 角色清单与路由 meta.roles 同源，避免工作台入口和侧边菜单各写一份白名单
+  const all: Array<Shortcut & { roles: readonly RoleCode[] }> = [
+    { name: 'orders', title: '订单管理', desc: '代客下单、收款与状态流转', roles: PAGE_VISIBILITY.orders },
+    { name: 'store-menu', title: '门店菜品', desc: '查看本店可售菜品与价格', roles: PAGE_VISIBILITY.storeMenu },
+    { name: 'kds', title: '后厨大屏', desc: '工单队列与接单出餐', roles: PAGE_VISIBILITY.kds },
+    { name: 'report-sales', title: '本店销售报表', desc: '本店营收趋势与商品排行', roles: PAGE_ACCESS.reportSales },
   ]
   return all.filter((s) => authStore.hasAnyRole(s.roles))
 })

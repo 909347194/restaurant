@@ -6,8 +6,9 @@
  * 2. 两端都引用矩阵——防止有人绕过矩阵把角色写死在 routes.ts / *.route.ts；
  * 3. 运行时行为符合矩阵——防止 middleware 挂错、顺序错、矩阵改了但实现没跟上。
  *
- * 边界：只覆盖「有明确角色门槛、前后端一一对应」的五个模块。
- * store / order / kds 靠 resolveStoreScope 按数据范围动态过滤，由各自集成测试的越店用例覆盖。
+ * 边界：运行时只覆盖「有明确角色门槛、前后端一一对应」的五个模块。
+ * store / order / kds 靠 resolveStoreScope 按数据范围动态过滤，由各自集成测试的越店用例覆盖；
+ * 它们的菜单可见性另由 PAGE_VISIBILITY 做静态守卫，不参与运行时对齐（后端本就没有静态角色门槛）。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上，文件串行执行。
  */
 import request from "supertest";
@@ -18,9 +19,11 @@ import {
   ALL_ROLE_CODES,
   PAGE_ACCESS,
   PAGE_ACCESS_ENDPOINTS,
+  PAGE_VISIBILITY,
   ROLE_CODES,
   STORE_MANAGEMENT_ROLES,
   type PageAccessKey,
+  type PageVisibilityKey,
   type RoleCode,
 } from "@restaurant/shared";
 import { createApp } from "../src/app.js";
@@ -121,6 +124,35 @@ describe("权限对齐：矩阵内容", () => {
       expect(PAGE_ACCESS_ENDPOINTS[key], `${key} 缺少端点定义`).toBeTruthy();
     }
   });
+
+  it("页面可见性矩阵精确登记每个静态页面的角色门槛", () => {
+    expect([...PAGE_VISIBILITY.storeOrg]).toEqual([ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_VISIBILITY.storeCategories]).toEqual([ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_VISIBILITY.storeGoods]).toEqual([ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_VISIBILITY.storeMenu]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ...STORE_MANAGEMENT_ROLES,
+    ]);
+    expect([...PAGE_VISIBILITY.orders]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.FINANCE,
+      ...STORE_MANAGEMENT_ROLES,
+    ]);
+    expect([...PAGE_VISIBILITY.reportCost]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_VISIBILITY.kds]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.HEAD_CHEF,
+      ROLE_CODES.DEPUTY_HEAD_CHEF,
+    ]);
+
+    for (const [key, roles] of Object.entries(PAGE_VISIBILITY)) {
+      expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
+      for (const role of roles) {
+        expect(ALL_ROLE_CODES, `${key} 含非法角色 ${role}`).toContain(role);
+      }
+    }
+  });
 });
 
 describe("权限对齐：防硬编码漂移", () => {
@@ -134,6 +166,28 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).toContain("PAGE_ACCESS.reportSales");
     expect(src).toContain("PAGE_ACCESS.orderAdjustments");
     expect(src).toContain("PAGE_ACCESS.fundsDaily");
+  });
+
+  it("routes.ts 的静态页面门槛均引用矩阵，不再硬编码角色数组", () => {
+    const src = read("../../web-management/src/router/routes.ts");
+    for (const key of Object.keys(PAGE_VISIBILITY) as PageVisibilityKey[]) {
+      expect(src, `routes.ts 应引用 PAGE_VISIBILITY.${key}`).toContain(
+        `PAGE_VISIBILITY.${key}`,
+      );
+    }
+    const hardcoded = src
+      .split("\n")
+      .filter((line) => line.includes("roles: [") && line.includes("ROLE_CODES."));
+    expect(hardcoded, "routes.ts 不应直接写角色数组").toEqual([]);
+  });
+
+  it("工作台快捷入口与路由同源，不再另写一份角色清单", () => {
+    const src = read("../../web-management/src/modules/dashboard/views/StaffWelcome.vue");
+    expect(src).toContain("PAGE_VISIBILITY.orders");
+    expect(src).toContain("PAGE_VISIBILITY.storeMenu");
+    expect(src).toContain("PAGE_VISIBILITY.kds");
+    expect(src).toContain("PAGE_ACCESS.reportSales");
+    expect(src).not.toContain("STORE_MANAGEMENT_ROLES");
   });
 
   it("后端五个路由的 requireRoles 均引用 PAGE_ACCESS", () => {

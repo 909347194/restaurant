@@ -10,7 +10,7 @@
  *
  * 不纳入：store / order / kds 这类「登录即可访问、靠 resolveStoreScope 按数据范围过滤」的接口，
  * 它们的权限是动态的（取决于当前用户门店归属），不是静态角色门槛，由各自集成测试的越店用例覆盖。
- * 成本分析页为纯占位（不调接口），也不纳入。
+ * 这些页面的菜单可见性由下面的 PAGE_VISIBILITY 统一登记，不混进本矩阵，避免误导运行时对齐测试。
  *
  * 前端 routes.ts 的 meta.roles 与后端各路由的 requireRoles 均引用本矩阵，
  * 新增职能角色时改一处即可，杜绝两端白名单漂移。
@@ -44,3 +44,43 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   orderAdjustments: "/api/v1/order-adjustments",
   fundsDaily: "/api/v1/reports/funds-daily",
 };
+
+/**
+ * 页面可见性矩阵：纯前端菜单与快捷入口的静态角色门槛。
+ *
+ * 与 PAGE_ACCESS 的区别：这些页面的后端接口没有静态 requireRoles，而是靠
+ * authenticate + resolveStoreScope 按数据范围动态过滤。把它们放进 PAGE_ACCESS
+ * 会让运行时对齐测试误以为后端存在同样的角色门槛。
+ *
+ * 单独成表不是为了多一份清单，而是为了让「谁能看到哪个页面」只有一处可改：
+ * routes.ts 的 meta.roles 与工作台快捷入口都引用这里，不再各写一份角色数组。
+ */
+export const PAGE_VISIBILITY = {
+  /** 组织与门店：总部配置，仅超管 */
+  storeOrg: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 商品分类：总部配置，仅超管 */
+  storeCategories: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 品牌商品库：总部配置，仅超管 */
+  storeGoods: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 门店菜品：总部可看，门店管理层看本店（数据范围由后端控制） */
+  storeMenu: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
+  ),
+  /** 订单管理：超管/财务跨店，门店管理层本店 */
+  orders: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
+  ),
+  /** 成本分析：当前为占位页，仅财务与超管可见 */
+  reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 后厨大屏：门店管理层中的后厨职能线 + 超管 */
+  kds: Object.freeze(
+    [
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.HEAD_CHEF,
+      ROLE_CODES.DEPUTY_HEAD_CHEF,
+    ] as readonly RoleCode[],
+  ),
+} as const;
+
+export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;

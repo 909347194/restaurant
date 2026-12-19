@@ -1,9 +1,10 @@
 /**
  * 静态路由表（单一事实源）：侧边菜单由本表过滤派生，不另维护菜单配置。
  * meta 字段约定见 src/types/router.d.ts。
+ * 页面角色门槛统一引用 shared 的 PAGE_ACCESS / PAGE_VISIBILITY，不在这里写角色数组。
  */
 import type { RouteRecordRaw } from 'vue-router'
-import { ROLE_CODES, STORE_MANAGEMENT_ROLES, PAGE_ACCESS } from '@restaurant/shared'
+import { PAGE_ACCESS, PAGE_VISIBILITY } from '@restaurant/shared'
 
 /** 管理后台主布局下的业务路由（同时也是菜单来源） */
 export const adminChildrenRoutes: RouteRecordRaw[] = [
@@ -29,19 +30,19 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'store/org',
     name: 'store-org',
     component: () => import('@/modules/store/views/StoreOrgView.vue'),
-    meta: { title: '组织与门店', group: '资源管理', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '组织与门店', group: '资源管理', roles: [...PAGE_VISIBILITY.storeOrg] },
   },
   {
     path: 'store/categories',
     name: 'store-categories',
     component: () => import('@/modules/store/views/CategoryView.vue'),
-    meta: { title: '商品分类', group: '资源管理', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '商品分类', group: '资源管理', roles: [...PAGE_VISIBILITY.storeCategories] },
   },
   {
     path: 'store/goods',
     name: 'store-goods',
     component: () => import('@/modules/store/views/GoodsLibraryView.vue'),
-    meta: { title: '品牌商品库', group: '资源管理', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '品牌商品库', group: '资源管理', roles: [...PAGE_VISIBILITY.storeGoods] },
   },
   {
     path: 'store/menu',
@@ -50,7 +51,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: {
       title: '门店菜品',
       group: '资源管理',
-      roles: [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES],
+      roles: [...PAGE_VISIBILITY.storeMenu],
     },
   },
   {
@@ -60,7 +61,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: {
       title: '订单管理',
       group: '资金管理',
-      roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES],
+      roles: [...PAGE_VISIBILITY.orders],
     },
   },
   {
@@ -99,7 +100,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'reports/cost',
     name: 'report-cost',
     component: () => import('@/modules/report/views/CostView.vue'),
-    meta: { title: '成本分析', group: '数据分析', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '成本分析', group: '数据分析', roles: [...PAGE_VISIBILITY.reportCost] },
   },
 ]
 
@@ -132,7 +133,7 @@ export const routes: RouteRecordRaw[] = [
     meta: {
       title: '后厨大屏',
       requiresAuth: true,
-      roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.HEAD_CHEF, ROLE_CODES.DEPUTY_HEAD_CHEF],
+      roles: [...PAGE_VISIBILITY.kds],
     },
     children: [
       {

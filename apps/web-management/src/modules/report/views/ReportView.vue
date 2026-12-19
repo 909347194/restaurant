@@ -94,14 +94,14 @@ async function onExport() {
       })),
     },
     {
-      name: '商品排行',
-      headers: ['商品（快照）', '单位', '计件', '称重', '销售额'],
-      rows: d.byGoods.map((g) => ({ '商品（快照）': g.goodsName, 单位: g.unit, 计件: g.quantity, 称重: g.weight, 销售额: g.lineAmount })),
+      name: '商品排行(原始)',
+      headers: ['商品（快照）', '单位', '计件', '称重', '原始销售额'],
+      rows: d.byGoods.map((g) => ({ '商品（快照）': g.goodsName, 单位: g.unit, 计件: g.quantity, 称重: g.weight, 原始销售额: g.lineAmount })),
     },
     {
-      name: '销售趋势',
-      headers: ['时间', '订单数', '销售额'],
-      rows: d.trend.map((p) => ({ 时间: p.label, 订单数: p.orderCount, 销售额: p.totalAmount })),
+      name: '原始销售额趋势',
+      headers: ['时间', '订单数', '原始销售额'],
+      rows: d.trend.map((p) => ({ 时间: p.label, 订单数: p.orderCount, 原始销售额: p.totalAmount })),
     },
   ])
 }
@@ -169,7 +169,7 @@ async function onExport() {
       <p class="text-xs text-muted-foreground">客单价：{{ money(data.summary.averageOrderAmount) }}（按原始销售额 / 已收款订单数）</p>
 
       <Card>
-        <CardHeader class="pb-2"><CardTitle class="text-sm">销售额趋势 <span class="text-xs font-normal text-muted-foreground">按{{ granularityLabel[data.granularity] }}</span></CardTitle></CardHeader>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">原始销售额趋势 <span class="text-xs font-normal text-muted-foreground">不含售后调整 · 按{{ granularityLabel[data.granularity] }}</span></CardTitle></CardHeader>
         <CardContent>
           <div v-if="data.trend.length"><EChart :option="trendOpt" :height="260" /></div>
           <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
@@ -178,14 +178,14 @@ async function onExport() {
 
       <div class="grid gap-3 lg:grid-cols-2">
         <Card>
-          <CardHeader class="pb-2"><CardTitle class="text-sm">门店销售额对比</CardTitle></CardHeader>
+          <CardHeader class="pb-2"><CardTitle class="text-sm">门店销售额对比 <span class="text-xs font-normal text-muted-foreground">原始销售额</span></CardTitle></CardHeader>
           <CardContent>
             <div v-if="data.byStore.length"><EChart :option="storeBarOpt" :height="260" /></div>
             <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
           </CardContent>
         </Card>
         <Card>
-          <CardHeader class="pb-2"><CardTitle class="text-sm">门店销售额占比</CardTitle></CardHeader>
+          <CardHeader class="pb-2"><CardTitle class="text-sm">门店销售额占比 <span class="text-xs font-normal text-muted-foreground">原始销售额</span></CardTitle></CardHeader>
           <CardContent>
             <div v-if="data.byStore.length"><EChart :option="storePieOpt" :height="260" /></div>
             <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
@@ -194,7 +194,7 @@ async function onExport() {
       </div>
 
       <Card>
-        <CardHeader class="pb-2"><CardTitle class="text-sm">商品销售额 TOP10</CardTitle></CardHeader>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">商品销售额 TOP10 <span class="text-xs font-normal text-muted-foreground">原始销售额</span></CardTitle></CardHeader>
         <CardContent>
           <div v-if="data.byGoods.length"><EChart :option="goodsTopOpt" :height="300" /></div>
           <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
@@ -231,12 +231,12 @@ async function onExport() {
       </Card>
 
       <Card>
-        <CardHeader class="pb-2"><CardTitle class="text-sm">商品排行 <span class="text-xs font-normal text-muted-foreground">按销售额前 20</span></CardTitle></CardHeader>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">商品排行 <span class="text-xs font-normal text-muted-foreground">按原始销售额前 20，不含售后调整</span></CardTitle></CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>商品（下单快照）</TableHead><TableHead class="text-right">计件</TableHead><TableHead class="text-right">称重</TableHead><TableHead class="text-right">销售额</TableHead>
+                <TableHead>商品（下单快照）</TableHead><TableHead class="text-right">计件</TableHead><TableHead class="text-right">称重</TableHead><TableHead class="text-right">原始销售额</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
