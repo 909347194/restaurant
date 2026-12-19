@@ -18,6 +18,13 @@ const envSchema = z.object({
   SUPER_ADMIN_PASSWORD: z.string().min(8).default("Admin@123456"),
   /** 允许携带凭据（Cookie）跨域访问的前端源，多个用逗号分隔 */
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  /**
+   * 反向代理跳数：Express `trust proxy`。
+   * 架构约定前面只有一层 Nginx（见《后端工程规范》§限流），默认 1；
+   * 直连暴露（无代理）必须设 0，否则客户端可伪造 X-Forwarded-For 绕过限流；
+   * CDN + 网关两层链路设 2。配错会让全局限流按代理 IP 计数（整站共用一个桶）。
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
   /** 登录防爆破：单 IP+工号在窗口期内的最大尝试次数 */
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */

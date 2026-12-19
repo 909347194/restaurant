@@ -1,6 +1,7 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { env } from "../src/core/config/env.js";
 
 describe("app 冒烟", () => {
   const app = createApp();
@@ -9,6 +10,12 @@ describe("app 冒烟", () => {
     const res = await request(app).get("/health/live");
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
+  });
+
+  it("trust proxy 按 TRUST_PROXY_HOPS 装配：限流不把代理 IP 当唯一客户端", () => {
+    // 未配置时 req.ip 恒为 Nginx 地址，全局限流退化成整站共用一个桶
+    expect(env.TRUST_PROXY_HOPS).toBeGreaterThan(0);
+    expect(app.get("trust proxy")).toBe(env.TRUST_PROXY_HOPS);
   });
 
   it("404 返回统一结构 { code, data: null, message }", async () => {

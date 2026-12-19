@@ -355,7 +355,10 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       changeAmount: String(money(received - total)),
     });
 
-    // 收款业务事件：同事务内按订单行扣减库存。库存是参考值，异常只告警、不回滚收款。
+    // 收款业务事件：同事务内按订单行扣减库存。库存是参考值，失败只回滚这一段、不影响收款。
+    // 必须包 savepoint：库存扣减一旦抛库级错误，外层事务会进入 aborted 状态，
+    // 后续建打印任务、最终 COMMIT 全部失效（COMMIT 对 aborted 事务实际是 ROLLBACK 且不报错，
+    // 会出现「接口返回收款成功、库里订单仍是 CREATED」）。savepoint 让失败只回滚扣减本身。
     const itemRows = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
     const lines = itemRows
       .filter((item) => item.goodsId)
@@ -364,13 +367,17 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
         quantity:
           item.pricingType === "WEIGHTED" && item.weight ? Number(item.weight) : item.quantity,
       }));
+    // catch 必须在 tx.transaction 外侧：drizzle 只有在嵌套事务自行抛错时才执行
+    // ROLLBACK TO SAVEPOINT；把 catch 写进回调里会 RELEASE SAVEPOINT，外层事务仍是 aborted。
     try {
-      await deductForOrderTx(tx, {
-        storeId: row.storeId,
-        refId: id,
-        operatorId: paidBy,
-        operatorName: operator.name,
-        lines,
+      await tx.transaction(async (sp) => {
+        await deductForOrderTx(sp as unknown as DbTx, {
+          storeId: row.storeId,
+          refId: id,
+          operatorId: paidBy,
+          operatorName: operator.name,
+          lines,
+        });
       });
     } catch (err) {
       pinoLogger.warn({ err, orderId: id }, "stock deduction event failed; payment kept");

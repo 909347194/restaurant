@@ -8,7 +8,7 @@ import express, { type Express } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import { API_VERSION } from "@restaurant/shared";
-import { corsOrigins } from "./core/config/env.js";
+import { corsOrigins, env } from "./core/config/env.js";
 import { errorHandler } from "./core/errors/error.middleware.js";
 import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
@@ -28,6 +28,11 @@ import { storeRouter } from "./modules/store/store.index.js";
 
 export function createApp(): Express {
   const app = express();
+
+  // 0. 代理信任：前面是 Nginx（架构约定），必须显式声明跳数。
+  // 不设时 req.ip 恒为代理地址，全局限流退化成「整站共用一个桶」，
+  // 登录防爆破的 IP 维度也失效（见《后端工程规范》限流一节）。
+  if (env.TRUST_PROXY_HOPS > 0) app.set("trust proxy", env.TRUST_PROXY_HOPS);
 
   // 1. 安全头、CORS（允许携带 Cookie 凭据，源必须是白名单不可用 *）
   app.use(helmet());

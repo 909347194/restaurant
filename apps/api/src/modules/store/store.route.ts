@@ -89,9 +89,15 @@ storeRouter.delete("/options/:id", requireRoles(ROLE_CODES.SUPER_ADMIN), deleteO
 
 // 门店菜品（某店在售菜单 / 改价 / 上下架）
 // 可上架菜品须放在 /:storeId/goods 之前，避免被动态段吃掉
+// 上架/下架（配置态、增删门店菜单）走 storeMenuWrite；PATCH 只做数据范围校验，
+// 「改价」在 service 里按 PAGE_ACCESS.storeGoodsPrice 做字段级拦截——沽清要留给前厅。
 storeRouter.get("/stores/:storeId/available-goods", listAvailableGoodsHandler);
 storeRouter.get("/stores/:storeId/goods", listStoreGoodsHandler);
-storeRouter.post("/stores/:storeId/goods", addStoreGoodsHandler);
+storeRouter.post(
+  "/stores/:storeId/goods",
+  requireRoles(...PAGE_ACCESS.storeMenuWrite),
+  addStoreGoodsHandler,
+);
 storeRouter.patch("/stores/:storeId/goods/:goodsId", updateStoreGoodsHandler);
 
 // 桌台档案（管理端配置：写门槛 PAGE_ACCESS.diningTables + store.scope；读登录即用、按数据范围过滤）

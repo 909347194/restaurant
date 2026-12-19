@@ -74,3 +74,14 @@ export function assertStoreInScope(scope: StoreScope, storeId: string): void {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权操作该门店", 403);
   }
 }
+
+/**
+ * 字段级角色门槛：同一路由内不同字段权限不同时使用（如门店菜品「改价」拦 price，
+ * 而「沽清」只改 status 要给前厅）。角色集合一律取自 PAGE_ACCESS，不在业务层硬编码。
+ */
+export function assertAnyRole(allowed: readonly RoleCode[], message = "无权限执行此操作"): void {
+  const roles = (getContext().roles ?? []) as RoleCode[];
+  if (!roles.some((role) => allowed.includes(role))) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, message, 403);
+  }
+}

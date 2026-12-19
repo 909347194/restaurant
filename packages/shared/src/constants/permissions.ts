@@ -11,6 +11,8 @@
  * 不纳入：store / order / kds 这类「登录即可访问、靠 resolveStoreScope 按数据范围过滤」的接口，
  * 它们的权限是动态的（取决于当前用户门店归属），不是静态角色门槛，由各自集成测试的越店用例覆盖。
  * 这些页面的菜单可见性由下面的 PAGE_VISIBILITY 统一登记，不混进本矩阵，避免误导运行时对齐测试。
+ * 例外：门店菜品的「上架/下架」与「改价」是 store 模块里仅有的静态角色门槛，
+ * 前者是路由级（storeMenuWrite），后者是字段级（storeGoodsPrice，只拦 price），在此显式登记。
  *
  * 前端 routes.ts 的 meta.roles 与后端各路由的 requireRoles 均引用本矩阵，
  * 新增职能角色时改一处即可，杜绝两端白名单漂移。
@@ -54,6 +56,18 @@ export const PAGE_ACCESS = {
   diningTables: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
   ),
+  /** 门店菜品上架/下架（配置态增删门店菜单）：总部可维护，门店由管理层开通；数据范围由 store.scope 控制 */
+  storeMenuWrite: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
+  ),
+  /**
+   * 门店改价（字段级门槛，挂在 PATCH 门店菜品的 price 字段上，不是整条路由）：
+   * 价格是资金口径，只给超管 + 店长；经理/厨师长可管理菜单但不参与定价。
+   * 沽清/恢复在售（只改 status）不走本门槛，前厅按 POS_ACCESS.floor 可操作。
+   */
+  storeGoodsPrice: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
   /** 日结锁定/反结写（资金闸门）：超管 + 店长；数据范围仍由 store.scope 控制 */
   dailySettlement: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
@@ -79,6 +93,8 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   stockAdjust: "/api/v1/stock/inventories/adjust",
   printManagement: "/api/v1/print/tasks",
   diningTables: "/api/v1/store/stores/:storeId/tables",
+  storeMenuWrite: "/api/v1/store/stores/:storeId/goods",
+  storeGoodsPrice: "/api/v1/store/stores/:storeId/goods/:goodsId",
   dailySettlement: "/api/v1/settlements",
   dailySettlementRead: "/api/v1/settlements",
 };

@@ -19,7 +19,7 @@ import { db } from "../../infra/db/client.js";
 import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { safeEnqueueBizTaskTx } from "../print/print.index.js";
-import { restockForAdjustmentTx, type StockMutationLine } from "../stock/stock.index.js";
+import { restockForAdjustmentTx, type StockMutationLine, type StockTx } from "../stock/stock.index.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { stores } from "../store/store.table.js";
@@ -145,15 +145,19 @@ export async function createOrderAdjustment(
       itemRows.map((item) => ({ ...item, adjustmentId: row.id })),
     );
 
-    // 售后退菜业务事件：同事务内冲回库存，异常只告警、不回滚已登记的售后。
+    // 售后退菜业务事件：同事务内冲回库存，失败只回滚这一段、不回滚已登记的售后。
+    // 与收款扣减同理包 savepoint：库级错误会让外层事务 aborted，后面的退款单与 COMMIT 一起失效。
     if (restockLines.length > 0) {
+      // 同收款：catch 写在嵌套事务外侧，drizzle 才会 ROLLBACK TO SAVEPOINT 释放 aborted 状态
       try {
-        await restockForAdjustmentTx(tx, {
-          storeId: order.storeId,
-          refId: row.id,
-          operatorId: operator.id,
-          operatorName: operator.name,
-          lines: restockLines,
+        await tx.transaction(async (sp) => {
+          await restockForAdjustmentTx(sp as unknown as StockTx, {
+            storeId: order.storeId,
+            refId: row.id,
+            operatorId: operator.id,
+            operatorName: operator.name,
+            lines: restockLines,
+          });
         });
       } catch (err) {
         pinoLogger.warn({ err, adjustmentId: row.id }, "stock restock event failed; adjustment kept");

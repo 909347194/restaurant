@@ -147,19 +147,14 @@ export const reportRepo = {
       .orderBy(desc(sql`sum(${orders.totalAmount})`));
   },
 
-  /** 取符合筛选的订单 ID，供商品排行只聚合这些订单的行。 */
-  async listOrderIds(range: SalesReportRange, storeIds: string[]): Promise<string[]> {
+  /**
+   * 按订单行快照 (商品名,单位) 聚合，按销售额降序取前 20；都不 JOIN 实时主数据。
+   * 过滤条件下推到 JOIN 后的 orders：不在应用层收集订单 ID 再拼 IN (...)。
+   * 原因（审查 P1）：区间内订单量上万时，IN 列表会逼近 PG 单语句 65535 个绑定参数上限，
+   * 且把全部主键搬进内存再回表，比一次 JOIN 慢一个量级。
+   */
+  async aggregateByGoods(range: SalesReportRange, storeIds: string[]): Promise<GoodsAggregateRow[]> {
     if (storeIds.length === 0) return [];
-    const rows = await db
-      .select({ id: orders.id })
-      .from(orders)
-      .where(buildWhere(range, storeIds));
-    return rows.map((r) => r.id);
-  },
-
-  /** 按订单行快照 (商品名,单位) 聚合，按销售额降序取前 20；都不 JOIN 实时主数据。 */
-  async aggregateByGoods(orderIds: string[]): Promise<GoodsAggregateRow[]> {
-    if (orderIds.length === 0) return [];
     return db
       .select({
         goodsName: orderItems.goodsName,
@@ -169,7 +164,8 @@ export const reportRepo = {
         lineAmount: sql<string>`coalesce(sum(${orderItems.lineAmount}), 0)`,
       })
       .from(orderItems)
-      .where(inArray(orderItems.orderId, orderIds))
+      .innerJoin(orders, eq(orders.id, orderItems.orderId))
+      .where(buildWhere(range, storeIds))
       .groupBy(orderItems.goodsName, orderItems.unit)
       .orderBy(desc(sql`sum(${orderItems.lineAmount})`))
       .limit(20);

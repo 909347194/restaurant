@@ -1,11 +1,13 @@
 /**
  * store 业务逻辑：组织树 / 门店 / 品牌菜品库 / 门店菜品。
  * 权限：组织树与菜品库仅超管维护；门店与门店菜品按数据范围（超管全量、门店本店、财务只读）。
- * 价格：门店改价须落在品牌菜品 [minPrice, maxPrice]，service 校验 + DB 触发器双保险。
+ * 价格：门店改价须落在品牌菜品 [minPrice, maxPrice]，service 校验 + DB 触发器双保险；
+ *       且改价是字段级门槛（PAGE_ACCESS.storeGoodsPrice），沽清只改状态不限角色的前厅沿用 floor 权限。
  */
 import {
   ERROR_CODES,
   HQ_UNIT_CODE,
+  PAGE_ACCESS,
   ROLE_CODES,
   type AvailableGoodsQuery,
   type Category,
@@ -47,7 +49,12 @@ import {
   storeGoodsRepo,
   storeRepo,
 } from "./store.repo.js";
-import { assertStoreInScope, requireWritable, resolveStoreScope } from "./store.scope.js";
+import {
+  assertAnyRole,
+  assertStoreInScope,
+  requireWritable,
+  resolveStoreScope,
+} from "./store.scope.js";
 import {
   buildStoreVisibilityContext,
   isGoodsSellableByStore,
@@ -583,6 +590,11 @@ export async function updateStoreGoods(
   const scope = await resolveStoreScope();
   requireWritable(scope);
   assertStoreInScope(scope, storeId);
+  // 字段级门槛：改价（price）只有超管/店长可做；只改 status（沽清/恢复在售）由前厅操作，
+  // 路由不设整条 requireRoles，避免把「卖完了」也锁给店长。
+  if (input.price !== undefined) {
+    assertAnyRole(PAGE_ACCESS.storeGoodsPrice, "仅店长可调整门店售价，沽清请只改在售状态");
+  }
 
   const result = await db.transaction(async (tx) => {
     const [current] = await tx

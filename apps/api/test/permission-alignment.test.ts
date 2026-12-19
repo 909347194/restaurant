@@ -141,6 +141,15 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ROLE_CODES.STORE_MANAGER,
     ]);
+    // 门店菜品：上架/下架给门店管理层，改价（字段级）只给店长
+    expect([...PAGE_ACCESS.storeMenuWrite]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ...STORE_MANAGEMENT_ROLES,
+    ]);
+    expect([...PAGE_ACCESS.storeGoodsPrice]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
 
     for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -244,6 +253,9 @@ describe("权限对齐：防硬编码漂移", () => {
       ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlement"],
       ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlementRead"],
       ["../src/modules/store/store.route.ts", "PAGE_ACCESS.diningTables"],
+      ["../src/modules/store/store.route.ts", "PAGE_ACCESS.storeMenuWrite"],
+      // 改价是字段级门槛：拦在 service（PATCH 整条路由不设角色门槛，沽清要留给前厅）
+      ["../src/modules/store/store.service.ts", "PAGE_ACCESS.storeGoodsPrice"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);

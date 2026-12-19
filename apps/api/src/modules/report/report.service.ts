@@ -103,13 +103,13 @@ export async function getSalesReport(query: SalesReportQuery): Promise<SalesRepo
   const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
   if (storeIds.length === 0) return emptyReport(startDate, endDate, granularity);
 
-  const [byStoreRows, trendRows, orderIds, adjustmentRows] = await Promise.all([
+  const [byStoreRows, trendRows, byGoodsRows, adjustmentRows] = await Promise.all([
     reportRepo.aggregateByStore(range, storeIds),
     reportRepo.aggregateTrend(range, storeIds, granularity),
-    reportRepo.listOrderIds(range, storeIds),
+    // 商品排行在 SQL 里 JOIN orders 过滤，不再先收集订单 ID（避免 IN 列表撞参数上限）
+    reportRepo.aggregateByGoods(range, storeIds),
     adjustmentRepo.aggregateByStore(range, storeIds),
   ]);
-  const byGoodsRows = await reportRepo.aggregateByGoods(orderIds);
 
   // 门店名取主数据：门店本身不是历史敏感项，只有订单行快照才不 JOIN
   const adjustmentByStore = new Map(

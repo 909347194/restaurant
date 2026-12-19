@@ -85,4 +85,4 @@ pnpm --filter @restaurant/desktop test          # 收银台纯逻辑单测（打
 pnpm --filter @restaurant/api test       # 集成测试（会清空 restaurant_test）
 ```
 
-环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`FIELD_ENCRYPTION_KEY`（工资卡号 AES-256-GCM 加密密钥，32 字节 hex，生产必填非默认值；后续由 KMS 注入）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`、`LOGIN_RATE_LIMIT_MAX`（登录防爆破阈值，默认 10）、`VITE_*`（前端）。
+环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`FIELD_ENCRYPTION_KEY`（工资卡号 AES-256-GCM 加密密钥，32 字节 hex，生产必填非默认值；后续由 KMS 注入）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`、`LOGIN_RATE_LIMIT_MAX`（登录防爆破阈值，默认 10）、`TRUST_PROXY_HOPS`（反向代理跳数即 Express `trust proxy`，默认 1 = 前置一层 Nginx；直连暴露必须设 0，否则伪造 XFF 可绕过限流）、`VITE_*`（前端）。

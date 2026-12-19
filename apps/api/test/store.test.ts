@@ -8,8 +8,6 @@ import { ERROR_CODES, HQ_UNIT_CODE, ROLE_CODES } from "@restaurant/shared";
 import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
-import { employeeRepo } from "../src/modules/employee/employee.repo.js";
-import { hashPassword } from "../src/core/auth/password.js";
 
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
@@ -36,7 +34,7 @@ let storeAUnitId = "";
 let storeBUnitId = "";
 let hqId = "";
 
-async function createStoreUnder(orgUnitId: string, suffix: string) {
+async function createStoreUnder(orgUnitId: string) {
   const res = await request(app)
     .post("/api/v1/store/stores")
     .set(auth(superToken))
@@ -72,7 +70,7 @@ beforeAll(async () => {
     .send({ code: "STORE_A", name: "上海一店", type: "STORE", parentId: regionId });
   expect(storeAUnit.status).toBe(201);
   storeAUnitId = storeAUnit.body.data.id as string;
-  storeAId = await createStoreUnder(storeAUnitId, "A");
+  storeAId = await createStoreUnder(storeAUnitId);
 
   const storeBUnit = await request(app)
     .post("/api/v1/store/org-units")
@@ -80,7 +78,7 @@ beforeAll(async () => {
     .send({ code: "STORE_B", name: "上海二店", type: "STORE", parentId: regionId });
   expect(storeBUnit.status).toBe(201);
   storeBUnitId = storeBUnit.body.data.id as string;
-  storeBId = await createStoreUnder(storeBUnitId, "B");
+  storeBId = await createStoreUnder(storeBUnitId);
 });
 
 describe("组织树（方案 C）", () => {
@@ -816,5 +814,95 @@ describe("商品分类树与计价类型（一期）", () => {
     expect(patched.status).toBe(200);
     expect(patched.body.data.pricingType).toBe("WEIGHTED");
     expect(patched.body.data.unit).toBe("kg");
+  });
+});
+
+describe("门店菜品权限：改价是字段级门槛，沽清仍给前厅", () => {
+  let goodsId = "";
+  let storeGoodsId = "";
+
+  async function newStoreEmployee(
+    name: string,
+    role: (typeof ROLE_CODES)[keyof typeof ROLE_CODES],
+    phone: string,
+  ): Promise<string> {
+    const created = await request(app)
+      .post("/api/v1/employees")
+      .set(auth(superToken))
+      .send({
+        name,
+        phone,
+        roles: [role],
+        storeId: storeAId,
+        hireDate: "2026-12-19",
+        monthlySalary: 5000,
+        initialPassword: "Init@123456",
+      });
+    expect(created.status).toBe(201);
+    const first = await login(created.body.data.employeeNo, "Init@123456");
+    const changed = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set(auth(first.token))
+      .send({ oldPassword: "Init@123456", newPassword: "Active@123456" });
+    expect(changed.status).toBe(200);
+    return (await login(created.body.data.employeeNo, "Active@123456")).token;
+  }
+
+  beforeAll(async () => {
+    const goods = await request(app)
+      .post("/api/v1/store/goods")
+      .set(auth(superToken))
+      .send({ code: "GOODS_PERM", name: "权限测试菜", guidePrice: 26, minPrice: 20, maxPrice: 30 });
+    expect(goods.status).toBe(201);
+    goodsId = goods.body.data.id as string;
+    const added = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/goods`)
+      .set(auth(superToken))
+      .send({ goodsId });
+    expect(added.status).toBe(201);
+    storeGoodsId = added.body.data.id as string;
+  });
+
+  it("服务员：可沽清/恢复在售，不可改价，不可上架新菜", async () => {
+    const staffToken = await newStoreEmployee("权限员工", ROLE_CODES.STAFF, "13800000101");
+
+    const soldOut = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/goods/${storeGoodsId}`)
+      .set(auth(staffToken))
+      .send({ status: "SOLD_OUT" });
+    expect(soldOut.status).toBe(200);
+    expect(soldOut.body.data.status).toBe("SOLD_OUT");
+
+    const price = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/goods/${storeGoodsId}`)
+      .set(auth(staffToken))
+      .send({ price: 24 });
+    expect(price.status).toBe(403);
+    expect(price.body.code).toBe(ERROR_CODES.FORBIDDEN);
+
+    // 只改状态时价格不被带改：驳回改价后售价仍是原值
+    const list = await request(app)
+      .get(`/api/v1/store/stores/${storeAId}/goods`)
+      .set(auth(superToken));
+    const row = (list.body.data.list as Array<{ id: string; price: number }>).find(
+      (r) => r.id === storeGoodsId,
+    )!;
+    expect(row.price).toBe(26);
+
+    const add = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/goods`)
+      .set(auth(staffToken))
+      .send({ goodsId });
+    expect(add.status).toBe(403);
+  });
+
+  it("店长：可在总部范围内改价", async () => {
+    const managerToken = await newStoreEmployee("权限店长", ROLE_CODES.STORE_MANAGER, "13800000102");
+    const patched = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/goods/${storeGoodsId}`)
+      .set(auth(managerToken))
+      .send({ price: 24 });
+    expect(patched.status).toBe(200);
+    expect(patched.body.data.price).toBe(24);
   });
 });

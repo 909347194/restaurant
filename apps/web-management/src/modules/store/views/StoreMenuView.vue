@@ -4,14 +4,19 @@ import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
+  PAGE_ACCESS,
   STORE_GOODS_STATUS_LABELS,
   type Store,
   type StoreGoods,
   type StoreGoodsStatus,
 } from '@restaurant/shared'
+import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { storeApi } from '../api/store.api'
 
 const queryClient = useQueryClient()
+// 改价是字段级门槛（超管 + 店长）：后端 service 会拦，前端同步隐藏入口，避免点了才报 403
+const auth = useAuthStore()
+const canEditPrice = computed(() => auth.hasAnyRole(PAGE_ACCESS.storeGoodsPrice))
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])
 const selectedStoreId = ref<string>('')
@@ -200,8 +205,10 @@ async function toggleStatus(sd: StoreGoods) {
             <td class="px-3 py-2 text-xs">{{ sd.goods ? STORE_GOODS_STATUS_LABELS[sd.status] : sd.status }}</td>
             <td class="px-3 py-2">
               <div class="flex gap-1 text-xs">
-                <button v-if="editingPrice === sd.id" class="rounded border px-2 py-1" @click="savePrice(sd)">保存</button>
-                <button v-else class="rounded border px-2 py-1" @click="startEdit(sd)">改价</button>
+                <template v-if="canEditPrice">
+                  <button v-if="editingPrice === sd.id" class="rounded border px-2 py-1" @click="savePrice(sd)">保存</button>
+                  <button v-else class="rounded border px-2 py-1" @click="startEdit(sd)">改价</button>
+                </template>
                 <button class="rounded border px-2 py-1" @click="toggleStatus(sd)">{{ sd.status === 'ON_SALE' ? '下架' : '上架' }}</button>
               </div>
             </td>
