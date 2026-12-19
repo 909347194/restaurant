@@ -230,13 +230,19 @@ export function emitToStore(storeId: string, event: string, payload: KdsTicketEv
  */
 export async function pushPendingToStore(storeId: string): Promise<number> {
   if (!io) return 0;
-  const room = io.sockets.adapter.rooms.get(storeRoom(storeId));
-  if (!room || room.size === 0) return 0;
-  const payloads = await dispatchPending(storeId);
-  for (const p of payloads) {
-    io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
+  try {
+    const room = io.sockets.adapter.rooms.get(storeRoom(storeId));
+    if (!room || room.size === 0) return 0;
+    const payloads = await dispatchPending(storeId);
+    for (const p of payloads) {
+      io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
+    }
+    return payloads.length;
+  } catch (err) {
+    // 下发是 Best-Effort：推送失败不回滚已提交的业务，任务留在 PENDING 等重连补发
+    pinoLogger.warn({ err, storeId }, "print dispatch push failed; business kept");
+    return 0;
   }
-  return payloads.length;
 }
 
 /** 优雅关闭：断开所有连接并释放网关 */

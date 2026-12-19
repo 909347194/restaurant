@@ -276,19 +276,10 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   });
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功下单）
-  if (result.printTaskNo) await pushPendingQuietly(input.storeId);
+  if (result.printTaskNo) await pushPendingToStore(input.storeId);
 
   const items = await orderRepo.listItems(result.orderRow.id);
   return toOrder(result.orderRow, items);
-}
-
-/** 打印任务实时下发（Best-Effort）：网关未初始化 / 无在线客户端 / 异常都不影响已提交业务 */
-async function pushPendingQuietly(storeId: string): Promise<void> {
-  try {
-    await pushPendingToStore(storeId);
-  } catch (err) {
-    pinoLogger.warn({ err, storeId }, "print dispatch push failed; business kept");
-  }
 }
 
 /** 订单列表（数据范围内）；详情通过 getOrder 单独取 */
@@ -431,7 +422,7 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
   });
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功的收款）
-  if (result.printTaskNo) await pushPendingQuietly(result.updated.storeId);
+  if (result.printTaskNo) await pushPendingToStore(result.updated.storeId);
 
   const items = await orderRepo.listItems(id);
   const order = toOrder(result.updated, items);

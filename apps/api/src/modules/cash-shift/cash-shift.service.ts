@@ -7,21 +7,28 @@
  * - 顾客自助渠道单列（当前自助点餐未上线，固定返回零值渠道，未来自助单不冒领收银员）。
  */
 import {
+  CASH_SHIFT_CHANNEL_LABELS,
   CASH_SHIFT_CHANNELS,
   ERROR_CODES,
+  PRINT_BIZ_TYPE,
+  beijingBizDate,
+  beijingDateTime,
   type CashShiftChannel,
   type CashShiftChannelSummary,
   type CashShiftReport,
   type CreateCashShiftInput,
   type ListCashShiftsQuery,
 } from "@restaurant/shared";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
+import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { getAuthState } from "../employee/employee.index.js";
 import { aggregatePaidOrdersByChannel } from "../order/order.index.js";
+import { safeEnqueueBizTaskTx } from "../print/print.index.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
+import { stores } from "../store/store.table.js";
 import { cashShiftRepo } from "./cash-shift.repo.js";
 import type { CashShiftReportRow } from "./cash-shift.table.js";
 
@@ -99,7 +106,7 @@ export async function createCashShift(input: CreateCashShiftInput): Promise<Cash
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "交班结束时间不能晚于当前时间", 400);
   }
 
-  const row = await db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     // 同店交班串行化：避免两个收银员同时提交同一时间窗的重叠交班
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.storeId + "|cash-shift"}))`);
     const overlapping = await cashShiftRepo.findOverlappingInTx(tx, input.storeId, startedAt, endedAt);
@@ -119,7 +126,7 @@ export async function createCashShift(input: CreateCashShiftInput): Promise<Cash
     const cashCounted = money(input.cashCounted);
     const cashDiff = money(cashCounted - cashFloat - cashExpected);
 
-    return cashShiftRepo.insertInTx(tx, {
+    const row = await cashShiftRepo.insertInTx(tx, {
       storeId: input.storeId,
       cashierId: operator.id,
       cashierName: operator.name,
@@ -132,9 +139,45 @@ export async function createCashShift(input: CreateCashShiftInput): Promise<Cash
       channelSummary,
       remark: input.remark?.trim() ? input.remark.trim() : null,
     });
+
+    // 业务事件：交班即出交班单（打前台小票机；门店未配置前台设备时自动跳过，不阻断交班）
+    const [storeRow] = await tx
+      .select({ name: stores.name })
+      .from(stores)
+      .where(eq(stores.id, input.storeId))
+      .limit(1);
+    const printTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: input.storeId,
+      bizType: PRINT_BIZ_TYPE.SHIFT,
+      bizNo: `CS-${beijingBizDate(endedAt)}-${row.id.slice(0, 8)}`,
+      payload: {
+        storeName: storeRow?.name ?? "门店",
+        cashierName: operator.name,
+        startedAt: beijingDateTime(startedAt),
+        endedAt: beijingDateTime(endedAt),
+        // 票面只列有单渠道（零值渠道在管理端报表里补齐展示，小票不刷空行）
+        channels: channelSummary
+          .filter((c) => c.count > 0)
+          .map((c) => ({
+            name: CASH_SHIFT_CHANNEL_LABELS[c.channel],
+            count: c.count,
+            amount: c.amount,
+          })),
+        cashExpected,
+        cashFloat,
+        cashCounted,
+        cashDiff,
+        ...(row.remark ? { remark: row.remark } : {}),
+      },
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+    return { row, printTaskNo };
   });
 
-  return toCashShiftReport(row);
+  // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功交班）
+  if (result.printTaskNo) await pushPendingToStore(input.storeId);
+  return toCashShiftReport(result.row);
 }
 
 /** 交班记录列表：门店 + 时间区间（按结束时间过滤，倒序） */

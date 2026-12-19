@@ -108,6 +108,45 @@ describe("模板渲染", () => {
     expect(text).toContain("李四");
   });
 
+  it("交班单：渠道汇总/应收/备用金/实收/长短款，长款短款平账三种措辞", () => {
+    const base = {
+      storeName: "望京店",
+      cashierName: "王五",
+      startedAt: "2026-12-19 08:00",
+      endedAt: "2026-12-19 16:00",
+      channels: [
+        { name: "现金", count: 3, amount: 120.5 },
+        { name: "微信", count: 2, amount: 66 },
+      ],
+      cashExpected: 120.5,
+      cashFloat: 500,
+      cashCounted: 630.5,
+      remark: "交班给晚班",
+    };
+    const long = renderTemplate("shift-default", { ...base, cashDiff: 10 }, 80);
+    const longText = long.lines.map((line) => (line.type === "text" ? line.text : `[${line.type}]`)).join("\n");
+    expect(long.cut).toBe(true);
+    expect(long.openDrawer).toBeUndefined();
+    expect(longText).toContain("交 班 单");
+    expect(longText).toContain("王五");
+    expect(longText).toContain("现金（3笔）");
+    expect(longText).toContain("¥120.50");
+    expect(longText).toContain("微信（2笔）");
+    expect(longText).toContain("备用金");
+    expect(longText).toContain("¥500.00");
+    expect(longText).toContain("长款 +¥10.00");
+    expect(longText).toContain("备注：交班给晚班");
+
+    const short = renderTemplate("shift-default", { ...base, cashDiff: -5.5 }, 58);
+    const shortText = short.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n");
+    expect(shortText).toContain("短款 -¥5.50");
+    expect(shortText).toContain("¥120.50");
+
+    const even = renderTemplate("shift-default", { ...base, cashDiff: 0 }, 58);
+    const evenText = even.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n");
+    expect(evenText).toContain("平账");
+  });
+
   it("未知模板抛 TemplateError（调用方回执发出前失败交人工）", () => {
     expect(() => renderTemplate("unknown-template", {}, 80)).toThrow(TemplateError);
   });

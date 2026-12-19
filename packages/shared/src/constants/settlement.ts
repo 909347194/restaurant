@@ -42,6 +42,16 @@ export function beijingBizDate(value: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+/** 北京时区 `YYYY-MM-DD HH:mm`（小票/交班单票面时间口径，不依赖服务器与门店时钟） */
+export function beijingDateTime(value: Date = new Date()): string {
+  const shifted = new Date(value.getTime() + 8 * 3_600_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ` +
+    `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`
+  );
+}
+
 /** 管理端口径说明：日结锁定与店内班次边界一次性讲清。 */
 export const SETTLEMENT_SCOPE_NOTE =
   "日结按门店 × 北京自然日锁定，锁定后该日不再接受收款与售后登记；反结须填写原因并留痕。" +
