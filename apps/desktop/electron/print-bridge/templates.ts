@@ -276,12 +276,64 @@ function renderRefund(data: Record<string, unknown>, paperWidth: 58 | 80): Print
   return { paperWidth, lines, cut: true };
 }
 
+function renderShift(data: Record<string, unknown>, paperWidth: 58 | 80): PrintDocument {
+  const columns = columnsFor(paperWidth);
+  const storeName = str(data, ["storeName", "shopName", "store"], "餐饮门店");
+  const cashier = str(data, ["cashierName", "operatorName", "cashier"]);
+  const startedAt = str(data, ["startedAt", "startTime"]);
+  const endedAt = str(data, ["endedAt", "endTime"]);
+
+  const lines: PrintLine[] = [
+    textLine(storeName, { align: "center", bold: true, size: "large" }),
+    textLine("交 班 单", { align: "center", bold: true }),
+    { type: "divider" },
+  ];
+  if (cashier) lines.push(textLine(padRow("收银", cashier, columns)));
+  if (startedAt) lines.push(textLine(padRow("开始", startedAt, columns)));
+  if (endedAt) lines.push(textLine(padRow("结束", endedAt, columns)));
+
+  // 渠道汇总：后端按固定顺序零值补齐并带中文渠道名，门店端只负责排版
+  const channels = list(data, ["channels", "channelSummary"]);
+  if (channels.length > 0) {
+    lines.push({ type: "divider" });
+    lines.push(textLine("渠道汇总", { bold: true }));
+    for (const channel of channels) {
+      const name = str(channel, ["name", "label", "channel"], "未知渠道");
+      const count = num(channel, ["count", "qty"]) ?? 0;
+      const amount = num(channel, ["amount", "total"]) ?? 0;
+      lines.push(textLine(padRow(`${name}（${count}笔）`, money(amount), columns)));
+    }
+  }
+
+  lines.push({ type: "divider" });
+  const expected = num(data, ["cashExpected"]);
+  const float = num(data, ["cashFloat"]);
+  const counted = num(data, ["cashCounted"]);
+  const diff = num(data, ["cashDiff"]);
+  if (expected !== null) lines.push(textLine(padRow("应收现金", money(expected), columns)));
+  if (float !== null) lines.push(textLine(padRow("备用金", money(float), columns)));
+  if (counted !== null) lines.push(textLine(padRow("实收现金", money(counted), columns), { bold: true }));
+  if (diff !== null) {
+    const diffText =
+      diff > 0 ? `长款 +${money(diff)}` : diff < 0 ? `短款 -${money(Math.abs(diff))}` : "平账";
+    lines.push(textLine(padRow("长短款", diffText, columns), { bold: true, size: "large" }));
+  }
+  const remark = str(data, ["remark"]);
+  if (remark) lines.push(textLine(`备注：${remark}`));
+
+  lines.push({ type: "divider" });
+  lines.push(textLine("请收银员与店长双方签字确认", { align: "center" }));
+  lines.push({ type: "feed", lines: 2 });
+  return { paperWidth, lines, cut: true };
+}
+
 const TEMPLATES: Readonly<
   Record<string, (data: Record<string, unknown>, paperWidth: 58 | 80) => PrintDocument>
 > = Object.freeze({
   "receipt-default": renderReceipt,
   "kitchen-default": renderKitchen,
   "refund-default": renderRefund,
+  "shift-default": renderShift,
 });
 
 export function isKnownTemplate(templateId: string): boolean {

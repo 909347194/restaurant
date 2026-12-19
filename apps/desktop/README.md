@@ -25,7 +25,7 @@ apps/desktop/
 │     ├─ index.ts              PrintBridge 编排：连接/注册/重连补发/状态探测/测试打印/历史
 │     ├─ socket-client.ts      Socket.IO 动态令牌握手，socket:ready / register / dispatch / ack
 │     ├─ task-consumer.ts      任务队列：本机幂等去重 → 模板渲染 → 驱动打印 → 回执
-│     ├─ templates.ts          receipt-default / kitchen-default / refund-default 渲染（列宽对齐）
+│     ├─ templates.ts          receipt-default / kitchen-default / refund-default / shift-default 渲染（列宽对齐）
 │     ├─ document.ts           本机打印文档模型 + 测试页
 │     ├─ processed-store.ts    已出纸/结果未知任务缓存（taskNo 去重，防重复出纸）
 │     ├─ config.ts             配置归一化（clientId/绑定去重/枚举校验）
@@ -134,9 +134,9 @@ UPDATE_FEED_URL=https://updates.example.com/pos pnpm --filter @restaurant/deskto
 
 - **打印协议**：见 `shared/print-contract.ts`（`socket:ready` / `print:client:register` / `print:task:dispatch` / `print:task:ack`）。
   事件名、载荷字段与后端 `socket.gateway.ts`、`print.service.ts` 保持一致；待云端 shared 稳定后可改为直接引用 `@restaurant/shared`。
-- **模板**：`templateId` 支持 `receipt-default` / `kitchen-default` / `refund-default`；未知模板回执 `FAILED_BEFORE_PRINT`（重试耗尽后交人工）。
-  说明：订单/交班事件自动建打印任务的触发钩子尚未接入云端（当前任务由打印管理端手工创建/补打），桌面端因此不再提示「已发送打印」。
-  模板数据字段容忍多种命名（`orderNo/bizNo`、`totalAmount/amount`、`items/goods` 等），缺字段降级省略。
+- **模板**：`templateId` 支持 `receipt-default` / `kitchen-default` / `refund-default` / `shift-default`；未知模板回执 `FAILED_BEFORE_PRINT`（重试耗尽后交人工）。
+  云端已接入业务事件钩子：**收款成功**同事务建后厨单 + 结账单（与 KDS 接单、库存扣减同一触发点），**交班成功**建交班单；下单不建任务，取消单不残留。
+  退款单模板已备但售后登记暂不自动出单（业务口径待定）。模板数据字段容忍多种命名（`orderNo/bizNo`、`totalAmount/amount`、`items/goods` 等），缺字段降级省略。
 - **打包环境 CORS**：渲染层来源为 `app://pos`，后端 `CORS_ORIGINS` 需包含 `app://pos`（并允许 credentials）；登录/刷新 Cookie 由主进程
   通过响应头捕获与手工 `Cookie` 头携带，不依赖浏览器跨站 Cookie 策略。
 - **后端接口（已落地，多端共用）**：桌台档案 `GET /store/stores/:storeId/tables`、桌台会话 `/table-sessions`（开台/换桌/并台/结账/清台/列表详情）、
@@ -145,10 +145,10 @@ UPDATE_FEED_URL=https://updates.example.com/pos pnpm --filter @restaurant/deskto
 
 ## 测试
 
-`pnpm --filter @restaurant/desktop test` 覆盖 48 项纯逻辑单测：
+`pnpm --filter @restaurant/desktop test` 覆盖 49 项纯逻辑单测：
 
 - `test/task-consumer.test.ts`：出纸成功回执、未绑定/未知模板/连接失败回执发出前失败、写出后无确认回执结果未知且禁止重打、重复下发不二次出纸、队列去重与串行、回执失败不阻塞、缓存淘汰与持久化。
-- `test/templates.test.ts`：列宽（CJK 双宽）与左右对齐、结账/后厨/退款模板渲染、缺字段降级、未知模板报错。
+- `test/templates.test.ts`：列宽（CJK 双宽）与左右对齐、结账/后厨/退款/交班模板渲染、缺字段降级、未知模板报错。
 - `test/print-driver.test.ts`：网口/USB 地址解析、profile 回退与 GB18030 编码（真实编码器输出可解码中文）、指令映射（样式复位/开钱箱/切纸/二维码）、缺纸/开盖/离线状态映射、错误分类与失败阶段、未配置地址报错。
 - `test/bridge.test.ts`：配置归一化（clientId/去重/枚举校验）、未绑定不建连、未登录等待登录、测试打印与状态探测、清空历史。
 - `test/money.test.ts`：找零按分比较、长短款公式与文案、会话账单聚合、购物车行金额/称重/转下单入参。

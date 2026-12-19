@@ -7,7 +7,7 @@
  *   改价改名后补打/补拉仍是下单那一刻的票面；
  * - 金额一律为元（number），时间按北京时区 `YYYY-MM-DD HH:mm` 格式化（门店时钟不可信）。
  */
-import { PAYMENT_METHOD_LABELS, type PaymentMethod } from "@restaurant/shared";
+import { PAYMENT_METHOD_LABELS, beijingDateTime, type PaymentMethod } from "@restaurant/shared";
 
 /** 订单行快照中打印需要的字段（兼容 order_items 行、NewOrderItemRow 与 OrderItem 输出） */
 export interface PrintableOrderItem {
@@ -21,16 +21,6 @@ export interface PrintableOrderItem {
   skuName?: string | null;
   /** jsonb 快照，运行期按数组解析（兼容历史空值） */
   modifiersSnapshot?: unknown;
-}
-
-/** 北京时区 `YYYY-MM-DD HH:mm`（不依赖服务器时区） */
-export function beijingDateTime(value: Date): string {
-  const shifted = new Date(value.getTime() + 8 * 3_600_000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ` +
-    `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`
-  );
 }
 
 /**

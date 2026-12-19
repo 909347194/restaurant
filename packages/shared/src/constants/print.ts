@@ -90,6 +90,7 @@ export const PRINT_BIZ_TYPE = Object.freeze({
   RECEIPT: "RECEIPT",
   KITCHEN: "KITCHEN",
   REFUND: "REFUND",
+  SHIFT: "SHIFT",
   OTHER: "OTHER",
 } as const);
 export type PrintBizType = (typeof PRINT_BIZ_TYPE)[keyof typeof PRINT_BIZ_TYPE];
@@ -97,6 +98,7 @@ export const PRINT_BIZ_TYPE_LABELS: Readonly<Record<PrintBizType, string>> = Obj
   RECEIPT: "结账单",
   KITCHEN: "后厨单",
   REFUND: "退款单",
+  SHIFT: "交班单",
   OTHER: "其他",
 });
 
@@ -105,6 +107,7 @@ export const PRINT_TEMPLATE_IDS = Object.freeze({
   RECEIPT: "receipt-default",
   KITCHEN: "kitchen-default",
   REFUND: "refund-default",
+  SHIFT: "shift-default",
 } as const);
 export type PrintTemplateId = (typeof PRINT_TEMPLATE_IDS)[keyof typeof PRINT_TEMPLATE_IDS];
 
@@ -126,6 +129,11 @@ export const PRINT_BIZ_ROUTING: Readonly<
   [PRINT_BIZ_TYPE.REFUND]: {
     printerKind: PRINT_PRINTER_KIND.FRONT,
     templateId: PRINT_TEMPLATE_IDS.REFUND,
+  },
+  // 交班单打在前台小票机：交班发生在收银台，且后厨机只出厨单
+  [PRINT_BIZ_TYPE.SHIFT]: {
+    printerKind: PRINT_PRINTER_KIND.FRONT,
+    templateId: PRINT_TEMPLATE_IDS.SHIFT,
   },
 });
 

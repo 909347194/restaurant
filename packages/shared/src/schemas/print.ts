@@ -87,6 +87,7 @@ export const createPrintTaskSchema = z.object({
     PRINT_BIZ_TYPE.RECEIPT,
     PRINT_BIZ_TYPE.KITCHEN,
     PRINT_BIZ_TYPE.REFUND,
+    PRINT_BIZ_TYPE.SHIFT,
     PRINT_BIZ_TYPE.OTHER,
   ]),
   bizNo: z.string().trim().min(1, "业务单号不能为空").max(48),
@@ -107,6 +108,7 @@ const printBizTypeSchema = z.enum([
   PRINT_BIZ_TYPE.RECEIPT,
   PRINT_BIZ_TYPE.KITCHEN,
   PRINT_BIZ_TYPE.REFUND,
+  PRINT_BIZ_TYPE.SHIFT,
   PRINT_BIZ_TYPE.OTHER,
 ]);
 

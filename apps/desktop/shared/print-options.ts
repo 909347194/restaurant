@@ -20,7 +20,12 @@ export const DEFAULT_PRINT_ENCODING = "gb18030";
 export const DEFAULT_PRINT_PROFILE = "generic-escpos";
 
 /** 云端打印任务可识别的模板（与后端 templateId 对齐；未知模板回执失败交人工） */
-export const PRINT_TEMPLATE_IDS = ["receipt-default", "kitchen-default", "refund-default"] as const;
+export const PRINT_TEMPLATE_IDS = [
+  "receipt-default",
+  "kitchen-default",
+  "refund-default",
+  "shift-default",
+] as const;
 
 /** 单条打印机绑定：云端设备编码 ↔ 本机物理连接参数 */
 export interface LocalPrinterBinding {
