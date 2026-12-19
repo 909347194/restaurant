@@ -24,6 +24,7 @@ import {
   findAccountForLogin,
   getAuthState,
 } from "../employee/employee.service.js";
+import { loadPermissions } from "../rbac/rbac.service.js";
 import { authRepo } from "./auth.repo.js";
 
 export interface IssuedSession {
@@ -81,7 +82,12 @@ export async function login(input: LoginInput): Promise<IssuedSession> {
   if (!authState) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "账号状态异常", 401);
 
   const tokens = await issueSession(account.id, authState.tokenVersion);
-  const result: LoginResult = { accessToken: tokens.accessToken, user: authState.authUser };
+  // 下发有效权限集供前端渲染菜单/守卫；后端鉴权仍以 ctx.permissions 为准（此字段仅展示用）
+  const user = {
+    ...authState.authUser,
+    permissions: [...(await loadPermissions(authState.authUser.roles))],
+  };
+  const result: LoginResult = { accessToken: tokens.accessToken, user };
   return { ...result, refreshToken: tokens.refreshToken };
 }
 
@@ -124,7 +130,10 @@ export async function logout(rawRefreshToken: string | null): Promise<void> {
 export async function me(employeeId: string): Promise<AuthUser> {
   const state = await getAuthState(employeeId);
   if (!state) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "登录已失效，请重新登录", 401);
-  return state.authUser;
+  return {
+    ...state.authUser,
+    permissions: [...(await loadPermissions(state.authUser.roles))],
+  };
 }
 
 /** 本人修改密码（委托 employee 模块） */

@@ -205,6 +205,9 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).toContain("PAGE_ACCESS.stockPurchasesRead");
     expect(src).toContain("PAGE_ACCESS.printManagement");
     expect(src).toContain("PAGE_ACCESS.dailySettlementRead");
+    // 前端菜单同时挂权限码，与后端 requirePermission 同源（改权限后菜单与接口一致）
+    expect(src).toContain("PAGE_ACCESS_PERMISSION");
+    expect(src).toContain("POS_ACCESS_PERMISSION");
     // stockAdjust 是库存页内按钮级门槛（无独立路由），其引用由下方后端路由断言与库存页组件保证
   });
 

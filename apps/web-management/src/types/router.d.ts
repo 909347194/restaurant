@@ -1,12 +1,14 @@
-import type { RoleCode } from '@restaurant/shared'
+import type { PermissionCode, RoleCode } from '@restaurant/shared'
 
-/** 路由 meta 约定（《客户端工程规范》§7）：菜单由路由表按 roles 过滤派生 */
+/** 路由 meta 约定（《客户端工程规范》§7）：菜单由路由表按 roles/permissions 过滤派生 */
 declare module 'vue-router' {
   interface RouteMeta {
     /** 菜单/页签标题 */
     title?: string
-    /** 可见角色（不填 = 任何已登录角色可见） */
+    /** 可见角色（纯前端可见性门槛 PAGE_VISIBILITY；不填 = 任何已登录角色可见） */
     roles?: readonly RoleCode[]
+    /** 功能权限码（后端有静态门槛的菜单，与 requirePermission 同源；优先于 roles 判定） */
+    permissions?: PermissionCode
     /** 不在侧边菜单显示（如 403、详情页） */
     hidden?: boolean
     /** 页面级缓存开关（配合 <KeepAlive>） */

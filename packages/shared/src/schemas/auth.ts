@@ -22,6 +22,8 @@ export const authUserSchema = z.object({
   name: z.string(),
   phone: z.string(),
   roles: z.array(roleCodeSchema),
+  /** 有效权限集（功能权限码，服务端按配置表计算）。可选以兼容尚未切换的客户端；web-management 据此渲染菜单与守卫。 */
+  permissions: z.array(z.string()).optional(),
   storeId: z.string().nullable(),
   status: z.enum(EMPLOYEE_STATUSES),
   mustChangePassword: z.boolean(),
