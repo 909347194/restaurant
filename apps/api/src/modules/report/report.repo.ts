@@ -6,6 +6,7 @@
 import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { REVENUE_ORDER_STATUSES, type SalesGranularity } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
+import { employees } from "../employee/employee.table.js";
 import { orderAdjustments } from "../order/order-adjustment.table.js";
 import { orderItems, orders } from "../order/order.table.js";
 
@@ -13,6 +14,22 @@ import { orderItems, orders } from "../order/order.table.js";
 export interface SalesReportRange {
   start: Date;
   endExclusive: Date;
+}
+
+/** 成本聚合行：金额由 PG numeric 计算后以字符串回传，避免 JS 浮点误差。 */
+export interface CostAggregateRow {
+  storeId: string;
+  goodsCost: string;
+}
+
+export interface CostTrendAggregateRow {
+  bucket: string;
+  goodsCost: string;
+}
+
+export interface LaborAggregateRow {
+  storeId: string;
+  laborCost: string;
 }
 
 export interface StoreAggregateRow {
@@ -255,5 +272,58 @@ export const reportRepo = {
         ),
       )
       .orderBy(desc(orderAdjustments.createdAt), desc(orderAdjustments.id));
+  },
+
+  /**
+   * 食材成本按门店聚合：SALE 扣减记正成本，RETURN 冲回记负成本。
+   * 事实源是库存流水（收款事件写入），不 JOIN 实时主数据；金额在 PG numeric 上计算。
+   */
+  async aggregateCost(range: SalesReportRange, storeIds: string[]): Promise<CostAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const result = await db.execute(sql`
+      select store_id as "storeId",
+        round(sum(case when type = 'SALE' then abs(qty_delta) * avg_cost_after
+                       else -abs(qty_delta) * avg_cost_after end), 2)::text as "goodsCost"
+      from inventory_movements
+      where created_at >= ${range.start} and created_at < ${range.endExclusive}
+        and type in ('SALE', 'RETURN')
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      group by store_id
+    `);
+    return (result as unknown as { rows: CostAggregateRow[] }).rows;
+  },
+
+  /** 食材成本按北京自然日聚合，供成本趋势图按日对齐净销售额。 */
+  async aggregateCostTrend(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<CostTrendAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const result = await db.execute(sql`
+      select to_char(created_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as bucket,
+        round(sum(case when type = 'SALE' then abs(qty_delta) * avg_cost_after
+                       else -abs(qty_delta) * avg_cost_after end), 2)::text as "goodsCost"
+      from inventory_movements
+      where created_at >= ${range.start} and created_at < ${range.endExclusive}
+        and type in ('SALE', 'RETURN')
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      group by bucket
+      order by bucket
+    `);
+    return (result as unknown as { rows: CostTrendAggregateRow[] }).rows;
+  },
+
+  /** 人员成本：在职员工月薪按门店汇总；总部（无门店）员工不摊入门店成本。 */
+  async aggregateLabor(storeIds: string[]): Promise<LaborAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const rows = await db
+      .select({
+        storeId: employees.storeId,
+        laborCost: sql<string>`coalesce(sum(${employees.monthlySalary}), 0)::text`,
+      })
+      .from(employees)
+      .where(and(eq(employees.status, "ACTIVE"), inArray(employees.storeId, storeIds)))
+      .groupBy(employees.storeId);
+    return rows.filter((row): row is LaborAggregateRow => row.storeId !== null);
   },
 };

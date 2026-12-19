@@ -10,8 +10,11 @@ import {
 } from "@restaurant/shared";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
+import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { employeeRepo } from "../employee/employee.repo.js";
+import { restockForAdjustmentTx, type StockMutationLine } from "../stock/stock.index.js";
+import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
@@ -48,6 +51,8 @@ export async function createOrderAdjustment(
       throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
     }
     assertStoreInScope(scope, order.storeId);
+    // 日结闸门：该店当日已 LOCKED 则拒绝售后登记
+    await assertDayWritable(order.storeId, tx);
     if (!ADJUSTABLE_ORDER_STATUSES.has(order.status)) {
       throw new BusinessError(
         ERROR_CODES.CONFLICT,
@@ -58,6 +63,8 @@ export async function createOrderAdjustment(
 
     let amount = 0;
     const itemRows: NewOrderAdjustmentItemRow[] = [];
+    /** 退菜行对应的库存冲回量（与收款扣减同一计价口径），事务内随售后一起落库 */
+    const restockLines: StockMutationLine[] = [];
 
     if (input.type === "RETURN_ITEM") {
       const items = input.items ?? [];
@@ -85,6 +92,13 @@ export async function createOrderAdjustment(
         }
         const itemAmount = money((Number(orderItem.lineAmount) * item.quantity) / orderItem.quantity);
         amount = money(amount + itemAmount);
+        if (orderItem.goodsId) {
+          const restored =
+            orderItem.pricingType === "WEIGHTED" && orderItem.weight
+              ? (Number(orderItem.weight) * item.quantity) / orderItem.quantity
+              : item.quantity;
+          restockLines.push({ goodsId: orderItem.goodsId, quantity: restored });
+        }
         itemRows.push({
           adjustmentId: "", // 调整单写完后回填
           orderItemId: orderItem.id,
@@ -123,6 +137,21 @@ export async function createOrderAdjustment(
       tx,
       itemRows.map((item) => ({ ...item, adjustmentId: row.id })),
     );
+
+    // 售后退菜业务事件：同事务内冲回库存，异常只告警、不回滚已登记的售后。
+    if (restockLines.length > 0) {
+      try {
+        await restockForAdjustmentTx(tx, {
+          storeId: order.storeId,
+          refId: row.id,
+          operatorId: operator.id,
+          operatorName: operator.name,
+          lines: restockLines,
+        });
+      } catch (err) {
+        pinoLogger.warn({ err, adjustmentId: row.id }, "stock restock event failed; adjustment kept");
+      }
+    }
     return toOrderAdjustment(row, persistedItems);
   });
 }

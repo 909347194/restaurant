@@ -5,12 +5,17 @@
 import { createApp } from "./app.js";
 import { env } from "./core/config/env.js";
 import { startTokenCleanup, stopTokenCleanup } from "./core/jobs/token-cleanup.js";
+import { startPrintJobs, stopPrintJobs } from "./core/jobs/print-timeout.js";
 import { pinoLogger } from "./core/middleware/logger.js";
 import { closeDb } from "./infra/db/client.js";
+import { closeSocket, initSocket } from "./infra/socket/socket.gateway.js";
 
 const app = createApp();
 startTokenCleanup();
+startPrintJobs();
 const server = app.listen(env.PORT, () => {
+  // HTTP server 起来后挂 Socket.IO：共用同一端口，握手鉴权见 infra/socket。
+  initSocket(server);
   pinoLogger.info(`API listening on :${env.PORT} [${env.NODE_ENV}]`);
 });
 
@@ -21,8 +26,14 @@ async function shutdown(signal: string) {
   pinoLogger.info(`received ${signal}, shutting down...`);
   // 1. 停止接新流量（生产环境由 Nginx/readiness 探针配合摘除）
   server.close(async () => {
-    // 2. 停定时任务 → 排空后关闭外部连接：Socket.IO、Redis 后续接入；PostgreSQL 连接池先关
+    // 2. 停定时任务 → 排空后关闭外部连接：先断 Socket.IO 新推送，再关库（顺序见后端规范 8 节）
     stopTokenCleanup();
+    stopPrintJobs();
+    try {
+      await closeSocket();
+    } catch (err) {
+      pinoLogger.error({ err }, "close socket failed");
+    }
     try {
       await closeDb();
     } catch (err) {

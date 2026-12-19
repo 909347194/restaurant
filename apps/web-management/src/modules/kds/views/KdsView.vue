@@ -1,13 +1,21 @@
 <script setup lang="ts">
 /**
- * 后厨大屏 KDS：按门店拉 PAID / PREPARING 工单，5 秒轮询。
- * 读订单行快照（商品名/规格/口味/数量/备注），不 JOIN 实时主数据。设计见 docs/design/2026-12-19-KDS后厨设计.md。
+ * 后厨大屏 KDS：Socket.IO 实时接单 + 状态流转（架构 §8.3/§9）。
+ * - 新单/状态变更事件到达即刷新工单列表（<1s 感知）；
+ * - 首次拉取保证开屏有数据；断线时启用 30 秒兜底轮询，连上即关；
+ * - 读订单行快照（商品名/规格/口味/数量/备注），不 JOIN 实时主数据。
  */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
-import { ORDER_DINE_TYPE_LABELS, ORDER_STATUS_LABELS, type Order } from '@restaurant/shared'
+import {
+  ORDER_DINE_TYPE_LABELS,
+  ORDER_STATUS_LABELS,
+  type KdsTicketEventPayload,
+  type Order,
+} from '@restaurant/shared'
 import { storeApi } from '@/modules/store/api/store.api'
+import { connectSocket, onKdsTicket, socketConnected, subscribeStore } from '@/api/socket'
 import { kdsApi } from '../api/kds.api'
 
 const queryClient = useQueryClient()
@@ -20,14 +28,38 @@ watch(storeList, (list) => {
   if (!storeId.value && list.length > 0) storeId.value = list[0]!.id
 }, { immediate: true })
 const currentStore = computed(() => storeList.value.find((s) => s.id === storeId.value))
-// 默认选第一家门店（后厨员工通常只有一家在范围内）
+
+// 实时事件只通知"哪家门店有变动"，列表数据仍由统一的 query 拉取（单一数据源，避免两套状态）。
+const liveSignal = ref(0)
+const refreshTickets = () => {
+  liveSignal.value += 1
+  void queryClient.invalidateQueries({ queryKey: ['kds-tickets'] })
+}
+
 const { data: tickets, isPending, isError } = useQuery({
-  queryKey: computed(() => ['kds-tickets', storeId.value]),
+  queryKey: computed(() => ['kds-tickets', storeId.value, liveSignal.value]),
   queryFn: () => (storeId.value ? kdsApi.tickets({ storeId: storeId.value }) : Promise.resolve([])),
-  refetchInterval: 5000,
+  // 断线兜底：仅在未连接时每 30 秒拉一次；实时连上后 refetchInterval 返回 false 关闭轮询。
+  refetchInterval: () => (socketConnected.value ? false : 30_000),
   enabled: computed(() => !!storeId.value),
 })
 const list = computed<Order[]>(() => tickets.value ?? [])
+
+// 连接实时通道：订阅当前门店；收到属于本店的事件才刷新。
+connectSocket()
+const unsubscribe = onKdsTicket({
+  onNew: (p: KdsTicketEventPayload) => {
+    if (p.storeId === storeId.value) {
+      toast.info(`新单 · ${p.orderNo}`)
+      refreshTickets()
+    }
+  },
+  onChange: (p: KdsTicketEventPayload) => {
+    if (p.storeId === storeId.value) refreshTickets()
+  },
+})
+watch(storeId, (id) => { if (id) subscribeStore(id) }, { immediate: true })
+onUnmounted(() => unsubscribe())
 
 const now = ref(Date.now())
 const timer = setInterval(() => { now.value = Date.now() }, 30_000)
@@ -53,9 +85,13 @@ async function changeStatus(order: Order, status: 'PREPARING' | 'COMPLETED') {
     <header class="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
       <div>
         <h1 class="text-2xl font-bold tracking-wide">后厨大屏</h1>
-        <p class="mt-0.5 text-xs text-zinc-500">已收款与制作中的工单 · 每 5 秒自动刷新 · 读下单快照</p>
+        <p class="mt-0.5 text-xs text-zinc-500">已收款与制作中的工单 · 实时接单 · 读下单快照</p>
       </div>
       <div class="flex items-center gap-3 text-sm">
+        <span
+          class="rounded px-2 py-1 text-xs"
+          :class="socketConnected ? 'bg-emerald-600/20 text-emerald-400' : 'bg-amber-600/20 text-amber-400'"
+        >{{ socketConnected ? '实时在线' : '重连中…' }}</span>
         <select v-model="storeId" class="h-10 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-sm">
           <option value="">选择门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>

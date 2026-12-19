@@ -5,6 +5,9 @@
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
 import type {
+  CostReport,
+  CostReportQuery,
+  CostTrendPoint,
   FundsDailyDetail,
   FundsDailyDetailsQuery,
   FundsDailyDetailsReport,
@@ -47,7 +50,7 @@ const toBeijingDateTime = (value: Date): string => {
 };
 
 /** 解析日期范围：YYYY-MM-DD 两端都包含（内部用次日零点作排他上界）；缺省近 30 天含今天。 */
-function resolveRange(query: SalesReportQuery): {
+function resolveRange(query: { startDate?: string; endDate?: string }): {
   startDate: string;
   endDate: string;
   range: SalesReportRange;
@@ -373,5 +376,152 @@ export async function getFundsDailyDetails(
       netAmount: money(grossAmount - refundAmount - discountAmount),
       adjustmentCount: adjustmentRows.length,
     },
+  };
+}
+
+function emptyCostReport(startDate: string, endDate: string): CostReport {
+  return {
+    range: { startDate, endDate },
+    summary: {
+      orderCount: 0,
+      totalAmount: 0,
+      refundAmount: 0,
+      discountAmount: 0,
+      netAmount: 0,
+      goodsCost: 0,
+      laborCost: 0,
+      grossProfit: 0,
+      costRate: 0,
+    },
+    trend: [],
+    byStore: [],
+  };
+}
+
+/** 成本率：百分比数值，45.67 表示 45.67%；净额为 0 时不除零。 */
+const costRateOf = (cost: number, net: number): number => (net > 0 ? money((cost / net) * 100) : 0);
+
+/**
+ * 成本分析：店外管理端只读。
+ * 食材成本来自 API 内收款/退菜业务事件写入的库存流水，人员成本来自在职员工月薪；
+ * 五个操作面之间不直连，本页只消费 API 聚合结果，不在前端拼成本。
+ */
+export async function getCostReport(query: CostReportQuery): Promise<CostReport> {
+  const { startDate, endDate, range } = resolveRange(query);
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  if (storeIds.length === 0) return emptyCostReport(startDate, endDate);
+
+  const [
+    salesRows,
+    adjustmentRows,
+    costRows,
+    laborRows,
+    costTrendRows,
+    dailySalesRows,
+    dailyAdjustmentRows,
+  ] = await Promise.all([
+    reportRepo.aggregateByStore(range, storeIds),
+    adjustmentRepo.aggregateByStore(range, storeIds),
+    reportRepo.aggregateCost(range, storeIds),
+    reportRepo.aggregateLabor(storeIds),
+    reportRepo.aggregateCostTrend(range, storeIds),
+    reportRepo.aggregateDailySales(range, storeIds),
+    reportRepo.aggregateDailyAdjustments(range, storeIds),
+  ]);
+
+  const allStoreIds = [
+    ...new Set([
+      ...salesRows.map((r) => r.storeId),
+      ...adjustmentRows.map((r) => r.storeId),
+      ...costRows.map((r) => r.storeId),
+      ...laborRows.map((r) => r.storeId),
+    ]),
+  ];
+  const storeNames = new Map((await storeRepo.listByIds(allStoreIds)).map((s) => [s.id, s.name]));
+  const costByStore = new Map(costRows.map((r) => [r.storeId, money(Number(r.goodsCost))]));
+  const laborByStore = new Map(laborRows.map((r) => [r.storeId, money(Number(r.laborCost))]));
+
+  const byStore = allStoreIds.map((storeId) => {
+    const sales = salesRows.find((r) => r.storeId === storeId);
+    const adjustment = adjustmentRows.find((r) => r.storeId === storeId);
+    const totalAmount = money(Number(sales?.totalAmount ?? 0));
+    const refundAmount = money(Number(adjustment?.refundAmount ?? 0));
+    const discountAmount = money(Number(adjustment?.discountAmount ?? 0));
+    const netAmount = money(totalAmount - refundAmount - discountAmount);
+    const goodsCost = costByStore.get(storeId) ?? 0;
+    const laborCost = laborByStore.get(storeId) ?? 0;
+    return {
+      storeId,
+      storeName: storeNames.get(storeId) ?? "—",
+      orderCount: sales?.orderCount ?? 0,
+      netAmount,
+      goodsCost,
+      laborCost,
+      grossProfit: money(netAmount - goodsCost - laborCost),
+      costRate: costRateOf(goodsCost + laborCost, netAmount),
+    };
+  });
+
+  // 趋势按北京自然日；人员成本是月薪存量，按区间天数均匀分摊，口径随 COST_SCOPE_NOTE 展示。
+  const salesByBucket = new Map<string, number>();
+  for (const row of dailySalesRows) {
+    salesByBucket.set(row.bucket, (salesByBucket.get(row.bucket) ?? 0) + Number(row.grossAmount));
+  }
+  const adjByBucket = new Map<string, number>();
+  for (const row of dailyAdjustmentRows) {
+    adjByBucket.set(
+      row.bucket,
+      (adjByBucket.get(row.bucket) ?? 0) + Number(row.refundAmount) + Number(row.discountAmount),
+    );
+  }
+  const goodsByBucket = new Map(costTrendRows.map((r) => [r.bucket, Number(r.goodsCost)]));
+  const buckets = [
+    ...new Set([...salesByBucket.keys(), ...adjByBucket.keys(), ...goodsByBucket.keys()]),
+  ].sort();
+  const dayCount = Math.max(
+    1,
+    Math.round(
+      (new Date(`${endDate}T00:00:00.000${REPORT_TZ}`).getTime() -
+        new Date(`${startDate}T00:00:00.000${REPORT_TZ}`).getTime()) /
+        DAY_MS,
+    ) + 1,
+  );
+  const laborPerDay = money(byStore.reduce((sum, r) => sum + r.laborCost, 0) / dayCount);
+  const trend: CostTrendPoint[] = buckets.map((bucket) => {
+    const netAmount = money((salesByBucket.get(bucket) ?? 0) - (adjByBucket.get(bucket) ?? 0));
+    const goodsCost = money(goodsByBucket.get(bucket) ?? 0);
+    return {
+      label: bucket,
+      netAmount,
+      goodsCost,
+      laborCost: laborPerDay,
+      grossProfit: money(netAmount - goodsCost - laborPerDay),
+    };
+  });
+
+  const totalAmount = money(salesRows.reduce((s, r) => s + Number(r.totalAmount), 0));
+  const refundAmount = money(adjustmentRows.reduce((s, r) => s + Number(r.refundAmount), 0));
+  const discountAmount = money(adjustmentRows.reduce((s, r) => s + Number(r.discountAmount), 0));
+  const netAmount = money(byStore.reduce((s, r) => s + r.netAmount, 0));
+  const goodsCost = money(byStore.reduce((s, r) => s + r.goodsCost, 0));
+  const laborCost = money(byStore.reduce((s, r) => s + r.laborCost, 0));
+
+  return {
+    range: { startDate, endDate },
+    summary: {
+      orderCount: byStore.reduce((s, r) => s + r.orderCount, 0),
+      totalAmount,
+      refundAmount,
+      discountAmount,
+      netAmount,
+      goodsCost,
+      laborCost,
+      grossProfit: money(netAmount - goodsCost - laborCost),
+      costRate: costRateOf(goodsCost + laborCost, netAmount),
+    },
+    trend,
+    byStore,
   };
 }

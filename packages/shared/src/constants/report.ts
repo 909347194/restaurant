@@ -20,3 +20,12 @@ export const NET_SCOPE_NOTE =
  */
 export const FUNDS_DAILY_SCOPE_NOTE =
   "按销售发生日（订单创建日）与门店聚合真实订单及售后调整；未收款与取消单不计，退款/退菜与折扣按登记日计入";
+
+/**
+ * 成本分析口径说明：食材成本不建 BOM，取库存扣减时的移动加权成本。
+ * 与 INVENTORY_SCOPE_NOTE / WEIGHTED_AVERAGE_COST_NOTE 同步，前后端同源展示。
+ */
+export const COST_SCOPE_NOTE =
+  "食材成本 = 销售扣减时按订单行的加权成本 × 扣减数量（退菜按原行冲回），不做 BOM 配方展开；" +
+  "人员成本按在职员工月薪按门店汇总；毛利 = 净销售额 − 食材成本 − 人员成本，成本率 = 成本 ÷ 净销售额；" +
+  "时间按北京自然日切分，趋势图中的人员成本按区间自然日平均分摊。";

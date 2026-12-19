@@ -32,6 +32,32 @@ export const PAGE_ACCESS = {
   fundsDaily: Object.freeze(
     [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
+  /** 成本分析：店外管理端只读，财务/超管可见（与 PAGE_VISIBILITY.reportCost 一一对应） */
+  reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 采购入库写（建单/审核）：资金与库存写入口，超管 + 店长；数据范围仍由 store.scope 控制 */
+  stockPurchases: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
+  /** 采购入库读（列表/详情）：在写角色基础上放开财务，供成本审计追溯来源；数据范围由 store.scope 控制 */
+  stockPurchasesRead: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.FINANCE] as readonly RoleCode[],
+  ),
+  /** 库存盘点调整：库存写入口，超管 + 店长（财务只读，不参与盘账调整） */
+  stockAdjust: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
+  /** 打印管理（设备配置 + 任务查询/异常确认/补打审批）：店外管理端，超管 + 店长；数据范围由 store.scope 控制 */
+  printManagement: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
+  /** 日结锁定/反结写（资金闸门）：超管 + 店长；数据范围仍由 store.scope 控制 */
+  dailySettlement: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+  ),
+  /** 日结单读（列表/详情）：在写角色基础上放开财务，供财务核对；数据范围由 store.scope 控制 */
+  dailySettlementRead: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.FINANCE] as readonly RoleCode[],
+  ),
 } as const;
 
 export type PageAccessKey = keyof typeof PAGE_ACCESS;
@@ -43,6 +69,13 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   reportSales: "/api/v1/reports/sales",
   orderAdjustments: "/api/v1/order-adjustments",
   fundsDaily: "/api/v1/reports/funds-daily",
+  reportCost: "/api/v1/reports/cost",
+  stockPurchases: "/api/v1/stock/purchases",
+  stockPurchasesRead: "/api/v1/stock/purchases",
+  stockAdjust: "/api/v1/stock/inventories/adjust",
+  printManagement: "/api/v1/print/tasks",
+  dailySettlement: "/api/v1/settlements",
+  dailySettlementRead: "/api/v1/settlements",
 };
 
 /**
@@ -72,6 +105,10 @@ export const PAGE_VISIBILITY = {
   ),
   /** 成本分析：当前为占位页，仅财务与超管可见 */
   reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 库存台账：超管/财务跨店只读，门店管理层本店可见（数据范围由后端控制） */
+  stockInventories: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
+  ),
   /** 后厨大屏：门店管理层中的后厨职能线 + 超管 */
   kds: Object.freeze(
     [

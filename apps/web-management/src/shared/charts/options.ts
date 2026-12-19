@@ -29,6 +29,34 @@ export function trendOption(points: Array<{ label: string; totalAmount: number }
   }
 }
 
+/** 成本分析趋势：净销售额 vs 食材成本双线；人员成本按区间自然日分摊，不画进趋势线。 */
+export function costTrendOption(
+  points: Array<{ label: string; netAmount: number; goodsCost: number }>,
+): EChartsCoreOption {
+  const colors = chartColors()
+  return {
+    tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `¥${Number(v).toFixed(2)}` },
+    legend: { data: ['净销售额', '食材成本'], top: 0 },
+    grid: { left: 56, right: 16, top: 36, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: points.map((p) => p.label),
+      boundaryGap: false,
+      axisLabel: { ...axisLabel, rotate: points.length > 12 ? 30 : 0 },
+      axisLine: { lineStyle: { color: 'rgba(128,128,128,0.25)' } },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { ...axisLabel, formatter: (v: number) => (v >= 10000 ? `${(v / 10000).toFixed(0)}万` : String(v)) },
+      splitLine,
+    },
+    series: [
+      { ...lineSeriesBase(colors[0]!), name: '净销售额', data: points.map((p) => p.netAmount) },
+      { ...lineSeriesBase(colors[1]!), name: '食材成本', data: points.map((p) => p.goodsCost) },
+    ],
+  }
+}
+
 /** 资金日报净额趋势折线图：按北京自然日汇总当前可见门店。 */
 export function netTrendOption(points: Array<{ date: string; netAmount: number }>): EChartsCoreOption {
   const colors = chartColors()

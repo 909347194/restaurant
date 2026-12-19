@@ -55,6 +55,30 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'stock/inventories',
+    name: 'stock-inventories',
+    component: () => import('@/modules/stock/views/InventoryView.vue'),
+    meta: { title: '库存台账', group: '资源管理', roles: [...PAGE_VISIBILITY.stockInventories] },
+  },
+  {
+    path: 'stock/purchases',
+    name: 'stock-purchases',
+    component: () => import('@/modules/stock/views/PurchaseView.vue'),
+    meta: { title: '采购入库', group: '资源管理', roles: [...PAGE_ACCESS.stockPurchasesRead] },
+  },
+  {
+    path: 'print/printers',
+    name: 'print-printers',
+    component: () => import('@/modules/print/views/PrintersView.vue'),
+    meta: { title: '打印设备', group: '资源管理', roles: [...PAGE_ACCESS.printManagement] },
+  },
+  {
+    path: 'print/tasks',
+    name: 'print-tasks',
+    component: () => import('@/modules/print/views/PrintTasksView.vue'),
+    meta: { title: '打印任务', group: '资源管理', roles: [...PAGE_ACCESS.printManagement] },
+  },
+  {
     path: 'orders',
     name: 'orders',
     component: () => import('@/modules/order/views/OrderView.vue'),
@@ -63,6 +87,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       group: '资金管理',
       roles: [...PAGE_VISIBILITY.orders],
     },
+  },
+  {
+    path: 'finance/settlements',
+    name: 'finance-settlements',
+    component: () => import('@/modules/settlement/views/SettlementsView.vue'),
+    meta: { title: '日结单', group: '资金管理', roles: [...PAGE_ACCESS.dailySettlementRead] },
   },
   {
     path: 'finance/payroll',
