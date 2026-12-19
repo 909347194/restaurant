@@ -58,6 +58,11 @@ export interface DailySalesDetailRow {
   status: string;
   totalAmount: string;
   createdAt: Date;
+  /** 收款审计：历史已收款订单可能为 null */
+  paymentMethod: string | null;
+  paidByName: string | null;
+  receivedAmount: string | null;
+  changeAmount: string | null;
 }
 
 export interface DailyAdjustmentDetailRow {
@@ -212,6 +217,10 @@ export const reportRepo = {
         status: orders.status,
         totalAmount: orders.totalAmount,
         createdAt: orders.createdAt,
+        paymentMethod: orders.paymentMethod,
+        paidByName: orders.paidByName,
+        receivedAmount: orders.receivedAmount,
+        changeAmount: orders.changeAmount,
       })
       .from(orders)
       .where(buildWhere(range, storeIds))

@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/vue-query'
 import {
   FUNDS_DAILY_SCOPE_NOTE,
   ORDER_ADJUSTMENT_TYPE_LABELS,
+  PAYMENT_METHOD_LABELS,
   ROLE_CODES,
   type FundsDailyDetail,
   type FundsDailyDetailsReport,
@@ -84,6 +85,11 @@ const detailTypeLabel = (row: FundsDailyDetail) =>
   row.kind === 'ORDER' ? '销售订单' : ORDER_ADJUSTMENT_TYPE_LABELS[row.adjustmentType ?? 'REFUND']
 const detailStatusText = (row: FundsDailyDetail) =>
   row.kind === 'ORDER' ? (row.status ?? '—') : (ORDER_ADJUSTMENT_TYPE_LABELS[row.adjustmentType ?? 'REFUND'] ?? '—')
+const paymentText = (row: FundsDailyDetail) => {
+  if (row.kind !== 'ORDER') return '—'
+  if (!row.paymentMethod) return '历史订单未记录'
+  return `${PAYMENT_METHOD_LABELS[row.paymentMethod]}${row.paidByName ? ` · ${row.paidByName}` : ''}`
+}
 const signedMoney = (n: number) => `${n >= 0 ? '+' : '-'}${money(Math.abs(n))}`
 
 const money = (n: number) => `¥${n.toFixed(2)}`
@@ -191,7 +197,7 @@ async function onExport() {
   if (activeRow.value && detailReport.value) {
     sheets.push({
       name: '日报依据',
-      headers: ['日期', '门店', '类型', '时间', '订单号', '桌号', '状态/调整类型', '说明', '金额', '净影响', '操作人'],
+      headers: ['日期', '门店', '类型', '时间', '订单号', '桌号', '收款方式', '收款人', '状态/调整类型', '说明', '金额', '净影响', '操作人'],
       rows: detailReport.value.rows.map((r) => ({
         日期: activeRow.value!.date,
         门店: activeRow.value!.storeName,
@@ -199,6 +205,8 @@ async function onExport() {
         时间: r.occurredAt,
         订单号: r.orderNo,
         桌号: r.tableNo ?? '',
+        收款方式: r.kind === 'ORDER' && r.paymentMethod ? (PAYMENT_METHOD_LABELS[r.paymentMethod] ?? '') : '',
+        收款人: r.kind === 'ORDER' ? (r.paidByName ?? '') : '',
         '状态/调整类型': detailStatusText(r),
         说明: r.reason ?? '',
         金额: r.amount,
@@ -350,6 +358,7 @@ async function onExport() {
                   <TableHead>时间</TableHead>
                   <TableHead>订单号</TableHead>
                   <TableHead>桌号</TableHead>
+                  <TableHead>收款方式 / 收款人</TableHead>
                   <TableHead>状态/调整类型</TableHead>
                   <TableHead>说明</TableHead>
                   <TableHead class="text-right">金额</TableHead>
@@ -358,12 +367,13 @@ async function onExport() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                <TableRow v-if="detailReport.rows.length === 0"><TableCell colspan="9" class="text-center text-muted-foreground">该日报行暂无构成依据</TableCell></TableRow>
+                <TableRow v-if="detailReport.rows.length === 0"><TableCell colspan="10" class="text-center text-muted-foreground">该日报行暂无构成依据</TableCell></TableRow>
                 <TableRow v-for="row in detailReport.rows" :key="`${row.kind}-${row.id}`">
                   <TableCell>{{ detailTypeLabel(row) }}</TableCell>
                   <TableCell>{{ row.occurredAt }}</TableCell>
                   <TableCell>{{ row.orderNo }}</TableCell>
                   <TableCell>{{ row.tableNo ?? '—' }}</TableCell>
+                  <TableCell>{{ paymentText(row) }}</TableCell>
                   <TableCell>{{ detailStatusText(row) }}</TableCell>
                   <TableCell>{{ row.reason ?? '—' }}</TableCell>
                   <TableCell class="text-right">{{ money(row.amount) }}</TableCell>

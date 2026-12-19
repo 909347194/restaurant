@@ -127,4 +127,28 @@ export const orderRepo = {
       .returning();
     return row ?? null;
   },
+
+  /**
+   * 收款落库：状态与审计字段在同一条 UPDATE 里写入。
+   * 并发安全由调用方在事务内 SELECT ... FOR UPDATE 锁订单保证，repo 不自作主张放宽。
+   */
+  async payInTx(
+    tx: Tx,
+    id: string,
+    patch: {
+      paidAt: Date;
+      paymentMethod: string;
+      paidBy: string;
+      paidByName: string;
+      receivedAmount: string;
+      changeAmount: string;
+    },
+  ): Promise<OrderRow | null> {
+    const [row] = await tx
+      .update(orders)
+      .set({ status: "PAID", ...patch, updatedAt: new Date() })
+      .where(eq(orders.id, id))
+      .returning();
+    return row ?? null;
+  },
 };

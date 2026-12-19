@@ -70,7 +70,9 @@ async function newPaidOrder(storeId: string, storeGoodsId: string, quantity = 1)
   });
   expect(created.status).toBe(201);
   const id = created.body.data.id as string;
-  const paid = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PAID" });
+  const paid = await request(app).post(`/api/v1/orders/${id}/pay`).set(auth(superToken)).send({
+    paymentMethod: "CASH", receivedAmount: 1000,
+  });
   expect(paid.status).toBe(200);
   return id;
 }
@@ -290,7 +292,8 @@ describe("报表：趋势粒度", () => {
     expect(monthly.granularity).toBe("MONTH");
     expect(monthly.trend.every((p) => /^\d{4}-\d{2}$/.test(p.label))).toBe(true);
 
-    const autoWide = await sales(`?startDate=2025-01-01&endDate=2026-06-30&storeId=${storeBId}`);
+    // 跨度仍远大于 62 天以触发「按月」推断，同时落在 366 天查询上限内
+    const autoWide = await sales(`?startDate=2025-07-01&endDate=2026-06-30&storeId=${storeBId}`);
     expect(autoWide.granularity).toBe("MONTH");
     const autoNarrow = await sales(`?startDate=${FIXED_DAY}&endDate=${FIXED_DAY}&storeId=${storeBId}`);
     expect(autoNarrow.granularity).toBe("DAY");

@@ -172,7 +172,9 @@ describe("订单：状态机", () => {
 
   it("正向流转变态戳：CREATED→PAID→COMPLETED", async () => {
     const id = await newOrder();
-    const paid = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PAID" });
+    const paid = await request(app).post(`/api/v1/orders/${id}/pay`).set(auth(superToken)).send({
+      paymentMethod: "CASH", receivedAmount: 1000,
+    });
     expect(paid.status).toBe(200);
     expect(paid.body.data.status).toBe("PAID");
     expect(paid.body.data.paidAt).toBeTruthy();
@@ -189,11 +191,15 @@ describe("订单：状态机", () => {
     expect(jump.status).toBe(409);
 
     const id2 = await newOrder();
-    await request(app).patch(`/api/v1/orders/${id2}/status`).set(auth(superToken)).send({ status: "PAID" });
+    await request(app).post(`/api/v1/orders/${id2}/pay`).set(auth(superToken)).send({
+      paymentMethod: "CASH", receivedAmount: 1000,
+    });
     const refund = await request(app).patch(`/api/v1/orders/${id2}/status`).set(auth(superToken)).send({ status: "CANCELLED" });
     expect(refund.status).toBe(409); // 已收款取消涉及退款，一期不做
 
-    const done = await request(app).patch(`/api/v1/orders/${id1}/status`).set(auth(superToken)).send({ status: "PAID" });
+    const done = await request(app).post(`/api/v1/orders/${id1}/pay`).set(auth(superToken)).send({
+      paymentMethod: "CASH", receivedAmount: 1000,
+    });
     expect(done.status).toBe(200);
     const again = await request(app).patch(`/api/v1/orders/${id1}/status`).set(auth(superToken)).send({ status: "CANCELLED" });
     expect(again.status).toBe(409); // PAID 只能到 COMPLETED
@@ -204,7 +210,9 @@ describe("订单：状态机", () => {
     const cancelled = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "CANCELLED" });
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.data.cancelledAt).toBeTruthy();
-    const again = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PAID" });
+    const again = await request(app).post(`/api/v1/orders/${id}/pay`).set(auth(superToken)).send({
+      paymentMethod: "CASH", receivedAmount: 1000,
+    });
     expect(again.status).toBe(409);
   });
 });

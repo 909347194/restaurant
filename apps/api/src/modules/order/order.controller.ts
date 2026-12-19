@@ -4,9 +4,10 @@ import { page, success } from "../../core/response/index.js";
 import {
   createOrderSchema,
   listOrdersQuerySchema,
+  payOrderSchema,
   updateOrderStatusSchema,
 } from "./order.schema.js";
-import { createOrder, getOrder, listOrders, updateOrderStatus } from "./order.service.js";
+import { createOrder, getOrder, listOrders, payOrder, updateOrderStatus } from "./order.service.js";
 
 export async function createOrderHandler(req: Request, res: Response): Promise<void> {
   success(res, await createOrder(createOrderSchema.parse(req.body)), 201);
@@ -26,4 +27,8 @@ export async function updateOrderStatusHandler(req: Request, res: Response): Pro
     res,
     await updateOrderStatus(String(req.params.id), updateOrderStatusSchema.parse(req.body)),
   );
+}
+
+export async function payOrderHandler(req: Request, res: Response): Promise<void> {
+  success(res, await payOrder(String(req.params.id), payOrderSchema.parse(req.body)));
 }

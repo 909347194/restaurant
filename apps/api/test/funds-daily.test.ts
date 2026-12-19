@@ -70,9 +70,9 @@ async function newPaidOrder(storeId: string, storeGoodsId: string, quantity = 1,
   const order = created.body.data;
   if (pay) {
     const paid = await request(app)
-      .patch(`/api/v1/orders/${order.id}/status`)
+      .post(`/api/v1/orders/${order.id}/pay`)
       .set(auth(superToken))
-      .send({ status: "PAID" });
+      .send({ paymentMethod: "CASH", receivedAmount: order.totalAmount });
     expect(paid.status).toBe(200);
   }
   return order;
@@ -209,6 +209,19 @@ describe("资金日报：权限与数据范围", () => {
       .set(auth(financeToken));
     expect(reversed.status).toBe(400);
     expect(reversed.body.message).toContain("开始日期不能晚于结束日期");
+
+    // 正则通过但日历上不存在的日期必须被拒，否则 JS 会静默规整成 3 月 2 日
+    const fakeDate = await request(app)
+      .get("/api/v1/reports/funds-daily?startDate=2026-02-30")
+      .set(auth(financeToken));
+    expect(fakeDate.status).toBe(400);
+    expect(fakeDate.body.message).toContain("日期不存在");
+
+    const tooWide = await request(app)
+      .get("/api/v1/reports/funds-daily?startDate=2024-01-01&endDate=2026-06-15")
+      .set(auth(financeToken));
+    expect(tooWide.status).toBe(400);
+    expect(tooWide.body.message).toContain("366 天");
   });
 });
 
@@ -311,6 +324,10 @@ describe("资金日报依据：权限与口径", () => {
       status: "PAID",
       amount: 60,
       netEffect: 60,
+      paymentMethod: "CASH",
+      paidByName: expect.any(String),
+      receivedAmount: 60,
+      changeAmount: 0,
     });
     expect(details.rows.some((r) => r.kind === "ORDER" && r.orderId === unpaid.id)).toBe(false);
 

@@ -3,6 +3,7 @@ import type {
   ListOrdersQuery,
   Order,
   PageData,
+  PayOrderInput,
   UpdateOrderStatusInput,
 } from '@restaurant/shared'
 import { http } from '@/api/http'
@@ -14,4 +15,6 @@ export const orderApi = {
   detail: (id: string) => http.get<Order>(`/orders/${id}`),
   updateStatus: (id: string, input: UpdateOrderStatusInput) =>
     http.patch<Order>(`/orders/${id}/status`, input),
+  /** 收款走专用接口，强制记录支付方式、收款人与实收金额 */
+  pay: (id: string, input: PayOrderInput) => http.post<Order>(`/orders/${id}/pay`, input),
 }

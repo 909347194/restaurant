@@ -1,21 +1,47 @@
 import { z } from "zod";
+import { PAYMENT_METHODS } from "../constants/order.js";
 import { ORDER_ADJUSTMENT_TYPES } from "../constants/order-adjustment.js";
+
+/**
+ * 真实日历日校验：正则先挡格式，回读再挡 2026-02-30 这类被 JS 自动规整的伪日期。
+ * 报表、日报和日报依据共用，避免一处严一处松。
+ */
+const isoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "日期格式须为 YYYY-MM-DD")
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }, "日期不存在");
+
+const MAX_REPORT_SPAN_DAYS = 366;
+/** 跨度校验：日期若已被字段级判非法（NaN），此处放行，避免同一输入报两个错。 */
+function withinMaxSpan(start?: string, end?: string): boolean {
+  if (!start || !end) return true;
+  const days =
+    (Date.parse(`${end}T00:00:00.000Z`) - Date.parse(`${start}T00:00:00.000Z`)) / 86_400_000;
+  return !Number.isFinite(days) || days <= MAX_REPORT_SPAN_DAYS;
+}
 
 /** 趋势粒度：日 / 月 / 年，对应前端折线图与日/月/年销售额诉求 */
 export const SALES_GRANULARITIES = ["DAY", "MONTH", "YEAR"] as const;
 export type SalesGranularity = (typeof SALES_GRANULARITIES)[number];
 
-/** 销售报表查询：日期为 YYYY-MM-DD，缺省由后端默认近 30 天 */
+/** 销售报表查询：日期为真实日历日，缺省由后端默认近 30 天 */
 export const salesReportQuerySchema = z
   .object({
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "开始日期格式须为 YYYY-MM-DD").optional(),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "结束日期格式须为 YYYY-MM-DD").optional(),
+    startDate: isoDateSchema.optional(),
+    endDate: isoDateSchema.optional(),
     storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
     granularity: z.enum(SALES_GRANULARITIES).optional(),
   })
   .refine((v) => !v.startDate || !v.endDate || v.startDate <= v.endDate, {
     message: "开始日期不能晚于结束日期",
     path: ["startDate"],
+  })
+  .refine((v) => withinMaxSpan(v.startDate, v.endDate), {
+    message: `查询区间不能超过 ${MAX_REPORT_SPAN_DAYS} 天`,
+    path: ["endDate"],
   });
 export type SalesReportQuery = z.infer<typeof salesReportQuerySchema>;
 
@@ -76,13 +102,17 @@ export type SalesReport = z.infer<typeof salesReportSchema>;
 /** 资金日报查询：按北京自然日，缺省今天；不提供粒度，日报固定按日聚合。 */
 export const fundsDailyQuerySchema = z
   .object({
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "开始日期格式须为 YYYY-MM-DD").optional(),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "结束日期格式须为 YYYY-MM-DD").optional(),
+    startDate: isoDateSchema.optional(),
+    endDate: isoDateSchema.optional(),
     storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
   })
   .refine((v) => !v.startDate || !v.endDate || v.startDate <= v.endDate, {
     message: "开始日期不能晚于结束日期",
     path: ["startDate"],
+  })
+  .refine((v) => withinMaxSpan(v.startDate, v.endDate), {
+    message: `查询区间不能超过 ${MAX_REPORT_SPAN_DAYS} 天`,
+    path: ["endDate"],
   });
 export type FundsDailyQuery = z.infer<typeof fundsDailyQuerySchema>;
 
@@ -116,9 +146,9 @@ export const fundsDailyReportSchema = z.object({
 });
 export type FundsDailyReport = z.infer<typeof fundsDailyReportSchema>;
 
-/** 日报依据查询：date 为必填北京自然日，storeId 受后端数据范围约束。 */
+/** 日报依据查询：date 为真实北京自然日，storeId 受后端数据范围约束。 */
 export const fundsDailyDetailsQuerySchema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日报日期格式须为 YYYY-MM-DD"),
+  date: isoDateSchema,
   storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
 });
 export type FundsDailyDetailsQuery = z.infer<typeof fundsDailyDetailsQuerySchema>;
@@ -138,6 +168,11 @@ export const fundsDailyDetailSchema = z.object({
   adjustmentType: z.enum(ORDER_ADJUSTMENT_TYPES).optional(),
   reason: z.string().optional(),
   operatorName: z.string().optional(),
+  /** 收款审计：仅 ORDER 类依据有值；历史已收款订单可能为空 */
+  paymentMethod: z.enum(PAYMENT_METHODS).nullable().optional(),
+  paidByName: z.string().nullable().optional(),
+  receivedAmount: z.number().nullable().optional(),
+  changeAmount: z.number().nullable().optional(),
   amount: z.number(),
   netEffect: z.number(),
 });

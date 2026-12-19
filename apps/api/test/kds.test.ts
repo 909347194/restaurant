@@ -66,7 +66,9 @@ async function newPaidOrder(): Promise<string> {
   });
   expect(created.status).toBe(201);
   const id = created.body.data.id as string;
-  const paid = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "PAID" });
+  const paid = await request(app).post(`/api/v1/orders/${id}/pay`).set(auth(superToken)).send({
+    paymentMethod: "CASH", receivedAmount: 1000,
+  });
   expect(paid.status).toBe(200);
   return id;
 }

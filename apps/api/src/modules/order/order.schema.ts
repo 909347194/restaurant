@@ -2,8 +2,10 @@
 export {
   createOrderSchema,
   listOrdersQuerySchema,
+  payOrderSchema,
   updateOrderStatusSchema,
   type CreateOrderInput,
   type ListOrdersQuery,
+  type PayOrderInput,
   type UpdateOrderStatusInput,
 } from "@restaurant/shared";

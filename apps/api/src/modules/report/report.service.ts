@@ -12,6 +12,7 @@ import type {
   FundsDailyReport,
   FundsDailyRow,
   OrderAdjustmentType,
+  PaymentMethod,
   SalesGranularity,
   SalesReport,
   SalesReportQuery,
@@ -319,6 +320,10 @@ export async function getFundsDailyDetails(
         occurredAt: toBeijingDateTime(row.createdAt),
         tableNo: row.tableNo,
         status: row.status,
+        paymentMethod: row.paymentMethod as PaymentMethod | null,
+        paidByName: row.paidByName,
+        receivedAmount: row.receivedAmount === null ? null : money(Number(row.receivedAmount)),
+        changeAmount: row.changeAmount === null ? null : money(Number(row.changeAmount)),
         amount,
         netEffect: amount,
       };

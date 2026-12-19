@@ -30,6 +30,12 @@ export const orders = pgTable(
     remark: varchar("remark", { length: 200 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     paidAt: timestamp("paid_at", { withTimezone: true }),
+    /** 收款审计：历史已收款订单可能没有记录，如实保留 null，不回填编造值 */
+    paymentMethod: varchar("payment_method", { length: 16 }),
+    paidBy: uuid("paid_by").references(() => employees.id),
+    paidByName: varchar("paid_by_name", { length: 32 }),
+    receivedAmount: numeric("received_amount", { precision: 10, scale: 2 }),
+    changeAmount: numeric("change_amount", { precision: 10, scale: 2 }),
     preparingAt: timestamp("preparing_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -41,6 +47,12 @@ export const orders = pgTable(
     index("idx_orders_created_at").on(t.createdAt),
     check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','PREPARING','COMPLETED','CANCELLED')`),
     check("chk_orders_dine_type", sql`${t.dineType} in ('DINE_IN','TAKEOUT')`),
+    check(
+      "chk_orders_payment_method",
+      sql`${t.paymentMethod} is null or ${t.paymentMethod} in ('CASH','WECHAT','ALIPAY','CARD','OTHER')`,
+    ),
+    check("chk_orders_received_amount", sql`${t.receivedAmount} is null or ${t.receivedAmount} >= 0`),
+    check("chk_orders_change_amount", sql`${t.changeAmount} is null or ${t.changeAmount} >= 0`),
   ],
 );
 

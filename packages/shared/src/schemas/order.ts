@@ -4,6 +4,7 @@ import {
   ORDER_DINE_TYPES,
   ORDER_STATUSES,
   ORDER_TARGET_STATUSES,
+  PAYMENT_METHODS,
 } from "../constants/order.js";
 import { pageQuerySchema } from "./api.js";
 import { modifierSnapshotSchema } from "./goods-option.js";
@@ -73,6 +74,12 @@ export const orderSchema = z.object({
   remark: z.string().nullable(),
   createdAt: z.string(),
   paidAt: z.string().nullable(),
+  /** 收款审计：历史已收款订单可能没有记录，如实保留 null，不回填编造值 */
+  paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
+  paidBy: z.string().nullable(),
+  paidByName: z.string().nullable(),
+  receivedAmount: z.number().nullable(),
+  changeAmount: z.number().nullable(),
   preparingAt: z.string().nullable(),
   completedAt: z.string().nullable(),
   cancelledAt: z.string().nullable(),
@@ -97,8 +104,18 @@ export const kdsTicketsQuerySchema = z.object({
 });
 export type KdsTicketsQuery = z.infer<typeof kdsTicketsQuerySchema>;
 
-/** 状态流转入参：目标状态，仅允许 PAID / PREPARING / COMPLETED / CANCELLED（CREATED 不可回退） */
+/**
+ * 状态流转入参：通用接口仅允许 PREPARING / COMPLETED / CANCELLED。
+ * PAID 必须走 POST /orders/:id/pay，以强制记录收款审计字段。
+ */
 export const updateOrderStatusSchema = z.object({
   status: z.enum(ORDER_TARGET_STATUSES),
 });
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
+
+/** 收款入参：一单一次全额收款；实收不得低于订单金额，找零由服务端算，不接受前端传入。 */
+export const payOrderSchema = z.object({
+  paymentMethod: z.enum(PAYMENT_METHODS),
+  receivedAmount: z.number().positive("实收金额须大于 0").max(999999.99, "实收金额超出上限"),
+});
+export type PayOrderInput = z.infer<typeof payOrderSchema>;

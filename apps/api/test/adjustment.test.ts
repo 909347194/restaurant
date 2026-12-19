@@ -65,9 +65,9 @@ async function newOrder(storeId: string, storeGoodsId: string, quantity: number,
   const order = created.body.data;
   if (pay) {
     const paid = await request(app)
-      .patch(`/api/v1/orders/${order.id}/status`)
+      .post(`/api/v1/orders/${order.id}/pay`)
       .set(auth(superToken))
-      .send({ status: "PAID" });
+      .send({ paymentMethod: "CASH", receivedAmount: order.totalAmount });
     expect(paid.status).toBe(200);
   }
   return order;

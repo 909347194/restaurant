@@ -10,6 +10,7 @@ import {
   type ModifierSnapshot,
   type Order,
   type OrderStatus,
+  type PayOrderInput,
   type UpdateOrderStatusInput,
 } from "@restaurant/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -19,6 +20,7 @@ import { db } from "../../infra/db/client.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, storeGoods } from "../store/store.table.js";
+import { employees } from "../employee/employee.table.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
@@ -266,8 +268,70 @@ export async function getOrder(id: string): Promise<Order> {
 }
 
 /**
- * 状态流转：读当前状态 → 校验守卫 → 写新状态 + 时间戳。
- * 用行锁防并发：两个管理员同时收款不会重复处理（终态守卫 + 锁串行化）。
+ * 收款：唯一允许把订单置为 PAID 的入口。
+ * 事务内锁订单 → 校验仍为 CREATED 且数据范围可写 → 服务端算找零 → 同条 UPDATE 写状态与审计字段。
+ * 通用状态接口不接受 PAID，杜绝「已收款但查不到收款人」的脏订单。
+ */
+export async function payOrder(id: string, input: PayOrderInput): Promise<Order> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+
+  const paidBy = getContext().userId;
+  if (!paidBy) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别收款员工", 401);
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+    if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+    const row = locked as OrderRow;
+    assertStoreInScope(scope, row.storeId);
+
+    if (row.status !== "CREATED") {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `订单当前状态「${row.status}」不可收款，仅待收款订单可收款`,
+        409,
+      );
+    }
+
+    const [operator] = await tx
+      .select({ name: employees.name })
+      .from(employees)
+      .where(eq(employees.id, paidBy))
+      .limit(1);
+    if (!operator) {
+      throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "收款员工不存在或已注销", 401);
+    }
+
+    const total = Number(row.totalAmount);
+    const received = money(input.receivedAmount);
+    if (received < total) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `实收金额不得低于订单金额 ¥${total.toFixed(2)}`,
+        400,
+      );
+    }
+
+    const updated = await orderRepo.payInTx(tx, id, {
+      paidAt: new Date(),
+      paymentMethod: input.paymentMethod,
+      paidBy,
+      paidByName: operator.name,
+      receivedAmount: String(received),
+      changeAmount: String(money(received - total)),
+    });
+    return updated!;
+  });
+
+  const items = await orderRepo.listItems(id);
+  return toOrder(result, items);
+}
+
+/**
+ * 通用状态流转：仅 PREPARING / COMPLETED / CANCELLED，不含 PAID。
+ * 读当前状态 → 校验守卫 → 写新状态 + 时间戳；行锁防并发。
  */
 export async function updateOrderStatus(id: string, input: UpdateOrderStatusInput): Promise<Order> {
   const scope = await resolveStoreScope();
@@ -280,6 +344,14 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     assertStoreInScope(scope, row.storeId);
 
     const target = input.status;
+    // 双保险：绕过 schema 直接调 service 的非 HTTP 入口也不能产出无审计的 PAID 订单。
+    if ((target as string) === "PAID") {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "收款须走专用接口以记录支付方式与收款人",
+        400,
+      );
+    }
     if (!ORDER_STATUS_TRANSITIONS[row.status as OrderStatus]?.includes(target)) {
       throw new BusinessError(
         ERROR_CODES.CONFLICT,
@@ -292,7 +364,6 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     const patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date } = {
       status: target,
     };
-    if (target === "PAID") patch.paidAt = now;
     if (target === "PREPARING") patch.preparingAt = now;
     if (target === "COMPLETED") patch.completedAt = now;
     if (target === "CANCELLED") patch.cancelledAt = now;

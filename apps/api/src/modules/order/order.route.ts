@@ -5,6 +5,7 @@ import {
   createOrderHandler,
   getOrderHandler,
   listOrdersHandler,
+  payOrderHandler,
   updateOrderStatusHandler,
 } from "./order.controller.js";
 
@@ -15,4 +16,6 @@ orderRouter.use(authenticate, requirePasswordChanged);
 orderRouter.post("/", createOrderHandler);
 orderRouter.get("/", listOrdersHandler);
 orderRouter.get("/:id", getOrderHandler);
+// 收款走专用接口，强制审计字段；通用状态接口不接受 PAID
+orderRouter.post("/:id/pay", payOrderHandler);
 orderRouter.patch("/:id/status", updateOrderStatusHandler);

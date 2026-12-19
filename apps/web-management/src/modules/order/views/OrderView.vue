@@ -12,6 +12,7 @@ import {
   ORDER_DINE_TYPE_LABELS,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_TRANSITIONS,
+  PAYMENT_METHOD_LABELS,
   PAGE_ACCESS,
   SELECT_MODE_LABELS,
   type CreateOrderInput,
@@ -20,6 +21,7 @@ import {
   type Order,
   type OrderStatus,
   type OrderTargetStatus,
+  type PaymentMethod,
   type Store,
   type StoreGoods,
 } from '@restaurant/shared'
@@ -271,15 +273,58 @@ function goAdjustment() {
   void router.push({ name: 'finance-adjustments', query: { orderId: detail.value.id } })
 }
 
-// ---------- 状态流转 ----------
+// ---------- 状态流转与收款 ----------
 const confirmOpen = ref(false)
-/** 流转目标不含 CREATED（不可回退到待收款），与接口契约一致 */
+/** 通用流转目标不含 PAID；PAID 走下面的专用收款弹窗，强制审计字段 */
 type StatusAction = OrderTargetStatus
 const pending = ref<{ order: Order; status: StatusAction } | null>(null)
-function askStatus(order: Order, status: StatusAction) {
-  pending.value = { order, status }
+
+const payOpen = ref(false)
+const payingOrder = ref<Order | null>(null)
+const payMethod = ref<PaymentMethod>('CASH')
+const received = ref(0)
+const payError = ref('')
+const payChange = computed(() =>
+  Math.round(((received.value || 0) - (payingOrder.value?.totalAmount ?? 0)) * 100) / 100,
+)
+
+/** 模板遍历 ORDER_STATUS_TRANSITIONS（含 PAID），在这里分流到收款弹窗或普通确认。 */
+function askStatus(order: Order, status: OrderStatus) {
+  if (status === 'PAID') {
+    payingOrder.value = order
+    payMethod.value = 'CASH'
+    received.value = order.totalAmount
+    payError.value = ''
+    payOpen.value = true
+    return
+  }
+  pending.value = { order, status: status as StatusAction }
   confirmOpen.value = true
 }
+
+async function submitPay() {
+  const order = payingOrder.value
+  if (!order) return
+  payError.value = ''
+  const amount = Math.round((received.value || 0) * 100) / 100
+  if (!Number.isFinite(amount) || amount <= 0) { payError.value = '请输入实收金额'; return }
+  if (amount < order.totalAmount) {
+    payError.value = `实收不得低于订单金额 ¥${order.totalAmount.toFixed(2)}`
+    return
+  }
+  try {
+    await orderApi.pay(order.id, { paymentMethod: payMethod.value, receivedAmount: amount })
+    await invalidate()
+    payOpen.value = false
+    if (detailOpen.value && detail.value?.id === order.id) {
+      detail.value = await orderApi.detail(order.id)
+    }
+    toast.success('收款成功')
+  } catch (err) {
+    payError.value = err instanceof Error ? err.message : '收款失败'
+  }
+}
+
 async function onConfirmStatus() {
   const p = pending.value
   confirmOpen.value = false
@@ -517,6 +562,19 @@ const statusActionLabel: Record<OrderStatus, string> = {
           </div>
         </div>
 
+        <div v-if="detail.paymentMethod" class="mt-3 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+          <p class="font-medium">收款信息</p>
+          <div class="mt-1 grid grid-cols-2 gap-1 text-muted-foreground">
+            <span>方式：{{ PAYMENT_METHOD_LABELS[detail.paymentMethod] }}</span>
+            <span>收款人：{{ detail.paidByName ?? '—' }}</span>
+            <span>实收：¥{{ (detail.receivedAmount ?? 0).toFixed(2) }}</span>
+            <span>找零：¥{{ (detail.changeAmount ?? 0).toFixed(2) }}</span>
+          </div>
+        </div>
+        <div v-else-if="detail.paidAt" class="mt-3 text-xs text-muted-foreground">
+          收款信息：历史订单未记录
+        </div>
+
         <div class="mt-3 flex items-center justify-between text-sm">
           <span class="text-muted-foreground">订单金额 ¥{{ detail.totalAmount.toFixed(2) }}</span>
           <span class="font-semibold">
@@ -537,6 +595,32 @@ const statusActionLabel: Record<OrderStatus, string> = {
             @click="askStatus(detail, next)"
           >{{ statusActionLabel[next] }}</button>
           <button class="h-9 rounded-md border px-4 text-sm" @click="detailOpen = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 收款弹窗：PAID 只能从这里写入，强制记录支付方式与实收 -->
+    <div v-if="payOpen && payingOrder" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div class="w-[420px] rounded-xl border bg-card p-6 shadow-lg">
+        <h3 class="text-base font-semibold">收款 · {{ payingOrder.orderNo }}</h3>
+        <p class="mt-1 text-xs text-muted-foreground">订单金额 ¥{{ payingOrder.totalAmount.toFixed(2) }}</p>
+        <label class="mt-4 flex flex-col gap-1 text-sm">
+          <span>支付方式</span>
+          <select v-model="payMethod" class="h-9 rounded-md border bg-background px-2">
+            <option v-for="(label, val) in PAYMENT_METHOD_LABELS" :key="val" :value="val">{{ label }}</option>
+          </select>
+        </label>
+        <label class="mt-3 flex flex-col gap-1 text-sm">
+          <span>实收金额</span>
+          <input v-model.number="received" type="number" step="0.01" min="0" class="h-9 rounded-md border bg-background px-2" />
+        </label>
+        <p class="mt-2 text-sm">
+          找零：<span class="font-medium">{{ payChange >= 0 ? `¥${payChange.toFixed(2)}` : '实收不足' }}</span>
+        </p>
+        <p v-if="payError" class="mt-2 text-xs text-destructive">{{ payError }}</p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button class="h-9 rounded-md border px-4 text-sm" @click="payOpen = false">取消</button>
+          <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="submitPay">确认收款</button>
         </div>
       </div>
     </div>

@@ -21,8 +21,24 @@ export const ORDER_DINE_TYPE_LABELS: Record<DineType, string> = {
   TAKEOUT: "外带",
 };
 
-/** 流转目标状态：CREATED 为初始态，不可作为流转目标（不可回退到待收款） */
-export const ORDER_TARGET_STATUSES = ["PAID", "PREPARING", "COMPLETED", "CANCELLED"] as const;
+/** 支付方式：一期手动收款，不接支付网关；OTHER 覆盖代金券等线下方式。 */
+export const PAYMENT_METHODS = ["CASH", "WECHAT", "ALIPAY", "CARD", "OTHER"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  CASH: "现金",
+  WECHAT: "微信",
+  ALIPAY: "支付宝",
+  CARD: "银行卡",
+  OTHER: "其他",
+};
+
+/**
+ * 通用状态接口的合法目标：不含 PAID。
+ * PAID 必须走 POST /orders/:id/pay 以强制记录支付方式、收款人、实收与找零；
+ * 若在这里放开 PAID，就会出现「已收款但查不到收款人」的脏订单。
+ */
+export const ORDER_TARGET_STATUSES = ["PREPARING", "COMPLETED", "CANCELLED"] as const;
 export type OrderTargetStatus = (typeof ORDER_TARGET_STATUSES)[number];
 
 /**
@@ -31,8 +47,9 @@ export type OrderTargetStatus = (typeof ORDER_TARGET_STATUSES)[number];
  * - PAID → PREPARING（KDS 接单）/ COMPLETED（直接完成，兼容小店一步出餐）
  * - PREPARING → COMPLETED（出餐完成）
  * - 已收款取消涉及退款，一期不做；COMPLETED/CANCELLED 为终态。
+ * - 这里描述状态机可能性，含 CREATED→PAID；但 PAID 的写入口只有专用 pay 接口（见 ORDER_TARGET_STATUSES）。
  */
-export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderTargetStatus[]> = {
+export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   CREATED: ["PAID", "CANCELLED"],
   PAID: ["PREPARING", "COMPLETED"],
   PREPARING: ["COMPLETED"],
