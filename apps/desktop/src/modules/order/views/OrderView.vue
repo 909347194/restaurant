@@ -22,6 +22,7 @@ import {
 } from "@restaurant/shared";
 import { formatMoney } from "@/shared/utils/money";
 import { elapsedMinutes, formatDateTime } from "@/shared/utils/date";
+import { fetchAllPages } from "@/shared/utils/fetch-all-pages";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
@@ -34,6 +35,7 @@ import ProductConfigDialog from "../components/ProductConfigDialog.vue";
 import SessionEditDialog from "../components/SessionEditDialog.vue";
 import MergeTableDialog from "../components/MergeTableDialog.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
+import ErrorState from "@/shared/feedback/ErrorState.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -58,12 +60,20 @@ const orders = computed<Order[]>(() =>
 
 const storeId = computed(() => session.value?.storeId ?? posStore.storeId);
 
+/**
+ * 拉取全店在售商品：后端 pageSize 上限 100，只取首页会漏掉后面的商品、搜索也只覆盖首页。
+ * 这里分页拉全量（有限并发 + 1000 条上限），分类/关键词在本地全量上过滤。
+ */
 const storeGoodsQuery = useQuery({
   queryKey: computed(() => ["pos-store-goods", storeId.value]),
-  queryFn: () => storeApi.storeGoods(storeId.value, { page: 1, pageSize: 100, status: "ON_SALE" }),
+  queryFn: () =>
+    fetchAllPages(
+      (page, pageSize) => storeApi.storeGoods(storeId.value, { page, pageSize, status: "ON_SALE" }),
+      { pageSize: 100, maxItems: 1000, concurrency: 3 },
+    ),
   enabled: computed(() => Boolean(storeId.value)),
 });
-const products = computed<StoreGoods[]>(() => storeGoodsQuery.data.value?.list ?? []);
+const products = computed<StoreGoods[]>(() => storeGoodsQuery.data.value ?? []);
 
 const keyword = ref("");
 const activeCategory = ref("全部");
@@ -399,8 +409,14 @@ onUnmounted(() => clearInterval(nowTimer));
           <p v-if="storeGoodsQuery.isPending.value" class="py-16 text-center text-sm text-muted-foreground">
             加载在售商品…
           </p>
+          <ErrorState
+            v-else-if="storeGoodsQuery.isError.value"
+            class="py-16"
+            :message="storeGoodsQuery.error.value instanceof Error ? storeGoodsQuery.error.value.message : '在售商品加载失败'"
+            @retry="storeGoodsQuery.refetch()"
+          />
           <p v-else-if="visibleProducts.length === 0" class="py-16 text-center text-sm text-muted-foreground">
-            没有找到在售商品
+            {{ keyword.trim() || activeCategory !== "全部" ? "没有匹配的商品" : "本店暂无在售商品" }}
           </p>
           <div v-else class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
             <button
