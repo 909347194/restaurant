@@ -48,13 +48,23 @@ function formatMoney(n: number): string {
 }
 
 async function onExport(): Promise<void> {
-  // E1：分页拉全量，不再只取前 100 条导致财务对账缺数据
+  // 分页拉全量，不再只取前 100 条导致财务对账缺数据；有限并发（每批 3 页）兼顾速度与压力。
   const first = await stockApi.inventories({ ...params.value, page: 1, pageSize: 100 })
-  const all = [...first.list]
   const pages = Math.ceil(first.total / 100)
-  for (let p = 2; p <= pages; p += 1) {
-    const chunk = await stockApi.inventories({ ...params.value, page: p, pageSize: 100 })
-    all.push(...chunk.list)
+  const MAX_PAGES = 50 // 上限 5000 条，防止无筛选导出拖垮接口
+  if (pages > MAX_PAGES) {
+    toast.error(`当前共 ${first.total} 条，超出单次导出上限 5000 条，请缩小筛选范围后重试`)
+    return
+  }
+  const all = [...first.list]
+  const CONCURRENCY = 3
+  for (let p = 2; p <= pages; p += CONCURRENCY) {
+    const batch = Array.from(
+      { length: Math.min(CONCURRENCY, pages - p + 1) },
+      (_, i) => stockApi.inventories({ ...params.value, page: p + i, pageSize: 100 }),
+    )
+    const chunks = await Promise.all(batch)
+    for (const chunk of chunks) all.push(...chunk.list)
   }
   await exportExcel(`库存台账_${new Date().toISOString().slice(0, 10)}.xlsx`, [
     {

@@ -27,6 +27,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: '员工管理', group: '人员管理', roles: [...PAGE_ACCESS.employees] },
   },
   {
+    path: 'permissions',
+    name: 'permission-matrix',
+    component: () => import('@/modules/permission/views/PermissionMatrixView.vue'),
+    meta: { title: '权限矩阵', group: '人员管理', roles: [...PAGE_VISIBILITY.permissions] },
+  },
+  {
     path: 'store/org',
     name: 'store-org',
     component: () => import('@/modules/store/views/StoreOrgView.vue'),
