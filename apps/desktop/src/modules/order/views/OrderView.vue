@@ -44,6 +44,8 @@ const authStore = useAuthStore();
 const posStore = usePosStore();
 const sessionId = computed(() => String(route.params.id ?? ""));
 const canCheckout = computed(() => authStore.hasAnyRole(POS_ACCESS.cashier));
+/** 沽清/恢复在售按开台点单同权限（floor：门店管理层 + 员工）；后端另有数据范围与只读角色兜底 */
+const canManageSoldOut = computed(() => authStore.hasAnyRole(POS_ACCESS.floor));
 
 const sessionQuery = useQuery({
   queryKey: computed(() => ["table-session", sessionId.value]),
@@ -61,38 +63,50 @@ const orders = computed<Order[]>(() =>
 const storeId = computed(() => session.value?.storeId ?? posStore.storeId);
 
 /**
- * 拉取全店在售商品：后端 pageSize 上限 100，只取首页会漏掉后面的商品、搜索也只覆盖首页。
- * 这里分页拉全量（有限并发 + 1000 条上限），分类/关键词在本地全量上过滤。
+ * 拉取全店在售 + 已沽清商品（沽清仍属「在卖」状态，收银台要能一键恢复）。
+ * 后端 pageSize 上限 100，只取首页会漏掉后面的商品、搜索也只覆盖首页。
+ * 这里按状态分页拉全量（有限并发 + 1000 条上限），分类/关键词在本地全量上过滤。
  */
 const storeGoodsQuery = useQuery({
   queryKey: computed(() => ["pos-store-goods", storeId.value]),
-  queryFn: () =>
-    fetchAllPages(
-      (page, pageSize) => storeApi.storeGoods(storeId.value, { page, pageSize, status: "ON_SALE" }),
-      { pageSize: 100, maxItems: 1000, concurrency: 3 },
-    ),
+  queryFn: async () => {
+    const [onSale, soldOut] = await Promise.all([
+      fetchAllPages(
+        (page, pageSize) => storeApi.storeGoods(storeId.value, { page, pageSize, status: "ON_SALE" }),
+        { pageSize: 100, maxItems: 1000, concurrency: 3 },
+      ),
+      fetchAllPages(
+        (page, pageSize) => storeApi.storeGoods(storeId.value, { page, pageSize, status: "SOLD_OUT" }),
+        { pageSize: 100, maxItems: 1000, concurrency: 3 },
+      ),
+    ]);
+    return [...onSale, ...soldOut];
+  },
   enabled: computed(() => Boolean(storeId.value)),
 });
 const products = computed<StoreGoods[]>(() => storeGoodsQuery.data.value ?? []);
+const onSaleProducts = computed(() => products.value.filter((item) => item.status === "ON_SALE"));
+const soldOutProducts = computed(() => products.value.filter((item) => item.status === "SOLD_OUT"));
 
 const keyword = ref("");
 const activeCategory = ref("全部");
 const categories = computed(() => {
   const set = new Set<string>();
+  // 分类下拉合并在售与已沽清两个集合，沽清品也要能被筛到（恢复在售高频入口）
   for (const item of products.value) set.add(item.goods?.category?.trim() || "未分类");
   return ["全部", ...Array.from(set)];
 });
-const visibleProducts = computed(() => {
+function matchFilter(item: StoreGoods): boolean {
   const kw = keyword.value.trim().toLowerCase();
-  return products.value.filter((item) => {
-    const category = item.goods?.category?.trim() || "未分类";
-    if (activeCategory.value !== "全部" && category !== activeCategory.value) return false;
-    if (!kw) return true;
-    const name = item.goods?.name?.toLowerCase() ?? "";
-    const code = item.goods?.code?.toLowerCase() ?? "";
-    return name.includes(kw) || code.includes(kw);
-  });
-});
+  const category = item.goods?.category?.trim() || "未分类";
+  if (activeCategory.value !== "全部" && category !== activeCategory.value) return false;
+  if (!kw) return true;
+  const name = item.goods?.name?.toLowerCase() ?? "";
+  const code = item.goods?.code?.toLowerCase() ?? "";
+  return name.includes(kw) || code.includes(kw);
+}
+const visibleProducts = computed(() => onSaleProducts.value.filter(matchFilter));
+const visibleSoldOut = computed(() => soldOutProducts.value.filter(matchFilter));
 
 // ---------- 购物车 ----------
 const cart = ref<CartLine[]>([]);
@@ -221,22 +235,48 @@ async function submitOrder(remark: string) {
   }
 }
 
-// ---------- 取消订单（退菜最小形态） ----------
+// ---------- 沽清 / 恢复在售（卖完由店员手工置，高频一键可达） ----------
+const soldOutPendingId = ref<string | null>(null);
+
+async function setSoldOut(item: StoreGoods, status: "SOLD_OUT" | "ON_SALE") {
+  const currentStoreId = storeId.value;
+  if (!currentStoreId || soldOutPendingId.value) return;
+  soldOutPendingId.value = item.id;
+  try {
+    await storeApi.updateStoreGoods(currentStoreId, item.id, { status });
+    const name = item.goods?.name ?? "商品";
+    toast.success(status === "SOLD_OUT" ? `「${name}」已沽清` : `「${name}」已恢复在售`);
+    await queryClient.invalidateQueries({ queryKey: ["pos-store-goods", currentStoreId] });
+  } catch {
+    // 请求层已提示（含后端 message 原样透出，不二次包装）
+  } finally {
+    soldOutPendingId.value = null;
+  }
+}
+
+// ---------- 取消订单（退菜最小形态，原因留痕） ----------
 const cancelOpen = ref(false);
 const cancelTarget = ref<Order | null>(null);
 const cancellingId = ref<string | null>(null);
+const cancelReason = ref("");
 
 function askCancel(order: Order) {
   cancelTarget.value = order;
+  cancelReason.value = "";
   cancelOpen.value = true;
 }
 
 async function confirmCancel() {
   const order = cancelTarget.value;
   if (!order) return;
+  const reason = cancelReason.value.trim();
+  if (reason.length < 2) {
+    toast.warning("请填写取消原因（至少 2 个字）");
+    return;
+  }
   cancellingId.value = order.id;
   try {
-    await orderApi.updateStatus(order.id, { status: "CANCELLED" });
+    await orderApi.updateStatus(order.id, { status: "CANCELLED", reason });
     toast.success(`订单 ${order.orderNo} 已取消`);
     cancelOpen.value = false;
     await Promise.all([
@@ -415,34 +455,72 @@ onUnmounted(() => clearInterval(nowTimer));
             :message="storeGoodsQuery.error.value instanceof Error ? storeGoodsQuery.error.value.message : '在售商品加载失败'"
             @retry="storeGoodsQuery.refetch()"
           />
-          <p v-else-if="visibleProducts.length === 0" class="py-16 text-center text-sm text-muted-foreground">
+          <p v-else-if="visibleProducts.length === 0 && visibleSoldOut.length === 0" class="py-16 text-center text-sm text-muted-foreground">
             {{ keyword.trim() || activeCategory !== "全部" ? "没有匹配的商品" : "本店暂无在售商品" }}
           </p>
-          <div v-else class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
-            <button
-              v-for="item in visibleProducts"
-              :key="item.id"
-              class="flex min-h-[104px] flex-col justify-between rounded-xl border bg-card p-3 text-left shadow-xs transition-all hover:border-primary/60 active:scale-[0.99]"
-              :disabled="configLoading"
-              @click="onProductClick(item)"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <span class="line-clamp-2 text-sm font-medium">{{ item.goods?.name ?? "未知商品" }}</span>
-                <span
-                  v-if="item.goods?.pricingType === 'WEIGHTED'"
-                  class="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800"
+          <template v-else>
+            <div v-if="visibleProducts.length > 0" class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
+              <button
+                v-for="item in visibleProducts"
+                :key="item.id"
+                class="flex min-h-[104px] flex-col justify-between rounded-xl border bg-card p-3 text-left shadow-xs transition-all hover:border-primary/60 active:scale-[0.99]"
+                :disabled="configLoading"
+                @click="onProductClick(item)"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <span class="line-clamp-2 text-sm font-medium">{{ item.goods?.name ?? "未知商品" }}</span>
+                  <span
+                    v-if="item.goods?.pricingType === 'WEIGHTED'"
+                    class="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800"
+                  >
+                    称重
+                  </span>
+                </div>
+                <div class="flex items-end justify-between gap-2">
+                  <span class="text-lg font-semibold text-primary tabular-nums">
+                    {{ formatMoney(item.price) }}
+                  </span>
+                  <button
+                    v-if="canManageSoldOut"
+                    class="shrink-0 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                    :disabled="soldOutPendingId !== null"
+                    title="今日卖完，置为沽清（顾客端立即显示售罄）"
+                    @click.stop="setSoldOut(item, 'SOLD_OUT')"
+                  >
+                    沽清
+                  </button>
+                </div>
+              </button>
+            </div>
+
+            <!-- 已沽清分组：卖完立刻可撤可还，恢复在售是收银高频动作 -->
+            <div v-if="visibleSoldOut.length > 0" class="mt-4">
+              <div class="mb-2 flex items-center gap-2">
+                <span class="text-xs font-medium text-muted-foreground">已沽清（{{ visibleSoldOut.length }}）</span>
+              </div>
+              <div class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
+                <div
+                  v-for="item in visibleSoldOut"
+                  :key="item.id"
+                  class="flex min-h-[72px] items-center justify-between gap-2 rounded-xl border border-dashed bg-muted/40 p-3"
                 >
-                  称重
-                </span>
+                  <div class="min-w-0">
+                    <p class="truncate text-sm text-muted-foreground">{{ item.goods?.name ?? "未知商品" }}</p>
+                    <p class="mt-0.5 text-xs text-muted-foreground">今日已沽清</p>
+                  </div>
+                  <button
+                    v-if="canManageSoldOut"
+                    class="shrink-0 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-50"
+                    :disabled="soldOutPendingId !== null"
+                    title="补货后恢复在售"
+                    @click="setSoldOut(item, 'ON_SALE')"
+                  >
+                    恢复在售
+                  </button>
+                </div>
               </div>
-              <div class="flex items-end justify-between">
-                <span class="text-lg font-semibold text-primary tabular-nums">
-                  {{ formatMoney(item.price) }}
-                </span>
-                <span class="text-xs text-muted-foreground">/ {{ item.goods?.unit ?? "份" }}</span>
-              </div>
-            </button>
-          </div>
+            </div>
+          </template>
         </div>
       </section>
 
@@ -494,6 +572,20 @@ onUnmounted(() => clearInterval(nowTimer));
       danger
       :loading="cancellingId !== null"
       @confirm="confirmCancel"
-    />
+    >
+      <div class="mt-4">
+        <label class="mb-1.5 block text-sm font-medium" for="cancel-reason">取消原因</label>
+        <input
+          id="cancel-reason"
+          v-model="cancelReason"
+          type="text"
+          maxlength="200"
+          placeholder="如：顾客退菜 / 点错单（2-200 字）"
+          class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
+          :disabled="cancellingId !== null"
+          @keydown.enter.prevent="confirmCancel"
+        />
+      </div>
+    </ConfirmDialog>
   </div>
 </template>

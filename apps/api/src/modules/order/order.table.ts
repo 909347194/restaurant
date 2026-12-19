@@ -41,6 +41,8 @@ export const orders = pgTable(
     preparingAt: timestamp("preparing_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    /** 取消原因（仅 CANCELLED 单有值；迁移 0022） */
+    cancelReason: varchar("cancel_reason", { length: 200 }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

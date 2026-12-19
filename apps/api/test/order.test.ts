@@ -205,15 +205,34 @@ describe("订单：状态机", () => {
     expect(again.status).toBe(409); // PAID 只能到 COMPLETED
   });
 
-  it("未收款可取消，取消后为终态", async () => {
+  it("未收款可取消，取消后为终态；取消原因落库且入参校验生效", async () => {
+    // 原因过短被 schema 拒绝（2-200 字）
+    const idShort = await newOrder();
+    const tooShort = await request(app).patch(`/api/v1/orders/${idShort}/status`).set(auth(superToken)).send({
+      status: "CANCELLED", reason: "错",
+    });
+    expect(tooShort.status).toBe(400);
+
+    // 带 2 字以上原因：正常取消并落库 cancel_reason
     const id = await newOrder();
-    const cancelled = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({ status: "CANCELLED" });
+    const cancelled = await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(superToken)).send({
+      status: "CANCELLED", reason: "顾客退菜",
+    });
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.data.cancelledAt).toBeTruthy();
+    expect(cancelled.body.data.cancelReason).toBe("顾客退菜");
     const again = await request(app).post(`/api/v1/orders/${id}/pay`).set(auth(superToken)).send({
       paymentMethod: "CASH", receivedAmount: 1000,
     });
     expect(again.status).toBe(409);
+
+    // 不带原因：历史兼容，cancelReason 如实为 null，不编造
+    const idNoReason = await newOrder();
+    const noReason = await request(app).patch(`/api/v1/orders/${idNoReason}/status`).set(auth(superToken)).send({
+      status: "CANCELLED",
+    });
+    expect(noReason.status).toBe(200);
+    expect(noReason.body.data.cancelReason).toBeNull();
   });
 });
 

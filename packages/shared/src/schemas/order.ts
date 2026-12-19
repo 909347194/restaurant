@@ -87,6 +87,8 @@ export const orderSchema = z.object({
   preparingAt: z.string().nullable(),
   completedAt: z.string().nullable(),
   cancelledAt: z.string().nullable(),
+  /** 取消原因（取消时由操作人填写；其他状态为 null） */
+  cancelReason: z.string().nullable(),
   items: z.array(orderItemSchema).optional(),
   /** 详情附带售后记录；列表不返回，避免大对象 */
   adjustments: z.array(orderAdjustmentSchema).optional(),
@@ -111,9 +113,16 @@ export type KdsTicketsQuery = z.infer<typeof kdsTicketsQuerySchema>;
 /**
  * 状态流转入参：通用接口仅允许 PREPARING / COMPLETED / CANCELLED。
  * PAID 必须走 POST /orders/:id/pay，以强制记录收款审计字段。
+ * 取消时建议携带 reason（2–200 字）留痕；仅 CANCELLED 会落库到 cancel_reason。
  */
 export const updateOrderStatusSchema = z.object({
   status: z.enum(ORDER_TARGET_STATUSES),
+  reason: z
+    .string()
+    .trim()
+    .min(2, "取消原因至少 2 个字")
+    .max(200, "取消原因最长 200 字")
+    .optional(),
 });
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
 

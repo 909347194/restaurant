@@ -45,6 +45,8 @@ function onOpenChange(value: boolean) {
             {{ props.description }}
           </AlertDialogDescription>
         </div>
+        <!-- 额外内容区：如取消订单的原因输入框；校验与提交由调用方在 confirm 回调里处理 -->
+        <slot />
         <div class="mt-6 flex justify-end gap-2">
           <AlertDialogCancel
             class="h-9 rounded-md border px-4 text-sm disabled:opacity-50"

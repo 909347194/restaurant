@@ -53,6 +53,7 @@ export function toOrder(
     preparingAt: timestamp(row.preparingAt),
     completedAt: timestamp(row.completedAt),
     cancelledAt: timestamp(row.cancelledAt),
+    cancelReason: row.cancelReason ?? null,
     ...(items ? { items: items.map(toOrderItem) } : {}),
     ...(adjustments ? { adjustments } : {}),
   };

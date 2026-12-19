@@ -484,12 +484,23 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     }
 
     const now = new Date();
-    const patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date } = {
+    const patch: {
+      status: OrderStatus;
+      paidAt?: Date;
+      preparingAt?: Date;
+      completedAt?: Date;
+      cancelledAt?: Date;
+      cancelReason?: string | null;
+    } = {
       status: target,
     };
     if (target === "PREPARING") patch.preparingAt = now;
     if (target === "COMPLETED") patch.completedAt = now;
-    if (target === "CANCELLED") patch.cancelledAt = now;
+    if (target === "CANCELLED") {
+      patch.cancelledAt = now;
+      // 取消原因随状态流转一并落库（审计留痕）；未传为 null，不编造
+      patch.cancelReason = input.reason ?? null;
+    }
 
     const updated = await orderRepo.updateStatusInTx(tx, id, patch);
     return updated!;

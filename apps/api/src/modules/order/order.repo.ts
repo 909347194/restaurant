@@ -200,7 +200,14 @@ export const orderRepo = {
   async updateStatusInTx(
     tx: Tx,
     id: string,
-    patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date },
+    patch: {
+      status: OrderStatus;
+      paidAt?: Date;
+      preparingAt?: Date;
+      completedAt?: Date;
+      cancelledAt?: Date;
+      cancelReason?: string | null;
+    },
   ): Promise<OrderRow | null> {
     const [row] = await tx
       .update(orders)
@@ -212,7 +219,14 @@ export const orderRepo = {
 
   async updateStatus(
     id: string,
-    patch: { status: OrderStatus; paidAt?: Date; preparingAt?: Date; completedAt?: Date; cancelledAt?: Date },
+    patch: {
+      status: OrderStatus;
+      paidAt?: Date;
+      preparingAt?: Date;
+      completedAt?: Date;
+      cancelledAt?: Date;
+      cancelReason?: string | null;
+    },
   ): Promise<OrderRow | null> {
     const [row] = await db
       .update(orders)

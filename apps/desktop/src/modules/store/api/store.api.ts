@@ -8,6 +8,7 @@ import type {
   PageData,
   Store,
   StoreGoods,
+  UpdateStoreGoodsInput,
 } from "@restaurant/shared";
 import { http } from "@/api/http";
 
@@ -22,4 +23,10 @@ export const storeApi = {
   optionGroups: (goodsId: string) => http.get<OptionGroup[]>(`/store/goods/${goodsId}/option-groups`),
   /** 桌台档案（前置依赖：桌台档案配置接口） */
   tables: (storeId: string) => http.get<DiningTable[]>(`/store/stores/${storeId}/tables`),
+  /**
+   * 沽清 / 恢复在售（卖完由店员手工置，设计口径见《业务场景与领域设计》）。
+   * 仅改 status，不碰价格；后端校验数据范围与品牌资格。
+   */
+  updateStoreGoods: (storeId: string, storeGoodsId: string, input: UpdateStoreGoodsInput) =>
+    http.patch<StoreGoods>(`/store/stores/${storeId}/goods/${storeGoodsId}`, input),
 };
