@@ -18,7 +18,10 @@ import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
 import { orderAdjustmentRouter } from "./modules/order/order-adjustment.route.js";
 import { orderRouter } from "./modules/order/order.index.js";
+import { printRouter } from "./modules/print/print.index.js";
 import { reportRouter } from "./modules/report/report.index.js";
+import { stockRouter } from "./modules/stock/stock.index.js";
+import { settlementRouter } from "./modules/settlement/settlement.index.js";
 import { storeRouter } from "./modules/store/store.index.js";
 
 export function createApp(): Express {
@@ -58,6 +61,9 @@ export function createApp(): Express {
   app.use(`${api}/order-adjustments`, orderAdjustmentRouter);
   app.use(`${api}/kds`, kdsRouter);
   app.use(`${api}/reports`, reportRouter);
+  app.use(`${api}/stock`, stockRouter);
+  app.use(`${api}/print`, printRouter);
+  app.use(`${api}/settlements`, settlementRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

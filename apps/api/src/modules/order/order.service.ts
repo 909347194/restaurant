@@ -5,6 +5,8 @@
 import {
   ERROR_CODES,
   ORDER_STATUS_TRANSITIONS,
+  SOCKET_EVENTS,
+  beijingBizDate,
   type CreateOrderInput,
   type ListOrdersQuery,
   type ModifierSnapshot,
@@ -16,7 +18,11 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
+import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
+import { emitToStore } from "../../infra/socket/socket.gateway.js";
+import { deductForOrderTx } from "../stock/stock.index.js";
+import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, storeGoods } from "../store/store.table.js";
@@ -25,7 +31,7 @@ import { adjustmentRepo } from "./order-adjustment.repo.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
 import { orderRepo } from "./order.repo.js";
-import { orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
+import { orderItems, orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
 
 /** 金额保留两位小数（四舍五入） */
 function money(value: number): number {
@@ -287,6 +293,10 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
     const row = locked as OrderRow;
     assertStoreInScope(scope, row.storeId);
 
+    // 日结闸门：按订单业务归属日（下单时的北京自然日）判断，与资金日报收录口径一致。
+    // 跨日单（昨天下单今天收款）归属昨天，只受昨天的日结锁定约束；advisory lock 防并发漏判。
+    await assertDayWritable(row.storeId, tx, beijingBizDate(row.createdAt));
+
     if (row.status !== "CREATED") {
       throw new BusinessError(
         ERROR_CODES.CONFLICT,
@@ -322,11 +332,57 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       receivedAmount: String(received),
       changeAmount: String(money(received - total)),
     });
+
+    // 收款业务事件：同事务内按订单行扣减库存。库存是参考值，异常只告警、不回滚收款。
+    const itemRows = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
+    const lines = itemRows
+      .filter((item) => item.goodsId)
+      .map((item) => ({
+        goodsId: item.goodsId!,
+        quantity:
+          item.pricingType === "WEIGHTED" && item.weight ? Number(item.weight) : item.quantity,
+      }));
+    try {
+      await deductForOrderTx(tx, {
+        storeId: row.storeId,
+        refId: id,
+        operatorId: paidBy,
+        operatorName: operator.name,
+        lines,
+      });
+    } catch (err) {
+      pinoLogger.warn({ err, orderId: id }, "stock deduction event failed; payment kept");
+    }
     return updated!;
   });
 
   const items = await orderRepo.listItems(id);
-  return toOrder(result, items);
+  const order = toOrder(result, items);
+
+  // 事务已提交 → 推送新单到本店 KDS Room。传输异常不影响已成功的收款。
+  pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_NEW);
+  return order;
+}
+
+/**
+ * 把工单摘要推送到门店 Room（KDS 实时接单/状态流转）。
+ * 推送是 Best-Effort：网关未初始化或广播异常都不能回滚已提交的业务事务。
+ */
+function pushKdsEvent(
+  order: Order,
+  event: typeof SOCKET_EVENTS.KDS_TICKET_NEW | typeof SOCKET_EVENTS.KDS_TICKET_CHANGED,
+): void {
+  if (order.status !== "PAID" && order.status !== "PREPARING" && order.status !== "COMPLETED") return;
+  try {
+    emitToStore(order.storeId, event, {
+      storeId: order.storeId,
+      orderId: order.id,
+      orderNo: order.orderNo,
+      status: order.status,
+    });
+  } catch {
+    // 传输层失败静默：客户端仍有首次拉取 + 定期兜底，不因推送抖动影响业务。
+  }
 }
 
 /**
@@ -373,5 +429,9 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   });
 
   const items = await orderRepo.listItems(id);
-  return toOrder(result, items);
+  const order = toOrder(result, items);
+
+  // 事务已提交 → 广播状态变更给同店所有 KDS 大屏（多屏同步接单/完成）。
+  pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  return order;
 }

@@ -227,3 +227,64 @@ export const payrollQuerySchema = z.object({
   storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
 });
 export type PayrollQuery = z.infer<typeof payrollQuerySchema>;
+
+/**
+ * 成本分析查询：与销售报表同日期口径，趋势固定按北京自然日。
+ * 成本事实源在 API：食材成本来自库存 SALE/RETURN 流水，人员成本来自在职员工月薪。
+ */
+export const costReportQuerySchema = z
+  .object({
+    startDate: isoDateSchema.optional(),
+    endDate: isoDateSchema.optional(),
+    storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
+  })
+  .refine((v) => !v.startDate || !v.endDate || v.startDate <= v.endDate, {
+    message: "开始日期不能晚于结束日期",
+    path: ["startDate"],
+  })
+  .refine((v) => withinMaxSpan(v.startDate, v.endDate), {
+    message: `查询区间不能超过 ${MAX_REPORT_SPAN_DAYS} 天`,
+    path: ["endDate"],
+  });
+export type CostReportQuery = z.infer<typeof costReportQuerySchema>;
+
+/** 门店成本行：净销售额来自销售/售后口径，成本来自库存流水与月薪汇总。 */
+export const costStoreSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  orderCount: z.number().int(),
+  netAmount: z.number(),
+  goodsCost: z.number(),
+  laborCost: z.number(),
+  grossProfit: z.number(),
+  costRate: z.number(),
+});
+export type CostStore = z.infer<typeof costStoreSchema>;
+
+/** 成本趋势点：人员成本按区间自然日平均分摊，避免月薪曲线失真。 */
+export const costTrendPointSchema = z.object({
+  label: z.string(),
+  netAmount: z.number(),
+  goodsCost: z.number(),
+  laborCost: z.number(),
+  grossProfit: z.number(),
+});
+export type CostTrendPoint = z.infer<typeof costTrendPointSchema>;
+
+export const costReportSchema = z.object({
+  range: z.object({ startDate: z.string(), endDate: z.string() }),
+  summary: z.object({
+    orderCount: z.number().int(),
+    totalAmount: z.number(),
+    refundAmount: z.number(),
+    discountAmount: z.number(),
+    netAmount: z.number(),
+    goodsCost: z.number(),
+    laborCost: z.number(),
+    grossProfit: z.number(),
+    costRate: z.number(),
+  }),
+  trend: z.array(costTrendPointSchema),
+  byStore: z.array(costStoreSchema),
+});
+export type CostReport = z.infer<typeof costReportSchema>;

@@ -9,6 +9,7 @@ import { Router } from "express";
 import { PAGE_ACCESS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
 import {
+  getCostReportHandler,
   getFundsDailyDetailsHandler,
   getFundsDailyHandler,
   getSalesReportHandler,
@@ -32,3 +33,5 @@ reportRouter.get(
   requireRoles(...PAGE_ACCESS.fundsDaily),
   getFundsDailyDetailsHandler,
 );
+/** 成本分析：店外管理端只读，与 PAGE_VISIBILITY.reportCost 一一对应。 */
+reportRouter.get("/cost", requireRoles(...PAGE_ACCESS.reportCost), getCostReportHandler);

@@ -1,0 +1,534 @@
+/**
+ * print 业务逻辑：打印设备管理 + 打印任务状态机 + 人工确认/补打。
+ *
+ * 状态机（方案见 docs/design/2026-12-19-打印任务管理技术方案.md）：
+ * - PENDING → SENT → PRINTED / UNKNOWN / FAILED，合法流转由 shared 的 canTransitionPrintTask 校验；
+ * - L2 之前失败（FAILED_BEFORE_PRINT）回 PENDING 重试，超上限转 FAILED；
+ * - L2 之后无回执（UNKNOWN_AFTER_SEND / 超时扫描）转 UNKNOWN，**绝不自动重试**；
+ * - 结果未知/失败只能人工确认（resolve）或补打（reprint，新建任务）；
+ * - 所有回执按 taskNo 幂等，终态任务重复回执直接返回当前状态。
+ *
+ * 权限：HTTP 入口路由层 requireRoles(printManagement) + service 数据范围双重校验；
+ *       Socket 回执/下发由网关鉴权后传入 storeIds，service 不再读 ALS 身份。
+ */
+import {
+  ERROR_CODES,
+  PRINT_ACK_RESULT,
+  PRINT_ACK_TIMEOUT_MS,
+  PRINT_RESOLVE_DECISION,
+  PRINT_TASK_STATUS,
+  canTransitionPrintTask,
+  type CreatePrintTaskInput,
+  type CreatePrinterInput,
+  type ListPrintTasksQuery,
+  type ListPrintersQuery,
+  type PrintAckPayload,
+  type PrintDispatchPayload,
+  type PrintPrinter,
+  type PrintTask,
+  type PrintTaskEvent,
+  type PrintTaskStatus,
+  type ResolveTaskInput,
+  type UpdatePrinterInput,
+} from "@restaurant/shared";
+import { eq, sql } from "drizzle-orm";
+import { getContext } from "../../core/context/als.js";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { pinoLogger } from "../../core/middleware/logger.js";
+import { db } from "../../infra/db/client.js";
+import { employeeRepo } from "../employee/employee.repo.js";
+import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
+import { printTaskRepo, printerRepo } from "./print.repo.js";
+import {
+  printTaskEvents,
+  printTasks,
+  printPrinters,
+  type PrintPrinterRow,
+  type PrintTaskEventRow,
+  type PrintTaskRow,
+} from "./print.table.js";
+
+/** 事务句柄类型：与 order/stock 模块同口径 */
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** 终态判定（用显式比较，避免 Array.includes 的 TS 收窄问题） */
+function isTerminal(status: PrintTaskStatus): boolean {
+  return status === PRINT_TASK_STATUS.PRINTED
+    || status === PRINT_TASK_STATUS.UNKNOWN
+    || status === PRINT_TASK_STATUS.FAILED;
+}
+
+// ---------- 通用工具 ----------
+
+/** 当前操作人姓名快照（写审计），仅 HTTP 入口调用（ALS 上下文存在）。 */
+async function currentOperator(): Promise<{ id: string; name: string }> {
+  const ctx = getContext();
+  if (!ctx.userId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+  }
+  const operator = await employeeRepo.findById(ctx.userId);
+  if (!operator) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "操作人不存在", 401);
+  }
+  return { id: operator.id, name: operator.name };
+}
+
+/** 单号 PT-YYYYMMDD-6位序号，DB 序列兜底全局唯一（与采购单号同口径，北京自然日）。 */
+async function nextTaskNo(): Promise<string> {
+  const d = new Date(Date.now() + 8 * 3_600_000);
+  const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+  const result = await db.execute<{ seq: number }>(sql`select nextval('print_task_no_seq')::int as seq`);
+  const seq = (result as unknown as { rows: Array<{ seq: number }> }).rows[0]!.seq;
+  return `PT-${ymd}-${String(seq).padStart(6, "0")}`;
+}
+
+function iso(value: Date | null): string | null {
+  return value ? value.toISOString() : null;
+}
+
+function toEvent(row: PrintTaskEventRow): PrintTaskEvent {
+  return {
+    id: row.id,
+    fromStatus: (row.fromStatus as PrintTaskStatus | null) ?? null,
+    toStatus: row.toStatus as PrintTaskStatus,
+    reason: row.reason,
+    actor: row.actor,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toTask(
+  row: PrintTaskRow,
+  extra?: { storeName?: string; printerName?: string; events?: PrintTaskEvent[] },
+): PrintTask {
+  return {
+    id: row.id,
+    taskNo: row.taskNo,
+    storeId: row.storeId,
+    ...(extra?.storeName !== undefined ? { storeName: extra.storeName } : {}),
+    printerId: row.printerId,
+    ...(extra?.printerName !== undefined ? { printerName: extra.printerName } : {}),
+    bizType: row.bizType as PrintTask["bizType"],
+    bizNo: row.bizNo,
+    templateId: row.templateId,
+    payload: row.payload as Record<string, unknown>,
+    status: row.status as PrintTaskStatus,
+    attempt: row.attempt,
+    retryCount: row.retryCount,
+    rootTaskId: row.rootTaskId,
+    lastError: row.lastError,
+    dispatchedAt: iso(row.dispatchedAt),
+    ackAt: iso(row.ackAt),
+    printedAt: iso(row.printedAt),
+    operatorName: row.operatorName,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    ...(extra?.events !== undefined ? { events: extra.events } : {}),
+  };
+}
+
+function toPrinter(row: PrintPrinterRow, storeName?: string): PrintPrinter {
+  return {
+    id: row.id,
+    storeId: row.storeId,
+    ...(storeName !== undefined ? { storeName } : {}),
+    code: row.code,
+    name: row.name,
+    kind: row.kind as PrintPrinter["kind"],
+    host: row.host,
+    port: row.port,
+    profile: row.profile,
+    clientId: row.clientId,
+    status: row.status as PrintPrinter["status"],
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** 事务内推进状态 + 写审计；非法流转抛 409。 */
+async function transitionTx(
+  tx: DbTx,
+  task: PrintTaskRow,
+  to: PrintTaskStatus,
+  opts: {
+    reason?: string;
+    actor?: string;
+    patch?: Partial<typeof printTasks.$inferInsert>;
+  } = {},
+): Promise<PrintTaskRow> {
+  if (!canTransitionPrintTask(task.status as PrintTaskStatus, to)) {
+    throw new BusinessError(
+      ERROR_CODES.CONFLICT,
+      `打印任务状态不允许从 ${task.status} 流转到 ${to}`,
+      409,
+    );
+  }
+  const [updated] = await tx
+    .update(printTasks)
+    .set({ status: to, updatedAt: new Date(), ...opts.patch })
+    .where(eq(printTasks.id, task.id))
+    .returning();
+  await tx.insert(printTaskEvents).values({
+    taskId: task.id,
+    fromStatus: task.status,
+    toStatus: to,
+    reason: opts.reason ?? null,
+    actor: opts.actor ?? null,
+  });
+  return updated!;
+}
+
+// ---------- 打印设备 ----------
+
+export async function listPrinters(query: ListPrintersQuery): Promise<{ list: PrintPrinter[]; total: number }> {
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  if (scope.storeIds.length === 0) return { list: [], total: 0 };
+  const { rows, total } = await printerRepo.list(scope.storeIds, query);
+  return { list: rows.map((r) => toPrinter(r.printer, r.storeName)), total };
+}
+
+export async function createPrinter(input: CreatePrinterInput): Promise<PrintPrinter> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, input.storeId);
+  if (await printerRepo.findByCode(input.storeId, input.code)) {
+    throw new BusinessError(ERROR_CODES.CONFLICT, "该门店下设备编码已存在", 409);
+  }
+  const [row] = await db
+    .insert(printPrinters)
+    .values({
+      storeId: input.storeId,
+      code: input.code,
+      name: input.name,
+      kind: input.kind,
+      host: input.host ?? null,
+      port: input.port ?? null,
+      profile: input.profile ?? null,
+      clientId: input.clientId ?? null,
+    })
+    .returning();
+  return toPrinter(row!);
+}
+
+export async function updatePrinter(input: UpdatePrinterInput): Promise<PrintPrinter> {
+  const scope = await resolveStoreScope();
+  const current = await printerRepo.findById(input.id);
+  if (!current) throw new BusinessError(ERROR_CODES.NOT_FOUND, "打印设备不存在", 404);
+  assertStoreInScope(scope, current.storeId);
+
+  if (input.code && input.code !== current.code) {
+    if (await printerRepo.findByCode(current.storeId, input.code)) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "该门店下设备编码已存在", 409);
+    }
+  }
+  const { id, ...changes } = input;
+  const [row] = await db
+    .update(printPrinters)
+    .set({
+      ...changes,
+      ...(changes.status !== undefined ? { status: changes.status } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(printPrinters.id, id))
+    .returning();
+  return toPrinter(row!);
+}
+
+// ---------- 打印任务查询 ----------
+
+export async function listTasks(query: ListPrintTasksQuery): Promise<{ list: PrintTask[]; total: number }> {
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  if (scope.storeIds.length === 0) return { list: [], total: 0 };
+  const { rows, total } = await printTaskRepo.list(scope.storeIds, query);
+  return {
+    list: rows.map((r) => toTask(r.task, { storeName: r.storeName, printerName: r.printerName })),
+    total,
+  };
+}
+
+export async function getTask(id: string): Promise<PrintTask> {
+  const scope = await resolveStoreScope();
+  const detail = await printTaskRepo.findDetail(id);
+  if (!detail) throw new BusinessError(ERROR_CODES.NOT_FOUND, "打印任务不存在", 404);
+  assertStoreInScope(scope, detail.task.storeId);
+  const events = (await printTaskRepo.listEvents(id)).map(toEvent);
+  return toTask(detail.task, {
+    storeName: detail.storeName,
+    printerName: detail.printerName,
+    events,
+  });
+}
+
+// ---------- 创建任务（业务事件 / 管理端均可调用） ----------
+
+/**
+ * 创建 PENDING 打印任务。业务事件（如结账）调用时应传 storeIds 明确的上下文；
+ * HTTP 管理端调用时走 ALS 身份。printer 须属该门店且启用。
+ */
+export async function createPrintTask(
+  input: CreatePrintTaskInput,
+  opts: { operatorId?: string; operatorName?: string } = {},
+): Promise<PrintTask> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, input.storeId);
+  const printer = await printerRepo.findById(input.printerId);
+  if (!printer || printer.storeId !== input.storeId) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "打印机不属于该门店", 400);
+  }
+  if (printer.status !== "ENABLED") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "打印设备已停用", 400);
+  }
+
+  let operator = opts.operatorId && opts.operatorName
+    ? { id: opts.operatorId, name: opts.operatorName }
+    : null;
+  if (!operator) operator = await currentOperator();
+
+  const taskNo = await nextTaskNo();
+  const row = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(printTasks)
+      .values({
+        taskNo,
+        storeId: input.storeId,
+        printerId: input.printerId,
+        bizType: input.bizType,
+        bizNo: input.bizNo,
+        templateId: input.templateId,
+        payload: input.payload,
+        status: PRINT_TASK_STATUS.PENDING,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      })
+      .returning();
+    await tx.insert(printTaskEvents).values({
+      taskId: created!.id,
+      fromStatus: null,
+      toStatus: PRINT_TASK_STATUS.PENDING,
+      reason: "任务创建",
+      actor: operator!.name,
+    });
+    return created!;
+  });
+  return toTask(row);
+}
+
+// ---------- 下发（Socket 网关调用） ----------
+
+/**
+ * 取某门店 PENDING 任务并原子置 SENT，返回下发 payload。
+ * 调用方（网关）拿到 payload 后 emit；若 emit 失败/无客户端，任务停在 SENT，
+ * 由超时扫描转 UNKNOWN，绝不自动重投已下发任务。
+ */
+export async function dispatchPending(storeId: string): Promise<PrintDispatchPayload[]> {
+  const pending = await printTaskRepo.listPendingByStore(storeId);
+  if (pending.length === 0) return [];
+  const payloads: PrintDispatchPayload[] = [];
+  await db.transaction(async (tx) => {
+    for (const task of pending) {
+      const printer = await tx
+        .select()
+        .from(printPrinters)
+        .where(eq(printPrinters.id, task.printerId))
+        .limit(1);
+      if (!printer[0] || printer[0].status !== "ENABLED") continue;
+      await transitionTx(tx, task, PRINT_TASK_STATUS.SENT, {
+        reason: "下发门店",
+        actor: "socket-gateway",
+        patch: { dispatchedAt: new Date() },
+      });
+      payloads.push({
+        taskNo: task.taskNo,
+        storeId: task.storeId,
+        printerId: task.printerId,
+        printerCode: printer[0].code,
+        kind: printer[0].kind as PrintDispatchPayload["kind"],
+        host: printer[0].host,
+        port: printer[0].port,
+        profile: printer[0].profile,
+        templateId: task.templateId,
+        data: task.payload as Record<string, unknown>,
+        attempt: task.attempt,
+      });
+    }
+  });
+  return payloads;
+}
+
+// ---------- 回执（Socket 网关调用，按 taskNo 幂等） ----------
+
+/** 查任务所属门店（网关用于回执越店校验） */
+export async function findTaskStoreByTaskNo(taskNo: string): Promise<string | null> {
+  const task = await printTaskRepo.findByTaskNo(taskNo);
+  return task?.storeId ?? null;
+}
+
+/**
+ * 处理门店回执。终态任务重复回执直接返回当前状态（幂等）；
+ * 仅 SENT 状态接受回执。三种结果严格按"发出前后"边界处理。
+ */
+export async function handlePrintAck(payload: PrintAckPayload): Promise<PrintTask> {
+  const task = await printTaskRepo.findByTaskNo(payload.taskNo);
+  if (!task) throw new BusinessError(ERROR_CODES.NOT_FOUND, "打印任务不存在", 404);
+
+  // 幂等：终态不再推进
+  if (isTerminal(task.status as PrintTaskStatus)) {
+    return toTask(task);
+  }
+  // 非 SENT（如仍 PENDING）不接受回执
+  if (task.status !== PRINT_TASK_STATUS.SENT) {
+    return toTask(task);
+  }
+
+  const result = payload.result;
+  const updated = await db.transaction(async (tx) => {
+    if (result === PRINT_ACK_RESULT.PRINTED) {
+      return transitionTx(tx, task, PRINT_TASK_STATUS.PRINTED, {
+        reason: payload.reason ?? "门店回执：已打印",
+        actor: "desktop-ack",
+        patch: { ackAt: new Date(), printedAt: new Date(), lastError: null },
+      });
+    }
+    if (result === PRINT_ACK_RESULT.FAILED_BEFORE_PRINT) {
+      // L2 之前失败：未超上限回 PENDING 自动重试；达上限转 FAILED 交人工
+      if (task.retryCount < task.maxRetry) {
+        return transitionTx(tx, task, PRINT_TASK_STATUS.PENDING, {
+          reason: payload.reason ?? "发出前失败，自动重试",
+          actor: "desktop-ack",
+          patch: { retryCount: task.retryCount + 1, lastError: payload.reason ?? null, dispatchedAt: null },
+        });
+      }
+      return transitionTx(tx, task, PRINT_TASK_STATUS.FAILED, {
+        reason: payload.reason ?? "重试次数耗尽",
+        actor: "desktop-ack",
+        patch: { ackAt: new Date(), lastError: payload.reason ?? "重试次数耗尽" },
+      });
+    }
+    // UNKNOWN_AFTER_SEND：数据已发出，无回执，禁止自动重试
+    return transitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
+      reason: payload.reason ?? "数据已发出但无出纸回执，转人工确认",
+      actor: "desktop-ack",
+      patch: { ackAt: new Date(), lastError: payload.reason ?? null },
+    });
+  });
+  return toTask(updated);
+}
+
+// ---------- 超时扫描（定时任务 / 手动触发） ----------
+
+/**
+ * SENT 超过 PRINT_ACK_TIMEOUT_MS 且无回执 → UNKNOWN（终态，禁止自动重试）。
+ * 由定时器调用；返回转为未知的任务号，便于告警。
+ */
+export async function markStaleSentAsUnknown(): Promise<string[]> {
+  const before = new Date(Date.now() - PRINT_ACK_TIMEOUT_MS);
+  const stale = await printTaskRepo.listStaleSent(before);
+  const changed: string[] = [];
+  await db.transaction(async (tx) => {
+    for (const task of stale) {
+      await transitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
+        reason: "下发后超时无回执，转人工确认（禁止自动重试）",
+        actor: "timeout-scanner",
+        patch: { lastError: "下发后超时无回执" },
+      });
+      changed.push(task.taskNo);
+    }
+  });
+  if (changed.length > 0) {
+    pinoLogger.warn({ count: changed.length }, "print tasks marked UNKNOWN by timeout scanner");
+  }
+  return changed;
+}
+
+// ---------- 人工确认 / 补打 ----------
+
+/** 人工确认结果未知任务：UNKNOWN → PRINTED / FAILED，说明必填。 */
+export async function resolveTask(id: string, input: ResolveTaskInput): Promise<PrintTask> {
+  const scope = await resolveStoreScope();
+  const operator = await currentOperator();
+  const task = await printTaskRepo.findById(id);
+  if (!task) throw new BusinessError(ERROR_CODES.NOT_FOUND, "打印任务不存在", 404);
+  assertStoreInScope(scope, task.storeId);
+  if (task.status !== PRINT_TASK_STATUS.UNKNOWN) {
+    throw new BusinessError(ERROR_CODES.CONFLICT, "仅结果未知的任务可人工确认", 409);
+  }
+
+  const to = input.decision === PRINT_RESOLVE_DECISION.PRINTED
+    ? PRINT_TASK_STATUS.PRINTED
+    : PRINT_TASK_STATUS.FAILED;
+  const updated = await db.transaction(async (tx) => {
+    return transitionTx(tx, task, to, {
+      reason: `人工确认：${input.note}`,
+      actor: operator.name,
+      patch:
+        to === PRINT_TASK_STATUS.PRINTED
+          ? { printedAt: new Date(), ackAt: new Date(), lastError: null }
+          : { lastError: input.note },
+    });
+  });
+  return toTask(updated);
+}
+
+/**
+ * 补打：源任务须为 UNKNOWN/FAILED，生成新任务（新 task_no、attempt+1、root_task_id 链接），
+ * 而非复用 task_no——客户端按 task_no 本地去重，复用会被判为重复而拒绝打印。
+ */
+export async function reprintTask(
+  id: string,
+  input: { note?: string },
+  opts: { operatorId?: string; operatorName?: string } = {},
+): Promise<PrintTask> {
+  const scope = await resolveStoreScope();
+  let operator = opts.operatorId && opts.operatorName
+    ? { id: opts.operatorId, name: opts.operatorName }
+    : null;
+  if (!operator) operator = await currentOperator();
+
+  const source = await printTaskRepo.findById(id);
+  if (!source) throw new BusinessError(ERROR_CODES.NOT_FOUND, "打印任务不存在", 404);
+  assertStoreInScope(scope, source.storeId);
+  const sourceStatus = source.status as PrintTaskStatus;
+  if (sourceStatus !== PRINT_TASK_STATUS.UNKNOWN && sourceStatus !== PRINT_TASK_STATUS.FAILED) {
+    throw new BusinessError(ERROR_CODES.CONFLICT, "仅结果未知或失败的任务可补打", 409);
+  }
+
+  const taskNo = await nextTaskNo();
+  const rootTaskId = source.rootTaskId ?? source.id;
+  const row = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(printTasks)
+      .values({
+        taskNo,
+        storeId: source.storeId,
+        printerId: source.printerId,
+        bizType: source.bizType,
+        bizNo: source.bizNo,
+        templateId: source.templateId,
+        payload: source.payload,
+        status: PRINT_TASK_STATUS.PENDING,
+        attempt: source.attempt + 1,
+        rootTaskId,
+        operatorId: operator!.id,
+        operatorName: operator!.name,
+      })
+      .returning();
+    await tx.insert(printTaskEvents).values({
+      taskId: created!.id,
+      fromStatus: null,
+      toStatus: PRINT_TASK_STATUS.PENDING,
+      reason: `补打自 ${source.taskNo}${input.note ? `：${input.note}` : ""}`,
+      actor: operator!.name,
+    });
+    // 源任务也留一条补打去向审计
+    await tx.insert(printTaskEvents).values({
+      taskId: source.id,
+      fromStatus: source.status,
+      toStatus: source.status,
+      reason: `已发起补打，新任务 ${taskNo}`,
+      actor: operator!.name,
+    });
+    return created!;
+  });
+  return toTask(row);
+}

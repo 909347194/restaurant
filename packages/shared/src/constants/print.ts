@@ -1,7 +1,140 @@
 /**
- * 打印桥常量（D8）：云端任务派发 + 门店打印桥执行。
- * 任务状态机 PENDING → SENT → PRINTED；失败可恢复重试有上限，超限 DEAD。
+ * 打印链路契约（前后端单一事实源）。
+ * 架构依据：《系统架构设计》§7.1 打印链路 / §7.2 实时推送。
+ *
+ * 本文件并存两层口径，分别服务两个操作面，互不覆盖：
+ * - 【任务层 / 云端权威 + 店外管理端】PRINT_TASK_*：状态机含 UNKNOWN，
+ *   发出前失败可自动重试（回 PENDING）；数据已发出后无回执只能转 UNKNOWN，
+ *   禁止自动重试——热敏打印非 exactly-once，重投即重复出纸；结果未知由管理端人工确认后补打新任务。
+ * - 【执行层 / 店内 desktop 打印桥】PRINT_JOB_* / PRINT_DEVICE_* / PRINT_API_PATHS：
+ *   门店设备的角色、传输、状态、心跳、补拉与回执路径，是任务在门店侧的落地视图。
+ *
+ * 两套建模指向同一条打印链路：任务层是云端权威，执行层是门店视图；
+ * 迁移方向是执行层对齐任务层的状态语义（UNKNOWN 取代 DEAD，回执区分发出前/后）。
  */
+
+// ==================== 任务层：云端权威 + 店外管理端 ====================
+
+/** 打印任务状态 */
+export const PRINT_TASK_STATUS = Object.freeze({
+  /** 待下发（业务事件创建 / 发出前失败回退 / 补打新建） */
+  PENDING: "PENDING",
+  /** 已下发给门店，等待出纸回执 */
+  SENT: "SENT",
+  /** 已收到出纸回执（终态） */
+  PRINTED: "PRINTED",
+  /** 结果未知：数据已发出但无回执（终态，禁止自动重试，待人工确认） */
+  UNKNOWN: "UNKNOWN",
+  /** 失败待处理：重试耗尽或人工判定未出纸（终态，只能人工补打） */
+  FAILED: "FAILED",
+} as const);
+export type PrintTaskStatus = (typeof PRINT_TASK_STATUS)[keyof typeof PRINT_TASK_STATUS];
+
+/** 终态集合：这些状态不再被后台自动推进 */
+export const PRINT_TASK_TERMINAL_STATUSES: readonly PrintTaskStatus[] = Object.freeze([
+  PRINT_TASK_STATUS.PRINTED,
+  PRINT_TASK_STATUS.UNKNOWN,
+  PRINT_TASK_STATUS.FAILED,
+]);
+
+/** 状态合法流转表（单一事实源）：service 校验与测试共用，杜绝各处硬编码。 */
+export const PRINT_TASK_TRANSITIONS: Readonly<Record<PrintTaskStatus, readonly PrintTaskStatus[]>> =
+  Object.freeze({
+    PENDING: [PRINT_TASK_STATUS.SENT],
+    SENT: [
+      PRINT_TASK_STATUS.PRINTED,
+      PRINT_TASK_STATUS.PENDING, // 发出前失败回退重试
+      PRINT_TASK_STATUS.UNKNOWN, // 无回执超时
+      PRINT_TASK_STATUS.FAILED, // 失败（如客户端明确报失败且不再重试）
+    ],
+    PRINTED: [],
+    UNKNOWN: [PRINT_TASK_STATUS.PRINTED, PRINT_TASK_STATUS.FAILED], // 仅人工确认
+    FAILED: [],
+  });
+
+export function canTransitionPrintTask(from: PrintTaskStatus, to: PrintTaskStatus): boolean {
+  return (PRINT_TASK_TRANSITIONS[from] ?? []).includes(to);
+}
+
+/** 状态中文名（管理端展示统一口径） */
+export const PRINT_TASK_STATUS_LABELS: Readonly<Record<PrintTaskStatus, string>> = Object.freeze({
+  PENDING: "待下发",
+  SENT: "已下发",
+  PRINTED: "已打印",
+  UNKNOWN: "结果未知",
+  FAILED: "失败待处理",
+});
+
+/** 打印设备类型 */
+export const PRINT_PRINTER_KIND = Object.freeze({
+  FRONT: "FRONT",
+  KITCHEN: "KITCHEN",
+  LABEL: "LABEL",
+} as const);
+export type PrintPrinterKind = (typeof PRINT_PRINTER_KIND)[keyof typeof PRINT_PRINTER_KIND];
+export const PRINT_PRINTER_KIND_LABELS: Readonly<Record<PrintPrinterKind, string>> = Object.freeze({
+  FRONT: "前台小票机",
+  KITCHEN: "后厨厨单",
+  LABEL: "标签机",
+});
+
+/** 打印设备状态 */
+export const PRINT_PRINTER_STATUS = Object.freeze({
+  ENABLED: "ENABLED",
+  DISABLED: "DISABLED",
+} as const);
+export type PrintPrinterStatus = (typeof PRINT_PRINTER_STATUS)[keyof typeof PRINT_PRINTER_STATUS];
+
+/** 业务单据类型：打印任务由哪类业务事件触发 */
+export const PRINT_BIZ_TYPE = Object.freeze({
+  RECEIPT: "RECEIPT",
+  KITCHEN: "KITCHEN",
+  REFUND: "REFUND",
+  OTHER: "OTHER",
+} as const);
+export type PrintBizType = (typeof PRINT_BIZ_TYPE)[keyof typeof PRINT_BIZ_TYPE];
+export const PRINT_BIZ_TYPE_LABELS: Readonly<Record<PrintBizType, string>> = Object.freeze({
+  RECEIPT: "结账单",
+  KITCHEN: "后厨单",
+  REFUND: "退款单",
+  OTHER: "其他",
+});
+
+/** 门店回执结果：L2 之前失败可重试；L2 之后无回执只能 UNKNOWN。 */
+export const PRINT_ACK_RESULT = Object.freeze({
+  /** 已出纸成功 */
+  PRINTED: "PRINTED",
+  /** 数据交给打印机之前失败（open 失败/离线/缺纸）——可自动重试 */
+  FAILED_BEFORE_PRINT: "FAILED_BEFORE_PRINT",
+  /** 数据已发出但无法确认是否出纸——禁止自动重试 */
+  UNKNOWN_AFTER_SEND: "UNKNOWN_AFTER_SEND",
+} as const);
+export type PrintAckResult = (typeof PRINT_ACK_RESULT)[keyof typeof PRINT_ACK_RESULT];
+
+/** 自动重试上限：发出前失败累计到上限转 FAILED，交人工处理 */
+export const PRINT_MAX_AUTO_RETRY = 3;
+
+/** SENT 多久没收到回执转 UNKNOWN（毫秒）：默认 60 秒 */
+export const PRINT_ACK_TIMEOUT_MS = 60_000;
+
+/** 人工确认决策 */
+export const PRINT_RESOLVE_DECISION = Object.freeze({
+  PRINTED: "PRINTED",
+  FAILED: "FAILED",
+} as const);
+export type PrintResolveDecision = (typeof PRINT_RESOLVE_DECISION)[keyof typeof PRINT_RESOLVE_DECISION];
+
+/** 管理端口径说明：与门店打印职责边界一次性讲清 */
+export const PRINT_SCOPE_NOTE =
+  "打印任务由云端统一生成并下发，门店桌面端执行并回执；管理后台只做设备配置、异常确认与补打审批，不直连门店硬件。" +
+  "数据交给打印机之前失败可自动重试，发出后无回执一律标记结果未知、禁止自动重试，须人工确认后补打。";
+
+/**
+ * 任务层 Socket.IO 事件名定义在 constants/socket.ts（SOCKET_EVENTS / SOCKET_CLIENT_EVENTS），
+ * 门店 Room 与 printClientRoom 同在 socket.ts，避免重复导出。本文件不再定义任务层事件名。
+ */
+
+// ==================== 执行层：店内 desktop 打印桥 ====================
 
 /** 打印机角色（路由用）：后厨单 / 顾客小票 / 交班单 */
 export const PRINT_DEVICE_ROLES = ["KOT", "RECEIPT", "SHIFT"] as const;
@@ -48,7 +181,11 @@ export const PRINT_JOB_TYPE_LABELS: Record<PrintJobType, string> = {
 export const PRINT_JOB_REF_TYPES = ["ORDER", "CASH_SHIFT_REPORT"] as const;
 export type PrintJobRefType = (typeof PRINT_JOB_REF_TYPES)[number];
 
-/** 任务状态机：服务端唯一权威队列，状态不删改 */
+/**
+ * 门店执行面任务状态（desktop 打印桥视角）。
+ * 注意：任务层以 PRINT_TASK_STATUS 为云端权威；DEAD 仅为旧执行面本地概念，
+ * 迁移后「无回执」应在任务层转 UNKNOWN 交人工确认，禁止在门店侧自动重投。
+ */
 export const PRINT_JOB_STATUSES = ["PENDING", "SENT", "PRINTED", "FAILED", "DEAD"] as const;
 export type PrintJobStatus = (typeof PRINT_JOB_STATUSES)[number];
 
@@ -67,7 +204,7 @@ export type PrintPaperWidth = (typeof PRINT_PAPER_WIDTHS)[number];
 /** 打印文本编码：中文热敏机实测走 GB18030（S4 验收项） */
 export const PRINT_DEFAULT_ENCODING = "gb18030";
 
-/** 重试策略：指数退避、有上限，超限转 DEAD 人工告警 */
+/** 重试策略：指数退避、有上限，超限转 DEAD 人工告警（门店执行面本地视图） */
 export const PRINT_RETRY_POLICY = {
   /** 单任务最大尝试次数 */
   maxAttempts: 5,
@@ -80,7 +217,7 @@ export const PRINT_RETRY_POLICY = {
 /** 设备心跳周期（毫秒） */
 export const PRINT_HEARTBEAT_INTERVAL_MS = 30_000;
 
-/** Socket.IO 事件名：设备凭证握手入 store:{storeId} 房间，服务端推 print:job，客户端回 print:ack */
+/** 执行面 Socket.IO 事件名：设备凭证握手入 store:{storeId} 房间，服务端推 print:job，客户端回 print:ack */
 export const PRINT_SOCKET_EVENTS = {
   JOB: "print:job",
   ACK: "print:ack",

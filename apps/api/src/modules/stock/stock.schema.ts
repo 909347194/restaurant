@@ -1,0 +1,23 @@
+/** stock 模块 Zod 出入参：全部来自 @restaurant/shared（前后端同一份规则）。 */
+export {
+  adjustInventorySchema,
+  type AdjustInventoryInput,
+  createPurchaseItemSchema,
+  createPurchaseSchema,
+  purchaseItemSchema,
+  purchaseOrderSchema,
+  listPurchasesQuerySchema,
+  inventorySchema,
+  listInventoryQuerySchema,
+  inventoryMovementSchema,
+  listInventoryMovementsQuerySchema,
+  type CreatePurchaseItemInput,
+  type CreatePurchaseInput,
+  type PurchaseItem,
+  type PurchaseOrder,
+  type ListPurchasesQuery,
+  type Inventory,
+  type ListInventoryQuery,
+  type InventoryMovement,
+  type ListInventoryMovementsQuery,
+} from "@restaurant/shared";

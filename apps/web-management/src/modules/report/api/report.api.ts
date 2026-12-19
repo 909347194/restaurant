@@ -1,4 +1,6 @@
 import type {
+  CostReport,
+  CostReportQuery,
   FundsDailyDetailsQuery,
   FundsDailyDetailsReport,
   FundsDailyQuery,
@@ -15,4 +17,6 @@ export const reportApi = {
     http.get<FundsDailyReport>('/reports/funds-daily', { params: query }),
   fundsDailyDetails: (query: FundsDailyDetailsQuery) =>
     http.get<FundsDailyDetailsReport>('/reports/funds-daily/details', { params: query }),
+  /** 成本分析：店外管理端只读，食材成本由 API 内库存业务事件事实聚合，前端不自行拼成本 */
+  cost: (query: CostReportQuery) => http.get<CostReport>('/reports/cost', { params: query }),
 }

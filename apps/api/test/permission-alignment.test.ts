@@ -110,6 +110,33 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,
     ]);
+    expect([...PAGE_ACCESS.reportCost]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_ACCESS.stockPurchases]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
+    expect([...PAGE_ACCESS.stockPurchasesRead]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.FINANCE,
+    ]);
+    expect([...PAGE_ACCESS.stockAdjust]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
+    expect([...PAGE_ACCESS.printManagement]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
+    expect([...PAGE_ACCESS.dailySettlement]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+    ]);
+    expect([...PAGE_ACCESS.dailySettlementRead]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.FINANCE,
+    ]);
 
     for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -166,6 +193,10 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).toContain("PAGE_ACCESS.reportSales");
     expect(src).toContain("PAGE_ACCESS.orderAdjustments");
     expect(src).toContain("PAGE_ACCESS.fundsDaily");
+    expect(src).toContain("PAGE_ACCESS.stockPurchasesRead");
+    expect(src).toContain("PAGE_ACCESS.printManagement");
+    expect(src).toContain("PAGE_ACCESS.dailySettlementRead");
+    // stockAdjust 是库存页内按钮级门槛（无独立路由），其引用由下方后端路由断言与库存页组件保证
   });
 
   it("routes.ts 的静态页面门槛均引用矩阵，不再硬编码角色数组", () => {
@@ -196,7 +227,14 @@ describe("权限对齐：防硬编码漂移", () => {
       ["../src/modules/finance/finance.route.ts", "PAGE_ACCESS.financePayroll"],
       ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportSales"],
       ["../src/modules/report/report.route.ts", "PAGE_ACCESS.fundsDaily"],
+      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportCost"],
       ["../src/modules/order/order-adjustment.route.ts", "PAGE_ACCESS.orderAdjustments"],
+      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockPurchases"],
+      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockPurchasesRead"],
+      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockAdjust"],
+      ["../src/modules/print/print.route.ts", "PAGE_ACCESS.printManagement"],
+      ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlement"],
+      ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlementRead"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);
@@ -211,6 +249,13 @@ describe("权限对齐：运行时行为", () => {
     ["reportSales", [...PAGE_ACCESS.reportSales]],
     ["orderAdjustments", [...PAGE_ACCESS.orderAdjustments]],
     ["fundsDaily", [...PAGE_ACCESS.fundsDaily]],
+    ["reportCost", [...PAGE_ACCESS.reportCost]],
+    // B1：采购单 GET 读门槛——财务纳入放行；写门槛（stockPurchases/stockAdjust）由 stock.test.ts 逐角色覆盖
+    ["stockPurchasesRead", [...PAGE_ACCESS.stockPurchasesRead]],
+    // 打印管理：GET /print/tasks 静态门槛，超管 + 店长放行，其余 403
+    ["printManagement", [...PAGE_ACCESS.printManagement]],
+    // 日结单读：GET /settlements 门槛含财务；写门槛（dailySettlement）由 settlement.test.ts 逐角色覆盖
+    ["dailySettlementRead", [...PAGE_ACCESS.dailySettlementRead]],
   ];
 
   it("矩阵内角色放行、矩阵外角色 403——全部角色逐一验证", async () => {
