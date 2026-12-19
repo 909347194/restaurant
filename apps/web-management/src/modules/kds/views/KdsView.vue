@@ -29,15 +29,13 @@ watch(storeList, (list) => {
 }, { immediate: true })
 const currentStore = computed(() => storeList.value.find((s) => s.id === storeId.value))
 
-// 实时事件只通知"哪家门店有变动"，列表数据仍由统一的 query 拉取（单一数据源，避免两套状态）。
-const liveSignal = ref(0)
+// 实时事件到达只 invalidate 统一数据源，不再用额外信号进 queryKey（避免一次事件触发双重拉取）。
 const refreshTickets = () => {
-  liveSignal.value += 1
   void queryClient.invalidateQueries({ queryKey: ['kds-tickets'] })
 }
 
 const { data: tickets, isPending, isError } = useQuery({
-  queryKey: computed(() => ['kds-tickets', storeId.value, liveSignal.value]),
+  queryKey: computed(() => ['kds-tickets', storeId.value]),
   queryFn: () => (storeId.value ? kdsApi.tickets({ storeId: storeId.value }) : Promise.resolve([])),
   // 断线兜底：仅在未连接时每 30 秒拉一次；实时连上后 refetchInterval 返回 false 关闭轮询。
   refetchInterval: () => (socketConnected.value ? false : 30_000),
