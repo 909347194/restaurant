@@ -5,7 +5,9 @@
  */
 import type { Pinia } from 'pinia'
 import type { Router } from 'vue-router'
+import { isTransientError } from '@/api/http'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
+import { reportApiError } from '@/shared/feedback/api-error'
 
 export function setupRouterGuard(router: Router, pinia: Pinia): void {
   router.beforeEach(async (to) => {
@@ -24,14 +26,18 @@ export function setupRouterGuard(router: Router, pinia: Pinia): void {
     if (!auth.isAuthenticated || !auth.user) {
       try {
         await auth.ensureSession()
-      } catch {
+      } catch (err) {
+        // 区分「瞬时故障」与「会话真失效」：断网/限流/5xx 不是登录过期，给出准确提示
+        if (isTransientError(err)) {
+          reportApiError(err instanceof Error ? err.message : '网络异常，请稍后重试')
+        }
         return { name: 'login', query: { redirect: to.fullPath } }
       }
     }
 
-    // 首次登录 / 被重置密码：强制先去改密
+    // 首次登录 / 被重置密码：强制先去改密（带上原目标页，改密成功后回跳）
     if (auth.user?.mustChangePassword && to.name !== 'change-password') {
-      return { name: 'change-password' }
+      return { name: 'change-password', query: { redirect: to.fullPath } }
     }
 
     // 功能权限码优先（与后端 requirePermission 同源）；无权限码的页面退回角色判定（纯前端可见性）

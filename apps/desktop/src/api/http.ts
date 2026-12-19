@@ -3,7 +3,8 @@
  * - 请求拦截注入 `Authorization: Bearer <accessToken>`；
  * - 响应拆包 `{ code, data, message }`：成功取 data，失败 message 统一提示；
  * - 401：Cookie 静默续期并重试原请求一次（并发 401 单飞刷新）；
- * - 续期失败：清内存令牌并触发全局会话失效回调（回登录页）。
+ * - 续期失败分级：会话确已失效（401）→ 清内存令牌并触发全局会话失效回调（回登录页）；
+ *   瞬时故障（断网/超时/429/5xx）→ 保留登录态，只提示稍后重试，不把用户踢回登录页。
  *
  * 令牌模型：access 仅内存；refresh 由后端经 HttpOnly Cookie 下发（withCredentials）。
  */
@@ -22,13 +23,21 @@ import { session } from "./session";
 export class ApiError extends Error {
   readonly code: number;
   readonly status: number;
+  /** true = 瞬时故障（网络/超时/429/5xx），不代表登录态失效，不触发清会话 */
+  readonly transient: boolean;
 
-  constructor(code: number, message: string, status: number) {
+  constructor(code: number, message: string, status: number, options?: { transient?: boolean }) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.transient = options?.transient ?? false;
   }
+}
+
+/** 是否为可重试的瞬时故障 */
+export function isTransientError(err: unknown): boolean {
+  return err instanceof ApiError && err.transient;
 }
 
 /** 生产构建通过 VITE_API_BASE_URL 指向云端服务；开发期留空走 Vite 代理（同源 /api） */
@@ -63,27 +72,47 @@ export function onSessionExpired(handler: () => void): void {
 
 /**
  * 静默续期（单飞）：
- * - 桌面端（Electron）由主进程统一持有 refresh token 并负责轮换，渲染层只通过 IPC 取新 access token，
- *   避免渲染层与打印桥并发刷新触发服务端重放检测；
+ * - 桌面端（Electron）由主进程统一持有 refresh token 并负责轮换（含瞬时故障退避重试），
+ *   渲染层只通过 IPC 取分级结果 { token, reason }，避免渲染层与打印桥并发刷新触发服务端重放检测；
+ *   主进程判定 expired → 会话失效；transient → 抛瞬时错误，保留登录态；
  * - 纯浏览器调试环境仍走 HttpOnly Cookie 直连刷新。
  */
 export function refreshSession(): Promise<string> {
   if (!refreshing) {
     refreshing = (async () => {
       if (isDesktop) {
-        const token = await desktop.auth.refresh();
-        if (!token) throw new ApiError(ERROR_CODES.TOKEN_EXPIRED, "登录已失效，请重新登录", 401);
+        const result = await desktop.auth.refresh();
+        if (result.token) {
+          session.setAccessToken(result.token);
+          return result.token;
+        }
+        if (result.reason === "transient") {
+          throw new ApiError(-1, "网络异常，请稍后重试", 0, { transient: true });
+        }
+        throw new ApiError(ERROR_CODES.TOKEN_EXPIRED, "登录已失效，请重新登录", 401);
+      }
+      try {
+        const res = await bare.post<ApiResponse<AccessTokenPayload>>("/auth/refresh");
+        const envelope = res.data;
+        const token = envelope.data?.accessToken;
+        if (envelope.code !== SUCCESS_CODE || !token) {
+          throw new ApiError(envelope.code, envelope.message || "登录已失效，请重新登录", res.status);
+        }
         session.setAccessToken(token);
         return token;
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        const status = err instanceof AxiosError ? (err.response?.status ?? 0) : 0;
+        if (status === 401) {
+          throw new ApiError(ERROR_CODES.TOKEN_EXPIRED, "登录已失效，请重新登录", 401);
+        }
+        throw new ApiError(
+          -1,
+          status === 429 ? "操作过于频繁，请稍后重试" : "网络异常，请检查网络后重试",
+          status,
+          { transient: true },
+        );
       }
-      const res = await bare.post<ApiResponse<AccessTokenPayload>>("/auth/refresh");
-      const envelope = res.data;
-      const token = envelope.data?.accessToken;
-      if (envelope.code !== SUCCESS_CODE || !token) {
-        throw new ApiError(envelope.code, envelope.message || "登录已失效，请重新登录", res.status);
-      }
-      session.setAccessToken(token);
-      return token;
     })().finally(() => {
       refreshing = null;
     });
@@ -136,7 +165,12 @@ client.interceptors.response.use(
         const accessToken = await refreshSession();
         original.headers = { ...(original.headers ?? {}), Authorization: `Bearer ${accessToken}` };
         return client.request(original);
-      } catch {
+      } catch (refreshError) {
+        // 瞬时故障（断网/超时/限流/5xx）：保留登录态，只提示，网络恢复后用户重试即可
+        if (isTransientError(refreshError)) {
+          reportApiError(refreshError instanceof Error ? refreshError.message : "网络异常，请稍后重试");
+          return Promise.reject(refreshError);
+        }
         handleSessionExpired();
         return Promise.reject(new ApiError(ERROR_CODES.TOKEN_EXPIRED, "登录已失效，请重新登录", 401));
       }

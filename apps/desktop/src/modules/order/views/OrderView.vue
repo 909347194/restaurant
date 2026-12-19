@@ -5,7 +5,7 @@
  * 本会话订单按单展示快照与状态，未收款订单可取消（退菜最小形态）；
  * 支持换桌/改人数、并台、进入收款页。
  */
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
@@ -29,6 +29,7 @@ import { storeApi } from "@/modules/store/api/store.api";
 import { tableSessionApi } from "@/modules/session/api/session.api";
 import { orderApi } from "../api/order.api";
 import { createCartLine, toCreateOrderItems, type CartLine } from "../cart";
+import { loadCart, saveCart } from "../cart-storage";
 import OrderCart from "../components/OrderCart.vue";
 import SessionOrderList from "../components/SessionOrderList.vue";
 import ProductConfigDialog from "../components/ProductConfigDialog.vue";
@@ -83,6 +84,8 @@ const storeGoodsQuery = useQuery({
     return [...onSale, ...soldOut];
   },
   enabled: computed(() => Boolean(storeId.value)),
+  // 管理端/其他收银台随时可能沽清或恢复在售：后台 30s 刷新在售清单（落单时后端仍以实时状态校验为准）
+  refetchInterval: 30_000,
 });
 const products = computed<StoreGoods[]>(() => storeGoodsQuery.data.value ?? []);
 const onSaleProducts = computed(() => products.value.filter((item) => item.status === "ON_SALE"));
@@ -109,7 +112,19 @@ const visibleProducts = computed(() => onSaleProducts.value.filter(matchFilter))
 const visibleSoldOut = computed(() => soldOutProducts.value.filter(matchFilter));
 
 // ---------- 购物车 ----------
-const cart = ref<CartLine[]>([]);
+// 按桌台会话做会话级持久化（sessionStorage）：误刷新 / 渲染进程崩溃被主进程重载后，已选未落单的菜不丢
+const cart = ref<CartLine[]>(loadCart(sessionId.value));
+watch(
+  cart,
+  (lines) => {
+    saveCart(sessionId.value, lines);
+  },
+  { deep: true },
+);
+// 同一路由组件切换到另一桌台时，载入那一桌自己的购物车（各桌互不串）
+watch(sessionId, (id) => {
+  cart.value = loadCart(id);
+});
 
 function addLine(line: CartLine) {
   const existing = cart.value.find((item) => item.key === line.key);

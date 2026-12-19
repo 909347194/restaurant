@@ -44,6 +44,7 @@ const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name
 const { data, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['order-adjustments', params.value]),
   queryFn: () => adjustmentApi.list(params.value),
+  refetchInterval: 30_000,
 })
 const rows = computed<OrderAdjustment[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)

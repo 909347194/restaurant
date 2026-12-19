@@ -41,6 +41,7 @@ const params = computed(() => ({
 const { data, isPending, isFetching, isError, error } = useQuery({
   queryKey: computed(() => ['operation-logs', params.value]),
   queryFn: () => operationLogApi.list(params.value),
+  refetchInterval: 30_000,
 })
 const rows = computed<OperationLog[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)

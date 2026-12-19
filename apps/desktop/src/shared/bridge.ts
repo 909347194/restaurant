@@ -5,6 +5,7 @@
  */
 import {
   DEFAULT_BRIDGE_CONFIG,
+  type AuthRefreshResult,
   type BridgeConfig,
   type BridgeConfigInput,
   type BridgeStatus,
@@ -31,8 +32,12 @@ const browserFallback: DesktopApi = {
   version: async () => "browser-dev",
   auth: {
     capture: async () => false,
-    refresh: async () => null,
+    // 纯浏览器调试没有主进程会话：续期必然失败，按「会话失效」返回
+    refresh: async (): Promise<AuthRefreshResult> => ({ token: null, reason: "expired" }),
     clear: async () => undefined,
+    logout: async () => undefined,
+    markLogin: async () => undefined,
+    getLoginAt: async () => null,
   },
   bridge: {
     status: async () => offlineStatus,

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
  * 修改密码：首次登录 / 被重置密码后强制进入（守卫拦截，不可跳过）。
- * 校验复用 shared 的 changePasswordSchema；成功后解除 mustChangePassword 并回首页。
+ * 校验复用 shared 的 changePasswordSchema；成功后解除 mustChangePassword 并回跳原目标页（无则回首页）。
  */
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
@@ -34,13 +34,23 @@ const [confirmPassword, confirmAttrs] = defineField('confirmPassword')
 
 const authStore = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 const errorMessage = ref('')
+
+/** 登录后被守卫拦到改密页时带过来的原目标页（仅接受站内绝对路径，防止开放重定向） */
+function resolveRedirect(): string | null {
+  const raw = route.query.redirect
+  if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/change-password')) {
+    return raw
+  }
+  return null
+}
 
 const onSubmit = handleSubmit(async (values) => {
   errorMessage.value = ''
   try {
     await authStore.changePassword({ oldPassword: values.oldPassword, newPassword: values.newPassword })
-    await router.replace({ name: 'dashboard' })
+    await router.replace(resolveRedirect() ?? { name: 'dashboard' })
   } catch (err) {
     errorMessage.value = err instanceof ApiError ? err.message : '修改失败，请稍后重试'
   }

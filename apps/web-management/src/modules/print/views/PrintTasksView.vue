@@ -42,6 +42,7 @@ const params = computed<Partial<ListPrintTasksQuery>>(() => ({
 const { data, isPending, isFetching } = useQuery({
   queryKey: computed(() => ['print-tasks', params.value]),
   queryFn: () => printApi.tasks(params.value),
+  refetchInterval: 15_000,
 })
 const rows = computed<PrintTask[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)

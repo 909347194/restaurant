@@ -1,11 +1,12 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { VueQueryPlugin, QueryClient } from '@tanstack/vue-query'
+import { VueQueryPlugin } from '@tanstack/vue-query'
 import { Toaster, toast } from 'vue-sonner'
 import App from './App.vue'
 import router from './router'
 import { setupRouterGuard } from './router/guard'
 import { onApiError } from '@/shared/feedback/api-error'
+import { queryClient } from '@/api/query-client'
 import 'vue-sonner/style.css'
 import './styles/main.css'
 
@@ -23,16 +24,7 @@ app.component('Toaster', Toaster)
 const pinia = createPinia()
 app.use(pinia)
 
-// 服务端数据：TanStack Query（接口数据、缓存、刷新）
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
+// 服务端数据：TanStack Query（接口数据、缓存、刷新）；全局单例（api/query-client.ts），退出登录时整体清空
 app.use(VueQueryPlugin, { queryClient })
 
 // 守卫需要在 Pinia 激活后注册（显式传 pinia，避免首屏导航时取不到实例）

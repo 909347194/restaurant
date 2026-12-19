@@ -47,9 +47,12 @@ const storeList = computed(() => stores.value ?? []);
 watch(
   [storeList, () => authStore.user?.storeId],
   () => {
+    // 未登录/已登出（user 为空）时不动门店记忆：退出登录已清空 pos_store_id，
+    // 若此时还拿旧缓存/空身份去 ensure 会把上一个账号的门店又写回 localStorage
+    if (!authStore.user) return;
     posStore.ensureStoreId(
       storeList.value.map((s) => s.id),
-      authStore.user?.storeId ?? null,
+      authStore.user.storeId ?? null,
     );
   },
   { immediate: true },

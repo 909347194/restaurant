@@ -8,7 +8,7 @@
  * - 因此主进程统一：捕获（登录/刷新响应的 Set-Cookie 或会话 Cookie 罐）→ safeStorage 加密落盘
  *   → 单飞刷新（新 token 立即落盘）→ 把 access token 分发给渲染层与打印桥。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { app, safeStorage, session } from "electron";
 import {
@@ -18,6 +18,7 @@ import {
   type ApiResponse,
   type AuthUser,
 } from "@restaurant/shared";
+import type { AuthRefreshResult } from "@ipc/ipc";
 
 /** 与云端 refresh-token.cookie.ts 约定一致 */
 export const REFRESH_TOKEN_COOKIE = "rm_refresh_token";
@@ -43,6 +44,19 @@ interface PersistedToken {
 interface PersistedAuthFile {
   version: 1;
   refreshToken?: PersistedToken;
+  /**
+   * 最近一次「登录成功」的时间戳（毫秒）。16 小时最长会话时钟由主进程持有并随会话落盘：
+   * 渲染层 sessionStorage 在应用重启后为空，会把时钟重置为 now，等于重启即可无限续命；
+   * 解锁（unlockWithPassword）不刷新该时间，只有真正重新登录才刷新。登出/清会话时一并删除。
+   */
+  loginAt?: number;
+}
+
+/** 瞬时故障（断网/超时/429/5xx）退避重试间隔（毫秒） */
+const REFRESH_RETRY_DELAYS = [300, 800] as const;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface AuthSessionOptions {
@@ -104,7 +118,8 @@ export class AuthSession implements AuthSessionLike {
   private accessToken: string | null = null;
   private accessExpiresAt = 0;
   private identity: AuthIdentity | null = null;
-  private refreshing: Promise<string | null> | null = null;
+  private loginAtMs: number | null = null;
+  private refreshing: Promise<AuthRefreshResult> | null = null;
   private readonly listeners = new Set<() => void>();
 
   constructor(options: AuthSessionOptions) {
@@ -152,13 +167,17 @@ export class AuthSession implements AuthSessionLike {
       if (!token) return;
       if (!token.encrypted) {
         this.refreshToken = token.value || null;
-        return;
+      } else if (safeStorage.isEncryptionAvailable()) {
+        const plain = safeStorage.decryptString(Buffer.from(token.value, "base64"));
+        this.refreshToken = plain || null;
       }
-      if (!safeStorage.isEncryptionAvailable()) return;
-      const plain = safeStorage.decryptString(Buffer.from(token.value, "base64"));
-      this.refreshToken = plain || null;
+      // loginAt 只跟随有效会话生效：没有会话的孤立时间戳没有意义
+      if (this.refreshToken && typeof parsed.loginAt === "number" && Number.isFinite(parsed.loginAt)) {
+        this.loginAtMs = parsed.loginAt;
+      }
     } catch {
       this.refreshToken = null;
+      this.loginAtMs = null;
     }
   }
 
@@ -166,6 +185,7 @@ export class AuthSession implements AuthSessionLike {
     try {
       mkdirSync(dirname(this.filePath), { recursive: true });
       const data: PersistedAuthFile = { version: 1 };
+      if (this.loginAtMs !== null) data.loginAt = this.loginAtMs;
       if (this.refreshToken) {
         if (safeStorage.isEncryptionAvailable()) {
           data.refreshToken = {
@@ -178,10 +198,29 @@ export class AuthSession implements AuthSessionLike {
           data.refreshToken = { value: this.refreshToken, encrypted: false };
         }
       }
-      writeFileSync(this.filePath, JSON.stringify(data, null, 2), "utf8");
+      // 文件含 refresh token（即便加密也是凭据密文）：仅当前系统用户可读写
+      writeFileSync(this.filePath, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
+      // mode 只在新建文件时生效：已存在文件（或旧版本遗留的 644）显式收紧
+      try {
+        chmodSync(this.filePath, 0o600);
+      } catch {
+        // Windows 等不支持 POSIX 权限语义的环境忽略
+      }
     } catch {
       // 落盘失败不阻断当前会话（内存中仍可用）
     }
+  }
+
+  // ---------- 登录时间（16 小时最长会话时钟） ----------
+
+  /** 记录登录成功时间（仅真实登录时调用；解锁/续期/重启都不改） */
+  markLogin(at: number = Date.now()): void {
+    this.loginAtMs = Number.isFinite(at) ? at : Date.now();
+    this.persist();
+  }
+
+  getLoginAt(): number | null {
+    return this.loginAtMs;
   }
 
   // ---------- 捕获 refresh token ----------
@@ -214,26 +253,58 @@ export class AuthSession implements AuthSessionLike {
     return false;
   }
 
-  private setRefreshToken(token: string): void {
+  private setRefreshToken(token: string, options?: { rotated?: boolean }): void {
     if (token === this.refreshToken) return;
+    const previous = this.refreshToken;
     this.refreshToken = token;
     this.accessToken = null;
     this.accessExpiresAt = 0;
     this.identity = null;
     this.persist();
     this.emit();
+    // 换成了全新的令牌家族（重新登录 / 解锁换新会话）：旧 token 若仍有效，顺手向服务端吊销，避免遗留孤儿会话；
+    // 续期轮换（rotated）时旧 token 已由服务端吊销，不再重复调用
+    if (previous && !options?.rotated) void this.revokeToken(previous);
   }
 
   clear(): void {
-    const had = Boolean(this.refreshToken);
+    const had = Boolean(this.refreshToken) || this.loginAtMs !== null;
     this.refreshToken = null;
     this.accessToken = null;
     this.accessExpiresAt = 0;
     this.identity = null;
+    this.loginAtMs = null;
     if (had) {
       this.persist();
       this.emit();
     }
+  }
+
+  /** 主动吊销服务端 refresh token（带 Cookie 直连；失败静默，不阻断本地清理） */
+  private async revokeToken(token: string): Promise<void> {
+    try {
+      await this.fetchImpl(this.apiUrl("/auth/logout"), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${REFRESH_TOKEN_COOKIE}=${encodeURIComponent(token)}`,
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      // 断网等场景：服务端吊销失败也只能放弃，本地仍按登出处理
+    }
+  }
+
+  /**
+   * 退出登录：渲染层跨站请求天然带不上 refresh Cookie，必须在主进程代它调用 /auth/logout
+   * （服务端吊销当前 refresh token 并清 Cookie），然后无论服务端是否成功都清空本地会话与 loginAt。
+   */
+  async logout(): Promise<void> {
+    const token = this.refreshToken;
+    if (token) await this.revokeToken(token);
+    this.clear();
   }
 
   // ---------- 令牌刷新（单飞 + 轮换落盘） ----------
@@ -246,11 +317,17 @@ export class AuthSession implements AuthSessionLike {
   async getAccessToken(): Promise<string | null> {
     if (!this.refreshToken) return null;
     if (this.accessToken && Date.now() < this.accessExpiresAt) return this.accessToken;
-    return this.refresh();
+    const result = await this.refresh();
+    return result.token;
   }
 
-  refresh(): Promise<string | null> {
-    if (!this.refreshToken) return Promise.resolve(null);
+  /**
+   * 续期（单飞）：并发调用共享同一个 Promise；返回分级结果而不是简单 null：
+   * - expired：服务端确已吊销/过期（401、Cookie 被清）→ 已清本地会话，调用方应回登录页；
+   * - transient：断网/超时/429/5xx，已退避重试仍失败 → 保留登录态，调用方只提示稍后重试。
+   */
+  refresh(): Promise<AuthRefreshResult> {
+    if (!this.refreshToken) return Promise.resolve({ token: null, reason: "expired" });
     if (this.refreshing) return this.refreshing;
     this.refreshing = this.doRefresh().finally(() => {
       this.refreshing = null;
@@ -258,9 +335,17 @@ export class AuthSession implements AuthSessionLike {
     return this.refreshing;
   }
 
-  private async doRefresh(): Promise<string | null> {
+  private async doRefresh(): Promise<AuthRefreshResult> {
     const token = this.refreshToken;
-    if (!token) return null;
+    if (!token) return { token: null, reason: "expired" };
+    for (let attempt = 0; ; attempt += 1) {
+      const result = await this.refreshOnce(token);
+      if (result.reason !== "transient" || attempt >= REFRESH_RETRY_DELAYS.length) return result;
+      await sleep(REFRESH_RETRY_DELAYS[attempt]!);
+    }
+  }
+
+  private async refreshOnce(token: string): Promise<AuthRefreshResult> {
     try {
       const response = await this.fetchImpl(this.apiUrl("/auth/refresh"), {
         method: "POST",
@@ -278,23 +363,36 @@ export class AuthSession implements AuthSessionLike {
       if (rotated !== undefined) {
         if (rotated === "") {
           this.clear();
-          return null;
+          return { token: null, reason: "expired" };
         }
-        this.setRefreshToken(rotated);
+        this.setRefreshToken(rotated, { rotated: true });
       }
 
       if (!response.ok) {
-        if (response.status === 401) this.clear();
-        return null;
+        if (response.status === 401) {
+          this.clear();
+          return { token: null, reason: "expired" };
+        }
+        // 429 / 5xx：瞬时故障，保留登录态，交给上层退避重试
+        return { token: null, reason: "transient" };
       }
-      const body = (await response.json()) as Partial<ApiResponse<AccessTokenPayload>>;
+      let body: Partial<ApiResponse<AccessTokenPayload>>;
+      try {
+        body = (await response.json()) as Partial<ApiResponse<AccessTokenPayload>>;
+      } catch {
+        return { token: null, reason: "transient" };
+      }
       const accessToken = body.data?.accessToken;
-      if (body.code !== SUCCESS_CODE || !accessToken) return null;
+      if (body.code !== SUCCESS_CODE || !accessToken) {
+        this.clear();
+        return { token: null, reason: "expired" };
+      }
       this.accessToken = accessToken;
       this.accessExpiresAt = tokenExpiry(accessToken);
-      return accessToken;
+      return { token: accessToken, reason: "ok" };
     } catch {
-      return null;
+      // 网络异常 / 超时：不当成会话失效，保留 refresh token 等网络恢复后再续
+      return { token: null, reason: "transient" };
     }
   }
 
@@ -312,8 +410,8 @@ export class AuthSession implements AuthSessionLike {
     // 令牌可能刚好过期：刷新一次再试
     this.invalidateAccessToken();
     const retried = await this.refresh();
-    if (!retried) return null;
-    const again = await this.fetchIdentity(retried);
+    if (!retried.token) return null;
+    const again = await this.fetchIdentity(retried.token);
     if (again) this.identity = again;
     return again;
   }

@@ -50,6 +50,7 @@ const params = computed<Partial<ListSettlementsQuery>>(() => ({
 const { data, isPending } = useQuery({
   queryKey: computed(() => ['settlements', params.value]),
   queryFn: () => settlementApi.list(params.value),
+  refetchInterval: 30_000,
 })
 const rows = computed<Settlement[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)

@@ -449,6 +449,11 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.authClear, () => {
     requireAuth().clear();
   });
+  handle(IPC_CHANNELS.authLogout, () => requireAuth().logout());
+  handle(IPC_CHANNELS.authMarkLogin, () => {
+    requireAuth().markLogin();
+  });
+  handle(IPC_CHANNELS.authGetLoginAt, () => requireAuth().getLoginAt());
 
   handle(IPC_CHANNELS.bridgeStatus, () => requireBridge().getStatus());
   handle(IPC_CHANNELS.bridgeGetConfig, () => requireBridge().getConfig());

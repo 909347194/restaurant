@@ -41,6 +41,8 @@ const { data, isPending, isFetching } = useQuery({
       })
     : Promise.resolve({ list: [], total: 0 }),
   enabled: computed(() => !!storeId.value),
+  // 门店端沽清/恢复在售会随时改动状态：后台 30s 刷新，保持与点单端一致
+  refetchInterval: 30_000,
 })
 const rows = computed(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)

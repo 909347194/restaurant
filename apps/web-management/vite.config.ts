@@ -20,6 +20,12 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
       },
+      // KDS 实时通道（Socket.IO）：开发期同样走同源代理，与线上 Nginx 的 /socket.io 转发对齐
+      '/socket.io': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        ws: true,
+      },
     },
   },
   build: {

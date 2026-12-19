@@ -47,6 +47,8 @@ const params = computed(() => ({
 const { data, isPending, isError, refetch, isFetching } = useQuery({
   queryKey: computed(() => ['orders', params.value]),
   queryFn: () => orderApi.list(params.value),
+  // 门店端在另一终端持续落单/结账：营业时段后台每 30s 静默刷新，切回前台也会立即重取
+  refetchInterval: 30_000,
 })
 const rows = computed<Order[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)

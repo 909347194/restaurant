@@ -15,6 +15,9 @@ export const IPC_CHANNELS = {
   authCapture: "auth:capture",
   authRefresh: "auth:refresh",
   authClear: "auth:clear",
+  authLogout: "auth:logout",
+  authMarkLogin: "auth:mark-login",
+  authGetLoginAt: "auth:get-login-at",
   bridgeStatus: "bridge:status",
   bridgeGetConfig: "bridge:config:get",
   bridgeSaveConfig: "bridge:config:save",
@@ -96,16 +99,35 @@ export interface UpdateInfo {
   version: string;
 }
 
+/**
+ * 续期结果分级：
+ * - ok：拿到新 access token；
+ * - expired：会话确已失效（服务端 401 / Cookie 被清除），应回登录页；
+ * - transient：网络异常 / 超时 / 429 / 5xx 等瞬时故障，登录态仍保留，提示用户稍后重试即可。
+ */
+export type AuthRefreshReason = "ok" | "expired" | "transient";
+
+export interface AuthRefreshResult {
+  token: string | null;
+  reason: AuthRefreshReason;
+}
+
 /** preload 暴露到 window.posDesktop 的 API（渲染层唯一可用的原生能力） */
 export interface DesktopApi {
   version: () => Promise<string>;
   auth: {
     /** 登录成功后调用：从会话 Cookie 罐抓取 refresh token 交主进程加密保管 */
     capture: () => Promise<boolean>;
-    /** 用主进程保管的 refresh token 换新 access token（单飞 + 轮换落盘）；失败返回 null */
-    refresh: () => Promise<string | null>;
+    /** 用主进程保管的 refresh token 换新 access token（单飞 + 轮换落盘 + 瞬时故障退避重试） */
+    refresh: () => Promise<AuthRefreshResult>;
     /** 登出时清理会话（打印桥随之停止） */
     clear: () => Promise<void>;
+    /** 退出登录：主进程带 Cookie 调服务端 /auth/logout 吊销 refresh token，再清本地会话与 loginAt */
+    logout: () => Promise<void>;
+    /** 登录成功时记录登录时间（主进程 userData 落盘，重启不重置 16 小时会话时钟）；解锁不调用 */
+    markLogin: () => Promise<void>;
+    /** 读取最近一次登录时间（毫秒时间戳）；无记录返回 null */
+    getLoginAt: () => Promise<number | null>;
   };
   bridge: {
     status: () => Promise<BridgeStatus>;

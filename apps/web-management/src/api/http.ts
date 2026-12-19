@@ -28,12 +28,20 @@ import { session } from './session'
 export class ApiError extends Error {
   readonly code: number
   readonly status: number
-  constructor(code: number, message: string, status: number) {
+  /** true = 瞬时故障（网络抖动 / 429 限流 / 5xx），不代表登录态失效，不触发清会话 */
+  readonly transient: boolean
+  constructor(code: number, message: string, status: number, options?: { transient?: boolean }) {
     super(message)
     this.name = 'ApiError'
     this.code = code
     this.status = status
+    this.transient = options?.transient ?? false
   }
+}
+
+/** 判断错误是否为可重试的瞬时故障（路由守卫等调用方按需使用） */
+export function isTransientError(err: unknown): boolean {
+  return err instanceof ApiError && err.transient
 }
 
 const BASE_URL = `/api/${API_VERSION}`
@@ -64,30 +72,86 @@ function isAuthEndpoint(url?: string): boolean {
 
 let refreshing: Promise<string> | null = null
 
+/** 瞬时故障的退避重试间隔（毫秒）：覆盖网络抖动、短暂 429/5xx */
+const REFRESH_RETRY_DELAYS = [300, 800] as const
+/** 跨标签续期互斥锁名（Web Locks API：同源所有标签页共享） */
+const REFRESH_LOCK_NAME = 'restaurant:auth-refresh'
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** access token 更新钩子（如 socket 握手凭证同步）：由消费方在模块加载时注册，避免请求层反向依赖业务模块 */
+let tokenRefreshedHandler: ((token: string) => void) | null = null
+export function onAccessTokenRefreshed(handler: ((token: string) => void) | null): void {
+  tokenRefreshedHandler = handler
+}
+
 /**
- * 静默续期（单飞）：用 Cookie 中的 refresh token 换新的 access token。
- * 并发调用共享同一个 Promise；成功后写入内存，失败抛出 ApiError（由调用方决定后续）。
+ * 单次续期请求。
+ * 失败分级：
+ * - 401（或响应包业务失败）→ 会话失效（非 transient）；
+ * - 网络错误 / 超时 / 429 / 5xx → 瞬时故障（transient），不清登录态。
+ */
+async function requestRefreshOnce(): Promise<string> {
+  let res
+  try {
+    res = await bare.post<ApiResponse<AccessTokenPayload>>('/auth/refresh')
+  } catch (err) {
+    const status = err instanceof AxiosError ? (err.response?.status ?? 0) : 0
+    if (status === 401) {
+      throw new ApiError(ERROR_CODES.TOKEN_EXPIRED, '登录已失效，请重新登录', 401)
+    }
+    const message =
+      status === 429 ? '操作过于频繁，请稍后重试' : '网络异常，请检查网络后重试'
+    throw new ApiError(-1, message, status, { transient: true })
+  }
+  const envelope = res.data
+  const token = envelope.data?.accessToken
+  if (envelope.code !== SUCCESS_CODE || !token) {
+    throw new ApiError(envelope.code, envelope.message || '登录已失效，请重新登录', res.status)
+  }
+  return token
+}
+
+async function doRefresh(): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestRefreshOnce()
+    } catch (err) {
+      if (isTransientError(err) && attempt < REFRESH_RETRY_DELAYS.length) {
+        await sleep(REFRESH_RETRY_DELAYS[attempt]!)
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+/**
+ * 静默续期（单飞 + 跨标签互斥 + 瞬时故障退避重试）：
+ * - 同标签并发 401 共享同一个 Promise（单飞）；
+ * - 多标签页同时续期用 Web Locks 串行化：后拿到锁的标签等前一个标签完成 Cookie 轮换后再发请求，
+ *   避免多个标签拿同一个旧 refresh token 并发刷新触发服务端重放检测、整族令牌被吊销；
+ * - 网络抖动 / 429 / 5xx 退避重试，仍失败抛 transient 错误（不清登录态）；401 才视为会话失效。
  */
 export function refreshSession(): Promise<string> {
   if (!refreshing) {
-    refreshing = bare
-      .post<ApiResponse<AccessTokenPayload>>('/auth/refresh')
-      .then((res) => {
-        const envelope = res.data
-        const token = envelope.data?.accessToken
-        if (envelope.code !== SUCCESS_CODE || !token) {
-          throw new ApiError(
-            envelope.code,
-            envelope.message || '登录已失效，请重新登录',
-            res.status,
-          )
-        }
-        session.setAccessToken(token)
-        return token
-      })
-      .finally(() => {
-        refreshing = null
-      })
+    const run = async (): Promise<string> => {
+      const token = await doRefresh()
+      session.setAccessToken(token)
+      tokenRefreshedHandler?.(token)
+      return token
+    }
+    refreshing = (async () => {
+      const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
+      if (locks?.request) {
+        return locks.request(REFRESH_LOCK_NAME, run)
+      }
+      return run()
+    })().finally(() => {
+      refreshing = null
+    })
   }
   return refreshing
 }
@@ -140,7 +204,12 @@ client.interceptors.response.use(
         const accessToken = await refreshSession()
         original.headers = { ...(original.headers ?? {}), Authorization: `Bearer ${accessToken}` }
         return client.request(original)
-      } catch {
+      } catch (refreshError) {
+        // 瞬时故障（断网/限流/5xx）：保留登录态，只提示，等恢复后用户重试
+        if (isTransientError(refreshError)) {
+          reportApiError(refreshError instanceof Error ? refreshError.message : '网络异常，请检查网络后重试')
+          return Promise.reject(refreshError)
+        }
         handleSessionExpired()
         return Promise.reject(new ApiError(ERROR_CODES.TOKEN_EXPIRED, '登录已失效，请重新登录', 401))
       }

@@ -37,6 +37,8 @@ const tablesQuery = useQuery({
   queryKey: computed(() => ['dining-tables', storeId.value]),
   queryFn: () => storeApi.tables(storeId.value),
   enabled: computed(() => Boolean(storeId.value)),
+  // 开台/清台/并台由门店端随时发起：后台 30s 刷新桌台占用状态
+  refetchInterval: 30_000,
 })
 const rows = computed<DiningTable[]>(() => tablesQuery.data.value ?? [])
 
