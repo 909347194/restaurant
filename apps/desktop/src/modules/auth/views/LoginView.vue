@@ -88,7 +88,7 @@ const onSubmit = handleSubmit(async (values) => {
       </button>
 
       <p class="text-center text-xs text-muted-foreground">
-        门店打印桥在后台常驻运行，不随界面退出而停止
+        门店打印桥在后台常驻运行，登录后自动连接云端并接收打印任务
       </p>
     </form>
   </div>

@@ -63,10 +63,13 @@ let unsubscribeBridge: (() => void) | null = null;
 const bridgeInfo = computed<{ label: string; tone: "success" | "warning" | "danger" | "muted" }>(() => {
   const s = bridgeStatus.value;
   if (!s) return { label: "打印桥启动中", tone: "muted" };
-  if (!s.configured) return { label: "打印桥未配置", tone: "muted" };
-  if (s.deviceStatus === "NO_PAPER") return { label: "打印机缺纸", tone: "warning" };
-  if (s.deviceStatus === "ERROR") return { label: "打印机异常", tone: "danger" };
-  if (s.socketState === "CONNECTED" && s.deviceStatus === "ONLINE") {
+  if (!s.configured) return { label: "打印桥未绑定打印机", tone: "muted" };
+  if (!s.authenticated || s.socketState === "UNAUTHORIZED") {
+    return { label: "打印桥等待登录", tone: "warning" };
+  }
+  if (s.printers.some((p) => p.paperOut)) return { label: "打印机缺纸", tone: "warning" };
+  if (s.printers.some((p) => p.error)) return { label: "打印机异常", tone: "danger" };
+  if (s.socketState === "CONNECTED" && s.printers.every((p) => p.online)) {
     return { label: "打印桥在线", tone: "success" };
   }
   if (s.socketState === "CONNECTED") return { label: "打印机离线", tone: "danger" };

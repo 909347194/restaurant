@@ -1,6 +1,7 @@
 /**
- * Preload：contextBridge 白名单 IPC（§5.2）。
+ * Preload：contextBridge 白名单 IPC。
  * 只暴露具名方法，不透传任意 channel；渲染层拿不到 ipcRenderer / Node 能力。
+ * 注意：sandbox:true 下 preload 必须是 CJS（electron-vite 已配置为 preload.cjs）。
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
@@ -12,7 +13,6 @@ import type {
   UpdateInfo,
 } from "@ipc/ipc";
 import { IPC_CHANNELS } from "@ipc/ipc";
-import type { PrintPayload } from "@restaurant/shared";
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => {
@@ -26,15 +26,21 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 
 const api: DesktopApi = {
   version: () => ipcRenderer.invoke(IPC_CHANNELS.appVersion) as Promise<string>,
+  auth: {
+    capture: () => ipcRenderer.invoke(IPC_CHANNELS.authCapture) as Promise<boolean>,
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.authRefresh) as Promise<string | null>,
+    clear: () => ipcRenderer.invoke(IPC_CHANNELS.authClear) as Promise<void>,
+  },
   bridge: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeStatus) as Promise<BridgeStatus>,
     getConfig: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeGetConfig) as Promise<BridgeConfig>,
     saveConfig: (config: BridgeConfigInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.bridgeSaveConfig, config) as Promise<BridgeStatus>,
-    testPrint: (payload?: PrintPayload) =>
-      ipcRenderer.invoke(IPC_CHANNELS.bridgeTestPrint, payload) as Promise<TestPrintResult>,
+    testPrint: (printerCode?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.bridgeTestPrint, printerCode) as Promise<TestPrintResult>,
     refreshStatus: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeRefreshStatus) as Promise<BridgeStatus>,
     reconnect: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeReconnect) as Promise<BridgeStatus>,
+    clearHistory: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearHistory) as Promise<BridgeStatus>,
     onStatus: (listener) => subscribe<BridgeStatus>(IPC_CHANNELS.bridgeStatusChanged, listener),
   },
   app: {

@@ -2,7 +2,8 @@
  * Electron 主进程 ↔ 渲染进程的 IPC 契约（白名单 channel + 具名方法）。
  * preload 只按本文件暴露具名方法，不透传任意 channel；主进程与渲染层共用同一份类型。
  */
-import type { PrintDeviceRole, PrintDeviceStatus, PrintPayload, PrintTransport } from "@restaurant/shared";
+import type { PrintAckResult } from "./print-contract";
+import type { LocalPrinterBinding } from "./print-options";
 
 export const IPC_CHANNELS = {
   appVersion: "app:version",
@@ -11,47 +12,45 @@ export const IPC_CHANNELS = {
   windowMinimize: "window:minimize",
   windowToggleMaximize: "window:toggle-maximize",
   windowClose: "window:close",
+  authCapture: "auth:capture",
+  authRefresh: "auth:refresh",
+  authClear: "auth:clear",
   bridgeStatus: "bridge:status",
   bridgeGetConfig: "bridge:config:get",
   bridgeSaveConfig: "bridge:config:save",
   bridgeTestPrint: "bridge:test-print",
   bridgeRefreshStatus: "bridge:refresh-status",
   bridgeReconnect: "bridge:reconnect",
+  bridgeClearHistory: "bridge:history:clear",
   bridgeStatusChanged: "bridge:status-changed",
   updaterCheck: "updater:check",
   updaterInstall: "updater:install",
   updaterDownloaded: "updater:downloaded",
 } as const;
 
-/** 打印桥本机配置（渲染层可读写；设备凭证只写不读） */
+/** 打印桥本机配置（凭证不入配置：由主进程会话服务持有 refresh token） */
 export interface BridgeConfig {
-  /** 云端服务地址，如 https://pos.example.com（不带 /api/v1） */
+  /** 云端服务地址（不带 /api/v1），默认取构建期 VITE_API_BASE_URL */
   serverUrl: string;
-  /** 云端注册的打印设备 ID */
-  deviceId: string;
-  deviceName: string;
-  role: PrintDeviceRole;
-  transport: PrintTransport;
-  /** 网口 IP[:port] / USB vid:pid（可空=首台） / 串口 COM3 */
-  address: string;
-  paperWidth: 58 | 80;
-  /** retail-print-kit profile id，空则按纸宽取 generic */
-  profileId: string;
-  /** 文本编码，默认 GB18030（中文热敏机实测项） */
-  encoding: string;
-  /** 是否已保存设备凭证（凭证本身不回传渲染层） */
-  hasSecret: boolean;
+  /** 本机客户端标识（首次启动生成 UUID，服务端用于打印客户端注册） */
+  clientId: string;
+  /** 本机绑定的云端打印机列表（按 code 匹配 print:task:dispatch） */
+  printers: LocalPrinterBinding[];
 }
 
-/** 保存配置入参：secret 留空表示不修改已保存的凭证 */
-export interface BridgeConfigInput extends Omit<BridgeConfig, "hasSecret"> {
-  secret?: string;
-}
+export type BridgeConfigInput = BridgeConfig;
 
-export type BridgeSocketState = "DISCONNECTED" | "CONNECTING" | "CONNECTED" | "RECONNECTING";
+export type BridgeSocketState =
+  | "DISCONNECTED"
+  | "CONNECTING"
+  | "CONNECTED"
+  | "RECONNECTING"
+  | "UNAUTHORIZED";
 
-/** 本机打印机硬件状态（在线/缺纸/开盖/错误） */
-export interface LocalPrinterStatus {
+/** 单台本机打印机运行状态 */
+export interface PrinterRuntimeStatus {
+  code: string;
+  name: string;
   online: boolean;
   paperOut: boolean;
   coverOpen: boolean;
@@ -59,16 +58,32 @@ export interface LocalPrinterStatus {
   checkedAt: number | null;
 }
 
+/** 本机处理过的打印任务记录（主进程落盘，供设置页查看与排障） */
+export interface PrintHistoryItem {
+  taskNo: string;
+  /** 打印机类型（FRONT / KITCHEN / LABEL） */
+  kind: string;
+  templateId: string;
+  printerCode: string;
+  result: PrintAckResult;
+  reason: string | null;
+  at: number;
+}
+
 export interface BridgeStatus {
+  /** 已配置至少一台本机打印机 */
   configured: boolean;
+  /** 已持有可用登录会话（打印桥靠当前登录员工的 refresh token 续期） */
+  authenticated: boolean;
   socketState: BridgeSocketState;
-  deviceStatus: PrintDeviceStatus;
-  printer: LocalPrinterStatus;
+  storeId: string | null;
+  clientId: string;
+  printers: PrinterRuntimeStatus[];
   pendingJobs: number;
   printedToday: number;
-  lastHeartbeatAt: number | null;
   lastJobAt: number | null;
   lastError: string | null;
+  history: PrintHistoryItem[];
   config: BridgeConfig;
 }
 
@@ -84,13 +99,22 @@ export interface UpdateInfo {
 /** preload 暴露到 window.posDesktop 的 API（渲染层唯一可用的原生能力） */
 export interface DesktopApi {
   version: () => Promise<string>;
+  auth: {
+    /** 登录成功后调用：从会话 Cookie 罐抓取 refresh token 交主进程加密保管 */
+    capture: () => Promise<boolean>;
+    /** 用主进程保管的 refresh token 换新 access token（单飞 + 轮换落盘）；失败返回 null */
+    refresh: () => Promise<string | null>;
+    /** 登出时清理会话（打印桥随之停止） */
+    clear: () => Promise<void>;
+  };
   bridge: {
     status: () => Promise<BridgeStatus>;
     getConfig: () => Promise<BridgeConfig>;
     saveConfig: (config: BridgeConfigInput) => Promise<BridgeStatus>;
-    testPrint: (payload?: PrintPayload) => Promise<TestPrintResult>;
+    testPrint: (printerCode?: string) => Promise<TestPrintResult>;
     refreshStatus: () => Promise<BridgeStatus>;
     reconnect: () => Promise<BridgeStatus>;
+    clearHistory: () => Promise<BridgeStatus>;
     onStatus: (listener: (status: BridgeStatus) => void) => () => void;
   };
   app: {
@@ -112,13 +136,6 @@ export interface DesktopApi {
 /** 默认打印桥配置（主进程与渲染层共用，避免两处默认值漂移） */
 export const DEFAULT_BRIDGE_CONFIG: BridgeConfig = {
   serverUrl: "http://localhost:3000",
-  deviceId: "",
-  deviceName: "",
-  role: "KOT",
-  transport: "NETWORK",
-  address: "",
-  paperWidth: 80,
-  profileId: "generic-escpos",
-  encoding: "gb18030",
-  hasSecret: false,
+  clientId: "",
+  printers: [],
 };

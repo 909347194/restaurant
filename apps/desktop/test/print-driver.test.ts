@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { Printer, genericEscPos, type PrinterStatus } from "retail-print-kit";
-import type { PrintPayload } from "@restaurant/shared";
+import type { PrintDocument } from "../electron/print-bridge/document";
+import { buildTestDocument } from "../electron/print-bridge/document";
 import {
-  applyPrintPayload,
+  applyPrintDocument,
+  createDriver,
   mapPrinterStatus,
   type PayloadBuilder,
 } from "../electron/print-bridge/drivers/retail-print-kit.driver";
@@ -12,9 +14,7 @@ import {
   parseUsbAddress,
   resolveProfile,
 } from "../electron/print-bridge/drivers/profile";
-import { deriveDeviceStatus, INITIAL_PRINTER_STATUS } from "../electron/print-bridge/device-status";
 import { PrintDriverError, toDriverError } from "../electron/print-bridge/types";
-import { buildTestPayload } from "../electron/print-bridge/index";
 
 describe("打印地址解析", () => {
   it("网口地址支持默认端口 9100", () => {
@@ -58,13 +58,13 @@ describe("profile 解析与 GB18030 编码", () => {
     expect(profile.id).toBe(genericEscPos.id);
   });
 
-  it("打印载荷经真实编码器输出 GB18030 中文", () => {
+  it("打印文档经真实编码器输出 GB18030 中文", () => {
     const profile = resolveProfile({ paperWidth: 80 });
     const printer = new Printer(
       { name: "fake", open: async () => undefined, write: async () => undefined, close: async () => undefined },
       profile,
     );
-    const payload: PrintPayload = {
+    const document: PrintDocument = {
       paperWidth: 80,
       lines: [
         { type: "text", text: "测试中文", align: "center", bold: true, size: "double" },
@@ -73,7 +73,7 @@ describe("profile 解析与 GB18030 编码", () => {
       ],
       cut: true,
     };
-    applyPrintPayload(printer, payload);
+    applyPrintDocument(printer, document);
     const buffer = printer.toBuffer();
     const decoded = new TextDecoder("gb18030").decode(buffer);
     expect(decoded).toContain("测试中文");
@@ -83,7 +83,7 @@ describe("profile 解析与 GB18030 编码", () => {
   });
 });
 
-describe("打印载荷指令映射", () => {
+describe("打印文档指令映射", () => {
   function recorder() {
     const calls: string[] = [];
     const builder: PayloadBuilder = {
@@ -103,7 +103,7 @@ describe("打印载荷指令映射", () => {
 
   it("文本行设置样式后复位，末尾切纸", () => {
     const { calls, builder } = recorder();
-    applyPrintPayload(builder, {
+    applyPrintDocument(builder, {
       paperWidth: 80,
       lines: [{ type: "text", text: "桌号 A1", align: "center", bold: true, size: "large" }],
     });
@@ -121,9 +121,9 @@ describe("打印载荷指令映射", () => {
     ]);
   });
 
-  it("开钱箱与不切纸由 payload 控制", () => {
+  it("开钱箱与不切纸由文档控制", () => {
     const { calls, builder } = recorder();
-    applyPrintPayload(builder, {
+    applyPrintDocument(builder, {
       paperWidth: 80,
       lines: [{ type: "divider", char: "=" }],
       cut: false,
@@ -134,7 +134,7 @@ describe("打印载荷指令映射", () => {
 
   it("二维码居中输出", () => {
     const { calls, builder } = recorder();
-    applyPrintPayload(builder, {
+    applyPrintDocument(builder, {
       paperWidth: 80,
       lines: [{ type: "qr", data: "https://example.com" }],
       cut: false,
@@ -157,32 +157,54 @@ describe("硬件状态与错误分类", () => {
     raw: [],
   };
 
-  it("缺纸优先映射为 NO_PAPER", () => {
-    const status = mapPrinterStatus({ ...baseStatus, paperOut: true });
-    expect(status.online).toBe(true);
-    expect(status.paperOut).toBe(true);
-    expect(deriveDeviceStatus(status)).toBe("NO_PAPER");
+  it("缺纸/开盖/离线映射为统一状态", () => {
+    const paperOut = mapPrinterStatus({ ...baseStatus, paperOut: true });
+    expect(paperOut.online).toBe(true);
+    expect(paperOut.paperOut).toBe(true);
+    expect(paperOut.error).toBe("打印机缺纸");
+
+    const cover = mapPrinterStatus({ ...baseStatus, coverOpen: true });
+    expect(cover.coverOpen).toBe(true);
+    expect(cover.error).toBe("打印机开盖");
+
+    const offline = mapPrinterStatus({ ...baseStatus, online: false });
+    expect(offline.online).toBe(false);
+
+    const unsupported = mapPrinterStatus({ ...baseStatus, supported: false });
+    expect(unsupported.supportedStatus).toBe(false);
+    expect(unsupported.online).toBe(true);
   });
 
-  it("开盖映射为 ERROR，离线映射为 OFFLINE", () => {
-    expect(deriveDeviceStatus(mapPrinterStatus({ ...baseStatus, coverOpen: true }))).toBe("ERROR");
-    expect(deriveDeviceStatus(mapPrinterStatus({ ...baseStatus, online: false }))).toBe("OFFLINE");
-    expect(deriveDeviceStatus(mapPrinterStatus(baseStatus))).toBe("ONLINE");
-    expect(deriveDeviceStatus(INITIAL_PRINTER_STATUS)).toBe("OFFLINE");
-  });
-
-  it("底层异常按可恢复性分类", () => {
+  it("底层异常按错误码分类并保留失败阶段", () => {
     expect(toDriverError(new Error("connect ECONNREFUSED 192.168.1.50:9100")).code).toBe("OFFLINE");
-    expect(toDriverError(new Error("write ETIMEDOUT")).recoverable).toBe(true);
-    expect(toDriverError(new PrintDriverError("INVALID_PAYLOAD", "bad")).recoverable).toBe(false);
+    expect(toDriverError(new Error("write ETIMEDOUT")).code).toBe("TIMEOUT");
+    expect(toDriverError(new Error("write ETIMEDOUT"), "after-send").stage).toBe("after-send");
+    expect(toDriverError(new PrintDriverError("INVALID_PAYLOAD", "bad")).code).toBe("INVALID_PAYLOAD");
+    // 未识别异常默认按 before-send（可重试），由调用方显式区分 after-send
+    expect(toDriverError(new Error("boom")).stage).toBe("before-send");
+  });
+
+  it("未配置地址的驱动直接报 NOT_CONFIGURED（发出前失败）", async () => {
+    const driver = createDriver({ transport: "NETWORK", address: "", paperWidth: 80 });
+    await expect(
+      driver.print({ paperWidth: 80, lines: [{ type: "text", text: "x" }] }),
+    ).rejects.toMatchObject({ code: "NOT_CONFIGURED", stage: "before-send" });
+    const status = await driver.status();
+    expect(status.online).toBe(false);
+    expect(status.error).toContain("未配置打印机地址");
   });
 });
 
-describe("测试打印载荷", () => {
-  it("含中文与纸宽，末尾不切纸由调用方决定（默认切纸）", () => {
-    const payload = buildTestPayload(58);
-    expect(payload.paperWidth).toBe(58);
-    expect(payload.cut).toBe(true);
-    expect(payload.lines.some((line) => line.type === "text" && line.text.includes("打印测试页"))).toBe(true);
+describe("测试打印文档", () => {
+  it("含中文、纸宽与切纸", () => {
+    const document = buildTestDocument(58, "前台小票机");
+    expect(document.paperWidth).toBe(58);
+    expect(document.cut).toBe(true);
+    expect(
+      document.lines.some((line) => line.type === "text" && line.text.includes("打印测试页")),
+    ).toBe(true);
+    expect(
+      document.lines.some((line) => line.type === "text" && line.text.includes("前台小票机")),
+    ).toBe(true);
   });
 });

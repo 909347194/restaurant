@@ -1,47 +1,58 @@
 /**
  * 打印桥本机配置存储（userData/bridge-config.json）：
- * 设备凭证（设备身份，非员工 JWT）用 Electron safeStorage 加密落盘（Windows DPAPI / macOS Keychain），
- * 门店常开电脑重启后无人登录也能继续打印；渲染层只能写入、不回读明文。
+ * - 配置：云端地址、本机 clientId、本机绑定的打印机列表（云端设备编码 ↔ 物理连接参数）；
+ * - 运行数据：本机打印历史（最近 30 条）与已处理任务缓存（按 taskNo 幂等，防重复出纸）。
+ *
+ * 会话凭证不在这里：由 AuthSession 单独加密落盘（auth-session.json）。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { app, safeStorage } from "electron";
-import { DEFAULT_BRIDGE_CONFIG, type BridgeConfig, type BridgeConfigInput } from "@ipc/ipc";
-import type { BridgeStore } from "../print-bridge";
-
-interface PersistedSecret {
-  value: string;
-  encrypted: boolean;
-}
+import { app } from "electron";
+import {
+  DEFAULT_BRIDGE_CONFIG,
+  type BridgeConfig,
+  type BridgeConfigInput,
+  type PrintHistoryItem,
+} from "@ipc/ipc";
+import { normalizeBridgeConfig } from "../print-bridge/config";
+import type { BridgeStore, ProcessedRecords } from "../print-bridge/store";
 
 interface PersistedBridgeFile {
-  version: 1;
-  config: Omit<BridgeConfig, "hasSecret">;
-  secret?: PersistedSecret;
-  printedKeys?: string[];
+  version: 2;
+  config: BridgeConfig;
+  history?: PrintHistoryItem[];
+  processed?: ProcessedRecords;
 }
+
+const MAX_HISTORY = 30;
 
 export class BridgeConfigStore implements BridgeStore {
   private readonly filePath: string;
+  private readonly defaultServerUrl: string;
 
-  constructor(filePath?: string) {
-    this.filePath = filePath ?? join(app.getPath("userData"), "bridge-config.json");
+  constructor(options: { filePath?: string; defaultServerUrl?: string } = {}) {
+    this.filePath = options.filePath ?? join(app.getPath("userData"), "bridge-config.json");
+    this.defaultServerUrl = options.defaultServerUrl || DEFAULT_BRIDGE_CONFIG.serverUrl;
   }
 
   private read(): PersistedBridgeFile {
-    if (!existsSync(this.filePath)) {
-      return { version: 1, config: stripHasSecret(DEFAULT_BRIDGE_CONFIG), printedKeys: [] };
-    }
+    const fallback: PersistedBridgeFile = {
+      version: 2,
+      config: normalizeBridgeConfig(undefined, { serverUrl: this.defaultServerUrl }),
+    };
+    if (!existsSync(this.filePath)) return fallback;
     try {
-      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<PersistedBridgeFile>;
+      const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<PersistedBridgeFile> & {
+        config?: Partial<BridgeConfig>;
+      };
       return {
-        version: 1,
-        config: { ...stripHasSecret(DEFAULT_BRIDGE_CONFIG), ...(parsed.config ?? {}) },
-        ...(parsed.secret ? { secret: parsed.secret } : {}),
-        printedKeys: Array.isArray(parsed.printedKeys) ? parsed.printedKeys : [],
+        version: 2,
+        config: normalizeBridgeConfig(parsed.config, { serverUrl: this.defaultServerUrl }),
+        history: Array.isArray(parsed.history) ? parsed.history.slice(0, MAX_HISTORY) : [],
+        processed: parsed.processed && typeof parsed.processed === "object" ? parsed.processed : {},
       };
     } catch {
-      return { version: 1, config: stripHasSecret(DEFAULT_BRIDGE_CONFIG), printedKeys: [] };
+      return fallback;
     }
   }
 
@@ -50,62 +61,40 @@ export class BridgeConfigStore implements BridgeStore {
     writeFileSync(this.filePath, JSON.stringify(data, null, 2), "utf8");
   }
 
-  load(): { config: BridgeConfig; secret: string } {
+  load(): { config: BridgeConfig } {
     const data = this.read();
-    const secret = data.secret ? this.decryptSecret(data.secret) : "";
-    const config: BridgeConfig = {
-      ...stripHasSecret(DEFAULT_BRIDGE_CONFIG),
-      ...data.config,
-      hasSecret: Boolean(secret),
-    };
-    return { config, secret };
+    // 首次启动或旧版本升级：把归一化后的配置（含生成的 clientId）落盘，保证 clientId 稳定
+    const rawConfig = existsSync(this.filePath) ? data.config : null;
+    if (!rawConfig || !rawConfig.clientId) {
+      this.write({ ...data, config: data.config });
+    }
+    return { config: data.config };
   }
 
   save(input: BridgeConfigInput): void {
-    const existing = this.read();
-    let secret = existing.secret;
-    if (input.secret && input.secret.trim().length > 0) {
-      secret = this.encryptSecret(input.secret.trim());
-    }
-    const { secret: _omitSecret, ...config } = input;
-    this.write({
-      version: 1,
-      config: { ...config, serverUrl: config.serverUrl.trim(), deviceId: config.deviceId.trim() },
-      ...(secret ? { secret } : {}),
-      printedKeys: existing.printedKeys ?? [],
-    });
-  }
-
-  loadPrintedKeys(): string[] {
-    return this.read().printedKeys ?? [];
-  }
-
-  savePrintedKeys(keys: string[]): void {
     const data = this.read();
-    this.write({ ...data, printedKeys: keys.slice(-1000) });
+    const config = normalizeBridgeConfig(input, {
+      serverUrl: this.defaultServerUrl,
+      clientId: data.config.clientId,
+    });
+    this.write({ ...data, config });
   }
 
-  private encryptSecret(plain: string): PersistedSecret {
-    if (safeStorage.isEncryptionAvailable()) {
-      return { value: safeStorage.encryptString(plain).toString("base64"), encrypted: true };
-    }
-    // 极少数无系统密钥环环境（如部分 Linux 桌面）降级明文，仅记警告不阻断装机
-    console.warn("[print-bridge] safeStorage 不可用，设备凭证将以明文保存");
-    return { value: plain, encrypted: false };
+  loadHistory(): PrintHistoryItem[] {
+    return this.read().history ?? [];
   }
 
-  private decryptSecret(secret: PersistedSecret): string {
-    if (!secret.encrypted) return secret.value;
-    try {
-      return safeStorage.decryptString(Buffer.from(secret.value, "base64"));
-    } catch (err) {
-      console.error("[print-bridge] 设备凭证解密失败，请重新绑定设备", err);
-      return "";
-    }
+  saveHistory(items: PrintHistoryItem[]): void {
+    const data = this.read();
+    this.write({ ...data, history: items.slice(0, MAX_HISTORY) });
   }
-}
 
-function stripHasSecret(config: BridgeConfig): Omit<BridgeConfig, "hasSecret"> {
-  const { hasSecret: _hasSecret, ...rest } = config;
-  return rest;
+  loadProcessed(): ProcessedRecords {
+    return this.read().processed ?? {};
+  }
+
+  saveProcessed(records: ProcessedRecords): void {
+    const data = this.read();
+    this.write({ ...data, processed: records });
+  }
 }

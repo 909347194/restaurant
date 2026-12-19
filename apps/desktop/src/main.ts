@@ -22,6 +22,15 @@ onSessionExpired(() => {
 
 const app = createApp(App);
 
+// 全局兜底：组件渲染/生命周期未捕获异常不白屏，统一提示并记录
+app.config.errorHandler = (err, _instance, info) => {
+  console.error("[renderer] vue error", info, err);
+  toast.error("页面出现异常，请重试或联系管理员");
+};
+window.addEventListener("unhandledrejection", (event) => {
+  console.error("[renderer] unhandled rejection", event.reason);
+});
+
 // eslint-disable-next-line vue/multi-word-component-names -- 第三方库组件名为单词，属外部约定
 app.component("Toaster", Toaster);
 

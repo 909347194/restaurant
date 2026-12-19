@@ -8,6 +8,7 @@ import { defineStore } from "pinia";
 import type { AuthUser, ChangePasswordInput, LoginInput, RoleCode } from "@restaurant/shared";
 import { refreshSession } from "@/api/http";
 import { session } from "@/api/session";
+import { desktop, isDesktop } from "@/shared/bridge";
 import { authApi } from "../api/auth.api";
 
 /** 共享收银设备会话上限：8 小时（§5.2） */
@@ -43,6 +44,14 @@ export const useAuthStore = defineStore("auth", () => {
     user.value = result.user;
     loginAt.value = Date.now();
     writeLoginAt(loginAt.value);
+    // 桌面端：把 refresh token 交给主进程加密保管（打印桥依赖它持续续期）
+    if (isDesktop) {
+      try {
+        await desktop.auth.capture();
+      } catch {
+        // 捕获失败不影响本次登录；主进程也会从响应头自动捕获
+      }
+    }
   }
 
   /**
@@ -82,6 +91,14 @@ export const useAuthStore = defineStore("auth", () => {
     } finally {
       session.clear();
       user.value = null;
+      // 桌面端：清理主进程保管的会话，打印桥随之停止（下次登录自动恢复）
+      if (isDesktop) {
+        try {
+          await desktop.auth.clear();
+        } catch {
+          // 清理失败不阻断退出
+        }
+      }
     }
   }
 
@@ -97,8 +114,23 @@ export const useAuthStore = defineStore("auth", () => {
     const result = await authApi.login({ employeeNo, password });
     session.setAccessToken(result.accessToken);
     user.value = result.user;
+    if (isDesktop) {
+      try {
+        await desktop.auth.capture();
+      } catch {
+        // 捕获失败不阻断解锁
+      }
+    }
     loginAt.value = Date.now();
     writeLoginAt(loginAt.value);
+    // 桌面端：把 refresh token 交给主进程加密保管（打印桥依赖它持续续期）
+    if (isDesktop) {
+      try {
+        await desktop.auth.capture();
+      } catch {
+        // 捕获失败不影响本次登录；主进程也会从响应头自动捕获
+      }
+    }
   }
 
   return {

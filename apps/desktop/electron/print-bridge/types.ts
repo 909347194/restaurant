@@ -1,9 +1,9 @@
 /**
- * 打印驱动自研接口（§5.3 驱动隔离）：
+ * 打印驱动自研接口（驱动隔离）：
  * 上层任务消费只依赖 PrintDriver，底层 retail-print-kit 可无痛替换为
  * node-thermal-printer / escpos 而不动消费逻辑。
  */
-import type { PrintPayload } from "@restaurant/shared";
+import type { PrintDocument } from "./document";
 
 export type DriverErrorCode =
   | "NOT_CONFIGURED"
@@ -15,21 +15,23 @@ export type DriverErrorCode =
   | "COVER_OPEN"
   | "UNKNOWN";
 
-/** 可恢复错误（缺纸/掉线/开盖/超时）走指数退避重试；其余直接 FAILED 交服务端判 DEAD */
+/**
+ * 失败阶段决定云端状态机怎么走（对应后端 L2/L3 语义）：
+ * - before-send：数据还没交给打印机（连接失败/缺纸/开盖/未配置），可安全让云端重试；
+ * - after-send：字节已写出但拿不到出纸确认，只能报「结果未知」，绝不自动重试。
+ */
+export type DriverErrorStage = "before-send" | "after-send";
+
 export class PrintDriverError extends Error {
   readonly code: DriverErrorCode;
-  readonly recoverable: boolean;
+  readonly stage: DriverErrorStage;
 
-  constructor(code: DriverErrorCode, message: string, recoverable?: boolean) {
+  constructor(code: DriverErrorCode, message: string, stage: DriverErrorStage = "before-send") {
     super(message);
     this.name = "PrintDriverError";
     this.code = code;
-    this.recoverable = recoverable ?? isRecoverableCode(code);
+    this.stage = stage;
   }
-}
-
-export function isRecoverableCode(code: DriverErrorCode): boolean {
-  return code === "OFFLINE" || code === "TIMEOUT" || code === "PAPER_OUT" || code === "COVER_OPEN";
 }
 
 export interface DriverStatus {
@@ -45,7 +47,7 @@ export interface DriverStatus {
 
 export interface PrintDriver {
   readonly name: string;
-  print(payload: PrintPayload): Promise<void>;
+  print(document: PrintDocument): Promise<void>;
   status(): Promise<DriverStatus>;
 }
 
@@ -55,14 +57,25 @@ const TIMEOUT_PATTERN = /timeout|timed out|etimedout/i;
 const OFFLINE_PATTERN =
   /econnrefused|econnreset|enotfound|eai_again|ehostunreach|enetunreach|epipe|not found|no such device|disconnect|libusb|usb/i;
 
-/** 把底层驱动的异常收敛为统一的错误分类，供任务消费决定重试还是失败 */
-export function toDriverError(err: unknown): PrintDriverError {
+/**
+ * 把底层驱动的异常收敛为统一的错误分类。
+ * 默认按 before-send 处理（连接阶段失败可安全重试）；写入阶段的异常由驱动显式标 after-send。
+ */
+export function toDriverError(err: unknown, defaultStage: DriverErrorStage = "before-send"): PrintDriverError {
   if (err instanceof PrintDriverError) return err;
   const message = err instanceof Error ? err.message : String(err);
-  if (PAPER_OUT_PATTERN.test(message)) return new PrintDriverError("PAPER_OUT", `打印机缺纸：${message}`);
-  if (COVER_PATTERN.test(message)) return new PrintDriverError("COVER_OPEN", `打印机开盖：${message}`);
-  if (TIMEOUT_PATTERN.test(message)) return new PrintDriverError("TIMEOUT", `打印机响应超时：${message}`);
-  if (OFFLINE_PATTERN.test(message)) return new PrintDriverError("OFFLINE", `打印机离线：${message}`);
-  // 未知异常按可恢复处理（网络抖动等偶发问题），由重试上限兜底转 DEAD
-  return new PrintDriverError("UNKNOWN", message || "打印失败", true);
+  if (PAPER_OUT_PATTERN.test(message)) return new PrintDriverError("PAPER_OUT", `打印机缺纸：${message}`, defaultStage);
+  if (COVER_PATTERN.test(message)) return new PrintDriverError("COVER_OPEN", `打印机开盖：${message}`, defaultStage);
+  if (TIMEOUT_PATTERN.test(message)) return new PrintDriverError("TIMEOUT", `打印机响应超时：${message}`, defaultStage);
+  if (OFFLINE_PATTERN.test(message)) return new PrintDriverError("OFFLINE", `打印机离线：${message}`, defaultStage);
+  return new PrintDriverError("UNKNOWN", message || "打印失败", defaultStage);
+}
+
+/** 打印桥依赖的最小会话能力（由 AuthSession 实现；测试可注入假实现） */
+export interface BridgeAuth {
+  isAuthenticated(): boolean;
+  getAccessToken(): Promise<string | null>;
+  getIdentity(): Promise<{ storeId: string | null; name: string } | null>;
+  invalidateAccessToken(): void;
+  onChange(listener: () => void): () => void;
 }

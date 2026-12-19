@@ -1,6 +1,6 @@
 /**
  * 打印机 profile 与地址解析（纯函数，可单测）。
- * 中文热敏机统一覆盖为 GB18030 编码（retail-print-kit 默认 cp437 会乱码，S4 实测项）。
+ * 中文热敏机统一覆盖为 GB18030 编码（retail-print-kit 默认 cp437 会乱码，装机实测项）。
  */
 import {
   genericEscPos,
@@ -9,7 +9,7 @@ import {
   profiles,
   type Profile,
 } from "retail-print-kit";
-import { PRINT_DEFAULT_ENCODING, type PrintTransport } from "@restaurant/shared";
+import { DEFAULT_PRINT_ENCODING, type PrinterTransport } from "@ipc/print-options";
 
 export interface ProfileOptions {
   profileId?: string;
@@ -30,7 +30,7 @@ export function resolveProfile(options: ProfileOptions): Profile {
   const profile = widthBase ?? base;
   return {
     ...profile,
-    encoding: options.encoding?.trim() || PRINT_DEFAULT_ENCODING,
+    encoding: options.encoding?.trim() || DEFAULT_PRINT_ENCODING,
     // 编码与代码页必须配套：由 GB18030 编码器负责字节，不再让打印机切到 CP437 等页
     codepage: null,
   };
@@ -66,7 +66,7 @@ export function parseUsbAddress(address: string): { vendorId?: number; productId
 }
 
 /** 地址是否足以建立连接：网口/串口必填，USB 可留空自动选首台 */
-export function isAddressValid(transport: PrintTransport, address: string): boolean {
+export function isAddressValid(transport: PrinterTransport, address: string): boolean {
   if (transport === "USB") return true;
   if (transport === "NETWORK") return parseNetworkAddress(address) !== null;
   return address.trim().length > 0;

@@ -14,19 +14,26 @@ import {
 
 const offlineStatus: BridgeStatus = {
   configured: false,
+  authenticated: false,
   socketState: "DISCONNECTED",
-  deviceStatus: "OFFLINE",
-  printer: { online: false, paperOut: false, coverOpen: false, error: null, checkedAt: null },
+  storeId: null,
+  clientId: "",
+  printers: [],
   pendingJobs: 0,
   printedToday: 0,
-  lastHeartbeatAt: null,
   lastJobAt: null,
   lastError: null,
+  history: [],
   config: { ...DEFAULT_BRIDGE_CONFIG },
 };
 
 const browserFallback: DesktopApi = {
   version: async () => "browser-dev",
+  auth: {
+    capture: async () => false,
+    refresh: async () => null,
+    clear: async () => undefined,
+  },
   bridge: {
     status: async () => offlineStatus,
     getConfig: async () => ({ ...DEFAULT_BRIDGE_CONFIG }) as BridgeConfig,
@@ -37,6 +44,7 @@ const browserFallback: DesktopApi = {
     }),
     refreshStatus: async () => offlineStatus,
     reconnect: async () => offlineStatus,
+    clearHistory: async () => offlineStatus,
     onStatus: () => () => undefined,
   },
   app: {

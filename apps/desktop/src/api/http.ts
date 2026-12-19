@@ -16,6 +16,7 @@ import {
   type ApiResponse,
 } from "@restaurant/shared";
 import { reportApiError } from "@/shared/feedback/api-error";
+import { desktop, isDesktop } from "@/shared/bridge";
 import { session } from "./session";
 
 export class ApiError extends Error {
@@ -60,23 +61,32 @@ export function onSessionExpired(handler: () => void): void {
   sessionExpiredHandler = handler;
 }
 
-/** 静默续期（单飞）：用 HttpOnly Cookie 中的 refresh token 换新 access token */
+/**
+ * 静默续期（单飞）：
+ * - 桌面端（Electron）由主进程统一持有 refresh token 并负责轮换，渲染层只通过 IPC 取新 access token，
+ *   避免渲染层与打印桥并发刷新触发服务端重放检测；
+ * - 纯浏览器调试环境仍走 HttpOnly Cookie 直连刷新。
+ */
 export function refreshSession(): Promise<string> {
   if (!refreshing) {
-    refreshing = bare
-      .post<ApiResponse<AccessTokenPayload>>("/auth/refresh")
-      .then((res) => {
-        const envelope = res.data;
-        const token = envelope.data?.accessToken;
-        if (envelope.code !== SUCCESS_CODE || !token) {
-          throw new ApiError(envelope.code, envelope.message || "登录已失效，请重新登录", res.status);
-        }
+    refreshing = (async () => {
+      if (isDesktop) {
+        const token = await desktop.auth.refresh();
+        if (!token) throw new ApiError(ERROR_CODES.TOKEN_EXPIRED, "登录已失效，请重新登录", 401);
         session.setAccessToken(token);
         return token;
-      })
-      .finally(() => {
-        refreshing = null;
-      });
+      }
+      const res = await bare.post<ApiResponse<AccessTokenPayload>>("/auth/refresh");
+      const envelope = res.data;
+      const token = envelope.data?.accessToken;
+      if (envelope.code !== SUCCESS_CODE || !token) {
+        throw new ApiError(envelope.code, envelope.message || "登录已失效，请重新登录", res.status);
+      }
+      session.setAccessToken(token);
+      return token;
+    })().finally(() => {
+      refreshing = null;
+    });
   }
   return refreshing;
 }

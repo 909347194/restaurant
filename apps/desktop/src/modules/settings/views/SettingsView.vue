@@ -1,33 +1,39 @@
 <script setup lang="ts">
 /**
- * 设置页（本机硬件配置，D1）：
- * 打印桥配置（服务地址/设备凭证/打印机传输与纸宽/编码）→ 保存并重连 → 测试打印；
- * 实时展示打印桥状态（Socket/打印机在线/缺纸/错误/待打任务）；开机自启、自动更新、打印历史与人工补打。
+ * 设置页（本机硬件配置）：
+ * - 本机打印机绑定：云端打印设备编码 ↔ 本机物理连接（网口/USB/串口、纸宽、机型、编码）；
+ * - 打印桥状态：登录会话、云端连接、门店、各打印机在线/缺纸/开盖、待打与今日打印；
+ * - 本机测试打印（不依赖云端，装机验收 GB18030 中文与切刀）、开机自启、自动更新；
+ * - 本机打印历史（主进程落盘，含发出前失败/结果未知原因），补打与确认在管理后台操作。
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { useQuery } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
-import { RefreshCw } from "lucide-vue-next";
+import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
-  PRINT_DEVICE_ROLES,
-  PRINT_DEVICE_ROLE_LABELS,
-  PRINT_DEVICE_STATUS_LABELS,
-  PRINT_JOB_STATUS_LABELS,
-  PRINT_JOB_TYPE_LABELS,
-  PRINT_PAPER_WIDTHS,
-  PRINT_TRANSPORTS,
-  PRINT_TRANSPORT_LABELS,
-  type PrintDeviceRole,
-  type PrintJobStatus,
-  type PrintTransport,
-} from "@restaurant/shared";
-import { DEFAULT_BRIDGE_CONFIG, type BridgeConfigInput, type BridgeStatus } from "@ipc/ipc";
+  DEFAULT_BRIDGE_CONFIG,
+  type BridgeConfigInput,
+  type BridgeSocketState,
+  type BridgeStatus,
+  type PrinterRuntimeStatus,
+} from "@ipc/ipc";
+import {
+  DEFAULT_PRINT_ENCODING,
+  PRINTER_PAPER_WIDTHS,
+  PRINTER_TRANSPORTS,
+  PRINTER_TRANSPORT_LABELS,
+  type PrinterTransport,
+} from "@ipc/print-options";
+import {
+  PRINT_ACK_RESULT_LABELS,
+  PRINT_PRINTER_KIND_LABELS,
+  type PrintAckResult,
+  type PrintPrinterKind,
+} from "@ipc/print-contract";
 import { desktop, isDesktop } from "@/shared/bridge";
 import { formatDateTime } from "@/shared/utils/date";
-import { usePosStore } from "@/stores/pos.store";
-import { printApi } from "../api/print.api";
 
 const PROFILE_OPTIONS = [
+  { id: "", label: "按纸宽自动（通用 ESC/POS）" },
   { id: "generic-escpos", label: "通用 ESC/POS（80mm）" },
   { id: "generic-escpos-58", label: "通用 ESC/POS（58mm）" },
   { id: "epson-tm-t88", label: "Epson TM-T88" },
@@ -38,25 +44,36 @@ const PROFILE_OPTIONS = [
   { id: "star-tsp100", label: "Star TSP100" },
 ];
 
-const posStore = usePosStore();
+const SOCKET_STATE_LABELS: Readonly<Record<BridgeSocketState, string>> = {
+  DISCONNECTED: "未连接",
+  CONNECTING: "连接中",
+  CONNECTED: "已连接",
+  RECONNECTING: "重连中",
+  UNAUTHORIZED: "等待登录",
+};
+
 const bridgeStatus = ref<BridgeStatus | null>(null);
 const form = ref<BridgeConfigInput>({
-  ...DEFAULT_BRIDGE_CONFIG,
-  secret: "",
+  serverUrl: DEFAULT_BRIDGE_CONFIG.serverUrl,
+  clientId: "",
+  printers: [],
 });
 const loading = ref(true);
 const saving = ref(false);
-const testing = ref(false);
 const refreshing = ref(false);
+const testingCode = ref<string | null>(null);
 const autoLaunch = ref(false);
 const appVersion = ref("");
 const updateVersion = ref("");
 let unsubscribeStatus: (() => void) | null = null;
 let unsubscribeUpdate: (() => void) | null = null;
 
-function applyConfigToForm(config: BridgeStatus["config"]): void {
-  const { hasSecret: _hasSecret, ...rest } = config;
-  form.value = { ...rest, secret: "" };
+function applyConfigToForm(config: BridgeConfigInput): void {
+  form.value = {
+    serverUrl: config.serverUrl,
+    clientId: config.clientId,
+    printers: config.printers.map((p) => ({ ...p })),
+  };
 }
 
 async function loadAll() {
@@ -94,49 +111,112 @@ onUnmounted(() => {
   unsubscribeUpdate?.();
 });
 
-const statusTone = computed(() => {
+// ---------- 状态展示 ----------
+
+const bridgeTone = computed(() => {
   const s = bridgeStatus.value;
   if (!s) return "bg-muted text-muted-foreground";
   if (!s.configured) return "bg-muted text-muted-foreground";
-  if (s.deviceStatus === "NO_PAPER") return "bg-amber-100 text-amber-800";
-  if (s.deviceStatus === "ERROR") return "bg-red-100 text-red-700";
-  if (s.socketState === "CONNECTED" && s.deviceStatus === "ONLINE") return "bg-emerald-100 text-emerald-700";
+  if (!s.authenticated || s.socketState === "UNAUTHORIZED") return "bg-amber-100 text-amber-800";
+  if (s.printers.some((p) => p.paperOut)) return "bg-amber-100 text-amber-800";
+  if (s.printers.some((p) => p.error || !p.online)) return "bg-red-100 text-red-700";
+  if (s.socketState === "CONNECTED") return "bg-emerald-100 text-emerald-700";
   return "bg-amber-100 text-amber-800";
 });
 
-const statusText = computed(() => {
+const bridgeText = computed(() => {
   const s = bridgeStatus.value;
   if (!s) return "读取中…";
-  if (!s.configured) return "未绑定云端设备";
-  const socketLabel =
-    s.socketState === "CONNECTED"
-      ? "云端已连接"
-      : s.socketState === "CONNECTING"
-        ? "连接中"
-        : s.socketState === "RECONNECTING"
-          ? "重连中"
-          : "未连接";
-  return `${socketLabel} · 打印机${PRINT_DEVICE_STATUS_LABELS[s.deviceStatus]}`;
+  if (!s.configured) return "未绑定本机打印机";
+  if (!s.authenticated) return "等待登录收银台";
+  return `云端${SOCKET_STATE_LABELS[s.socketState]}`;
 });
+
+function printerTone(printer: PrinterRuntimeStatus): string {
+  if (printer.paperOut) return "bg-amber-100 text-amber-800";
+  if (printer.error || !printer.online) return "bg-red-100 text-red-700";
+  return "bg-emerald-100 text-emerald-700";
+}
+
+function printerText(printer: PrinterRuntimeStatus): string {
+  if (printer.error) return printer.error;
+  if (printer.paperOut) return "缺纸";
+  if (printer.coverOpen) return "开盖";
+  if (printer.checkedAt === null) return "未探测";
+  return printer.online ? "在线" : "离线";
+}
+
+const historyClass: Record<PrintAckResult, string> = {
+  PRINTED: "bg-emerald-100 text-emerald-700",
+  FAILED_BEFORE_PRINT: "bg-amber-100 text-amber-800",
+  UNKNOWN_AFTER_SEND: "bg-red-100 text-red-700",
+};
+
+function kindLabel(kind: string): string {
+  return PRINT_PRINTER_KIND_LABELS[kind as PrintPrinterKind] ?? kind;
+}
+
+// ---------- 打印机绑定编辑 ----------
+
+function addPrinter(): void {
+  form.value.printers.push({
+    code: "",
+    name: "",
+    transport: "NETWORK",
+    address: "",
+    paperWidth: 80,
+    profileId: "",
+    encoding: DEFAULT_PRINT_ENCODING,
+  });
+}
+
+function removePrinter(index: number): void {
+  form.value.printers.splice(index, 1);
+}
+
+function validateForm(): string | null {
+  if (!/^https?:\/\/[^\s]+$/i.test(form.value.serverUrl.trim())) return "云端服务地址须为 http(s) 地址";
+  const seen = new Set<string>();
+  for (const [index, printer] of form.value.printers.entries()) {
+    const code = printer.code.trim();
+    if (!code) return `第 ${index + 1} 台打印机缺少设备编码`;
+    if (seen.has(code)) return `设备编码重复：${code}`;
+    seen.add(code);
+    if (printer.transport === "NETWORK" && !printer.address.trim()) {
+      return `打印机 ${code} 需填写网口地址（如 192.168.1.50:9100）`;
+    }
+    if (printer.transport === "SERIAL" && !printer.address.trim()) {
+      return `打印机 ${code} 需填写串口（如 COM3）`;
+    }
+  }
+  return null;
+}
 
 async function save() {
   if (saving.value) return;
+  const invalid = validateForm();
+  if (invalid) {
+    toast.error(invalid);
+    return;
+  }
   saving.value = true;
   try {
     const payload: BridgeConfigInput = {
-      ...form.value,
       serverUrl: form.value.serverUrl.trim(),
-      deviceId: form.value.deviceId.trim(),
-      deviceName: form.value.deviceName.trim(),
-      address: form.value.address.trim(),
-      profileId: form.value.profileId.trim(),
-      encoding: form.value.encoding.trim() || "gb18030",
-      ...(form.value.secret?.trim() ? { secret: form.value.secret.trim() } : { secret: undefined }),
+      clientId: form.value.clientId.trim(),
+      printers: form.value.printers.map((p) => ({
+        ...p,
+        code: p.code.trim(),
+        name: p.name.trim() || p.code.trim(),
+        address: p.address.trim(),
+        profileId: p.profileId.trim(),
+        encoding: p.encoding.trim() || DEFAULT_PRINT_ENCODING,
+      })),
     };
     const status = await desktop.bridge.saveConfig(payload);
     bridgeStatus.value = status;
     applyConfigToForm(status.config);
-    toast.success(status.configured ? "打印桥配置已保存并重连" : "配置已保存，但尚未绑定设备凭证");
+    toast.success(status.configured ? "配置已保存，打印桥已重连" : "配置已保存");
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "保存失败");
   } finally {
@@ -144,17 +224,17 @@ async function save() {
   }
 }
 
-async function testPrint() {
-  if (testing.value) return;
-  testing.value = true;
+async function testPrint(code: string) {
+  if (testingCode.value) return;
+  testingCode.value = code;
   try {
-    const result = await desktop.bridge.testPrint();
-    if (result.ok) toast.success("测试页已发送到打印机");
+    const result = await desktop.bridge.testPrint(code);
+    if (result.ok) toast.success(`测试页已发送到 ${code}`);
     else toast.error(result.error ?? "测试打印失败");
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "测试打印失败");
   } finally {
-    testing.value = false;
+    testingCode.value = null;
   }
 }
 
@@ -176,6 +256,15 @@ async function reconnect() {
     toast.success("打印桥已重连");
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "重连失败");
+  }
+}
+
+async function clearHistory() {
+  try {
+    bridgeStatus.value = await desktop.bridge.clearHistory();
+    toast.success("本机打印历史已清空");
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : "清空失败");
   }
 }
 
@@ -206,39 +295,14 @@ async function installUpdate() {
   }
 }
 
-// ---------- 打印历史 / 人工补打 ----------
-const jobsQuery = useQuery({
-  queryKey: computed(() => ["print-jobs", posStore.storeId]),
-  queryFn: () => printApi.jobs({ storeId: posStore.storeId, page: 1, pageSize: 10 }),
-  enabled: computed(() => Boolean(posStore.storeId)),
-  refetchInterval: 30_000,
-});
-const jobs = computed(() => jobsQuery.data.value?.list ?? []);
-const reprintingId = ref<string | null>(null);
-
-const jobStatusClass: Record<PrintJobStatus, string> = {
-  PENDING: "bg-muted text-muted-foreground",
-  SENT: "bg-blue-100 text-blue-700",
-  PRINTED: "bg-emerald-100 text-emerald-700",
-  FAILED: "bg-amber-100 text-amber-800",
-  DEAD: "bg-red-100 text-red-700",
-};
-
-async function reprint(jobId: string) {
-  reprintingId.value = jobId;
-  try {
-    await printApi.reprint(jobId);
-    toast.success("已提交补打任务，新任务挂原单留痕");
-    await jobsQuery.refetch();
-  } catch {
-    // 请求层统一提示
-  } finally {
-    reprintingId.value = null;
-  }
+function transportLabel(transport: PrinterTransport): string {
+  return PRINTER_TRANSPORT_LABELS[transport];
 }
 
-function roleLabel(role: PrintDeviceRole) {
-  return PRINT_DEVICE_ROLE_LABELS[role];
+function addressPlaceholder(transport: PrinterTransport): string {
+  if (transport === "NETWORK") return "192.168.1.50:9100";
+  if (transport === "USB") return "04b8:0202（留空自动选首台 USB 打印机）";
+  return "COM3";
 }
 </script>
 
@@ -248,7 +312,7 @@ function roleLabel(role: PrintDeviceRole) {
       <div>
         <h1 class="text-lg font-semibold">设置</h1>
         <p class="text-xs text-muted-foreground">
-          本机硬件配置（打印机 / 打印桥 / 自动更新）· 商品与桌台在管理后台维护
+          本机打印机绑定与打印桥状态 · 设备编码与补打审批在管理后台维护
         </p>
       </div>
       <span class="text-xs text-muted-foreground">版本 v{{ appVersion || "—" }}</span>
@@ -260,11 +324,11 @@ function roleLabel(role: PrintDeviceRole) {
       </p>
 
       <div class="grid grid-cols-1 gap-5 xl:grid-cols-5">
-        <!-- 左：打印桥配置 -->
+        <!-- 左：本机打印机绑定 -->
         <section class="rounded-xl border bg-card p-5 xl:col-span-3">
           <div class="mb-4 flex items-center justify-between">
-            <h2 class="text-base font-semibold">打印桥配置</h2>
-            <span class="rounded-full px-3 py-1 text-xs font-medium" :class="statusTone">{{ statusText }}</span>
+            <h2 class="text-base font-semibold">本机打印机绑定</h2>
+            <span class="rounded-full px-3 py-1 text-xs font-medium" :class="bridgeTone">{{ bridgeText }}</span>
           </div>
 
           <p v-if="loading" class="py-10 text-center text-sm text-muted-foreground">读取本机配置…</p>
@@ -278,80 +342,100 @@ function roleLabel(role: PrintDeviceRole) {
                   placeholder="https://pos.example.com"
                   class="h-10 rounded-lg border px-3"
                 />
-                <span class="text-xs text-muted-foreground">不带 /api/v1；设备凭证握手与打印任务均发往此地址</span>
+                <span class="text-xs text-muted-foreground">
+                  不带 /api/v1；打印桥靠当前登录会话连接云端，登录后自动注册并补拉待打任务
+                </span>
               </label>
-              <label class="flex flex-col gap-1 text-sm">
-                <span class="font-medium">设备 ID</span>
-                <input v-model="form.deviceId" type="text" placeholder="后台注册打印设备后下发" class="h-10 rounded-lg border px-3" />
-              </label>
-              <label class="flex flex-col gap-1 text-sm">
-                <span class="font-medium">设备名称</span>
-                <input v-model="form.deviceName" type="text" placeholder="如：后厨主机-热敏1" class="h-10 rounded-lg border px-3" />
-              </label>
-              <label class="col-span-2 flex flex-col gap-1 text-sm">
-                <span class="font-medium">设备凭证（只写不读，加密落盘）</span>
-                <input
-                  v-model="form.secret"
-                  type="password"
-                  autocomplete="off"
-                  :placeholder="bridgeStatus?.config.hasSecret ? '已保存，留空表示不修改' : '注册设备时一次性下发的凭证'"
-                  class="h-10 rounded-lg border px-3"
-                />
-              </label>
+              <div class="col-span-2 flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-xs">
+                <span class="text-muted-foreground">本机客户端标识（用于同店多机精确路由）</span>
+                <span class="font-mono text-foreground">{{ form.clientId || "保存后自动生成" }}</span>
+              </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
-              <label class="flex flex-col gap-1 text-sm">
-                <span class="font-medium">打印机角色</span>
-                <select v-model="form.role" class="h-10 rounded-lg border bg-background px-3">
-                  <option v-for="role in PRINT_DEVICE_ROLES" :key="role" :value="role">
-                    {{ roleLabel(role) }}
-                  </option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1 text-sm">
-                <span class="font-medium">连接方式</span>
-                <select v-model="form.transport" class="h-10 rounded-lg border bg-background px-3">
-                  <option v-for="transport in PRINT_TRANSPORTS" :key="transport" :value="transport">
-                    {{ PRINT_TRANSPORT_LABELS[transport as PrintTransport] }}
-                  </option>
-                </select>
-              </label>
-              <label class="col-span-2 flex flex-col gap-1 text-sm">
-                <span class="font-medium">打印机地址</span>
-                <input
-                  v-model="form.address"
-                  type="text"
-                  :placeholder="
-                    form.transport === 'NETWORK'
-                      ? '192.168.1.50:9100'
-                      : form.transport === 'USB'
-                        ? '04b8:0202（留空自动选首台 USB 打印机）'
-                        : 'COM3'
-                  "
-                  class="h-10 rounded-lg border px-3"
-                />
-              </label>
-              <label class="flex flex-col gap-1 text-sm">
-                <span class="font-medium">纸宽</span>
-                <select v-model.number="form.paperWidth" class="h-10 rounded-lg border bg-background px-3">
-                  <option v-for="width in PRINT_PAPER_WIDTHS" :key="width" :value="width">{{ width }}mm</option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1 text-sm">
-                <span class="font-medium">机型 Profile</span>
-                <select v-model="form.profileId" class="h-10 rounded-lg border bg-background px-3">
-                  <option value="">按纸宽自动（通用 ESC/POS）</option>
-                  <option v-for="profile in PROFILE_OPTIONS" :key="profile.id" :value="profile.id">
-                    {{ profile.label }}
-                  </option>
-                </select>
-              </label>
-              <label class="col-span-2 flex flex-col gap-1 text-sm">
-                <span class="font-medium">文本编码</span>
-                <input v-model="form.encoding" type="text" placeholder="gb18030" class="h-10 rounded-lg border px-3" />
-                <span class="text-xs text-muted-foreground">中文热敏机默认 GB18030；乱码时先核对机型与编码</span>
-              </label>
+            <div class="space-y-3">
+              <div
+                v-for="(printer, index) in form.printers"
+                :key="index"
+                class="rounded-xl border p-4"
+              >
+                <div class="mb-3 flex items-center justify-between">
+                  <span class="text-sm font-semibold">打印机 {{ index + 1 }}</span>
+                  <div class="flex items-center gap-2">
+                    <button
+                      class="rounded-md border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                      :disabled="testingCode === printer.code || !printer.code.trim()"
+                      @click="testPrint(printer.code.trim())"
+                    >
+                      {{ testingCode === printer.code ? "打印中…" : "测试打印" }}
+                    </button>
+                    <button
+                      class="rounded-md p-1.5 text-red-600 hover:bg-red-50"
+                      title="移除"
+                      @click="removePrinter(index)"
+                    >
+                      <Trash2 class="size-4" />
+                    </button>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">设备编码（云端）</span>
+                    <input
+                      v-model="printer.code"
+                      type="text"
+                      placeholder="管理后台「打印设备」里的编码，如 FRONT-01"
+                      class="h-10 rounded-lg border px-3"
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">本机名称</span>
+                    <input v-model="printer.name" type="text" placeholder="如：前台小票机" class="h-10 rounded-lg border px-3" />
+                  </label>
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">连接方式</span>
+                    <select v-model="printer.transport" class="h-10 rounded-lg border bg-background px-3">
+                      <option v-for="transport in PRINTER_TRANSPORTS" :key="transport" :value="transport">
+                        {{ transportLabel(transport) }}
+                      </option>
+                    </select>
+                  </label>
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">纸宽</span>
+                    <select v-model.number="printer.paperWidth" class="h-10 rounded-lg border bg-background px-3">
+                      <option v-for="width in PRINTER_PAPER_WIDTHS" :key="width" :value="width">{{ width }}mm</option>
+                    </select>
+                  </label>
+                  <label class="col-span-2 flex flex-col gap-1 text-sm">
+                    <span class="font-medium">打印机地址</span>
+                    <input
+                      v-model="printer.address"
+                      type="text"
+                      :placeholder="addressPlaceholder(printer.transport)"
+                      class="h-10 rounded-lg border px-3"
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">机型 Profile</span>
+                    <select v-model="printer.profileId" class="h-10 rounded-lg border bg-background px-3">
+                      <option v-for="profile in PROFILE_OPTIONS" :key="profile.id" :value="profile.id">
+                        {{ profile.label }}
+                      </option>
+                    </select>
+                  </label>
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">文本编码</span>
+                    <input v-model="printer.encoding" type="text" placeholder="gb18030" class="h-10 rounded-lg border px-3" />
+                  </label>
+                </div>
+              </div>
+
+              <button
+                class="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-sm text-muted-foreground hover:bg-muted"
+                @click="addPrinter"
+              >
+                <Plus class="size-4" />
+                添加打印机绑定
+              </button>
             </div>
 
             <div class="flex flex-wrap gap-2 pt-1">
@@ -362,19 +446,12 @@ function roleLabel(role: PrintDeviceRole) {
               >
                 {{ saving ? "保存中…" : "保存并重连" }}
               </button>
-              <button
-                class="h-11 rounded-lg border px-4 text-sm hover:bg-muted disabled:opacity-50"
-                :disabled="testing"
-                @click="testPrint"
-              >
-                {{ testing ? "打印中…" : "测试打印" }}
-              </button>
               <button class="h-11 rounded-lg border px-4 text-sm hover:bg-muted" @click="reconnect">
                 重启打印桥
               </button>
             </div>
             <p class="text-xs text-muted-foreground">
-              测试打印直接驱动本机打印机，不依赖云端；保存后打印桥使用设备凭证连接云端并自动补拉未确认任务。
+              测试打印直接驱动本机打印机，不依赖云端；云端下发按「设备编码」匹配本机绑定，未绑定的编码会回执发出前失败交后台处理。
             </p>
           </div>
         </section>
@@ -391,20 +468,18 @@ function roleLabel(role: PrintDeviceRole) {
             </div>
             <dl class="space-y-2 text-sm">
               <div class="flex justify-between">
+                <dt class="text-muted-foreground">登录会话</dt>
+                <dd class="font-medium">{{ bridgeStatus?.authenticated ? "已激活" : "未激活" }}</dd>
+              </div>
+              <div class="flex justify-between">
                 <dt class="text-muted-foreground">云端连接</dt>
-                <dd class="font-medium">{{ bridgeStatus?.socketState ?? "—" }}</dd>
-              </div>
-              <div class="flex justify-between">
-                <dt class="text-muted-foreground">打印机状态</dt>
                 <dd class="font-medium">
-                  {{ bridgeStatus ? PRINT_DEVICE_STATUS_LABELS[bridgeStatus.deviceStatus] : "—" }}
+                  {{ bridgeStatus ? SOCKET_STATE_LABELS[bridgeStatus.socketState] : "—" }}
                 </dd>
               </div>
               <div class="flex justify-between">
-                <dt class="text-muted-foreground">缺纸 / 开盖</dt>
-                <dd class="font-medium">
-                  {{ bridgeStatus?.printer.paperOut ? "缺纸" : bridgeStatus?.printer.coverOpen ? "开盖" : "正常" }}
-                </dd>
+                <dt class="text-muted-foreground">当前门店</dt>
+                <dd class="font-mono text-xs">{{ bridgeStatus?.storeId ?? "—" }}</dd>
               </div>
               <div class="flex justify-between">
                 <dt class="text-muted-foreground">待打印任务</dt>
@@ -415,13 +490,25 @@ function roleLabel(role: PrintDeviceRole) {
                 <dd class="font-medium tabular-nums">{{ bridgeStatus?.printedToday ?? 0 }}</dd>
               </div>
               <div class="flex justify-between">
-                <dt class="text-muted-foreground">最近心跳</dt>
-                <dd class="font-medium">{{ formatDateTime(bridgeStatus?.lastHeartbeatAt ?? null) }}</dd>
+                <dt class="text-muted-foreground">最近打印</dt>
+                <dd class="font-medium">{{ formatDateTime(bridgeStatus?.lastJobAt ?? null) }}</dd>
               </div>
               <div v-if="bridgeStatus?.lastError" class="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
                 {{ bridgeStatus.lastError }}
               </div>
             </dl>
+
+            <div v-if="bridgeStatus?.printers.length" class="mt-4 space-y-2 border-t pt-3">
+              <div v-for="printer in bridgeStatus.printers" :key="printer.code" class="flex items-center justify-between text-sm">
+                <span class="min-w-0 truncate">
+                  {{ printer.name }}
+                  <span class="ml-1 font-mono text-xs text-muted-foreground">{{ printer.code }}</span>
+                </span>
+                <span class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium" :class="printerTone(printer)">
+                  {{ printerText(printer) }}
+                </span>
+              </div>
+            </div>
           </section>
 
           <section class="rounded-xl border bg-card p-5">
@@ -448,52 +535,53 @@ function roleLabel(role: PrintDeviceRole) {
           </section>
         </div>
 
-        <!-- 打印历史 -->
+        <!-- 本机打印历史 -->
         <section class="rounded-xl border bg-card p-5 xl:col-span-5">
           <div class="mb-3 flex items-center justify-between">
-            <h2 class="text-base font-semibold">最近打印任务</h2>
-            <button class="rounded-md border px-3 py-1.5 text-xs hover:bg-muted" @click="jobsQuery.refetch()">
-              刷新
+            <div>
+              <h2 class="text-base font-semibold">本机打印历史</h2>
+              <p class="text-xs text-muted-foreground">
+                仅记录本机处理过的任务；结果未知需在管理后台确认后补打（补打会生成新任务号）
+              </p>
+            </div>
+            <button
+              class="rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+              :disabled="!bridgeStatus?.history.length"
+              @click="clearHistory"
+            >
+              清空
             </button>
           </div>
-          <p v-if="jobsQuery.isPending.value" class="py-6 text-center text-sm text-muted-foreground">加载中…</p>
-          <p v-else-if="jobsQuery.isError.value" class="py-6 text-center text-sm text-muted-foreground">
-            打印历史加载失败（需门店管理层权限与打印桥接口）
+          <p v-if="!bridgeStatus?.history.length" class="py-6 text-center text-sm text-muted-foreground">
+            暂无打印记录
           </p>
-          <p v-else-if="jobs.length === 0" class="py-6 text-center text-sm text-muted-foreground">暂无打印任务</p>
           <div v-else class="overflow-x-auto">
             <table class="w-full text-sm">
               <thead>
                 <tr class="border-b text-left text-xs text-muted-foreground">
+                  <th class="py-2 font-medium">任务号</th>
                   <th class="py-2 font-medium">类型</th>
-                  <th class="py-2 font-medium">业务单号</th>
-                  <th class="py-2 font-medium">状态</th>
-                  <th class="py-2 text-right font-medium">尝试</th>
-                  <th class="py-2 font-medium">创建时间</th>
-                  <th class="py-2 font-medium">打印时间</th>
-                  <th class="py-2 text-right font-medium">操作</th>
+                  <th class="py-2 font-medium">模板</th>
+                  <th class="py-2 font-medium">打印机</th>
+                  <th class="py-2 font-medium">结果</th>
+                  <th class="py-2 font-medium">时间</th>
+                  <th class="py-2 font-medium">说明</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="job in jobs" :key="job.id" class="border-b last:border-0">
-                  <td class="py-2.5">{{ PRINT_JOB_TYPE_LABELS[job.jobType] }}</td>
-                  <td class="py-2.5 text-xs text-muted-foreground">{{ job.refId }}</td>
+                <tr v-for="item in bridgeStatus?.history ?? []" :key="item.taskNo + item.at" class="border-b last:border-0">
+                  <td class="py-2.5 font-mono text-xs">{{ item.taskNo }}</td>
+                  <td class="py-2.5">{{ kindLabel(item.kind) }}</td>
+                  <td class="py-2.5 text-xs text-muted-foreground">{{ item.templateId }}</td>
+                  <td class="py-2.5 font-mono text-xs">{{ item.printerCode }}</td>
                   <td class="py-2.5">
-                    <span class="rounded px-2 py-0.5 text-xs font-medium" :class="jobStatusClass[job.status]">
-                      {{ PRINT_JOB_STATUS_LABELS[job.status] }}
+                    <span class="rounded px-2 py-0.5 text-xs font-medium" :class="historyClass[item.result]">
+                      {{ PRINT_ACK_RESULT_LABELS[item.result] }}
                     </span>
                   </td>
-                  <td class="py-2.5 text-right tabular-nums">{{ job.attempts }}</td>
-                  <td class="py-2.5 text-xs">{{ formatDateTime(job.createdAt) }}</td>
-                  <td class="py-2.5 text-xs">{{ formatDateTime(job.printedAt) }}</td>
-                  <td class="py-2.5 text-right">
-                    <button
-                      class="rounded-md border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50"
-                      :disabled="reprintingId === job.id"
-                      @click="reprint(job.id)"
-                    >
-                      {{ reprintingId === job.id ? "提交中…" : "补打" }}
-                    </button>
+                  <td class="py-2.5 text-xs">{{ formatDateTime(item.at) }}</td>
+                  <td class="max-w-56 truncate py-2.5 text-xs text-muted-foreground" :title="item.reason ?? ''">
+                    {{ item.reason ?? "—" }}
                   </td>
                 </tr>
               </tbody>

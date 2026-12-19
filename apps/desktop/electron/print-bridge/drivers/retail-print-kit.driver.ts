@@ -11,7 +11,8 @@ import {
 } from "retail-print-kit";
 import { SerialTransport } from "retail-print-kit/serial";
 import { UsbTransport } from "retail-print-kit/usb";
-import type { PrintPayload, PrintTransport } from "@restaurant/shared";
+import type { PrinterTransport } from "@ipc/print-options";
+import type { PrintDocument } from "../document";
 import {
   PrintDriverError,
   toDriverError,
@@ -20,9 +21,9 @@ import {
 } from "../types";
 import { isAddressValid, parseNetworkAddress, parseUsbAddress, resolveProfile } from "./profile";
 
-/** 驱动需要的打印机配置（来自打印桥本机配置） */
+/** 驱动需要的打印机配置（来自本机打印机绑定） */
 export interface RetailDriverOptions {
-  transport: PrintTransport;
+  transport: PrinterTransport;
   address: string;
   paperWidth: 58 | 80;
   profileId?: string;
@@ -45,11 +46,11 @@ export interface PayloadBuilder {
 }
 
 /**
- * 把服务端渲染好的打印行翻译成 ESC/POS 指令。
+ * 把门店端渲染好的打印行翻译成 ESC/POS 指令。
  * 每行独立设置样式并在行尾复位，避免样式泄漏到下一行。
  */
-export function applyPrintPayload(builder: PayloadBuilder, payload: PrintPayload): void {
-  for (const line of payload.lines) {
+export function applyPrintDocument(builder: PayloadBuilder, document: PrintDocument): void {
+  for (const line of document.lines) {
     switch (line.type) {
       case "text": {
         builder.align(line.align ?? "left");
@@ -77,8 +78,8 @@ export function applyPrintPayload(builder: PayloadBuilder, payload: PrintPayload
         break;
     }
   }
-  if (payload.openDrawer) builder.cashdraw(2);
-  if (payload.cut !== false) {
+  if (document.openDrawer) builder.cashdraw(2);
+  if (document.cut !== false) {
     builder.feed(3);
     builder.cut(false, 0);
   }
@@ -148,10 +149,10 @@ export class RetailPrintKitDriver implements PrintDriver {
     return new SerialTransport(address.trim(), { baudRate: 9600, timeout: 5000 });
   }
 
-  private createPrinter(payloadPaperWidth?: 58 | 80): Printer {
+  private createPrinter(paperWidth: 58 | 80): Printer {
     const profile = resolveProfile({
       profileId: this.options.profileId,
-      paperWidth: payloadPaperWidth ?? this.options.paperWidth,
+      paperWidth,
       encoding: this.options.encoding,
     });
     return new Printer(this.createTransport(), profile, {
@@ -160,30 +161,35 @@ export class RetailPrintKitDriver implements PrintDriver {
     });
   }
 
-  async print(payload: PrintPayload): Promise<void> {
-    const printer = this.createPrinter(payload.paperWidth);
+  /**
+   * 分阶段区分失败语义：
+   * - open() 失败（连不上/缺纸/开盖）→ before-send，数据未写出，云端可安全重试；
+   * - open() 之后 flush/close 失败（超时/断链）→ after-send，字节可能已到打印机，
+   *   只能报「结果未知」，绝不自动重试。
+   */
+  async print(document: PrintDocument): Promise<void> {
+    const printer = this.createPrinter(document.paperWidth);
     try {
       await printer.open();
-      applyPrintPayload(printer, payload);
+    } catch (err) {
+      throw toDriverError(err, "before-send");
+    }
+    try {
+      applyPrintDocument(printer, document);
       await printer.close();
     } catch (err) {
       await printer.close().catch(() => undefined);
-      throw toDriverError(err);
+      throw toDriverError(err, "after-send");
     }
   }
 
   async status(): Promise<DriverStatus> {
-    const printer = this.createPrinter(this.options.paperWidth);
+    let printer: Printer;
     try {
+      printer = this.createPrinter(this.options.paperWidth);
       await printer.open();
-      try {
-        const status = await printer.status();
-        return mapPrinterStatus(status);
-      } finally {
-        await printer.close().catch(() => undefined);
-      }
     } catch (err) {
-      const mapped = toDriverError(err);
+      const mapped = toDriverError(err, "before-send");
       return {
         online: false,
         paperOut: mapped.code === "PAPER_OUT",
@@ -192,6 +198,22 @@ export class RetailPrintKitDriver implements PrintDriver {
         supportedStatus: false,
         checkedAt: Date.now(),
       };
+    }
+    try {
+      const status = await printer.status();
+      return mapPrinterStatus(status);
+    } catch (err) {
+      const mapped = toDriverError(err, "before-send");
+      return {
+        online: false,
+        paperOut: mapped.code === "PAPER_OUT",
+        coverOpen: mapped.code === "COVER_OPEN",
+        error: mapped.message,
+        supportedStatus: false,
+        checkedAt: Date.now(),
+      };
+    } finally {
+      await printer.close().catch(() => undefined);
     }
   }
 }
