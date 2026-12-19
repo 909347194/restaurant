@@ -3,8 +3,8 @@
  * 成本分析：占位框架。按拍板「成本区全显示待接入」——所有数字位标注待接入，不显示 0 或假数据。
  * 依赖：食材成本需采购/库存/BOM 模块；此处先固化口径与页面结构，后续接入。
  */
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@restaurant/ui'
+import { Badge } from '@restaurant/ui'
 
 interface CostBlock {
   title: string

@@ -8,13 +8,13 @@
 apps/
   api/              后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
   web-management/   管理后台 + KDS（Vue3 + Vite + Pinia + TanStack Query + Axios，按业务域分模块）
-  desktop/          收银端（Electron，占位）
+  desktop/          收银端（Electron + Vue3：前厅操作台 + 门店打印桥）
   miniapp/          顾客端小程序（Taro，占位）
   mobile/           门店 App（RN，占位）
 packages/
   shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单）
   api-client/       前端 API 客户端（占位）
-  ui/               跨端 UI 组件（shadcn-vue，Web/桌面端共用，占位）
+  ui/               跨端 UI 基础组件（shadcn-vue，Web 管理端 / 桌面收银台共用）
   agent/            AI Agent 相关（占位）
 docs/
   devlog/           开发记录（按日期 YYYY-MM-DD.md 累积：决策 / 已做 / 遗留）
@@ -58,6 +58,7 @@ docs/
 - 模块依赖方向：`auth` 依赖 `employee`（只读员工状态/改密），`employee` 不反向依赖 `auth`（中间件直连 `auth.middleware.ts`，避免 index 门面循环）。
 - 组织与门店（方案 C 组织树）：`org_units` 邻接表 + `org_closure` 闭包表——配置时递归写闭包、请求时 O(1) 查子树；总部是唯一 `HQ` 根节点，不占门店名额、不参与经营统计。数据范围=员工所属节点的子树（超管全量可写、财务全量只读、门店职能限本店、总部其他职能空集合拒绝）。
 - 菜品三层：品牌菜品库（全局，指导价 + `[minPrice,maxPrice]`）→ 门店菜品（在售状态）→ 门店售价（仅超管可改范围、门店只能在范围内改价；service 校验 + DB 触发器双保险）。详见 [2026-12-19 开发记录](docs/devlog/2026-12-19.md)。
+- 收银端 desktop：Electron 主进程常驻**打印桥**（设备凭证 + Socket.IO 收 `print:job` / 重连补拉 / 幂等去重 / 指数退避重试 / ACK 回执 / 硬件状态心跳），底层 `retail-print-kit` 经自研 `PrintDriver` 接口隔离；渲染层 Vue3 收银台六个面（经营概况/桌图/点单/收款/交班/设置），复用 `packages/ui` 与 `packages/shared`（含 `POS_ACCESS` 收银台角色矩阵）。详见 [apps/desktop/README.md](apps/desktop/README.md) 与 [收银端 desktop 设计](docs/design/2026-12-19-收银端desktop设计.md)。
 
 ## 开发记录
 
@@ -79,6 +80,8 @@ pnpm --filter @restaurant/api db:seed                  # 总部根节点 + 初�
 # 开发
 pnpm --filter @restaurant/api dev        # :3000
 pnpm --filter @restaurant/web-management dev   # :5173，/api 代理到 3000
+pnpm --filter @restaurant/desktop dev           # Electron 收银台（Vite :5174，/api 代理到 3000）
+pnpm --filter @restaurant/desktop test          # 收银台纯逻辑单测（打印消费/找零/长短款）
 pnpm --filter @restaurant/api test       # 集成测试（会清空 restaurant_test）
 ```
 

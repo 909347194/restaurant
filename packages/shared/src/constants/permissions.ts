@@ -84,3 +84,27 @@ export const PAGE_VISIBILITY = {
 } as const;
 
 export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;
+
+/**
+ * 收银台（desktop）操作权限矩阵（D6：不新增角色，按门店职能线划分）。
+ * 与 PAGE_ACCESS 一样是前后端共用的单一事实源，desktop 路由 meta.roles 与按钮显隐均引用这里。
+ */
+export const POS_ACCESS = {
+  /** 开台 / 换桌 / 并台 / 点单：门店管理层 + 员工（服务员可开台点单） */
+  floor: Object.freeze([...STORE_MANAGEMENT_ROLES, ROLE_CODES.STAFF] as readonly RoleCode[]),
+  /** 收款 / 结账 / 清台 / 交班：店长 + 经理（前厅管理线） */
+  cashier: Object.freeze([ROLE_CODES.STORE_MANAGER, ROLE_CODES.MANAGER] as readonly RoleCode[]),
+  /** 经营概况：门店管理层可见（STAFF 不看经营数字） */
+  dashboard: Object.freeze([...STORE_MANAGEMENT_ROLES] as readonly RoleCode[]),
+  /** 交班记录只读：收银线 + 财务/超管 */
+  shiftRead: Object.freeze(
+    [
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.MANAGER,
+      ROLE_CODES.FINANCE,
+      ROLE_CODES.SUPER_ADMIN,
+    ] as readonly RoleCode[],
+  ),
+} as const;
+
+export type PosAccessKey = keyof typeof POS_ACCESS;

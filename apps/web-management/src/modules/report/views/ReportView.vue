@@ -15,9 +15,9 @@ import {
   type SalesGranularity,
   type SalesReport,
 } from '@restaurant/shared'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Button } from '@restaurant/ui'
+import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import EChart from '@/shared/charts/EChart.vue'
 import { goodsTopBarOption, storeBarOption, storePieOption, trendOption } from '@/shared/charts/options'
 import { exportExcel } from '@/shared/utils/export-excel'

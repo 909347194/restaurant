@@ -5,7 +5,7 @@
  */
 import { computed } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
 import EChart from '@/shared/charts/EChart.vue'
 import { trendOption } from '@/shared/charts/options'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'

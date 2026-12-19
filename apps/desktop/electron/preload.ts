@@ -1,0 +1,61 @@
+/**
+ * Preload：contextBridge 白名单 IPC（§5.2）。
+ * 只暴露具名方法，不透传任意 channel；渲染层拿不到 ipcRenderer / Node 能力。
+ */
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import type {
+  BridgeConfig,
+  BridgeConfigInput,
+  BridgeStatus,
+  DesktopApi,
+  TestPrintResult,
+  UpdateInfo,
+} from "@ipc/ipc";
+import { IPC_CHANNELS } from "@ipc/ipc";
+import type { PrintPayload } from "@restaurant/shared";
+
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, payload: T) => {
+    listener(payload);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
+const api: DesktopApi = {
+  version: () => ipcRenderer.invoke(IPC_CHANNELS.appVersion) as Promise<string>,
+  bridge: {
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeStatus) as Promise<BridgeStatus>,
+    getConfig: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeGetConfig) as Promise<BridgeConfig>,
+    saveConfig: (config: BridgeConfigInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.bridgeSaveConfig, config) as Promise<BridgeStatus>,
+    testPrint: (payload?: PrintPayload) =>
+      ipcRenderer.invoke(IPC_CHANNELS.bridgeTestPrint, payload) as Promise<TestPrintResult>,
+    refreshStatus: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeRefreshStatus) as Promise<BridgeStatus>,
+    reconnect: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeReconnect) as Promise<BridgeStatus>,
+    onStatus: (listener) => subscribe<BridgeStatus>(IPC_CHANNELS.bridgeStatusChanged, listener),
+  },
+  app: {
+    getAutoLaunch: () => ipcRenderer.invoke(IPC_CHANNELS.appGetAutoLaunch) as Promise<boolean>,
+    setAutoLaunch: (enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.appSetAutoLaunch, enabled) as Promise<boolean>,
+  },
+  updater: {
+    check: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.updaterCheck) as Promise<{
+        available: boolean;
+        version?: string;
+      }>,
+    install: () => ipcRenderer.invoke(IPC_CHANNELS.updaterInstall) as Promise<void>,
+    onUpdate: (listener) => subscribe<UpdateInfo>(IPC_CHANNELS.updaterDownloaded, listener),
+  },
+  window: {
+    minimize: () => ipcRenderer.invoke(IPC_CHANNELS.windowMinimize) as Promise<void>,
+    toggleMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.windowToggleMaximize) as Promise<void>,
+    close: () => ipcRenderer.invoke(IPC_CHANNELS.windowClose) as Promise<void>,
+  },
+};
+
+contextBridge.exposeInMainWorld("posDesktop", api);

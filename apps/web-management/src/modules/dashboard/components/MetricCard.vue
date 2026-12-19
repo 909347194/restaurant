@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 工作台通用指标卡：点击可下钻到目标页（不传 to 则不可点）。 */
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
 
 withDefaults(
   defineProps<{

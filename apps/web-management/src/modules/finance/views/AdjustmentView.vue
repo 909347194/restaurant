@@ -15,9 +15,9 @@ import {
   type OrderAdjustment,
   type OrderAdjustmentType,
 } from '@restaurant/shared'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Button } from '@restaurant/ui'
+import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import { storeApi } from '@/modules/store/api/store.api'
 import { adjustmentApi } from '@/modules/order/api/adjustment.api'
 import { orderApi } from '@/modules/order/api/order.api'

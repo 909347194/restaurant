@@ -1,0 +1,192 @@
+<script setup lang="ts">
+/**
+ * 收款弹窗：支付方式 + 实收金额（数字键盘 / 快捷金额）+ 找零预览。
+ * 一单一次全额收款，收款人由服务端按当前登录人快照；找零以服务端计算为准。
+ */
+import { computed, ref, watch } from "vue";
+import { toast } from "vue-sonner";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@restaurant/ui";
+import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type Order, type PaymentMethod } from "@restaurant/shared";
+import { calcChange, formatAmount, formatMoney, isPaymentSufficient } from "@/shared/utils/money";
+import { orderApi } from "@/modules/order/api/order.api";
+
+const props = defineProps<{
+  open: boolean;
+  order: Order | null;
+}>();
+
+const emit = defineEmits<{
+  "update:open": [value: boolean];
+  paid: [];
+}>();
+
+const method = ref<PaymentMethod>("CASH");
+const receivedText = ref("0");
+const submitting = ref(false);
+
+watch(
+  () => props.open,
+  (open) => {
+    if (!open || !props.order) return;
+    method.value = "CASH";
+    receivedText.value = formatAmount(props.order.totalAmount);
+  },
+);
+
+const isCash = computed(() => method.value === "CASH");
+const total = computed(() => props.order?.totalAmount ?? 0);
+const received = computed(() => {
+  if (!isCash.value) return total.value;
+  const value = Number(receivedText.value);
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : 0;
+});
+const change = computed(() => calcChange(received.value, total.value));
+const sufficient = computed(() => isPaymentSufficient(received.value, total.value));
+const canSubmit = computed(
+  () => Boolean(props.order) && sufficient.value && received.value > 0 && !submitting.value,
+);
+
+function chooseMethod(next: PaymentMethod) {
+  method.value = next;
+  if (next !== "CASH") receivedText.value = formatAmount(total.value);
+}
+
+function pressKey(key: string) {
+  if (!isCash.value) return;
+  let text = receivedText.value === "0" ? "" : receivedText.value;
+  if (key === "backspace") {
+    text = text.slice(0, -1);
+  } else if (key === "clear") {
+    text = "";
+  } else if (key === ".") {
+    if (!text.includes(".")) text = `${text || "0"}.`;
+  } else {
+    if (text.includes(".") && (text.split(".")[1]?.length ?? 0) >= 2) return;
+    if (text.replace(".", "").length >= 7) return;
+    text += key;
+  }
+  receivedText.value = text === "" ? "0" : text;
+}
+
+function quickAmount(amount: number) {
+  if (!isCash.value) return;
+  receivedText.value = formatAmount(amount);
+}
+
+const quickAmounts = computed(() => {
+  const base = total.value;
+  const options = new Set<number>([base, Math.ceil(base / 10) * 10, 50, 100, 200]);
+  return Array.from(options)
+    .filter((n) => n >= base && n <= 9999)
+    .sort((a, b) => a - b)
+    .slice(0, 5);
+});
+
+async function submit() {
+  if (!props.order || !canSubmit.value) return;
+  submitting.value = true;
+  try {
+    const result = await orderApi.pay(props.order.id, {
+      paymentMethod: method.value,
+      receivedAmount: received.value,
+    });
+    const changeText = result.changeAmount ? `，找零 ${formatMoney(result.changeAmount)}` : "";
+    toast.success(`已收款 ${formatMoney(result.totalAmount)}（${PAYMENT_METHOD_LABELS[method.value]}）${changeText}`);
+    emit("paid");
+    emit("update:open", false);
+  } catch {
+    // 请求层统一提示
+  } finally {
+    submitting.value = false;
+  }
+}
+</script>
+
+<template>
+  <Dialog :open="props.open" @update:open="(value) => emit('update:open', value)">
+    <DialogContent class="sm:max-w-[540px]">
+      <DialogHeader>
+        <DialogTitle>收款 · {{ props.order?.orderNo }}</DialogTitle>
+        <DialogDescription>应收 {{ formatMoney(total) }} · 一单一次全额收款</DialogDescription>
+      </DialogHeader>
+
+      <div class="space-y-4 py-1">
+        <div>
+          <div class="mb-2 text-sm font-medium">支付方式</div>
+          <div class="grid grid-cols-5 gap-2">
+            <button
+              v-for="item in PAYMENT_METHODS"
+              :key="item"
+              type="button"
+              class="h-12 rounded-lg border text-sm font-medium"
+              :class="method === item ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted'"
+              @click="chooseMethod(item)"
+            >
+              {{ PAYMENT_METHOD_LABELS[item] }}
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-lg border bg-muted/40 p-3">
+            <div class="text-xs text-muted-foreground">实收金额</div>
+            <div class="mt-1 text-2xl font-semibold tabular-nums">
+              {{ formatMoney(received) }}
+            </div>
+          </div>
+          <div class="rounded-lg border p-3" :class="sufficient ? 'bg-emerald-50' : 'bg-red-50'">
+            <div class="text-xs text-muted-foreground">找零</div>
+            <div class="mt-1 text-2xl font-semibold tabular-nums" :class="sufficient ? 'text-emerald-700' : 'text-red-600'">
+              {{ sufficient ? formatMoney(change) : `还差 ${formatMoney(Math.abs(change))}` }}
+            </div>
+          </div>
+        </div>
+
+        <template v-if="isCash">
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="amount in quickAmounts"
+              :key="amount"
+              type="button"
+              class="h-10 rounded-lg border px-4 text-sm font-medium hover:bg-muted"
+              @click="quickAmount(amount)"
+            >
+              {{ amount === total ? "刚好" : amount }} · {{ formatMoney(amount) }}
+            </button>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="key in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'backspace']"
+              :key="key"
+              type="button"
+              class="h-12 rounded-lg border text-lg font-medium hover:bg-muted active:scale-[0.98]"
+              @click="pressKey(key)"
+            >
+              {{ key === "backspace" ? "⌫" : key }}
+            </button>
+          </div>
+          <button type="button" class="h-9 w-full rounded-lg border text-sm hover:bg-muted" @click="pressKey('clear')">
+            清空重输
+          </button>
+        </template>
+        <p v-else class="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+          非现金方式按应收全额收款，无找零；收款人记录为当前登录账号。
+        </p>
+      </div>
+
+      <div class="flex justify-end gap-2">
+        <button type="button" class="h-11 rounded-lg border px-4 text-sm" @click="emit('update:open', false)">
+          取消
+        </button>
+        <button
+          type="button"
+          :disabled="!canSubmit"
+          class="h-11 rounded-lg bg-primary px-8 text-base font-semibold text-primary-foreground disabled:opacity-50"
+          @click="submit"
+        >
+          {{ submitting ? "收款中…" : `确认收款 ${formatMoney(total)}` }}
+        </button>
+      </div>
+    </DialogContent>
+  </Dialog>
+</template>

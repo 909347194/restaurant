@@ -2,9 +2,9 @@
 /** 薪资核算：财务/超管只读，按门店汇总在职员工月薪；敏感字段（银行卡）不展示、不导出。 */
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
+import { Button } from '@restaurant/ui'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import { exportExcel } from '@/shared/utils/export-excel'
 import { storeApi } from '@/modules/store/api/store.api'
 import { financeApi } from '../api/finance.api'

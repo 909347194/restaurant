@@ -35,6 +35,8 @@ export const createOrderSchema = z.object({
   items: z.array(createOrderItemSchema).min(1, "至少点一样商品"),
   dineType: z.enum(ORDER_DINE_TYPES).default("DINE_IN"),
   tableNo: z.string().trim().max(16).optional(),
+  /** 挂接的桌台会话（堂食点单/加菜必传；校验会话 OPEN 且同店） */
+  tableSessionId: z.string().uuid("桌台会话 ID 须为 UUID").optional(),
   remark: z.string().trim().max(200).optional(),
 });
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
@@ -69,6 +71,8 @@ export const orderSchema = z.object({
   status: z.enum(ORDER_STATUSES),
   dineType: z.enum(ORDER_DINE_TYPES),
   tableNo: z.string().nullable(),
+  /** 挂接的桌台会话；历史订单/外带单可为空 */
+  tableSessionId: z.string().nullable().optional(),
   totalAmount: z.number(),
   createdBy: z.string(),
   remark: z.string().nullable(),

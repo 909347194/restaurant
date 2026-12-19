@@ -1,0 +1,55 @@
+# 单一配置源（§5.4）：应用标识、产物、安装器、更新源都在这里，不散落多处
+appId: cn.restaurant.pos
+productName: 餐饮收银台
+copyright: Copyright © 2026 restaurant
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+
+# 原生依赖/打印机二进制不走 asar 压缩加载
+asarUnpack:
+  - "**/node_modules/usb/**"
+
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/tray.png
+    to: tray.png
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: restaurant-pos-${version}-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  # /S 静默安装供批量装机（新店 U 盘/内网分发）
+  deleteAppDataOnUninstall: false
+
+mac:
+  target:
+    - dmg
+  category: public.app-category.business
+  hardenedRuntime: true
+
+linux:
+  target:
+    - AppImage
+  category: Office
+
+# 自建静态更新源（OSS/COS + CDN），不依赖 GitHub Releases；发布时用 UPDATE_FEED_URL 注入
+publish:
+  provider: generic
+  url: ${env.UPDATE_FEED_URL}
