@@ -7,6 +7,7 @@
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
+import QRCode from 'qrcode'
 import {
   DINING_TABLE_STATUS_LABELS,
   PAGE_ACCESS,
@@ -132,6 +133,38 @@ async function toggleStatus(row: DiningTable): Promise<void> {
     // 请求层已统一提示
   }
 }
+
+// ---------- 桌码（D11 P3）：签发扫码路径 → 渲染二维码 → 打印贴桌 ----------
+const qrOpen = ref(false)
+const qrTable = ref<DiningTable | null>(null)
+const qrLoading = ref(false)
+const qrDataUrl = ref('')
+const qrScanPath = ref('')
+
+async function openQr(row: DiningTable): Promise<void> {
+  if (!storeId.value) return
+  qrTable.value = row
+  qrDataUrl.value = ''
+  qrScanPath.value = ''
+  qrOpen.value = true
+  qrLoading.value = true
+  try {
+    const qr = await storeApi.tableQr(storeId.value, row.id)
+    qrDataUrl.value = await QRCode.toDataURL(qr.scanPath, { width: 280, margin: 2 })
+    qrScanPath.value = qr.scanPath
+  } catch {
+    // 请求层已统一提示
+    qrOpen.value = false
+  } finally {
+    qrLoading.value = false
+  }
+}
+
+function copyScanPath(): void {
+  if (!qrScanPath.value) return
+  void navigator.clipboard.writeText(qrScanPath.value)
+  toast.success('扫码路径已复制')
+}
 </script>
 
 <template>
@@ -211,12 +244,32 @@ async function toggleStatus(row: DiningTable): Promise<void> {
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="toggleStatus(row)">
                   {{ row.status === 'ENABLED' ? '停用' : '启用' }}
                 </button>
+                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openQr(row)">桌码</button>
               </div>
               <span v-else class="text-xs text-muted-foreground">只读</span>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- 桌码弹层：二维码内容 = /scan?storeId=&tableId=&sig=，打印贴桌供扫码开台 -->
+    <div v-if="qrOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <div class="w-[380px] rounded-xl border bg-card p-6 shadow-lg">
+        <h3 class="text-base font-semibold">桌码 · {{ qrTable?.name ?? '' }}</h3>
+        <p class="mt-1 text-xs text-muted-foreground">顾客/服务员扫码后验签开台；签名与桌台绑定，换店无效。</p>
+        <div class="mt-4 flex flex-col items-center gap-3">
+          <p v-if="qrLoading" class="py-8 text-sm text-muted-foreground">生成中…</p>
+          <img v-else-if="qrDataUrl" :src="qrDataUrl" alt="桌台二维码" class="rounded-lg border p-2" />
+          <code v-if="qrScanPath" class="w-full truncate rounded bg-muted px-2 py-1.5 text-xs">{{ qrScanPath }}</code>
+        </div>
+        <div class="mt-5 flex justify-end gap-2">
+          <button class="h-9 rounded-md border px-4 text-sm" @click="copyScanPath">复制路径</button>
+          <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="qrOpen = false">
+            关闭
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 新增/编辑弹窗 -->

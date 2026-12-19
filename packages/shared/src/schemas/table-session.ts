@@ -132,3 +132,12 @@ export const qrOpenTableSessionResultSchema = z.object({
   created: z.boolean(),
 });
 export type QrOpenTableSessionResult = z.infer<typeof qrOpenTableSessionResultSchema>;
+
+/** 桌码签发结果：signature 已写入 scanPath（D11 P3），前端把 scanPath 渲染成二维码 */
+export const tableQrSchema = z.object({
+  storeId: z.string(),
+  tableId: z.string(),
+  signature: z.string(),
+  scanPath: z.string(),
+});
+export type TableQr = z.infer<typeof tableQrSchema>;

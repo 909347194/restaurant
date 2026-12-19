@@ -8,7 +8,7 @@ import { computed, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
-import { RefreshCw } from "lucide-vue-next";
+import { RefreshCw, ScanLine } from "lucide-vue-next";
 import {
   POS_ACCESS,
   TABLE_OCCUPANCY_LABELS,
@@ -26,6 +26,7 @@ import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
 import { tableSessionApi } from "../api/session.api";
 import OpenTableDialog from "../components/OpenTableDialog.vue";
+import ScanOpenDialog from "../components/ScanOpenDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
 
 const router = useRouter();
@@ -34,6 +35,8 @@ const authStore = useAuthStore();
 const posStore = usePosStore();
 const storeId = computed(() => posStore.storeId);
 const canCheckout = computed(() => authStore.hasAnyRole(POS_ACCESS.cashier));
+/** 扫码开台与手工开台同权限（floor：门店管理层 + 员工） */
+const canOpenTable = computed(() => authStore.hasAnyRole(POS_ACCESS.floor));
 
 const tablesQuery = useQuery({
   queryKey: computed(() => ["dining-tables", storeId.value]),
@@ -114,6 +117,20 @@ const hasError = computed(() => tablesQuery.isError.value || sessionsQuery.isErr
 // ---------- 交互 ----------
 const openDialog = ref(false);
 const selectedTable = ref<DiningTable | null>(null);
+const scanOpenDialog = ref(false);
+
+function openByScan() {
+  if (!storeId.value) {
+    toast.warning("请先在右上角选择门店");
+    return;
+  }
+  scanOpenDialog.value = true;
+}
+
+async function onScanDone(session: TableSession) {
+  await queryClient.invalidateQueries({ queryKey: ["table-sessions"] });
+  await router.push({ name: "session-order", params: { id: session.id } });
+}
 
 function onTableClick(card: TableCard) {
   if (!card.session) {
@@ -167,6 +184,15 @@ const badgeClass: Record<TableOccupancyState, string> = {
         </p>
       </div>
       <div class="flex items-center gap-2">
+        <button
+          v-if="canOpenTable"
+          class="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
+          title="扫桌台二维码开台"
+          @click="openByScan"
+        >
+          <ScanLine class="size-3.5" />
+          扫码开台
+        </button>
         <button class="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted" @click="refresh">
           <RefreshCw class="size-3.5" />
           刷新
@@ -264,5 +290,6 @@ const badgeClass: Record<TableOccupancyState, string> = {
     </div>
 
     <OpenTableDialog v-model:open="openDialog" :table="selectedTable" @created="onSessionCreated" />
+    <ScanOpenDialog v-model:open="scanOpenDialog" :store-id="storeId" @done="onScanDone" />
   </div>
 </template>

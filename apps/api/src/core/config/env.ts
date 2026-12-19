@@ -10,6 +10,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().default("postgres://restaurant:restaurant@127.0.0.1:5432/restaurant"),
   REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
   JWT_SECRET: z.string().default("dev-only-secret"),
+  /** 桌码签名密钥（D11 P3）：HMAC-SHA256 签发/验签扫码开台令牌 */
+  QR_TOKEN_SECRET: z.string().default("dev-only-qr-secret"),
   /** access token 有效期（秒），默认 15 分钟 */
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(15 * 60),
   /** 种子脚本创建初始超级管理员时使用的初始密码（仅首次启动用） */
@@ -34,6 +36,10 @@ if (!parsed.success) {
 // 生产环境安全底线：不允许使用默认 JWT 密钥
 if (parsed.data.NODE_ENV === "production" && parsed.data.JWT_SECRET === "dev-only-secret") {
   console.error("生产环境必须显式配置 JWT_SECRET，禁止使用默认开发密钥");
+  process.exit(1);
+}
+if (parsed.data.NODE_ENV === "production" && parsed.data.QR_TOKEN_SECRET === "dev-only-qr-secret") {
+  console.error("生产环境必须显式配置 QR_TOKEN_SECRET，禁止使用默认桌码签名密钥");
   process.exit(1);
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {

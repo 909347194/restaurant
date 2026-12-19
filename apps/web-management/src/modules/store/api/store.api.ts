@@ -24,6 +24,7 @@ import type {
   SetGoodsScopesInput,
   Store,
   StoreGoods,
+  TableQr,
   UpdateGoodsInput,
   UpdateGoodsSkuInput,
   UpdateCategoryInput,
@@ -105,4 +106,7 @@ export const storeApi = {
     http.post<DiningTable>(`/store/stores/${storeId}/tables`, input),
   updateTable: (id: string, input: UpdateDiningTableInput) =>
     http.patch<DiningTable>(`/store/tables/${id}`, input),
+  /** 签发桌码：返回 HMAC 签名与扫码路径，前端渲染成二维码（D11 P3） */
+  tableQr: (storeId: string, tableId: string) =>
+    http.get<TableQr>(`/table-sessions/qr/${storeId}/tables/${tableId}`),
 }

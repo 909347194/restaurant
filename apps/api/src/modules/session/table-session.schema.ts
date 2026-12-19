@@ -4,8 +4,12 @@ export {
   updateTableSessionSchema,
   mergeTableSessionSchema,
   listTableSessionsQuerySchema,
+  qrOpenTableSessionSchema,
+  qrOpenTableSessionResultSchema,
   type CreateTableSessionInput,
   type UpdateTableSessionInput,
   type MergeTableSessionInput,
   type ListTableSessionsQuery,
+  type QrOpenTableSessionInput,
+  type QrOpenTableSessionResult,
 } from "@restaurant/shared";

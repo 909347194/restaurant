@@ -4,7 +4,14 @@
  */
 import request from "supertest";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ERROR_CODES, POS_ACCESS, ROLE_CODES, type RoleCode } from "@restaurant/shared";
+import {
+  ERROR_CODES,
+  POS_ACCESS,
+  ROLE_CODES,
+  buildTableQrScanPath,
+  parseTableQrScanPath,
+  type RoleCode,
+} from "@restaurant/shared";
 import { createApp } from "../src/app.js";
 import { runSessionIdleOnce } from "../src/core/jobs/session-idle.js";
 import { pool } from "../src/infra/db/client.js";
@@ -509,5 +516,143 @@ describe("会话列表权限与数据范围", () => {
     // 权限矩阵常量本身与桌面端同源（防漂移断言）
     expect([...POS_ACCESS.floor]).toContain(ROLE_CODES.STAFF);
     expect([...POS_ACCESS.cashier]).not.toContain(ROLE_CODES.STAFF);
+  });
+});
+
+describe("扫码开台（D11 P3）", () => {
+  let qrSig = "";
+  let qrStoreId = "";
+  let qrTableId = "";
+
+  it("签发桌码：店长可签发，员工/经理 403；跨店/不存在 404", async () => {
+    const byStoreManager = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableA01Id}`)
+      .set(auth(tokenByRole.get(ROLE_CODES.STORE_MANAGER)!));
+    expect(byStoreManager.status).toBe(200);
+    expect(byStoreManager.body.data).toMatchObject({ storeId: storeAId, tableId: tableA01Id });
+    expect(byStoreManager.body.data.signature).toMatch(/^[0-9a-f]{64}$/);
+    expect(byStoreManager.body.data.scanPath).toContain("/scan?");
+    qrSig = byStoreManager.body.data.signature;
+    qrStoreId = storeAId;
+    qrTableId = tableA01Id;
+
+    // 签发门槛 = PAGE_ACCESS.diningTables（超管 + 店长）
+    const byStaff = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableA01Id}`)
+      .set(auth(tokenByRole.get(ROLE_CODES.STAFF)!));
+    expect(byStaff.status).toBe(403);
+    const byManager = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableA01Id}`)
+      .set(auth(tokenByRole.get(ROLE_CODES.MANAGER)!));
+    expect(byManager.status).toBe(403);
+
+    // 跨店签发与不存在的桌台
+    const cross = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeBId}/tables/${tableA01Id}`)
+      .set(auth(superToken));
+    expect(cross.status).toBe(404);
+  });
+
+  it("验签开台：员工可开（floor），source=QR；同桌再扫 created=false 直接进入；坏签名 403", async () => {
+    const staffToken = tokenByRole.get(ROLE_CODES.STAFF)!;
+    const opened = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(staffToken))
+      .send({ storeId: qrStoreId, tableId: qrTableId, signature: qrSig, partySize: 4 });
+    expect(opened.status).toBe(200);
+    expect(opened.body.data.created).toBe(true);
+    expect(opened.body.data.session).toMatchObject({
+      storeId: qrStoreId,
+      tableId: qrTableId,
+      status: "OPEN",
+      source: "QR",
+      partySize: 4,
+      openedByName: "会话员工",
+    });
+    const sessionId = opened.body.data.session.id as string;
+
+    // 同桌已有 OPEN 会话：直接进入既有会话，不重复开台
+    const again = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(staffToken))
+      .send({ storeId: qrStoreId, tableId: qrTableId, signature: qrSig });
+    expect(again.status).toBe(200);
+    expect(again.body.data.created).toBe(false);
+    expect(again.body.data.session.id).toBe(sessionId);
+
+    // 坏签名（篡改一位）→ 403
+    const badSig = `${qrSig.slice(0, -1)}${qrSig.endsWith("a") ? "b" : "a"}`;
+    const forged = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(staffToken))
+      .send({ storeId: qrStoreId, tableId: qrTableId, signature: badSig });
+    expect(forged.status).toBe(403);
+    expect(forged.body.code).toBe(ERROR_CODES.FORBIDDEN);
+
+    // 桌台 + 签名拼错门店（签名校验按 storeId:tableId 绑定）→ 403
+    const wrongPair = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(staffToken))
+      .send({ storeId: storeBId, tableId: qrTableId, signature: qrSig });
+    expect(wrongPair.status).toBe(403);
+
+    // 财务只读不可扫码开台
+    const byFinance = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(tokenByRole.get(ROLE_CODES.FINANCE)!))
+      .send({ storeId: qrStoreId, tableId: qrTableId, signature: qrSig });
+    expect(byFinance.status).toBe(403);
+  });
+
+  it("待清台桌扫码 → 409；停用桌扫码 → 409；共享库 build/parse 往返一致", async () => {
+    // A02 开台后结账 → SETTLED，扫码应 409
+    const opened = await openSession(tableA02Id, 2);
+    expect(opened.status).toBe(201);
+    const settled = await request(app)
+      .post(`/api/v1/table-sessions/${opened.body.data.id}/settle`)
+      .set(auth(tokenByRole.get(ROLE_CODES.MANAGER)!));
+    expect(settled.status).toBe(200);
+    const issued = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableA02Id}`)
+      .set(auth(superToken));
+    expect(issued.status).toBe(200);
+    const scanSettled = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(tokenByRole.get(ROLE_CODES.STAFF)!))
+      .send({
+        storeId: storeAId,
+        tableId: tableA02Id,
+        signature: issued.body.data.signature,
+      });
+    expect(scanSettled.status).toBe(409);
+
+    // 停用桌（A03）签发后扫码 → 409（停用不可开台）
+    const disabledQr = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableA03Id}`)
+      .set(auth(superToken));
+    expect(disabledQr.status).toBe(200);
+    const scanDisabled = await request(app)
+      .post("/api/v1/table-sessions/qr")
+      .set(auth(tokenByRole.get(ROLE_CODES.STAFF)!))
+      .send({
+        storeId: storeAId,
+        tableId: tableA03Id,
+        signature: disabledQr.body.data.signature,
+      });
+    expect(scanDisabled.status).toBe(409);
+  });
+});
+
+describe("桌码路径工具（shared 同构）", () => {
+  it("build → parse 往返一致；缺参数/非法编码返回 null", () => {
+    const path = buildTableQrScanPath("store-1", "table-2", "sig&=x");
+    expect(path.startsWith("/scan?")).toBe(true);
+    const parsed = parseTableQrScanPath(path);
+    expect(parsed).toEqual({ storeId: "store-1", tableId: "table-2", signature: "sig&=x" });
+    // 纯 query 串也能解析（扫码枪可能只敲入 query）
+    const fromQuery = parseTableQrScanPath("storeId=a&tableId=b&sig=c");
+    expect(fromQuery).toEqual({ storeId: "a", tableId: "b", signature: "c" });
+    expect(parseTableQrScanPath("/scan?storeId=a&tableId=b")).toBeNull();
+    expect(parseTableQrScanPath("随便一串文字")).toBeNull();
   });
 });

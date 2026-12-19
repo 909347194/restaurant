@@ -5,6 +5,7 @@ import {
   createTableSessionSchema,
   listTableSessionsQuerySchema,
   mergeTableSessionSchema,
+  qrOpenTableSessionSchema,
   updateTableSessionSchema,
 } from "./table-session.schema.js";
 import {
@@ -16,6 +17,7 @@ import {
   settleTableSession,
   updateTableSession,
 } from "./table-session.service.js";
+import { issueTableQr, openTableSessionByQr } from "./table-qr.service.js";
 
 export async function listTableSessionsHandler(req: Request, res: Response): Promise<void> {
   success(res, await listTableSessions(listTableSessionsQuerySchema.parse(req.query)));
@@ -49,4 +51,14 @@ export async function settleTableSessionHandler(req: Request, res: Response): Pr
 
 export async function closeTableSessionHandler(req: Request, res: Response): Promise<void> {
   success(res, await closeTableSession(String(req.params.id)));
+}
+
+/** 签发桌码：返回签名与扫码路径，管理端桌台页渲染成二维码 */
+export async function issueTableQrHandler(req: Request, res: Response): Promise<void> {
+  success(res, await issueTableQr(String(req.params.storeId), String(req.params.tableId)));
+}
+
+/** 验签开台：created=false 表示同桌已有 OPEN 会话，直接进入 */
+export async function openTableSessionByQrHandler(req: Request, res: Response): Promise<void> {
+  success(res, await openTableSessionByQr(qrOpenTableSessionSchema.parse(req.body)));
 }

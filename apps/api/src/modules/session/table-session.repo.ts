@@ -60,6 +60,12 @@ export const sessionRepo = {
     return row ?? null;
   },
 
+  /** 桌台档案读（无锁）：桌码签发等只读场景用 */
+  async findTableById(tableId: string): Promise<DiningTableRow | null> {
+    const [row] = await db.select().from(diningTables).where(eq(diningTables.id, tableId)).limit(1);
+    return row ?? null;
+  },
+
   /** 桌台当前占用态会话（OPEN / SETTLED）；excludeSessionId 用于换桌时排除自身 */
   async findActiveByTableInTx(
     tx: Tx,
@@ -75,6 +81,16 @@ export const sessionRepo = {
       .select()
       .from(tableSessions)
       .where(and(...conditions))
+      .limit(1);
+    return row ?? null;
+  },
+
+  /** 当前占用态会话（无锁读）：验签开台先查一次，命中即免事务快速返回 */
+  async findActiveByTable(tableId: string): Promise<TableSessionRow | null> {
+    const [row] = await db
+      .select()
+      .from(tableSessions)
+      .where(and(eq(tableSessions.tableId, tableId), inArray(tableSessions.status, [...ACTIVE_SESSION_STATUSES])))
       .limit(1);
     return row ?? null;
   },

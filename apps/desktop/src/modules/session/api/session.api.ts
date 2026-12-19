@@ -2,6 +2,8 @@ import type {
   CreateTableSessionInput,
   ListTableSessionsQuery,
   MergeTableSessionInput,
+  QrOpenTableSessionInput,
+  QrOpenTableSessionResult,
   TableSession,
   UpdateTableSessionInput,
 } from "@restaurant/shared";
@@ -22,4 +24,7 @@ export const tableSessionApi = {
   settle: (id: string) => http.post<TableSession>(`/table-sessions/${id}/settle`),
   /** 清台：SETTLED → CLOSED，重复清台幂等 */
   close: (id: string) => http.post<TableSession>(`/table-sessions/${id}/close`),
+  /** 扫码开台（D11 P3）：created=false 表示同桌已有会话，直接进入 */
+  openByQr: (input: QrOpenTableSessionInput) =>
+    http.post<QrOpenTableSessionResult>("/table-sessions/qr", input),
 };

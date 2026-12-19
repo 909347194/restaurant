@@ -43,6 +43,45 @@ export const TABLE_SESSION_QUICK_PARTY_SIZES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1
 /** 幽灵会话治理：开台后无任何落单超过 30 分钟自动 ABANDONED 释放桌台（D11） */
 export const TABLE_SESSION_IDLE_TIMEOUT_MINUTES = 30;
 
+/**
+ * 桌码扫码路径（D11 P3）：二维码内容 = /scan?storeId=&tableId=&sig=。
+ * sig = HMAC-SHA256(QR_TOKEN_SECRET, `${storeId}:${tableId}`) 的 hex，验签在服务端做。
+ * 顾客端扫码走浏览器，收银台扫码枪/摄像头把内容敲入输入框后由 parseTableQrScanPath 解析。
+ */
+export const TABLE_QR_SCAN_PATH = "/scan";
+
+/** 组装桌码扫码路径（管理端签发后写入二维码） */
+export function buildTableQrScanPath(storeId: string, tableId: string, signature: string): string {
+  // shared 包同时被浏览器与 Node 消费，手工编码避免依赖 DOM 的 URLSearchParams
+  return `${TABLE_QR_SCAN_PATH}?storeId=${encodeURIComponent(storeId)}&tableId=${encodeURIComponent(tableId)}&sig=${encodeURIComponent(signature)}`;
+}
+
+/** 解析扫码内容：兼容整段路径或纯 query 串；缺任一参数返回 null（调用方提示重新扫码） */
+export function parseTableQrScanPath(
+  raw: string,
+): { storeId: string; tableId: string; signature: string } | null {
+  const text = raw.trim();
+  const queryStart = text.indexOf("?");
+  const query = queryStart === -1 ? text : text.slice(queryStart + 1);
+  const params = new Map<string, string>();
+  for (const pair of query.split("&")) {
+    if (!pair) continue;
+    const eq = pair.indexOf("=");
+    const key = (eq === -1 ? pair : pair.slice(0, eq)).trim().toLowerCase();
+    if (!key) continue;
+    try {
+      params.set(key, decodeURIComponent(eq === -1 ? "" : pair.slice(eq + 1)));
+    } catch {
+      return null; // 非法编码：视为无效桌码
+    }
+  }
+  const storeId = params.get("storeid") ?? "";
+  const tableId = params.get("tableid") ?? "";
+  const signature = params.get("sig") ?? "";
+  if (!storeId || !tableId || !signature) return null;
+  return { storeId, tableId, signature };
+}
+
 /** 顾客自助开台/自助支付的署名（不冒领员工，空白比假数据可信） */
 export const SELF_SERVICE_NAME = "顾客自助";
 
