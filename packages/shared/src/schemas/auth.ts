@@ -41,5 +41,4 @@ export interface LoginResult extends AccessTokenPayload {
   user: AuthUser;
 }
 
-/** 权限码（后端按角色下发，前端只消费） */
-export type PermissionCode = string;
+// 权限码类型 PermissionCode 由 constants/rbac.ts 统一定义并导出（真实联合类型），此处不再重复声明。

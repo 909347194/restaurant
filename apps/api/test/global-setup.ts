@@ -12,4 +12,8 @@ export default async function setup(): Promise<void> {
 
   const { runMigrations } = await import("../src/infra/db/migrate.js");
   await runMigrations();
+  // RBAC 配置表是鉴权的数据源，测试库迁移后必须幂等写入默认配置，
+  // 否则 authenticate 取到的有效权限集为空，所有集成测试会被 403 拦截。
+  const { seedRbacConfig } = await import("../src/modules/rbac/rbac.service.js");
+  await seedRbacConfig();
 }

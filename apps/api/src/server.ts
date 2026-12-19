@@ -9,6 +9,7 @@ import { startPrintJobs, stopPrintJobs } from "./core/jobs/print-timeout.js";
 import { startSessionIdle, stopSessionIdle } from "./core/jobs/session-idle.js";
 import { pinoLogger } from "./core/middleware/logger.js";
 import { closeDb } from "./infra/db/client.js";
+import { closeRedis } from "./infra/cache/redis.client.js";
 import { closeSocket, initSocket } from "./infra/socket/socket.gateway.js";
 
 const app = createApp();
@@ -41,6 +42,11 @@ async function shutdown(signal: string) {
       await closeDb();
     } catch (err) {
       pinoLogger.error({ err }, "close db failed");
+    }
+    try {
+      await closeRedis();
+    } catch (err) {
+      pinoLogger.error({ err }, "close redis failed");
     }
     pinoLogger.info("bye");
     process.exit(0);
