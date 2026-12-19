@@ -9,3 +9,5 @@ export * from "../../modules/cash-shift/cash-shift.table.js";
 export * from "../../modules/stock/stock.table.js";
 export * from "../../modules/print/print.table.js";
 export * from "../../modules/settlement/settlement.table.js";
+export * from "../../modules/rbac/rbac.table.js";
+export * from "../../modules/operation-log/operation-log.table.js";

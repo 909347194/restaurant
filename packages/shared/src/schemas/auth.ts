@@ -22,6 +22,8 @@ export const authUserSchema = z.object({
   name: z.string(),
   phone: z.string(),
   roles: z.array(roleCodeSchema),
+  /** 有效权限集（功能权限码，服务端按配置表计算）。可选以兼容尚未切换的客户端；web-management 据此渲染菜单与守卫。 */
+  permissions: z.array(z.string()).optional(),
   storeId: z.string().nullable(),
   status: z.enum(EMPLOYEE_STATUSES),
   mustChangePassword: z.boolean(),
@@ -41,5 +43,4 @@ export interface LoginResult extends AccessTokenPayload {
   user: AuthUser;
 }
 
-/** 权限码（后端按角色下发，前端只消费） */
-export type PermissionCode = string;
+// 权限码类型 PermissionCode 由 constants/rbac.ts 统一定义并导出（真实联合类型），此处不再重复声明。

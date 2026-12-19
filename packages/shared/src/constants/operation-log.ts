@@ -1,0 +1,44 @@
+/**
+ * 通用操作日志（审计留痕）常量。
+ * 设计原则：只记录「会影响钱、库存或对外可见状态」的关键动作（改价、免单、取消、沽清/售罄…），
+ * 不做全接口流水——全接口流水噪音大、存储炸、查询无重点；前端/后端/DB 任何入口写关键动作都必须过这里统一登记。
+ */
+
+export const OPERATION_LOG_ACTION_TYPES = [
+  "PRICE_CHANGE",
+  "COMP",
+  "ORDER_CANCEL",
+  "RBAC_CONFIG_CHANGE",
+  "ITEM_STATUS_CHANGE",
+] as const;
+export type OperationLogActionType = (typeof OPERATION_LOG_ACTION_TYPES)[number];
+
+export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string> = {
+  PRICE_CHANGE: "改价",
+  COMP: "免单",
+  ORDER_CANCEL: "取消订单",
+  RBAC_CONFIG_CHANGE: "权限配置变更",
+  ITEM_STATUS_CHANGE: "沽清/售罄",
+};
+
+/** 操作对象类型：统一由各业务模块登记，便于按「是什么被改」检索。 */
+export const OPERATION_LOG_TARGET_TYPES = [
+  "ORDER",
+  "ORDER_ITEM",
+  "STORE_GOODS",
+  "RBAC",
+  "OTHER",
+] as const;
+export type OperationLogTargetType = (typeof OPERATION_LOG_TARGET_TYPES)[number];
+
+export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string> = {
+  ORDER: "订单",
+  ORDER_ITEM: "订单行",
+  STORE_GOODS: "门店菜品",
+  RBAC: "角色权限",
+  OTHER: "其他",
+};
+
+/** 操作日志范围口径说明（管理端页面提示用，与实现一致）。 */
+export const OPERATION_LOG_SCOPE_NOTE =
+  "仅登记关键操作：改价、免单、取消订单、沽清/售罄与权限配置变更；数据范围按门店归属控制。";

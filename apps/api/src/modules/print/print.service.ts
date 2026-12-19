@@ -8,7 +8,7 @@
  * - 结果未知/失败只能人工确认（resolve）或补打（reprint，新建任务）；
  * - 所有回执按 taskNo 幂等，终态任务重复回执直接返回当前状态。
  *
- * 权限：HTTP 入口路由层 requireRoles(printManagement) + service 数据范围双重校验；
+ * 权限：HTTP 入口路由层 requirePermission(printManagement) + service 数据范围双重校验；
  *       Socket 回执/下发由网关鉴权后传入 storeIds，service 不再读 ALS 身份。
  */
 import {

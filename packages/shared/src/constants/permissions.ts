@@ -11,8 +11,8 @@
  * 不纳入：store / order / kds 这类「登录即可访问、靠 resolveStoreScope 按数据范围过滤」的接口，
  * 它们的权限是动态的（取决于当前用户门店归属），不是静态角色门槛，由各自集成测试的越店用例覆盖。
  * 这些页面的菜单可见性由下面的 PAGE_VISIBILITY 统一登记，不混进本矩阵，避免误导运行时对齐测试。
- * 例外：门店菜品的「上架/下架」与「改价」是 store 模块里仅有的静态角色门槛，
- * 前者是路由级（storeMenuWrite），后者是字段级（storeGoodsPrice，只拦 price），在此显式登记。
+ * 例外：门店菜品「上架/下架」是 store 模块里仅有的静态角色门槛（路由级 storeMenuWrite），在此显式登记；
+ * 「改价 / 沽清」同属 PATCH 路由，按权限码在 service 内做字段级判定（菜单维护 or 前厅），不进本矩阵。
  *
  * 前端 routes.ts 的 meta.roles 与后端各路由的 requireRoles 均引用本矩阵，
  * 新增职能角色时改一处即可，杜绝两端白名单漂移。
@@ -61,13 +61,18 @@ export const PAGE_ACCESS = {
     [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /**
-   * 门店改价（字段级门槛，挂在 PATCH 门店菜品的 price 字段上，不是整条路由）：
-   * 价格是资金口径，只给超管 + 店长；经理/厨师长可管理菜单但不参与定价。
-   * 沽清/恢复在售（只改 status）不走本门槛，前厅按 POS_ACCESS.floor 可操作。
+   * 门店改价（字段级门槛，挂 PATCH 门店菜品的 price 字段，不是整条路由）：
+   * 资金口径，比「菜单维护」更窄——经理可上下架/沽清但不参与定价；沽清只改 status，不走本门槛。
    */
   storeGoodsPrice: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+    [
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.HEAD_CHEF,
+      ROLE_CODES.DEPUTY_HEAD_CHEF,
+    ] as readonly RoleCode[],
   ),
+
   /** 日结锁定/反结写（资金闸门）：超管 + 店长；数据范围仍由 store.scope 控制 */
   dailySettlement: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
@@ -94,6 +99,7 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   printManagement: "/api/v1/print/tasks",
   diningTables: "/api/v1/store/stores/:storeId/tables",
   storeMenuWrite: "/api/v1/store/stores/:storeId/goods",
+  // 改价与上架同属 PATCH 路由，字段级判定在 service 内，这里登记它的端点便于审计
   storeGoodsPrice: "/api/v1/store/stores/:storeId/goods/:goodsId",
   dailySettlement: "/api/v1/settlements",
   dailySettlementRead: "/api/v1/settlements",
@@ -124,7 +130,7 @@ export const PAGE_VISIBILITY = {
   orders: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
-  /** 成本分析：当前为占位页，仅财务与超管可见 */
+  /** 成本分析：店外管理端只读（真实加权成本来自库存业务事件），仅财务与超管可见 */
   reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 库存台账：超管/财务跨店只读，门店管理层本店可见（数据范围由后端控制） */
   stockInventories: Object.freeze(
@@ -142,6 +148,12 @@ export const PAGE_VISIBILITY = {
       ROLE_CODES.HEAD_CHEF,
       ROLE_CODES.DEPUTY_HEAD_CHEF,
     ] as readonly RoleCode[],
+  ),
+  /** 权限配置：店外管理端可配置矩阵，超管可见（运行时有效权限集由后端两张配置表计算） */
+  permissions: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 操作日志：审计留痕查询，超管/财务跨店、门店管理层本店（数据范围由后端控制） */
+  operationLogs: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
 } as const;
 

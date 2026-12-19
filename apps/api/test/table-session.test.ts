@@ -559,7 +559,8 @@ describe("扫码开台（D11 P3）", () => {
       .post("/api/v1/table-sessions/qr")
       .set(auth(staffToken))
       .send({ storeId: qrStoreId, tableId: qrTableId, signature: qrSig, partySize: 4 });
-    expect(opened.status).toBe(200);
+    // created=true 新建会话返回 201；同桌已有会话走 200 created=false
+    expect(opened.status).toBe(201);
     expect(opened.body.data.created).toBe(true);
     expect(opened.body.data.session).toMatchObject({
       storeId: qrStoreId,

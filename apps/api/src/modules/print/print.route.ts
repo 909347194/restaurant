@@ -4,8 +4,8 @@
  * 数据范围仍由 service 的 resolveStoreScope + assertStoreInScope 二次校验。
  */
 import { Router } from "express";
-import { PAGE_ACCESS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import { PERMISSIONS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   createPrinterHandler,
   createTaskHandler,
@@ -19,7 +19,7 @@ import {
 } from "./print.controller.js";
 
 export const printRouter: Router = Router();
-printRouter.use(authenticate, requirePasswordChanged, requireRoles(...PAGE_ACCESS.printManagement));
+printRouter.use(authenticate, requirePasswordChanged, requirePermission(PERMISSIONS.PRINT_MANAGE));
 
 // 打印设备配置
 printRouter.get("/printers", listPrintersHandler);

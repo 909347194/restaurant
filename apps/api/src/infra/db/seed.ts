@@ -9,6 +9,7 @@ import { env } from "../../core/config/env.js";
 import { hashPassword } from "../../core/auth/password.js";
 import { employeeRepo } from "../../modules/employee/employee.repo.js";
 import { orgUnitRepo } from "../../modules/store/store.repo.js";
+import { seedRbacConfig } from "../../modules/rbac/rbac.service.js";
 import { HQ_UNIT_CODE } from "@restaurant/shared";
 
 /** 种子：创建唯一的总部根节点（组织树根），并写自身闭包 (HQ,HQ,0) */
@@ -63,6 +64,8 @@ if (isMain) {
     } else {
       console.warn(`已存在超级管理员：工号 ${result.employeeNo}，未重复创建`);
     }
+    const rbac = await seedRbacConfig();
+    console.warn(`RBAC 配置：新增直接授权 ${rbac.permissions} 条、继承边 ${rbac.inherits} 条`);
   } catch (err) {
     console.error(err);
     process.exitCode = 1;

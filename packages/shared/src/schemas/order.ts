@@ -117,6 +117,7 @@ export type KdsTicketsQuery = z.infer<typeof kdsTicketsQuerySchema>;
  */
 export const updateOrderStatusSchema = z.object({
   status: z.enum(ORDER_TARGET_STATUSES),
+  /** 取消原因：取消是留痕动作，必须写明原因（落操作日志与订单备注） */
   reason: z
     .string()
     .trim()

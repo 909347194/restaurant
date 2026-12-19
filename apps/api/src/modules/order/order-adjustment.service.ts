@@ -18,6 +18,7 @@ import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
+import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { safeEnqueueBizTaskTx } from "../print/print.index.js";
 import { restockForAdjustmentTx, type StockMutationLine, type StockTx } from "../stock/stock.index.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
@@ -140,6 +141,23 @@ export async function createOrderAdjustment(
       operatorId: operator.id,
       operatorName: operator.name,
     });
+
+    // 操作日志：折扣覆盖整单金额即「免单」——对外可见、直接冲减实收的动作，必须留痕；
+    // 退款/退菜/部分折扣已有 order_adjustments 自身登记（可查），不重复写入操作日志。
+    if (input.type === "DISCOUNT" && money(existing + amount) === money(Number(order.totalAmount))) {
+      await recordOperationLogTx(tx, {
+        storeId: order.storeId,
+        action: "COMP",
+        targetType: "ORDER",
+        targetId: order.id,
+        targetLabel: order.orderNo,
+        before: { totalAmount: money(Number(order.totalAmount)) },
+        after: { discountAmount: amount, netAmount: money(Number(order.totalAmount) - (existing + amount)) },
+        reason: input.reason,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
     const persistedItems = await adjustmentRepo.insertItemsInTx(
       tx,
       itemRows.map((item) => ({ ...item, adjustmentId: row.id })),

@@ -6,8 +6,8 @@
  * 数据范围仍由 service 的 resolveStoreScope + assertStoreInScope 二次校验。
  */
 import { Router } from "express";
-import { POS_ACCESS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import { PERMISSIONS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   createCashShiftHandler,
   getCashShiftHandler,
@@ -17,6 +17,6 @@ import {
 export const cashShiftRouter: Router = Router();
 cashShiftRouter.use(authenticate, requirePasswordChanged);
 
-cashShiftRouter.post("/", requireRoles(...POS_ACCESS.cashier), createCashShiftHandler);
-cashShiftRouter.get("/", requireRoles(...POS_ACCESS.shiftRead), listCashShiftsHandler);
-cashShiftRouter.get("/:id", requireRoles(...POS_ACCESS.shiftRead), getCashShiftHandler);
+cashShiftRouter.post("/", requirePermission(PERMISSIONS.POS_CASHIER_WRITE), createCashShiftHandler);
+cashShiftRouter.get("/", requirePermission(PERMISSIONS.POS_SHIFT_READ), listCashShiftsHandler);
+cashShiftRouter.get("/:id", requirePermission(PERMISSIONS.POS_SHIFT_READ), getCashShiftHandler);

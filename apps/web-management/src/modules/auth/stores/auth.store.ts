@@ -8,7 +8,7 @@
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { AuthUser, ChangePasswordInput, LoginInput, RoleCode } from '@restaurant/shared'
+import type { AuthUser, ChangePasswordInput, LoginInput, PermissionCode, RoleCode } from '@restaurant/shared'
 import { refreshSession } from '@/api/http'
 import { session } from '@/api/session'
 import { authApi } from '../api/auth.api'
@@ -39,11 +39,22 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value
   }
 
-  /** 权限判定：有任一匹配角色即通过（角色权限取并集） */
+  /** 权限判定：有任一匹配角色即通过（角色权限取并集）。用于纯前端可见性门槛（PAGE_VISIBILITY）。 */
   function hasAnyRole(roles?: readonly RoleCode[]): boolean {
     if (!roles || roles.length === 0) return true
     const owned = user.value?.roles ?? []
     return roles.some((r) => owned.includes(r))
+  }
+
+  /**
+   * 功能权限判定：查服务端下发的有效权限集（O(1) Set 命中语义）。
+   * 路由 meta.permissions 用它判定，与后端 requirePermission 同源——
+   * 配置改权限后，刷新菜单即与接口准入一致，杜绝"菜单看得见、接口 403"。
+   */
+  function hasPermission(permission?: PermissionCode): boolean {
+    if (!permission) return true
+    const owned = user.value?.permissions ?? []
+    return owned.includes(permission)
   }
 
   async function logout(): Promise<void> {
@@ -61,5 +72,5 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value) user.value = { ...user.value, mustChangePassword: false }
   }
 
-  return { user, isAuthenticated, login, ensureSession, hasAnyRole, logout, changePassword }
+  return { user, isAuthenticated, login, ensureSession, hasAnyRole, hasPermission, logout, changePassword }
 })

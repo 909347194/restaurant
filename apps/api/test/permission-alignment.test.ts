@@ -141,7 +141,7 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ROLE_CODES.STORE_MANAGER,
     ]);
-    // 门店菜品：上架/下架给门店管理层，改价（字段级）只给店长
+    // 门店菜品：上架/下架给门店管理层；改价是更窄的字段级门槛，不含经理
     expect([...PAGE_ACCESS.storeMenuWrite]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,
@@ -149,6 +149,8 @@ describe("权限对齐：矩阵内容", () => {
     expect([...PAGE_ACCESS.storeGoodsPrice]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
       ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.HEAD_CHEF,
+      ROLE_CODES.DEPUTY_HEAD_CHEF,
     ]);
 
     for (const [key, roles] of Object.entries(PAGE_ACCESS)) {
@@ -189,6 +191,12 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,
     ]);
+    expect([...PAGE_VISIBILITY.permissions]).toEqual([ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_VISIBILITY.operationLogs]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.FINANCE,
+      ...STORE_MANAGEMENT_ROLES,
+    ]);
 
     for (const [key, roles] of Object.entries(PAGE_VISIBILITY)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -213,6 +221,9 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).toContain("PAGE_ACCESS.stockPurchasesRead");
     expect(src).toContain("PAGE_ACCESS.printManagement");
     expect(src).toContain("PAGE_ACCESS.dailySettlementRead");
+    // 前端菜单同时挂权限码，与后端 requirePermission 同源（改权限后菜单与接口一致）
+    expect(src).toContain("PAGE_ACCESS_PERMISSION");
+    expect(src).toContain("POS_ACCESS_PERMISSION");
     // stockAdjust 是库存页内按钮级门槛（无独立路由），其引用由下方后端路由断言与库存页组件保证
   });
 
@@ -238,27 +249,46 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).not.toContain("STORE_MANAGEMENT_ROLES");
   });
 
-  it("后端五个路由的 requireRoles 均引用 PAGE_ACCESS", () => {
+  it("后端路由的功能权限均用 requirePermission 声明权限码，不再用 requireRoles", () => {
     const cases: Array<[string, string]> = [
-      ["../src/modules/employee/employee.route.ts", "PAGE_ACCESS.employees"],
-      ["../src/modules/finance/finance.route.ts", "PAGE_ACCESS.financePayroll"],
-      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportSales"],
-      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.fundsDaily"],
-      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportCost"],
-      ["../src/modules/order/order-adjustment.route.ts", "PAGE_ACCESS.orderAdjustments"],
-      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockPurchases"],
-      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockPurchasesRead"],
-      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockAdjust"],
-      ["../src/modules/print/print.route.ts", "PAGE_ACCESS.printManagement"],
-      ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlement"],
-      ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlementRead"],
-      ["../src/modules/store/store.route.ts", "PAGE_ACCESS.diningTables"],
-      ["../src/modules/store/store.route.ts", "PAGE_ACCESS.storeMenuWrite"],
-      // 改价是字段级门槛：拦在 service（PATCH 整条路由不设角色门槛，沽清要留给前厅）
-      ["../src/modules/store/store.service.ts", "PAGE_ACCESS.storeGoodsPrice"],
+      ["../src/modules/employee/employee.route.ts", "PERMISSIONS.EMPLOYEE_MANAGE"],
+      ["../src/modules/finance/finance.route.ts", "PERMISSIONS.PAYROLL_READ"],
+      ["../src/modules/report/report.route.ts", "PERMISSIONS.REPORT_SALES_READ"],
+      ["../src/modules/report/report.route.ts", "PERMISSIONS.REPORT_FUNDS_READ"],
+      ["../src/modules/report/report.route.ts", "PERMISSIONS.REPORT_COST_READ"],
+      ["../src/modules/order/order-adjustment.route.ts", "PERMISSIONS.ORDER_ADJUST_WRITE"],
+      ["../src/modules/stock/stock.route.ts", "PERMISSIONS.STOCK_PURCHASE_WRITE"],
+      ["../src/modules/stock/stock.route.ts", "PERMISSIONS.STOCK_PURCHASE_READ"],
+      ["../src/modules/stock/stock.route.ts", "PERMISSIONS.STOCK_ADJUST_WRITE"],
+      ["../src/modules/print/print.route.ts", "PERMISSIONS.PRINT_MANAGE"],
+      ["../src/modules/settlement/settlement.route.ts", "PERMISSIONS.SETTLEMENT_LOCK"],
+      ["../src/modules/settlement/settlement.route.ts", "PERMISSIONS.SETTLEMENT_READ"],
+      ["../src/modules/store/store.route.ts", "PERMISSIONS.TABLE_CONFIG_WRITE"],
+      ["../src/modules/store/store.route.ts", "PERMISSIONS.STORE_CONFIG_WRITE"],
+      ["../src/modules/store/store.route.ts", "PERMISSIONS.MENU_STORE_WRITE"],
+      ["../src/modules/session/table-session.route.ts", "PERMISSIONS.POS_FLOOR_WRITE"],
+      ["../src/modules/cash-shift/cash-shift.route.ts", "PERMISSIONS.POS_SHIFT_READ"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);
+    }
+    // 全域路由不得再出现 requireRoles（实现已收敛到 requirePermission）
+    const routeFiles = [
+      "employee/employee.route.ts",
+      "finance/finance.route.ts",
+      "report/report.route.ts",
+      "order/order-adjustment.route.ts",
+      "stock/stock.route.ts",
+      "print/print.route.ts",
+      "settlement/settlement.route.ts",
+      "store/store.route.ts",
+      "session/table-session.route.ts",
+      "cash-shift/cash-shift.route.ts",
+    ];
+    for (const file of routeFiles) {
+      expect(read(`../src/modules/${file}`), `${file} 不应再有 requireRoles`).not.toContain(
+        "requireRoles",
+      );
     }
   });
 });

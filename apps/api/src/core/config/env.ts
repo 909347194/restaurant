@@ -10,8 +10,6 @@ const envSchema = z.object({
   DATABASE_URL: z.string().default("postgres://restaurant:restaurant@127.0.0.1:5432/restaurant"),
   REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
   JWT_SECRET: z.string().default("dev-only-secret"),
-  /** 桌码签名密钥（D11 P3）：HMAC-SHA256 签发/验签扫码开台令牌 */
-  QR_TOKEN_SECRET: z.string().default("dev-only-qr-secret"),
   /** access token 有效期（秒），默认 15 分钟 */
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(15 * 60),
   /** 种子脚本创建初始超级管理员时使用的初始密码（仅首次启动用） */
@@ -27,6 +25,8 @@ const envSchema = z.object({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
   /** 登录防爆破：单 IP+工号在窗口期内的最大尝试次数 */
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  /** 桌码签名密钥（D11：qr_token = storeId + tableId + HMAC 签名，防篡改）；生产必填，可轮换 */
+  QR_TOKEN_SECRET: z.string().min(16).default("dev-only-qr-secret"),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */
   FIELD_ENCRYPTION_KEY: z
     .string()

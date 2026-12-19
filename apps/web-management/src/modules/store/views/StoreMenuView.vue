@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PERMISSIONS,
   STORE_GOODS_STATUS_LABELS,
   type Store,
   type StoreGoods,
@@ -14,9 +14,9 @@ import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { storeApi } from '../api/store.api'
 
 const queryClient = useQueryClient()
-// 改价是字段级门槛（超管 + 店长）：后端 service 会拦，前端同步隐藏入口，避免点了才报 403
+// 改价要 menu:price:write（超管/店长/厨师长/副厨师长）：后端 service 会拦，前端同步隐藏入口
 const auth = useAuthStore()
-const canEditPrice = computed(() => auth.hasAnyRole(PAGE_ACCESS.storeGoodsPrice))
+const canEditPrice = computed(() => auth.hasPermission(PERMISSIONS.MENU_PRICE_WRITE))
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])
 const selectedStoreId = ref<string>('')
@@ -144,15 +144,26 @@ async function savePrice(sd: StoreGoods) {
     toast.error(err instanceof Error ? err.message : '改价失败')
   }
 }
-async function toggleStatus(sd: StoreGoods) {
-  const next: StoreGoodsStatus = sd.status === 'ON_SALE' ? 'OFF_SALE' : 'ON_SALE'
+async function setStatus(sd: StoreGoods, next: StoreGoodsStatus, okText: string) {
   try {
     await storeApi.updateStoreGoods(storeId.value, sd.id, { status: next })
     await invalidate()
-    toast.success(next === 'ON_SALE' ? '已上架' : '已下架')
+    toast.success(okText)
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '操作失败')
   }
+}
+/** 下架 / 重新上架（对外不可售 / 可售） */
+function toggleStatus(sd: StoreGoods) {
+  const next: StoreGoodsStatus = sd.status === 'ON_SALE' ? 'OFF_SALE' : 'ON_SALE'
+  return setStatus(sd, next, next === 'ON_SALE' ? '已上架' : '已下架')
+}
+/** 沽清（卖完）：在售 → 售罄，顾客端立即显示售罄、不可下单；售罄态可一键恢复在售 */
+function markSoldOut(sd: StoreGoods) {
+  return setStatus(sd, 'SOLD_OUT', '已沽清（售罄）')
+}
+function restoreOnSale(sd: StoreGoods) {
+  return setStatus(sd, 'ON_SALE', '已恢复在售')
 }
 </script>
 
@@ -202,14 +213,21 @@ async function toggleStatus(sd: StoreGoods) {
                 <p v-if="sd.priceOutOfRange" class="text-[10px] text-destructive">超出总部现价范围</p>
               </template>
             </td>
-            <td class="px-3 py-2 text-xs">{{ sd.goods ? STORE_GOODS_STATUS_LABELS[sd.status] : sd.status }}</td>
+            <td class="px-3 py-2 text-xs">
+              <span
+                class="rounded border px-1.5 py-0.5"
+                :class="sd.status === 'SOLD_OUT' ? 'border-amber-500/40 bg-amber-500/10 text-amber-700' : sd.status === 'OFF_SALE' ? 'bg-muted text-muted-foreground' : 'border-green-500/40 bg-green-500/10 text-green-700'"
+              >{{ STORE_GOODS_STATUS_LABELS[sd.status] }}</span>
+            </td>
             <td class="px-3 py-2">
-              <div class="flex gap-1 text-xs">
+              <div class="flex flex-wrap gap-1 text-xs">
                 <template v-if="canEditPrice">
                   <button v-if="editingPrice === sd.id" class="rounded border px-2 py-1" @click="savePrice(sd)">保存</button>
                   <button v-else class="rounded border px-2 py-1" @click="startEdit(sd)">改价</button>
                 </template>
-                <button class="rounded border px-2 py-1" @click="toggleStatus(sd)">{{ sd.status === 'ON_SALE' ? '下架' : '上架' }}</button>
+                <button v-if="sd.status === 'ON_SALE'" class="rounded border px-2 py-1" @click="markSoldOut(sd)">沽清</button>
+                <button v-if="sd.status === 'SOLD_OUT'" class="rounded border px-2 py-1" @click="restoreOnSale(sd)">恢复在售</button>
+                <button class="rounded border px-2 py-1" @click="toggleStatus(sd)">{{ sd.status === 'ON_SALE' || sd.status === 'SOLD_OUT' ? '下架' : '上架' }}</button>
               </div>
             </td>
           </tr>

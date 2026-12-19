@@ -4,7 +4,13 @@
  * 页面角色门槛统一引用 shared 的 PAGE_ACCESS / PAGE_VISIBILITY，不在这里写角色数组。
  */
 import type { RouteRecordRaw } from 'vue-router'
-import { PAGE_ACCESS, PAGE_VISIBILITY, POS_ACCESS } from '@restaurant/shared'
+import {
+  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
+  PAGE_VISIBILITY,
+  POS_ACCESS,
+  POS_ACCESS_PERMISSION,
+} from '@restaurant/shared'
 
 /** 管理后台主布局下的业务路由（同时也是菜单来源） */
 export const adminChildrenRoutes: RouteRecordRaw[] = [
@@ -24,7 +30,18 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'employees',
     name: 'employees',
     component: () => import('@/modules/employee/views/EmployeeListView.vue'),
-    meta: { title: '员工管理', group: '人员管理', roles: [...PAGE_ACCESS.employees] },
+    meta: {
+      title: '员工管理',
+      group: '人员管理',
+      roles: [...PAGE_ACCESS.employees],
+      permissions: PAGE_ACCESS_PERMISSION.employees,
+    },
+  },
+  {
+    path: 'permissions',
+    name: 'permission-matrix',
+    component: () => import('@/modules/permission/views/PermissionMatrixView.vue'),
+    meta: { title: '权限矩阵', group: '人员管理', roles: [...PAGE_VISIBILITY.permissions] },
   },
   {
     path: 'store/org',
@@ -70,19 +87,34 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'stock/purchases',
     name: 'stock-purchases',
     component: () => import('@/modules/stock/views/PurchaseView.vue'),
-    meta: { title: '采购入库', group: '资源管理', roles: [...PAGE_ACCESS.stockPurchasesRead] },
+    meta: {
+      title: '采购入库',
+      group: '资源管理',
+      roles: [...PAGE_ACCESS.stockPurchasesRead],
+      permissions: PAGE_ACCESS_PERMISSION.stockPurchasesRead,
+    },
   },
   {
     path: 'print/printers',
     name: 'print-printers',
     component: () => import('@/modules/print/views/PrintersView.vue'),
-    meta: { title: '打印设备', group: '资源管理', roles: [...PAGE_ACCESS.printManagement] },
+    meta: {
+      title: '打印设备',
+      group: '资源管理',
+      roles: [...PAGE_ACCESS.printManagement],
+      permissions: PAGE_ACCESS_PERMISSION.printManagement,
+    },
   },
   {
     path: 'print/tasks',
     name: 'print-tasks',
     component: () => import('@/modules/print/views/PrintTasksView.vue'),
-    meta: { title: '打印任务', group: '资源管理', roles: [...PAGE_ACCESS.printManagement] },
+    meta: {
+      title: '打印任务',
+      group: '资源管理',
+      roles: [...PAGE_ACCESS.printManagement],
+      permissions: PAGE_ACCESS_PERMISSION.printManagement,
+    },
   },
   {
     path: 'orders',
@@ -98,26 +130,56 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'finance/settlements',
     name: 'finance-settlements',
     component: () => import('@/modules/settlement/views/SettlementsView.vue'),
-    meta: { title: '日结单', group: '资金管理', roles: [...PAGE_ACCESS.dailySettlementRead] },
+    meta: {
+      title: '日结单',
+      group: '资金管理',
+      roles: [...PAGE_ACCESS.dailySettlementRead],
+      permissions: PAGE_ACCESS_PERMISSION.dailySettlementRead,
+    },
   },
   {
     path: 'finance/shifts',
     name: 'finance-shifts',
     component: () => import('@/modules/cash-shift/views/ShiftRecordsView.vue'),
     // 交班记录只读：与后端 GET /cash-shifts 同源引用 POS_ACCESS.shiftRead（店长/经理/财务/超管）
-    meta: { title: '交班记录', group: '资金管理', roles: [...POS_ACCESS.shiftRead] },
+    meta: {
+      title: '交班记录',
+      group: '资金管理',
+      roles: [...POS_ACCESS.shiftRead],
+      permissions: POS_ACCESS_PERMISSION.shiftRead,
+    },
   },
   {
     path: 'finance/payroll',
     name: 'finance-payroll',
     component: () => import('@/modules/finance/views/PayrollView.vue'),
-    meta: { title: '薪资核算', group: '资金管理', roles: [...PAGE_ACCESS.financePayroll] },
+    meta: {
+      title: '薪资核算',
+      group: '资金管理',
+      roles: [...PAGE_ACCESS.financePayroll],
+      permissions: PAGE_ACCESS_PERMISSION.financePayroll,
+    },
+  },
+  {
+    path: 'finance/operation-logs',
+    name: 'finance-operation-logs',
+    component: () => import('@/modules/operation-log/views/OperationLogView.vue'),
+    meta: {
+      title: '操作日志',
+      group: '资金管理',
+      roles: [...PAGE_VISIBILITY.operationLogs],
+    },
   },
   {
     path: 'finance/adjustments',
     name: 'finance-adjustments',
     component: () => import('@/modules/finance/views/AdjustmentView.vue'),
-    meta: { title: '售后调整', group: '资金管理', roles: [...PAGE_ACCESS.orderAdjustments] },
+    meta: {
+      title: '售后调整',
+      group: '资金管理',
+      roles: [...PAGE_ACCESS.orderAdjustments],
+      permissions: PAGE_ACCESS_PERMISSION.orderAdjustments,
+    },
   },
   {
     path: 'reports/sales',
@@ -127,6 +189,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       title: '销售报表',
       group: '数据分析',
       roles: [...PAGE_ACCESS.reportSales],
+      permissions: PAGE_ACCESS_PERMISSION.reportSales,
     },
   },
   {
@@ -137,13 +200,19 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       title: '资金日报',
       group: '数据分析',
       roles: [...PAGE_ACCESS.fundsDaily],
+      permissions: PAGE_ACCESS_PERMISSION.fundsDaily,
     },
   },
   {
     path: 'reports/cost',
     name: 'report-cost',
     component: () => import('@/modules/report/views/CostView.vue'),
-    meta: { title: '成本分析', group: '数据分析', roles: [...PAGE_VISIBILITY.reportCost] },
+    meta: {
+      title: '成本分析',
+      group: '数据分析',
+      roles: [...PAGE_VISIBILITY.reportCost],
+      permissions: PAGE_ACCESS_PERMISSION.reportCost,
+    },
   },
 ]
 

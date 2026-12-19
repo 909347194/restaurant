@@ -1,0 +1,205 @@
+/**
+ * RBAC 权限码与角色配置 —— 后端鉴权的单一事实源。
+ *
+ * 权限码统一 `resource:action` 格式，是最小授权单位（《系统架构设计》7.3）。
+ * 本文件提供：
+ * 1. PERMISSIONS：全部权限码常量（联合类型 PermissionCode 的载体）；
+ * 2. PAGE_ACCESS_PERMISSION / POS_ACCESS_PERMISSION：路由矩阵 → 权限码的映射桥梁；
+ * 3. ROLE_DIRECT_PERMISSIONS：由现有矩阵自动反推的直接授权（seed 默认值，保证迁移等价）；
+ * 4. ROLE_INHERITS：角色继承边（含店长多父汇聚，等价于"门店角色并集"）。
+ *
+ * 关键设计：ROLE_DIRECT_PERMISSIONS 不手写，而是从 PAGE_ACCESS / POS_ACCESS 反推——
+ * 这样 requireRoles(...PAGE_ACCESS.x) → requirePermission(PAGE_ACCESS_PERMISSION.x)
+ * 的迁移严格等价，不会出现"迁移后经理突然看不了报表"的行为漂移。
+ *
+ * 运行时有效权限集由后端按配置表计算并缓存；这里是"代码里的默认配置"，用于 seed 与测试基线。
+ * 改权限优先改配置表，不在这里硬编码业务判断。
+ */
+import { ROLE_CODES, ALL_ROLE_CODES, type RoleCode } from "./roles.js";
+import { PAGE_ACCESS, POS_ACCESS, type PageAccessKey, type PosAccessKey } from "./permissions.js";
+
+/** 全部权限码。联合类型让 requirePermission 的参数获得拼写检查。 */
+export const PERMISSIONS = {
+  // 人员 / 组织（总部）
+  EMPLOYEE_MANAGE: "employee:manage",
+  STORE_CONFIG_WRITE: "store:config:write",
+  // 财务
+  PAYROLL_READ: "payroll:read",
+  ORDER_ADJUST_WRITE: "order:adjust:write",
+  // 报表
+  REPORT_SALES_READ: "report:sales:read",
+  REPORT_FUNDS_READ: "report:funds:read",
+  REPORT_COST_READ: "report:cost:read",
+  // 库存 / 采购
+  STOCK_PURCHASE_WRITE: "stock:purchase:write",
+  STOCK_PURCHASE_READ: "stock:purchase:read",
+  STOCK_ADJUST_WRITE: "stock:adjust:write",
+  // 门店菜品经营（店长/厨师长/副厨师长）—— 原有 18 处硬编码外的"放太开"漏洞修复用
+  MENU_STORE_WRITE: "menu:store:write",
+  // 门店改价（资金口径，比菜单维护更窄：经理可维护菜单但不参与定价）
+  MENU_PRICE_WRITE: "menu:price:write",
+  // 桌台档案配置
+  TABLE_CONFIG_WRITE: "table:config:write",
+  // 打印管理
+  PRINT_MANAGE: "print:manage",
+  // 日结
+  SETTLEMENT_LOCK: "settlement:lock",
+  SETTLEMENT_READ: "settlement:read",
+  // 店内操作面（POS_ACCESS，desktop 消费）
+  POS_FLOOR_WRITE: "pos:floor:write",
+  POS_CASHIER_WRITE: "pos:cashier:write",
+  POS_DASHBOARD_READ: "pos:dashboard:read",
+  POS_SHIFT_READ: "pos:shift:read",
+} as const;
+
+/** 权限码联合类型（在 constants 定义，auth schema 复用）。 */
+export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+/** 全部权限码数组（用于 seed 与测试遍历）。 */
+export const ALL_PERMISSIONS: readonly PermissionCode[] = Object.values(PERMISSIONS);
+
+/**
+ * 路由矩阵 → 权限码映射：迁移期的关键桥梁。
+ * requireRoles(...PAGE_ACCESS.x) → requirePermission(PAGE_ACCESS_PERMISSION.x)，二者 seed 同源。
+ */
+export const PAGE_ACCESS_PERMISSION: Record<PageAccessKey, PermissionCode> = {
+  employees: PERMISSIONS.EMPLOYEE_MANAGE,
+  financePayroll: PERMISSIONS.PAYROLL_READ,
+  reportSales: PERMISSIONS.REPORT_SALES_READ,
+  orderAdjustments: PERMISSIONS.ORDER_ADJUST_WRITE,
+  fundsDaily: PERMISSIONS.REPORT_FUNDS_READ,
+  reportCost: PERMISSIONS.REPORT_COST_READ,
+  stockPurchases: PERMISSIONS.STOCK_PURCHASE_WRITE,
+  stockPurchasesRead: PERMISSIONS.STOCK_PURCHASE_READ,
+  stockAdjust: PERMISSIONS.STOCK_ADJUST_WRITE,
+  printManagement: PERMISSIONS.PRINT_MANAGE,
+  diningTables: PERMISSIONS.TABLE_CONFIG_WRITE,
+  storeMenuWrite: PERMISSIONS.MENU_STORE_WRITE,
+  storeGoodsPrice: PERMISSIONS.MENU_PRICE_WRITE,
+  dailySettlement: PERMISSIONS.SETTLEMENT_LOCK,
+  dailySettlementRead: PERMISSIONS.SETTLEMENT_READ,
+};
+
+export const POS_ACCESS_PERMISSION: Record<PosAccessKey, PermissionCode> = {
+  floor: PERMISSIONS.POS_FLOOR_WRITE,
+  cashier: PERMISSIONS.POS_CASHIER_WRITE,
+  dashboard: PERMISSIONS.POS_DASHBOARD_READ,
+  shiftRead: PERMISSIONS.POS_SHIFT_READ,
+};
+
+/**
+ * 从 PAGE_ACCESS / POS_ACCESS 反推每个角色的直接授权。
+ * 遍历矩阵每个 key 的放行角色，把对应权限码授予这些角色——与现有运行时行为严格等价。
+ * 再叠加两个新增权限码（menu:store:write / store:config:write）。
+ */
+function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
+  const map = new Map<RoleCode, Set<PermissionCode>>();
+  for (const role of ALL_ROLE_CODES) map.set(role, new Set<PermissionCode>());
+  const grant = (role: RoleCode, permission: PermissionCode): void => {
+    map.get(role)!.add(permission);
+  };
+
+  for (const key of Object.keys(PAGE_ACCESS_PERMISSION) as PageAccessKey[]) {
+    const permission = PAGE_ACCESS_PERMISSION[key];
+    for (const role of PAGE_ACCESS[key]) grant(role, permission);
+  }
+  for (const key of Object.keys(POS_ACCESS_PERMISSION) as PosAccessKey[]) {
+    const permission = POS_ACCESS_PERMISSION[key];
+    for (const role of POS_ACCESS[key]) grant(role, permission);
+  }
+
+  // 新增权限码：门店菜品写（矩阵"菜单上下架"= 店长/厨师长/副厨师长，+超管全局）
+  for (const role of [
+    ROLE_CODES.SUPER_ADMIN,
+    ROLE_CODES.STORE_MANAGER,
+    ROLE_CODES.HEAD_CHEF,
+    ROLE_CODES.DEPUTY_HEAD_CHEF,
+  ] as RoleCode[]) {
+    grant(role, PERMISSIONS.MENU_STORE_WRITE);
+  }
+  // 总部配置写：仅超管（由原 18 处硬编码 ROLE_CODES.SUPER_ADMIN 收敛而来）
+  grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.STORE_CONFIG_WRITE);
+
+  const result = {} as Record<RoleCode, PermissionCode[]>;
+  for (const role of ALL_ROLE_CODES) {
+    result[role] = [...map.get(role)!].sort();
+  }
+  return result;
+}
+
+/** 角色直接授权（seed 默认值）：由矩阵反推，保证迁移等价。 */
+export const ROLE_DIRECT_PERMISSIONS: Record<RoleCode, readonly PermissionCode[]> =
+  buildDirectPermissions();
+
+/**
+ * 角色继承边：child 继承 parent 的全部权限（RBAC1）。
+ * - 经理/厨师长继承员工；副厨师长继承厨师长（《组织与权限设计》3 节）。
+ * - 店长不进单链，用多条边汇聚所有门店角色——等价于"门店角色权限并集 + 独有特权"。
+ * - 超管/财务不进门店继承树。
+ */
+export const ROLE_INHERITS: Record<RoleCode, readonly RoleCode[]> = {
+  [ROLE_CODES.STAFF]: [],
+  [ROLE_CODES.MANAGER]: [ROLE_CODES.STAFF],
+  [ROLE_CODES.HEAD_CHEF]: [ROLE_CODES.STAFF],
+  [ROLE_CODES.DEPUTY_HEAD_CHEF]: [ROLE_CODES.HEAD_CHEF],
+  [ROLE_CODES.STORE_MANAGER]: [
+    ROLE_CODES.STAFF,
+    ROLE_CODES.MANAGER,
+    ROLE_CODES.HEAD_CHEF,
+    ROLE_CODES.DEPUTY_HEAD_CHEF,
+  ],
+  [ROLE_CODES.FINANCE]: [],
+  [ROLE_CODES.SUPER_ADMIN]: [],
+};
+
+/**
+ * 静态基线：按配置算某角色的有效权限（防环）。
+ * 供测试断言与文档对齐——运行时一律走后端 loadPermissions（DB + 缓存）。
+ */
+export function effectivePermissionsOf(role: RoleCode): Set<PermissionCode> {
+  const result = new Set<PermissionCode>();
+  const visit = (r: RoleCode, seen: Set<RoleCode>): void => {
+    if (seen.has(r)) return;
+    seen.add(r);
+    for (const p of ROLE_DIRECT_PERMISSIONS[r]) result.add(p);
+    for (const parent of ROLE_INHERITS[r]) visit(parent, seen);
+  };
+  visit(role, new Set<RoleCode>());
+  return result;
+}
+
+/**
+ * 权限码展示口径：中文名与所属能力分组（配置界面用，不参与鉴权）。
+ * 与 PERMISSIONS 同步维护；分组按「能力域 × 作用端」划分，仅用于表格行分组展示。
+ */
+export const PERMISSION_LABELS: Record<PermissionCode, string> = {
+  [PERMISSIONS.EMPLOYEE_MANAGE]: "员工管理",
+  [PERMISSIONS.STORE_CONFIG_WRITE]: "总部配置写",
+  [PERMISSIONS.PAYROLL_READ]: "薪资核算",
+  [PERMISSIONS.ORDER_ADJUST_WRITE]: "售后调整",
+  [PERMISSIONS.REPORT_SALES_READ]: "销售报表",
+  [PERMISSIONS.REPORT_FUNDS_READ]: "资金日报",
+  [PERMISSIONS.REPORT_COST_READ]: "成本分析",
+  [PERMISSIONS.STOCK_PURCHASE_WRITE]: "采购入库·写",
+  [PERMISSIONS.STOCK_PURCHASE_READ]: "采购入库·读",
+  [PERMISSIONS.STOCK_ADJUST_WRITE]: "库存盘点调整",
+  [PERMISSIONS.MENU_STORE_WRITE]: "门店菜品维护",
+  [PERMISSIONS.MENU_PRICE_WRITE]: "门店改价",
+  [PERMISSIONS.TABLE_CONFIG_WRITE]: "桌台档案配置",
+  [PERMISSIONS.PRINT_MANAGE]: "打印管理",
+  [PERMISSIONS.SETTLEMENT_LOCK]: "日结锁定",
+  [PERMISSIONS.SETTLEMENT_READ]: "日结单查看",
+  [PERMISSIONS.POS_FLOOR_WRITE]: "开台点单",
+  [PERMISSIONS.POS_CASHIER_WRITE]: "收款结账",
+  [PERMISSIONS.POS_DASHBOARD_READ]: "经营概况",
+  [PERMISSIONS.POS_SHIFT_READ]: "交班记录",
+};
+
+/** 权限分组：按能力域归类（配置界面行分组的依据，顺序即展示顺序）。 */
+export const PERMISSION_GROUPS = [
+  { key: "hq", label: "总部配置", permissions: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.STORE_CONFIG_WRITE] },
+  { key: "finance", label: "财务与报表", permissions: [PERMISSIONS.PAYROLL_READ, PERMISSIONS.ORDER_ADJUST_WRITE, PERMISSIONS.REPORT_SALES_READ, PERMISSIONS.REPORT_FUNDS_READ, PERMISSIONS.REPORT_COST_READ] },
+  { key: "stock", label: "库存与采购", permissions: [PERMISSIONS.STOCK_PURCHASE_READ, PERMISSIONS.STOCK_PURCHASE_WRITE, PERMISSIONS.STOCK_ADJUST_WRITE] },
+  { key: "store", label: "门店经营", permissions: [PERMISSIONS.MENU_STORE_WRITE, PERMISSIONS.MENU_PRICE_WRITE, PERMISSIONS.TABLE_CONFIG_WRITE, PERMISSIONS.PRINT_MANAGE, PERMISSIONS.SETTLEMENT_LOCK, PERMISSIONS.SETTLEMENT_READ] },
+  { key: "pos", label: "收银台操作", permissions: [PERMISSIONS.POS_FLOOR_WRITE, PERMISSIONS.POS_CASHIER_WRITE, PERMISSIONS.POS_DASHBOARD_READ, PERMISSIONS.POS_SHIFT_READ] },
+] as const;

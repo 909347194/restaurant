@@ -34,6 +34,10 @@ export function setupRouterGuard(router: Router, pinia: Pinia): void {
       return { name: 'change-password' }
     }
 
+    // 功能权限码优先（与后端 requirePermission 同源）；无权限码的页面退回角色判定（纯前端可见性）
+    if (to.meta.permissions && !auth.hasPermission(to.meta.permissions)) {
+      return { name: 'forbidden' }
+    }
     if (to.meta.roles && !auth.hasAnyRole(to.meta.roles)) {
       return { name: 'forbidden' }
     }

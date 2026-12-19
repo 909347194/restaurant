@@ -58,7 +58,8 @@ export async function issueTableQrHandler(req: Request, res: Response): Promise<
   success(res, await issueTableQr(String(req.params.storeId), String(req.params.tableId)));
 }
 
-/** 验签开台：created=false 表示同桌已有 OPEN 会话，直接进入 */
+/** 验签开台：created=false 表示同桌已有 OPEN 会话，直接进入（200）；真建会话返回 201 */
 export async function openTableSessionByQrHandler(req: Request, res: Response): Promise<void> {
-  success(res, await openTableSessionByQr(qrOpenTableSessionSchema.parse(req.body)));
+  const result = await openTableSessionByQr(qrOpenTableSessionSchema.parse(req.body));
+  success(res, result, result.created ? 201 : 200);
 }

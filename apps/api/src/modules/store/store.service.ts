@@ -2,13 +2,13 @@
  * store 业务逻辑：组织树 / 门店 / 品牌菜品库 / 门店菜品。
  * 权限：组织树与菜品库仅超管维护；门店与门店菜品按数据范围（超管全量、门店本店、财务只读）。
  * 价格：门店改价须落在品牌菜品 [minPrice, maxPrice]，service 校验 + DB 触发器双保险；
- *       且改价是字段级门槛（PAGE_ACCESS.storeGoodsPrice），沽清只改状态不限角色的前厅沿用 floor 权限。
+ *       改价与沽清都走 PATCH，按权限码在 service 内做字段级判定：改价要 menu:price:write（不含经理），
+ *       只改 status 额外放行 pos:floor:write（前厅要能报「卖完了」，不必等店长）。
  */
 import {
   ERROR_CODES,
   HQ_UNIT_CODE,
-  PAGE_ACCESS,
-  ROLE_CODES,
+  PERMISSIONS,
   type AvailableGoodsQuery,
   type Category,
   type CreateCategoryInput,
@@ -35,11 +35,12 @@ import {
   type UpdateStoreGoodsInput,
   type UpdateStoreInput,
 } from "@restaurant/shared";
-import type { RoleCode } from "@restaurant/shared";
 import { and, eq } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
+import { employeeRepo } from "../employee/employee.repo.js";
+import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
   categoryRepo,
   diningTableRepo,
@@ -50,7 +51,7 @@ import {
   storeRepo,
 } from "./store.repo.js";
 import {
-  assertAnyRole,
+  assertPermission,
   assertStoreInScope,
   requireWritable,
   resolveStoreScope,
@@ -72,14 +73,32 @@ import {
   type StoreRow,
 } from "./store.table.js";
 
-function currentRoles(): RoleCode[] {
-  return (getContext().roles ?? []) as RoleCode[];
-}
-
-function requireSuper(): void {
-  if (!currentRoles().includes(ROLE_CODES.SUPER_ADMIN)) {
+/**
+ * 总部配置写的 service 层二次校验（defense in depth）。
+ * 与 route 层 requirePermission(STORE_CONFIG_WRITE) 同源——都查 ctx.permissions，
+ * 不再用角色直判，避免两层口径漂移。功能权限只在 route 层"声明"，这里只做兜底复核。
+ */
+function requireStoreConfigWrite(): void {
+  const permissions = getContext().permissions;
+  if (!permissions?.has(PERMISSIONS.STORE_CONFIG_WRITE)) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "仅超级管理员可执行此操作", 403);
   }
+}
+
+/**
+ * 当前操作人（姓名快照写审计，避免后续改名影响历史留痕）。
+ * 仅 HTTP 入口调用（ALS 上下文存在）。
+ */
+async function currentOperator(): Promise<{ id: string; name: string }> {
+  const ctx = getContext();
+  if (!ctx.userId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别当前操作人", 401);
+  }
+  const operator = await employeeRepo.findById(ctx.userId);
+  if (!operator) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "当前员工不存在或已注销", 401);
+  }
+  return { id: operator.id, name: operator.name };
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -187,7 +206,7 @@ export async function getOrgSubtree(id: string): Promise<OrgSubtree> {
 
 /** 新建组织单元（仅超管）：父节点须存在且非停用；写完立即维护闭包 */
 export async function createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnit> {
-  requireSuper();
+  requireStoreConfigWrite();
   const parent = await orgUnitRepo.findById(input.parentId);
   if (!parent) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "父节点不存在", 400);
   if (parent.status === "DISABLED") {
@@ -220,7 +239,7 @@ export async function createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnit>
 
 /** 修改组织单元（仅超管）：总部节点不可停用/改名，避免破坏根语义 */
 export async function updateOrgUnit(id: string, input: UpdateOrgUnitInput): Promise<OrgUnit> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await orgUnitRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "组织单元不存在", 404);
   if (row.code === HQ_UNIT_CODE && input.name !== undefined) {
@@ -246,7 +265,7 @@ export async function listStores(): Promise<Store[]> {
 
 /** 新建门店（仅超管）：组织单元须为 STORE 类型且尚未绑定门店 */
 export async function createStore(input: CreateStoreInput): Promise<Store> {
-  requireSuper();
+  requireStoreConfigWrite();
   const unit = await orgUnitRepo.findById(input.orgUnitId);
   if (!unit || unit.type !== "STORE") {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "必须选择门店类型的组织单元", 400);
@@ -302,7 +321,7 @@ export async function listCategories(): Promise<Category[]> {
 }
 
 export async function createCategory(input: CreateCategoryInput): Promise<Category> {
-  requireSuper();
+  requireStoreConfigWrite();
   if (input.parentId) {
     const parent = await categoryRepo.findById(input.parentId);
     if (!parent || parent.status === "DISABLED") {
@@ -327,7 +346,7 @@ export async function createCategory(input: CreateCategoryInput): Promise<Catego
 }
 
 export async function updateCategory(id: string, input: UpdateCategoryInput): Promise<Category> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await categoryRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "分类不存在", 404);
   const patch: Partial<CategoryRow> = {};
@@ -339,7 +358,7 @@ export async function updateCategory(id: string, input: UpdateCategoryInput): Pr
 
 /** 删除分类：须无子分类、无商品挂靠，避免结构/数据悬空 */
 export async function deleteCategory(id: string): Promise<void> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await categoryRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "分类不存在", 404);
   if ((await categoryRepo.countChildren(id)) > 0) {
@@ -359,7 +378,7 @@ export async function listGoods(query: ListGoodsQuery): Promise<{ list: Goods[];
 }
 
 export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
-  requireSuper();
+  requireStoreConfigWrite();
   if (input.categoryId) {
     const category = await categoryRepo.findById(input.categoryId);
     if (!category || category.status === "DISABLED") {
@@ -393,7 +412,7 @@ export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
 }
 
 export async function updateGoods(id: string, input: UpdateGoodsInput): Promise<Goods> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await goodsRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
   if (input.categoryId) {
@@ -437,7 +456,7 @@ export async function updateGoods(id: string, input: UpdateGoodsInput): Promise<
 
 /** 取某菜品的分发配置：策略 + 例外列表 */
 export async function getGoodsScopes(goodsId: string): Promise<GoodsScopesResult> {
-  requireSuper();
+  requireStoreConfigWrite();
   const goodsRow = await goodsRepo.findById(goodsId);
   if (!goodsRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
   const scopes = await goodsScopeRepo.listByGoods(goodsId);
@@ -453,7 +472,7 @@ export async function getGoodsScopes(goodsId: string): Promise<GoodsScopesResult
  * PARTIAL 时校验组织节点存在且非总部（总部即全网，作为授权节点语义含混）。
  */
 export async function setGoodsScopes(goodsId: string, input: SetGoodsScopesInput): Promise<GoodsScopesResult> {
-  requireSuper();
+  requireStoreConfigWrite();
   const goodsRow = await goodsRepo.findById(goodsId);
   if (!goodsRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
 
@@ -590,11 +609,18 @@ export async function updateStoreGoods(
   const scope = await resolveStoreScope();
   requireWritable(scope);
   assertStoreInScope(scope, storeId);
-  // 字段级门槛：改价（price）只有超管/店长可做；只改 status（沽清/恢复在售）由前厅操作，
-  // 路由不设整条 requireRoles，避免把「卖完了」也锁给店长。
+  // 字段级功能权限：改价 = menu:price:write（超管/店长/厨师长/副厨师长，不含经理）；
+  // 只改 status（沽清/恢复在售）= menu:store:write 或 pos:floor:write——前厅报「卖完了」不该等店长。
   if (input.price !== undefined) {
-    assertAnyRole(PAGE_ACCESS.storeGoodsPrice, "仅店长可调整门店售价，沽清请只改在售状态");
+    assertPermission("无门店菜品改价权限", PERMISSIONS.MENU_PRICE_WRITE);
+  } else if (input.status !== undefined) {
+    assertPermission(
+      "无门店菜品上下架权限",
+      PERMISSIONS.MENU_STORE_WRITE,
+      PERMISSIONS.POS_FLOOR_WRITE,
+    );
   }
+  const operator = await currentOperator();
 
   const result = await db.transaction(async (tx) => {
     const [current] = await tx
@@ -650,6 +676,38 @@ export async function updateStoreGoods(
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(storeGoods.id, storeGoodsId))
       .returning();
+
+    // 操作日志（与业务写同事务）：改价与沽清/售罄/上下架都是对外可见的价格/售卖状态变化，必须留痕。
+    // 两类动作分别登记：同时传 price+status 时记两条，语义清楚、审计可分别检索。
+    const label = goodsRow ? `${goodsRow.name}` : storeGoodsId;
+    if (input.price !== undefined && Number(input.price) !== Number(current.price)) {
+      await recordOperationLogTx(tx, {
+        storeId,
+        action: "PRICE_CHANGE",
+        targetType: "STORE_GOODS",
+        targetId: storeGoodsId,
+        targetLabel: label,
+        before: { price: Number(current.price) },
+        after: { price: Number(input.price) },
+        reason: null,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
+    if (input.status !== undefined && input.status !== current.status) {
+      await recordOperationLogTx(tx, {
+        storeId,
+        action: "ITEM_STATUS_CHANGE",
+        targetType: "STORE_GOODS",
+        targetId: storeGoodsId,
+        targetLabel: label,
+        before: { status: current.status },
+        after: { status: input.status },
+        reason: null,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
     return { updated: updated!, goods: goodsRow };
   });
   // 带上 goods 才能按品牌层最新价格范围算出 priceOutOfRange，避免返回值恒为 false
@@ -680,7 +738,7 @@ export async function listDiningTables(storeId: string): Promise<DiningTable[]> 
   return rows.map(toDiningTable);
 }
 
-/** 新增桌台：写门槛由路由 requireRoles(PAGE_ACCESS.diningTables) + store.scope 双重把关 */
+/** 新增桌台：写门槛由路由 requirePermission(TABLE_CONFIG_WRITE) + store.scope 双重把关 */
 export async function createDiningTable(
   storeId: string,
   input: CreateDiningTableInput,

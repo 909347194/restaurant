@@ -19,7 +19,9 @@ import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
 import { orderAdjustmentRouter } from "./modules/order/order-adjustment.route.js";
 import { orderRouter } from "./modules/order/order.index.js";
+import { operationLogRouter } from "./modules/operation-log/operation-log.index.js";
 import { printRouter } from "./modules/print/print.index.js";
+import { rbacRouter } from "./modules/rbac/rbac.route.js";
 import { reportRouter } from "./modules/report/report.index.js";
 import { stockRouter } from "./modules/stock/stock.index.js";
 import { settlementRouter } from "./modules/settlement/settlement.index.js";
@@ -73,6 +75,8 @@ export function createApp(): Express {
   app.use(`${api}/settlements`, settlementRouter);
   app.use(`${api}/table-sessions`, tableSessionRouter);
   app.use(`${api}/cash-shifts`, cashShiftRouter);
+  app.use(`${api}/rbac`, rbacRouter);
+  app.use(`${api}/operation-logs`, operationLogRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

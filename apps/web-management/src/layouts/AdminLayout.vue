@@ -8,11 +8,12 @@ const authStore = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 
-/** 菜单按 group 分组：保持路由表顺序，组只出现一次；未隐藏 + 当前身份有任一可见角色 */
+/** 菜单按 group 分组：保持路由表顺序，组只出现一次；未隐藏 + 有功能权限码则按权限判定，否则按可见角色 */
 const menuGroups = computed(() => {
   const groups: Array<{ name: string; items: Array<{ name: string; title: string }> }> = []
   for (const r of adminChildrenRoutes) {
     if (!r.meta?.title || r.meta.hidden) continue
+    if (r.meta?.permissions && !authStore.hasPermission(r.meta.permissions)) continue
     if (!authStore.hasAnyRole(r.meta?.roles)) continue
     const groupName = String(r.meta.group ?? '其他')
     let group = groups.find((g) => g.name === groupName)

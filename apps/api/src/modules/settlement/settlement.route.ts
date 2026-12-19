@@ -4,8 +4,8 @@
  * 写（锁定/反结）门槛 dailySettlement（超管 + 店长）。数据范围由 service 二次校验。
  */
 import { Router } from "express";
-import { PAGE_ACCESS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import { PERMISSIONS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   getSettlementHandler,
   listSettlementsHandler,
@@ -17,13 +17,13 @@ export const settlementRouter: Router = Router();
 settlementRouter.use(authenticate, requirePasswordChanged);
 
 // 读：财务可核对
-settlementRouter.get("/", requireRoles(...PAGE_ACCESS.dailySettlementRead), listSettlementsHandler);
-settlementRouter.get("/:id", requireRoles(...PAGE_ACCESS.dailySettlementRead), getSettlementHandler);
+settlementRouter.get("/", requirePermission(PERMISSIONS.SETTLEMENT_READ), listSettlementsHandler);
+settlementRouter.get("/:id", requirePermission(PERMISSIONS.SETTLEMENT_READ), getSettlementHandler);
 
 // 写：资金闸门，仅超管 + 店长
-settlementRouter.post("/lock", requireRoles(...PAGE_ACCESS.dailySettlement), lockSettlementHandler);
+settlementRouter.post("/lock", requirePermission(PERMISSIONS.SETTLEMENT_LOCK), lockSettlementHandler);
 settlementRouter.post(
   "/:id/unlock",
-  requireRoles(...PAGE_ACCESS.dailySettlement),
+  requirePermission(PERMISSIONS.SETTLEMENT_LOCK),
   unlockSettlementHandler,
 );

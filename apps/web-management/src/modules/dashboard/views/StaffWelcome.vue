@@ -13,7 +13,7 @@ const authStore = useAuthStore()
 const shortcuts = computed<Shortcut[]>(() => {
   // 角色清单与路由 meta.roles 同源，避免工作台入口和侧边菜单各写一份白名单
   const all: Array<Shortcut & { roles: readonly RoleCode[] }> = [
-    { name: 'orders', title: '订单管理', desc: '代客下单、收款与状态流转', roles: PAGE_VISIBILITY.orders },
+    { name: 'orders', title: '订单管理', desc: '已收款订单查询与收款审计（店外只读）', roles: PAGE_VISIBILITY.orders },
     { name: 'store-menu', title: '门店菜品', desc: '查看本店可售菜品与价格', roles: PAGE_VISIBILITY.storeMenu },
     { name: 'kds', title: '后厨大屏', desc: '工单队列与接单出餐', roles: PAGE_VISIBILITY.kds },
     { name: 'report-sales', title: '本店销售报表', desc: '本店营收趋势与商品排行', roles: PAGE_ACCESS.reportSales },
