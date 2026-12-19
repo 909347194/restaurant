@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * 财务工作台：跨店视角——今日营业额/净销售额、近 30 天趋势、在职月薪合计。
- * 成本相关指标因缺采购/库存/BOM 数据，明确显示「待接入」，不造假数据。
+ * 财务工作台：跨店视角——今日营业额/净销售额、近 30 天趋势、真实食材成本与在职月薪合计。
+ * 成本指标取自 API 聚合的库存业务事件（采购/销售/退菜流水），前端不自行拼成本；无数据显示占位。
  * 仅财务角色挂载（超管优先渲染 SuperAdminWorkbench），接口均为财务可读。
  */
 import { computed } from 'vue'
@@ -30,6 +30,10 @@ const { data: trendReport } = useQuery({
   queryKey: ['dashboard-finance-trend', last30, today],
   queryFn: () => reportApi.sales({ startDate: last30, endDate: today, granularity: 'DAY' }),
 })
+const { data: costReport } = useQuery({
+  queryKey: ['dashboard-finance-cost', last30, today],
+  queryFn: () => reportApi.cost({ startDate: last30, endDate: today }),
+})
 
 const money = (n: number) => `¥${n.toFixed(2)}`
 const num = (n: number) => n.toLocaleString('zh-CN')
@@ -38,10 +42,11 @@ const trendOpt = computed(() => trendOption(trendReport.value?.trend ?? []))
 const shortcuts: Shortcut[] = [
   { name: 'report-sales', title: '销售报表', desc: '原始销售额与净销售额' },
   { name: 'funds-daily', title: '资金日报', desc: '跨店按日净额与售后调整汇总' },
+  { name: 'finance-settlements', title: '日结单', desc: '按门店与日期的锁定/反结与当日汇总' },
   { name: 'finance-adjustments', title: '售后调整', desc: '退款、退菜与折扣登记' },
   { name: 'finance-payroll', title: '薪资核算', desc: '在职员工月薪汇总' },
-  { name: 'report-cost', title: '成本分析', desc: '食材成本与毛利（待接入）' },
-  { name: 'orders', title: '订单管理', desc: '已收款订单与状态' },
+  { name: 'report-cost', title: '成本分析', desc: '真实食材成本、毛利与成本率' },
+  { name: 'orders', title: '订单管理', desc: '已收款订单查询与收款审计（店外只读）' },
 ]
 </script>
 
@@ -83,9 +88,22 @@ const shortcuts: Shortcut[] = [
       </CardContent>
     </Card>
 
-    <Card class="border-dashed">
-      <CardHeader class="pb-1"><CardTitle class="text-sm">成本与毛利</CardTitle></CardHeader>
-      <CardContent><p class="text-xs text-muted-foreground">待接入 · 依赖采购、库存与 BOM 数据，当前不展示估算值。</p></CardContent>
+    <Card>
+      <CardHeader class="pb-1">
+        <div class="flex items-center justify-between">
+          <CardTitle class="text-sm">成本与毛利 <span class="text-xs font-normal text-muted-foreground">近 30 天 · 按北京自然日</span></CardTitle>
+          <button class="text-xs text-primary hover:underline" @click="$router.push({ name: 'report-cost' })">查看成本分析 →</button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <div v-if="costReport" class="grid gap-2 sm:grid-cols-4">
+          <div><p class="text-xs text-muted-foreground">净销售额</p><p class="text-lg font-semibold">{{ money(costReport.summary.netAmount) }}</p></div>
+          <div><p class="text-xs text-muted-foreground">食材成本</p><p class="text-lg font-semibold">{{ money(costReport.summary.goodsCost) }}</p></div>
+          <div><p class="text-xs text-muted-foreground">毛利</p><p class="text-lg font-semibold text-primary">{{ money(costReport.summary.grossProfit) }}</p></div>
+          <div><p class="text-xs text-muted-foreground">成本率</p><p class="text-lg font-semibold">{{ costReport.summary.costRate.toFixed(2) }}%</p></div>
+        </div>
+        <p v-else class="text-xs text-muted-foreground">该时段暂无成本数据（需先有采购入库与销售流水）。</p>
+      </CardContent>
     </Card>
 
     <div>
