@@ -4,18 +4,25 @@
  */
 import {
   ERROR_CODES,
+  PRINT_BIZ_TYPE,
+  beijingBizDate,
+  beijingDateTime,
   type CreateOrderAdjustmentInput,
   type ListOrderAdjustmentsQuery,
   type OrderAdjustment,
 } from "@restaurant/shared";
+import { eq } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
+import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
+import { safeEnqueueBizTaskTx } from "../print/print.index.js";
 import { restockForAdjustmentTx, type StockMutationLine } from "../stock/stock.index.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
+import { stores } from "../store/store.table.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
 import type { NewOrderAdjustmentItemRow } from "./order-adjustment.table.js";
@@ -45,7 +52,7 @@ export async function createOrderAdjustment(
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "操作人不存在", 404);
   }
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const order = await adjustmentRepo.lockOrderInTx(tx, input.orderId);
     if (!order) {
       throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
@@ -152,8 +159,37 @@ export async function createOrderAdjustment(
         pinoLogger.warn({ err, adjustmentId: row.id }, "stock restock event failed; adjustment kept");
       }
     }
-    return toOrderAdjustment(row, persistedItems);
+
+    // 业务事件：登记退款即出退款单（打前台机；门店未配置前台设备时自动跳过，不阻断售后）。
+    // 门店凭纸面凭证对齐长短款；日结锁定已被 assertDayWritable 拦截，不会产生锁定后的退款单。
+    const [storeRow] = await tx
+      .select({ name: stores.name })
+      .from(stores)
+      .where(eq(stores.id, order.storeId))
+      .limit(1);
+    const printTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: order.storeId,
+      bizType: PRINT_BIZ_TYPE.REFUND,
+      bizNo: `RF-${beijingBizDate()}-${row.id.slice(0, 8)}`,
+      payload: {
+        storeName: storeRow?.name ?? "门店",
+        orderNo: `RF-${beijingBizDate()}-${row.id.slice(0, 8)}`,
+        originOrderNo: order.orderNo,
+        tableNo: order.tableNo,
+        refundAmount: amount,
+        reason: input.reason,
+        operatorName: operator.name,
+        refundedAt: beijingDateTime(new Date()),
+      },
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+    return { row, persistedItems, printTaskNo, storeId: order.storeId };
   });
+
+  // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已登记售后）
+  if (result.printTaskNo) await pushPendingToStore(result.storeId);
+  return toOrderAdjustment(result.row, result.persistedItems);
 }
 
 /** 售后调整列表（数据范围内）。 */
