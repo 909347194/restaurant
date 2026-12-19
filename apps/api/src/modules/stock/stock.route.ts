@@ -1,7 +1,7 @@
 /** stock route：只做路径映射；全部挂在 authenticate + requirePasswordChanged 之后。 */
 import { Router } from "express";
-import { PAGE_ACCESS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import { PERMISSIONS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   adjustInventoryHandler,
   approvePurchaseHandler,
@@ -19,11 +19,11 @@ stockRouter.use(authenticate, requirePasswordChanged);
 stockRouter.get("/inventories", listInventoryHandler);
 stockRouter.get("/inventory-movements", listInventoryMovementsHandler);
 // B3 盘点调整（写）：仅超管 + 店长；财务只读，不参与盘账调整
-stockRouter.post("/inventories/adjust", requireRoles(...PAGE_ACCESS.stockAdjust), adjustInventoryHandler);
+stockRouter.post("/inventories/adjust", requirePermission(PERMISSIONS.STOCK_ADJUST_WRITE), adjustInventoryHandler);
 
 // B1 采购单读：超管 + 店长 + 财务（只读审计追溯），数据范围 service 二次校验
-stockRouter.get("/purchases", requireRoles(...PAGE_ACCESS.stockPurchasesRead), listPurchasesHandler);
-stockRouter.get("/purchases/:id", requireRoles(...PAGE_ACCESS.stockPurchasesRead), getPurchaseHandler);
+stockRouter.get("/purchases", requirePermission(PERMISSIONS.STOCK_PURCHASE_READ), listPurchasesHandler);
+stockRouter.get("/purchases/:id", requirePermission(PERMISSIONS.STOCK_PURCHASE_READ), getPurchaseHandler);
 // 采购单写（建单/审核）：超管 + 店长，引用 PAGE_ACCESS 单一事实源
-stockRouter.post("/purchases", requireRoles(...PAGE_ACCESS.stockPurchases), createPurchaseHandler);
-stockRouter.post("/purchases/:id/approve", requireRoles(...PAGE_ACCESS.stockPurchases), approvePurchaseHandler);
+stockRouter.post("/purchases", requirePermission(PERMISSIONS.STOCK_PURCHASE_WRITE), createPurchaseHandler);
+stockRouter.post("/purchases/:id/approve", requirePermission(PERMISSIONS.STOCK_PURCHASE_WRITE), approvePurchaseHandler);

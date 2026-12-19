@@ -6,7 +6,7 @@
 import {
   ERROR_CODES,
   HQ_UNIT_CODE,
-  ROLE_CODES,
+  PERMISSIONS,
   type AvailableGoodsQuery,
   type Category,
   type CreateCategoryInput,
@@ -33,7 +33,6 @@ import {
   type UpdateStoreGoodsInput,
   type UpdateStoreInput,
 } from "@restaurant/shared";
-import type { RoleCode } from "@restaurant/shared";
 import { and, eq } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
@@ -65,12 +64,14 @@ import {
   type StoreRow,
 } from "./store.table.js";
 
-function currentRoles(): RoleCode[] {
-  return (getContext().roles ?? []) as RoleCode[];
-}
-
-function requireSuper(): void {
-  if (!currentRoles().includes(ROLE_CODES.SUPER_ADMIN)) {
+/**
+ * 总部配置写的 service 层二次校验（defense in depth）。
+ * 与 route 层 requirePermission(STORE_CONFIG_WRITE) 同源——都查 ctx.permissions，
+ * 不再用角色直判，避免两层口径漂移。功能权限只在 route 层"声明"，这里只做兜底复核。
+ */
+function requireStoreConfigWrite(): void {
+  const permissions = getContext().permissions;
+  if (!permissions?.has(PERMISSIONS.STORE_CONFIG_WRITE)) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "仅超级管理员可执行此操作", 403);
   }
 }
@@ -180,7 +181,7 @@ export async function getOrgSubtree(id: string): Promise<OrgSubtree> {
 
 /** 新建组织单元（仅超管）：父节点须存在且非停用；写完立即维护闭包 */
 export async function createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnit> {
-  requireSuper();
+  requireStoreConfigWrite();
   const parent = await orgUnitRepo.findById(input.parentId);
   if (!parent) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "父节点不存在", 400);
   if (parent.status === "DISABLED") {
@@ -213,7 +214,7 @@ export async function createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnit>
 
 /** 修改组织单元（仅超管）：总部节点不可停用/改名，避免破坏根语义 */
 export async function updateOrgUnit(id: string, input: UpdateOrgUnitInput): Promise<OrgUnit> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await orgUnitRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "组织单元不存在", 404);
   if (row.code === HQ_UNIT_CODE && input.name !== undefined) {
@@ -239,7 +240,7 @@ export async function listStores(): Promise<Store[]> {
 
 /** 新建门店（仅超管）：组织单元须为 STORE 类型且尚未绑定门店 */
 export async function createStore(input: CreateStoreInput): Promise<Store> {
-  requireSuper();
+  requireStoreConfigWrite();
   const unit = await orgUnitRepo.findById(input.orgUnitId);
   if (!unit || unit.type !== "STORE") {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "必须选择门店类型的组织单元", 400);
@@ -295,7 +296,7 @@ export async function listCategories(): Promise<Category[]> {
 }
 
 export async function createCategory(input: CreateCategoryInput): Promise<Category> {
-  requireSuper();
+  requireStoreConfigWrite();
   if (input.parentId) {
     const parent = await categoryRepo.findById(input.parentId);
     if (!parent || parent.status === "DISABLED") {
@@ -320,7 +321,7 @@ export async function createCategory(input: CreateCategoryInput): Promise<Catego
 }
 
 export async function updateCategory(id: string, input: UpdateCategoryInput): Promise<Category> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await categoryRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "分类不存在", 404);
   const patch: Partial<CategoryRow> = {};
@@ -332,7 +333,7 @@ export async function updateCategory(id: string, input: UpdateCategoryInput): Pr
 
 /** 删除分类：须无子分类、无商品挂靠，避免结构/数据悬空 */
 export async function deleteCategory(id: string): Promise<void> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await categoryRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "分类不存在", 404);
   if ((await categoryRepo.countChildren(id)) > 0) {
@@ -352,7 +353,7 @@ export async function listGoods(query: ListGoodsQuery): Promise<{ list: Goods[];
 }
 
 export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
-  requireSuper();
+  requireStoreConfigWrite();
   if (input.categoryId) {
     const category = await categoryRepo.findById(input.categoryId);
     if (!category || category.status === "DISABLED") {
@@ -386,7 +387,7 @@ export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
 }
 
 export async function updateGoods(id: string, input: UpdateGoodsInput): Promise<Goods> {
-  requireSuper();
+  requireStoreConfigWrite();
   const row = await goodsRepo.findById(id);
   if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
   if (input.categoryId) {
@@ -430,7 +431,7 @@ export async function updateGoods(id: string, input: UpdateGoodsInput): Promise<
 
 /** 取某菜品的分发配置：策略 + 例外列表 */
 export async function getGoodsScopes(goodsId: string): Promise<GoodsScopesResult> {
-  requireSuper();
+  requireStoreConfigWrite();
   const goodsRow = await goodsRepo.findById(goodsId);
   if (!goodsRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
   const scopes = await goodsScopeRepo.listByGoods(goodsId);
@@ -446,7 +447,7 @@ export async function getGoodsScopes(goodsId: string): Promise<GoodsScopesResult
  * PARTIAL 时校验组织节点存在且非总部（总部即全网，作为授权节点语义含混）。
  */
 export async function setGoodsScopes(goodsId: string, input: SetGoodsScopesInput): Promise<GoodsScopesResult> {
-  requireSuper();
+  requireStoreConfigWrite();
   const goodsRow = await goodsRepo.findById(goodsId);
   if (!goodsRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
 
@@ -668,7 +669,7 @@ export async function listDiningTables(storeId: string): Promise<DiningTable[]> 
   return rows.map(toDiningTable);
 }
 
-/** 新增桌台：写门槛由路由 requireRoles(PAGE_ACCESS.diningTables) + store.scope 双重把关 */
+/** 新增桌台：写门槛由路由 requirePermission(TABLE_CONFIG_WRITE) + store.scope 双重把关 */
 export async function createDiningTable(
   storeId: string,
   input: CreateDiningTableInput,

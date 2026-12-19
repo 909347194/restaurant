@@ -3,9 +3,9 @@
  * 整个模块仅超级管理员可访问：员工档案含薪资、工资卡等敏感信息，且账户的创建/停用/注销属超管职责。
  */
 import { Router } from "express";
-import { PAGE_ACCESS } from "@restaurant/shared";
+import { PERMISSIONS } from "@restaurant/shared";
 // 直连中间件文件而非 index：避免 employee.index ↔ auth.index 的门面循环依赖
-import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   cancelEmployeeHandler,
   createEmployeeHandler,
@@ -22,7 +22,7 @@ export const employeeRouter: Router = Router();
 employeeRouter.use(
   authenticate,
   requirePasswordChanged,
-  requireRoles(...PAGE_ACCESS.employees),
+  requirePermission(PERMISSIONS.EMPLOYEE_MANAGE),
 );
 
 employeeRouter.post("/", createEmployeeHandler);

@@ -1,7 +1,7 @@
 /**
  * session 业务逻辑：开台 / 换桌 / 并台 / 结账 / 清台 / 列表详情 / 幽灵会话释放。
  * 状态机：OPEN（用餐中）→ SETTLED（待清台）→ CLOSED（已清台）；超时未落单 → ABANDONED。
- * 权限：写操作按 POS_ACCESS（路由层 requireRoles）+ store.scope 数据范围双闸；
+ * 权限：写操作按 POS_ACCESS（路由层 requirePermission）+ store.scope 数据范围双闸；
  *       金额/订单聚合由 order 模块统一口径（跨模块经 order.index 门面）。
  */
 import {

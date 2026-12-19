@@ -230,24 +230,46 @@ describe("权限对齐：防硬编码漂移", () => {
     expect(src).not.toContain("STORE_MANAGEMENT_ROLES");
   });
 
-  it("后端五个路由的 requireRoles 均引用 PAGE_ACCESS", () => {
+  it("后端路由的功能权限均用 requirePermission 声明权限码，不再用 requireRoles", () => {
     const cases: Array<[string, string]> = [
-      ["../src/modules/employee/employee.route.ts", "PAGE_ACCESS.employees"],
-      ["../src/modules/finance/finance.route.ts", "PAGE_ACCESS.financePayroll"],
-      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportSales"],
-      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.fundsDaily"],
-      ["../src/modules/report/report.route.ts", "PAGE_ACCESS.reportCost"],
-      ["../src/modules/order/order-adjustment.route.ts", "PAGE_ACCESS.orderAdjustments"],
-      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockPurchases"],
-      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockPurchasesRead"],
-      ["../src/modules/stock/stock.route.ts", "PAGE_ACCESS.stockAdjust"],
-      ["../src/modules/print/print.route.ts", "PAGE_ACCESS.printManagement"],
-      ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlement"],
-      ["../src/modules/settlement/settlement.route.ts", "PAGE_ACCESS.dailySettlementRead"],
-      ["../src/modules/store/store.route.ts", "PAGE_ACCESS.diningTables"],
+      ["../src/modules/employee/employee.route.ts", "PERMISSIONS.EMPLOYEE_MANAGE"],
+      ["../src/modules/finance/finance.route.ts", "PERMISSIONS.PAYROLL_READ"],
+      ["../src/modules/report/report.route.ts", "PERMISSIONS.REPORT_SALES_READ"],
+      ["../src/modules/report/report.route.ts", "PERMISSIONS.REPORT_FUNDS_READ"],
+      ["../src/modules/report/report.route.ts", "PERMISSIONS.REPORT_COST_READ"],
+      ["../src/modules/order/order-adjustment.route.ts", "PERMISSIONS.ORDER_ADJUST_WRITE"],
+      ["../src/modules/stock/stock.route.ts", "PERMISSIONS.STOCK_PURCHASE_WRITE"],
+      ["../src/modules/stock/stock.route.ts", "PERMISSIONS.STOCK_PURCHASE_READ"],
+      ["../src/modules/stock/stock.route.ts", "PERMISSIONS.STOCK_ADJUST_WRITE"],
+      ["../src/modules/print/print.route.ts", "PERMISSIONS.PRINT_MANAGE"],
+      ["../src/modules/settlement/settlement.route.ts", "PERMISSIONS.SETTLEMENT_LOCK"],
+      ["../src/modules/settlement/settlement.route.ts", "PERMISSIONS.SETTLEMENT_READ"],
+      ["../src/modules/store/store.route.ts", "PERMISSIONS.TABLE_CONFIG_WRITE"],
+      ["../src/modules/store/store.route.ts", "PERMISSIONS.STORE_CONFIG_WRITE"],
+      ["../src/modules/store/store.route.ts", "PERMISSIONS.MENU_STORE_WRITE"],
+      ["../src/modules/session/table-session.route.ts", "PERMISSIONS.POS_FLOOR_WRITE"],
+      ["../src/modules/cash-shift/cash-shift.route.ts", "PERMISSIONS.POS_SHIFT_READ"],
     ];
     for (const [file, token] of cases) {
       expect(read(file), `${file} 应引用 ${token}`).toContain(token);
+    }
+    // 全域路由不得再出现 requireRoles（实现已收敛到 requirePermission）
+    const routeFiles = [
+      "employee/employee.route.ts",
+      "finance/finance.route.ts",
+      "report/report.route.ts",
+      "order/order-adjustment.route.ts",
+      "stock/stock.route.ts",
+      "print/print.route.ts",
+      "settlement/settlement.route.ts",
+      "store/store.route.ts",
+      "session/table-session.route.ts",
+      "cash-shift/cash-shift.route.ts",
+    ];
+    for (const file of routeFiles) {
+      expect(read(`../src/modules/${file}`), `${file} 不应再有 requireRoles`).not.toContain(
+        "requireRoles",
+      );
     }
   });
 });

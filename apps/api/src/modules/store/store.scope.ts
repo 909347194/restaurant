@@ -18,8 +18,12 @@ export interface StoreScope {
   storeIds: string[];
   /** 是否拥有跨店权限（超管/财务） */
   crossStore: boolean;
-  /** 是否可写（财务为只读） */
-  writable: boolean;
+  /**
+   * 数据范围是否可写（超管/门店职能线为 true，财务只读为 false）。
+   * 注意：这是"数据范围"概念，不是"功能权限"——能否做某个动作由 route 层的
+   * requirePermission 判定，不要用它代替功能权限判断（历史上这里混淆导致越权）。
+   */
+  dataScopeWritable: boolean;
 }
 
 /** 从 JWT+ALS 身份解析门店数据范围 */
@@ -34,7 +38,7 @@ export async function resolveStoreScope(): Promise<StoreScope> {
     return {
       storeIds: all.map((s) => s.id),
       crossStore: true,
-      writable: isSuper, // 财务只读，超管可写
+      dataScopeWritable: isSuper, // 财务只读，超管可写
     };
   }
 
@@ -43,18 +47,18 @@ export async function resolveStoreScope(): Promise<StoreScope> {
   const storeId = ctx.storeId;
   if (!storeId) {
     // 总部职能线但非超管/财务：无门店数据权限，空集合
-    return { storeIds: [], crossStore: false, writable: false };
+    return { storeIds: [], crossStore: false, dataScopeWritable: false };
   }
 
   const ownStore = await storeRepo.findById(storeId);
-  if (!ownStore) return { storeIds: [], crossStore: false, writable: false };
+  if (!ownStore) return { storeIds: [], crossStore: false, dataScopeWritable: false };
 
   const descendantOrgUnitIds = await orgUnitRepo.descendantIds(ownStore.orgUnitId);
   const scopedStores = await storeRepo.listByOrgUnits(descendantOrgUnitIds);
   return {
     storeIds: scopedStores.map((s) => s.id),
     crossStore: false,
-    writable: true,
+    dataScopeWritable: true,
   };
 }
 
@@ -63,8 +67,8 @@ export async function resolveStoreScope(): Promise<StoreScope> {
  * 注意不按 storeIds 是否为空判断——超管建第一家门店时集合本就为空，但有权创建。
  */
 export function requireWritable(scope: StoreScope): void {
-  if (!scope.writable) {
-    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无门店操作权限", 403);
+  if (!scope.dataScopeWritable) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无门店数据操作权限", 403);
   }
 }
 

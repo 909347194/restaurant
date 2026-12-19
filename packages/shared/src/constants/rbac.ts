@@ -116,9 +116,11 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
   // 总部配置写：仅超管（由原 18 处硬编码 ROLE_CODES.SUPER_ADMIN 收敛而来）
   grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.STORE_CONFIG_WRITE);
 
-  return Object.fromEntries(
-    ALL_ROLE_CODES.map((role) => [role, [...map.get(role)!].sort()]),
-  ) as Record<RoleCode, readonly PermissionCode[]>;
+  const result = {} as Record<RoleCode, PermissionCode[]>;
+  for (const role of ALL_ROLE_CODES) {
+    result[role] = [...map.get(role)!].sort();
+  }
+  return result;
 }
 
 /** 角色直接授权（seed 默认值）：由矩阵反推，保证迁移等价。 */

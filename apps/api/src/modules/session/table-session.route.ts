@@ -6,8 +6,8 @@
  * - 列表/详情：登录即可，按 store.scope 数据范围过滤（财务/超管可跨店只读）。
  */
 import { Router } from "express";
-import { POS_ACCESS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requireRoles } from "../auth/auth.middleware.js";
+import { PERMISSIONS } from "@restaurant/shared";
+import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   closeTableSessionHandler,
   createTableSessionHandler,
@@ -22,9 +22,9 @@ export const tableSessionRouter: Router = Router();
 tableSessionRouter.use(authenticate, requirePasswordChanged);
 
 tableSessionRouter.get("/", listTableSessionsHandler);
-tableSessionRouter.post("/", requireRoles(...POS_ACCESS.floor), createTableSessionHandler);
+tableSessionRouter.post("/", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), createTableSessionHandler);
 tableSessionRouter.get("/:id", getTableSessionHandler);
-tableSessionRouter.patch("/:id", requireRoles(...POS_ACCESS.floor), updateTableSessionHandler);
-tableSessionRouter.post("/:id/merge", requireRoles(...POS_ACCESS.floor), mergeTableSessionHandler);
-tableSessionRouter.post("/:id/settle", requireRoles(...POS_ACCESS.cashier), settleTableSessionHandler);
-tableSessionRouter.post("/:id/close", requireRoles(...POS_ACCESS.cashier), closeTableSessionHandler);
+tableSessionRouter.patch("/:id", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), updateTableSessionHandler);
+tableSessionRouter.post("/:id/merge", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), mergeTableSessionHandler);
+tableSessionRouter.post("/:id/settle", requirePermission(PERMISSIONS.POS_CASHIER_WRITE), settleTableSessionHandler);
+tableSessionRouter.post("/:id/close", requirePermission(PERMISSIONS.POS_CASHIER_WRITE), closeTableSessionHandler);

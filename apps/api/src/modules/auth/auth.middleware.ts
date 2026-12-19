@@ -2,14 +2,13 @@
  * 鉴权中间件：
  * - authenticate：解析 Bearer access token → 校验签名/有效期 → 查员工当前状态与 tokenVersion
  *   → 写入 ALS 上下文（userId / identityType / storeId / roles / permissions）；
- * - requirePermission：按权限码放行（功能权限，route 层声明），查 ctx.permissions 的 O(1) Set；
- * - requireRoles：按角色放行（@deprecated，迁移期兼容，逐步被 requirePermission 取代）。
+ * - requirePermission：按权限码放行（功能权限，route 层声明），查 ctx.permissions 的 O(1) Set。
  *
  * 职责边界：本层只判"能不能做"（功能权限）；"能看哪家店的数据"（数据范围）
  * 由 service 层的 store.scope 统一兜底，两者不互相代替。
  */
 import type { NextFunction, Request, Response } from "express";
-import { ERROR_CODES, type PermissionCode, type RoleCode } from "@restaurant/shared";
+import { ERROR_CODES, type PermissionCode } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
@@ -84,16 +83,3 @@ export function requirePermission(...permissions: PermissionCode[]) {
   };
 }
 
-/**
- * @deprecated 按角色放行，迁移期兼容；新代码一律用 requirePermission。
- * 角色是身份标记，权限码才是授权依据——保留仅为平滑替换 45 处存量调用点。
- */
-export function requireRoles(...allowed: RoleCode[]) {
-  return (_req: Request, _res: Response, next: NextFunction): void => {
-    const roles = getContext().roles ?? [];
-    if (!roles.some((r) => allowed.includes(r))) {
-      throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权限执行此操作", 403);
-    }
-    next();
-  };
-}
