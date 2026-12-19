@@ -1,0 +1,45 @@
+/** rbac controller：校验入参、调 service、组织响应；不写 try-catch（全局错误中间件兜底）。 */
+import type { Request, Response } from "express";
+import { ALL_ROLE_CODES, ERROR_CODES, type RoleCode } from "@restaurant/shared";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { success } from "../../core/response/index.js";
+import { rbacConfigSchema, setRoleInheritsSchema, setRolePermissionsSchema } from "./rbac.schema.js";
+import {
+  getRbacConfig,
+  resetRbacConfig,
+  setRoleInherits,
+  setRolePermissions,
+} from "./rbac.service.js";
+
+/** 路径参数 role 合法性校验：只接受 7 个角色码。 */
+function parseRole(raw: string): RoleCode {
+  if (!(ALL_ROLE_CODES as readonly string[]).includes(raw)) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `未知角色：${raw}`, 400);
+  }
+  return raw as RoleCode;
+}
+
+/** 当前运行时权限配置（两表原样 + 版本号）。 */
+export async function getRbacConfigHandler(_req: Request, res: Response): Promise<void> {
+  const cfg = await getRbacConfig();
+  success(res, rbacConfigSchema.parse(cfg));
+}
+
+/** 保存某角色的直接授权：权限码由 service 校验并过滤。 */
+export async function setRolePermissionsHandler(req: Request, res: Response): Promise<void> {
+  const role = parseRole(String(req.params.role));
+  const { permissions } = setRolePermissionsSchema.parse(req.body);
+  success(res, await setRolePermissions(role, permissions));
+}
+
+/** 保存某角色的继承父角色。 */
+export async function setRoleInheritsHandler(req: Request, res: Response): Promise<void> {
+  const role = parseRole(String(req.params.role));
+  const { parents } = setRoleInheritsSchema.parse(req.body);
+  success(res, await setRoleInherits(role, parents));
+}
+
+/** 恢复默认配置（shared 矩阵反推值）。 */
+export async function resetRbacConfigHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await resetRbacConfig());
+}

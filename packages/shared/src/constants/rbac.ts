@@ -163,3 +163,38 @@ export function effectivePermissionsOf(role: RoleCode): Set<PermissionCode> {
   visit(role, new Set<RoleCode>());
   return result;
 }
+
+/**
+ * 权限码展示口径：中文名与所属能力分组（配置界面用，不参与鉴权）。
+ * 与 PERMISSIONS 同步维护；分组按「能力域 × 作用端」划分，仅用于表格行分组展示。
+ */
+export const PERMISSION_LABELS: Record<PermissionCode, string> = {
+  [PERMISSIONS.EMPLOYEE_MANAGE]: "员工管理",
+  [PERMISSIONS.STORE_CONFIG_WRITE]: "总部配置写",
+  [PERMISSIONS.PAYROLL_READ]: "薪资核算",
+  [PERMISSIONS.ORDER_ADJUST_WRITE]: "售后调整",
+  [PERMISSIONS.REPORT_SALES_READ]: "销售报表",
+  [PERMISSIONS.REPORT_FUNDS_READ]: "资金日报",
+  [PERMISSIONS.REPORT_COST_READ]: "成本分析",
+  [PERMISSIONS.STOCK_PURCHASE_WRITE]: "采购入库·写",
+  [PERMISSIONS.STOCK_PURCHASE_READ]: "采购入库·读",
+  [PERMISSIONS.STOCK_ADJUST_WRITE]: "库存盘点调整",
+  [PERMISSIONS.MENU_STORE_WRITE]: "门店菜品维护",
+  [PERMISSIONS.TABLE_CONFIG_WRITE]: "桌台档案配置",
+  [PERMISSIONS.PRINT_MANAGE]: "打印管理",
+  [PERMISSIONS.SETTLEMENT_LOCK]: "日结锁定",
+  [PERMISSIONS.SETTLEMENT_READ]: "日结单查看",
+  [PERMISSIONS.POS_FLOOR_WRITE]: "开台点单",
+  [PERMISSIONS.POS_CASHIER_WRITE]: "收款结账",
+  [PERMISSIONS.POS_DASHBOARD_READ]: "经营概况",
+  [PERMISSIONS.POS_SHIFT_READ]: "交班记录",
+};
+
+/** 权限分组：按能力域归类（配置界面行分组的依据，顺序即展示顺序）。 */
+export const PERMISSION_GROUPS = [
+  { key: "hq", label: "总部配置", permissions: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.STORE_CONFIG_WRITE] },
+  { key: "finance", label: "财务与报表", permissions: [PERMISSIONS.PAYROLL_READ, PERMISSIONS.ORDER_ADJUST_WRITE, PERMISSIONS.REPORT_SALES_READ, PERMISSIONS.REPORT_FUNDS_READ, PERMISSIONS.REPORT_COST_READ] },
+  { key: "stock", label: "库存与采购", permissions: [PERMISSIONS.STOCK_PURCHASE_READ, PERMISSIONS.STOCK_PURCHASE_WRITE, PERMISSIONS.STOCK_ADJUST_WRITE] },
+  { key: "store", label: "门店经营", permissions: [PERMISSIONS.MENU_STORE_WRITE, PERMISSIONS.TABLE_CONFIG_WRITE, PERMISSIONS.PRINT_MANAGE, PERMISSIONS.SETTLEMENT_LOCK, PERMISSIONS.SETTLEMENT_READ] },
+  { key: "pos", label: "收银台操作", permissions: [PERMISSIONS.POS_FLOOR_WRITE, PERMISSIONS.POS_CASHIER_WRITE, PERMISSIONS.POS_DASHBOARD_READ, PERMISSIONS.POS_SHIFT_READ] },
+] as const;

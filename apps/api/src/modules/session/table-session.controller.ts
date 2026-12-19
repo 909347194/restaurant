@@ -5,14 +5,17 @@ import {
   createTableSessionSchema,
   listTableSessionsQuerySchema,
   mergeTableSessionSchema,
+  qrOpenTableSessionSchema,
   updateTableSessionSchema,
 } from "./table-session.schema.js";
 import {
   closeTableSession,
   createTableSession,
   getTableSession,
+  issueTableQrCode,
   listTableSessions,
   mergeTableSession,
+  qrOpenTableSession,
   settleTableSession,
   updateTableSession,
 } from "./table-session.service.js";
@@ -49,4 +52,17 @@ export async function settleTableSessionHandler(req: Request, res: Response): Pr
 
 export async function closeTableSessionHandler(req: Request, res: Response): Promise<void> {
   success(res, await closeTableSession(String(req.params.id)));
+}
+
+
+/** 扫码开台：验签失败 403；已有占用会话直接返回（201 仍表示「进入会话成功」，created 字段区分） */
+export async function qrOpenTableSessionHandler(req: Request, res: Response): Promise<void> {
+  const input = qrOpenTableSessionSchema.parse(req.body);
+  const result = await qrOpenTableSession(input);
+  success(res, result, result.created ? 201 : 200);
+}
+
+/** 桌码发放（管理端桌台页）：按门店 + 桌台生成签名桌码 */
+export async function issueTableQrCodeHandler(req: Request, res: Response): Promise<void> {
+  success(res, await issueTableQrCode(String(req.params.storeId), String(req.params.tableId)));
 }

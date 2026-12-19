@@ -132,3 +132,22 @@ export const qrOpenTableSessionResultSchema = z.object({
   created: z.boolean(),
 });
 export type QrOpenTableSessionResult = z.infer<typeof qrOpenTableSessionResultSchema>;
+
+/**
+ * 桌码发放结果（管理端配置台台页展示，打印/贴桌用）：
+ * 二维码内容约定为 https://<customer-host>/scan?storeId=..&tableId=..&sig=.. ，
+ * 这里只回传组成与签名，前端自行拼成二维码/链接（不存 URL 配置，避免环境漂移）。
+ */
+export const tableQrCodeSchema = z.object({
+  storeId: z.string(),
+  tableId: z.string(),
+  tableName: z.string(),
+  signature: z.string(),
+  /** 顾客端扫码入口相对路径（带参数），前端按自己部署的域名拼绝对地址 */
+  scanPath: z.string(),
+  /** 二维码待编码内容（纯文本：扫码链接），前端用二维码组件渲染成图片打印贴桌 */
+  qrContent: z.string(),
+  /** 桌码签发时间（重新发码/轮换密钥后旧码失效） */
+  issuedAt: z.string(),
+});
+export type TableQrCode = z.infer<typeof tableQrCodeSchema>;

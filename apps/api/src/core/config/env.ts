@@ -18,6 +18,8 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
   /** 登录防爆破：单 IP+工号在窗口期内的最大尝试次数 */
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  /** 桌码签名密钥（D11：qr_token = storeId + tableId + HMAC 签名，防篡改）；生产必填，可轮换 */
+  QR_TOKEN_SECRET: z.string().min(16).default("dev-only-qr-token-secret"),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */
   FIELD_ENCRYPTION_KEY: z
     .string()
@@ -34,6 +36,10 @@ if (!parsed.success) {
 // 生产环境安全底线：不允许使用默认 JWT 密钥
 if (parsed.data.NODE_ENV === "production" && parsed.data.JWT_SECRET === "dev-only-secret") {
   console.error("生产环境必须显式配置 JWT_SECRET，禁止使用默认开发密钥");
+  process.exit(1);
+}
+if (parsed.data.NODE_ENV === "production" && parsed.data.QR_TOKEN_SECRET === "dev-only-qr-token-secret") {
+  console.error("生产环境必须显式配置 QR_TOKEN_SECRET，禁止使用默认开发密钥");
   process.exit(1);
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {

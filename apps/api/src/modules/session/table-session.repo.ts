@@ -60,6 +60,27 @@ export const sessionRepo = {
     return row ?? null;
   },
 
+  /** 按 ID 取桌台档案（发码校验归属用；不锁行） */
+  async findTableById(tableId: string): Promise<DiningTableRow | null> {
+    const [row] = await db.select().from(diningTables).where(eq(diningTables.id, tableId)).limit(1);
+    return row ?? null;
+  },
+
+  /** 桌台当前占用态会话（不在事务内，供并发冲突后重读既有会话） */
+  async findActiveByTable(tableId: string): Promise<TableSessionRow | null> {
+    const [row] = await db
+      .select()
+      .from(tableSessions)
+      .where(
+        and(
+          eq(tableSessions.tableId, tableId),
+          inArray(tableSessions.status, [...ACTIVE_SESSION_STATUSES]),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  },
+
   /** 桌台当前占用态会话（OPEN / SETTLED）；excludeSessionId 用于换桌时排除自身 */
   async findActiveByTableInTx(
     tx: Tx,

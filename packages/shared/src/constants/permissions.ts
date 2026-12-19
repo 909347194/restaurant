@@ -127,8 +127,12 @@ export const PAGE_VISIBILITY = {
       ROLE_CODES.DEPUTY_HEAD_CHEF,
     ] as readonly RoleCode[],
   ),
-  /** 权限矩阵：店外管理端只读展示，超管可见（权限为代码静态口径，非运行时可配） */
+  /** 权限配置：店外管理端可配置矩阵，超管可见（运行时有效权限集由后端两张配置表计算） */
   permissions: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 操作日志：审计留痕查询，超管/财务跨店、门店管理层本店（数据范围由后端控制） */
+  operationLogs: Object.freeze(
+    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
+  ),
 } as const;
 
 export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;

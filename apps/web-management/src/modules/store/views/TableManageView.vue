@@ -7,15 +7,18 @@
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
+import QrcodeVue from 'qrcode.vue'
 import {
   DINING_TABLE_STATUS_LABELS,
   PAGE_ACCESS,
   type CreateDiningTableInput,
   type DiningTable,
+  type TableQrCode,
   type UpdateDiningTableInput,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { storeApi } from '@/modules/store/api/store.api'
+import { tableQrApi } from '@/modules/store/api/table-qr.api'
 
 const auth = useAuthStore()
 const queryClient = useQueryClient()
@@ -132,6 +135,33 @@ async function toggleStatus(row: DiningTable): Promise<void> {
     // 请求层已统一提示
   }
 }
+
+// ---------- 桌码（扫码开台，D11） ----------
+const qrOpen = ref(false)
+const qrLoading = ref(false)
+const qrData = ref<TableQrCode | null>(null)
+async function openQr(row: DiningTable): Promise<void> {
+  qrData.value = null
+  qrOpen.value = true
+  qrLoading.value = true
+  try {
+    qrData.value = await tableQrApi.issue(storeId.value, row.id)
+  } catch {
+    qrOpen.value = false
+  } finally {
+    qrLoading.value = false
+  }
+}
+async function copyQrPath(): Promise<void> {
+  if (!qrData.value) return
+  const url = `${window.location.origin}${qrData.value.scanPath}`
+  try {
+    await navigator.clipboard.writeText(url)
+    toast.success('桌码链接已复制')
+  } catch {
+    toast.error('复制失败，请手动选择复制')
+  }
+}
 </script>
 
 <template>
@@ -208,6 +238,7 @@ async function toggleStatus(row: DiningTable): Promise<void> {
             <td class="px-3 py-2">
               <div v-if="canManage" class="flex gap-1">
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openEdit(row)">编辑</button>
+                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openQr(row)">桌码</button>
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="toggleStatus(row)">
                   {{ row.status === 'ENABLED' ? '停用' : '启用' }}
                 </button>
@@ -217,6 +248,35 @@ async function toggleStatus(row: DiningTable): Promise<void> {
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- 桌码弹窗（扫码开台，D11） -->
+    <div v-if="qrOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" @click.self="qrOpen = false">
+      <div class="w-[520px] rounded-xl border bg-card p-6 shadow-lg">
+        <h3 class="mb-1 text-base font-semibold">桌码{{ qrData ? ` · ${qrData.tableName}` : '' }}</h3>
+        <p class="mb-4 text-xs text-muted-foreground">
+          顾客扫码即可开台或进入本桌已有会话；桌码带签名，换桌/改桌号会验签失败。
+        </p>
+        <p v-if="qrLoading" class="py-8 text-center text-sm text-muted-foreground">生成中…</p>
+        <template v-else-if="qrData">
+          <div class="flex justify-center py-2">
+            <QrcodeVue :value="qrData.qrContent" :size="200" level="M" render-as="svg" />
+          </div>
+          <div class="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
+            <p><span class="text-muted-foreground">门店：</span><span class="font-mono">{{ qrData.storeId }}</span></p>
+            <p><span class="text-muted-foreground">桌台：</span><span class="font-mono">{{ qrData.tableId }}</span></p>
+            <p class="break-all"><span class="text-muted-foreground">扫码路径：</span><span class="font-mono">{{ qrData.scanPath }}</span></p>
+            <p class="break-all"><span class="text-muted-foreground">签名：</span><span class="font-mono">{{ qrData.signature }}</span></p>
+          </div>
+          <p class="mt-3 text-[11px] text-muted-foreground">
+            二维码由桌码服务生成后打印贴桌；密钥轮换或桌台变更后请重新发码，旧码自动失效。
+          </p>
+          <div class="mt-5 flex justify-end gap-2">
+            <button class="h-9 rounded-md border px-4 text-sm" @click="copyQrPath">复制扫码链接</button>
+            <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="qrOpen = false">关闭</button>
+          </div>
+        </template>
+      </div>
     </div>
 
     <!-- 新增/编辑弹窗 -->

@@ -23,6 +23,8 @@ import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { emitToStore, pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { deductForOrderTx } from "../stock/stock.index.js";
+import { employeeRepo } from "../employee/employee.repo.js";
+import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { attachOrderToSessionTx } from "../session/session.guard.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
@@ -42,6 +44,19 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /** 金额保留两位小数（四舍五入） */
 function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/** 当前操作人（姓名快照写审计留痕，后续改名不影响历史记录）。 */
+async function currentOperator(): Promise<{ id: string; name: string }> {
+  const ctx = getContext();
+  if (!ctx.userId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别当前操作人", 401);
+  }
+  const operator = await employeeRepo.findById(ctx.userId);
+  if (!operator) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "当前员工不存在或已注销", 401);
+  }
+  return { id: operator.id, name: operator.name };
 }
 
 /** 生成人类可读单号：SO-YYYYMMDD-<至少4位全局序列序号> */
@@ -137,6 +152,13 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       }
       if (found.g.status === "DISABLED") {
         throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」已停用，不可下单`, 400);
+      }
+      if (found.sg.status === "SOLD_OUT") {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `商品「${found.g.name}」今日已沽清，暂不可下单`,
+          400,
+        );
       }
       if (found.sg.status !== "ON_SALE") {
         throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」当前不可售`, 400);
@@ -460,6 +482,7 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   const scope = await resolveStoreScope();
   requireWritable(scope);
 
+  const operator = await currentOperator();
   const result = await db.transaction(async (tx) => {
     const [locked] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
     if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
@@ -492,6 +515,23 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     if (target === "CANCELLED") patch.cancelledAt = now;
 
     const updated = await orderRepo.updateStatusInTx(tx, id, patch);
+
+    // 取消订单属对外可见的状态变化（且可能影响资金/库存口径）：同事务写审计。
+    // 其它流转（接单/完成）只落 status 时间戳，不逐条流水，避免日志稀释成全接口流水。
+    if (target === "CANCELLED") {
+      await recordOperationLogTx(tx, {
+        storeId: row.storeId,
+        action: "ORDER_CANCEL",
+        targetType: "ORDER",
+        targetId: row.id,
+        targetLabel: row.orderNo,
+        before: { status: row.status },
+        after: { status: "CANCELLED" },
+        reason: input.reason ?? null,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
     return updated!;
   });
 

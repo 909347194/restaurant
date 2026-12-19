@@ -37,6 +37,8 @@ import { and, eq } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
+import { employeeRepo } from "../employee/employee.repo.js";
+import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
   categoryRepo,
   diningTableRepo,
@@ -74,6 +76,22 @@ function requireStoreConfigWrite(): void {
   if (!permissions?.has(PERMISSIONS.STORE_CONFIG_WRITE)) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "仅超级管理员可执行此操作", 403);
   }
+}
+
+/**
+ * 当前操作人（姓名快照写审计，避免后续改名影响历史留痕）。
+ * 仅 HTTP 入口调用（ALS 上下文存在）。
+ */
+async function currentOperator(): Promise<{ id: string; name: string }> {
+  const ctx = getContext();
+  if (!ctx.userId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别当前操作人", 401);
+  }
+  const operator = await employeeRepo.findById(ctx.userId);
+  if (!operator) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "当前员工不存在或已注销", 401);
+  }
+  return { id: operator.id, name: operator.name };
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -584,6 +602,7 @@ export async function updateStoreGoods(
   const scope = await resolveStoreScope();
   requireWritable(scope);
   assertStoreInScope(scope, storeId);
+  const operator = await currentOperator();
 
   const result = await db.transaction(async (tx) => {
     const [current] = await tx
@@ -639,6 +658,38 @@ export async function updateStoreGoods(
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(storeGoods.id, storeGoodsId))
       .returning();
+
+    // 操作日志（与业务写同事务）：改价与沽清/售罄/上下架都是对外可见的价格/售卖状态变化，必须留痕。
+    // 两类动作分别登记：同时传 price+status 时记两条，语义清楚、审计可分别检索。
+    const label = goodsRow ? `${goodsRow.name}` : storeGoodsId;
+    if (input.price !== undefined && Number(input.price) !== Number(current.price)) {
+      await recordOperationLogTx(tx, {
+        storeId,
+        action: "PRICE_CHANGE",
+        targetType: "STORE_GOODS",
+        targetId: storeGoodsId,
+        targetLabel: label,
+        before: { price: Number(current.price) },
+        after: { price: Number(input.price) },
+        reason: null,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
+    if (input.status !== undefined && input.status !== current.status) {
+      await recordOperationLogTx(tx, {
+        storeId,
+        action: "ITEM_STATUS_CHANGE",
+        targetType: "STORE_GOODS",
+        targetId: storeGoodsId,
+        targetLabel: label,
+        before: { status: current.status },
+        after: { status: input.status },
+        reason: null,
+        operatorId: operator.id,
+        operatorName: operator.name,
+      });
+    }
     return { updated: updated!, goods: goodsRow };
   });
   // 带上 goods 才能按品牌层最新价格范围算出 priceOutOfRange，避免返回值恒为 false

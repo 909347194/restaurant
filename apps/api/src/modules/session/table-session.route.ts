@@ -12,8 +12,10 @@ import {
   closeTableSessionHandler,
   createTableSessionHandler,
   getTableSessionHandler,
+  issueTableQrCodeHandler,
   listTableSessionsHandler,
   mergeTableSessionHandler,
+  qrOpenTableSessionHandler,
   settleTableSessionHandler,
   updateTableSessionHandler,
 } from "./table-session.controller.js";
@@ -23,6 +25,14 @@ tableSessionRouter.use(authenticate, requirePasswordChanged);
 
 tableSessionRouter.get("/", listTableSessionsHandler);
 tableSessionRouter.post("/", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), createTableSessionHandler);
+// 扫码开台（D11）：验签失败 403；同桌已有占用会话直接返回既有会话（created=false）
+tableSessionRouter.post("/qr", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), qrOpenTableSessionHandler);
+// 桌码发放（管理端桌台页「桌码」）：签名桌码由服务端签发，客户端不自算
+tableSessionRouter.get(
+  "/qr/:storeId/tables/:tableId",
+  requirePermission(PERMISSIONS.TABLE_CONFIG_WRITE),
+  issueTableQrCodeHandler,
+);
 tableSessionRouter.get("/:id", getTableSessionHandler);
 tableSessionRouter.patch("/:id", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), updateTableSessionHandler);
 tableSessionRouter.post("/:id/merge", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), mergeTableSessionHandler);

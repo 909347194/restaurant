@@ -161,6 +161,16 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'finance/operation-logs',
+    name: 'finance-operation-logs',
+    component: () => import('@/modules/operation-log/views/OperationLogView.vue'),
+    meta: {
+      title: '操作日志',
+      group: '资金管理',
+      roles: [...PAGE_VISIBILITY.operationLogs],
+    },
+  },
+  {
     path: 'finance/adjustments',
     name: 'finance-adjustments',
     component: () => import('@/modules/finance/views/AdjustmentView.vue'),

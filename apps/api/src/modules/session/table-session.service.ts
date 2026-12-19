@@ -6,6 +6,7 @@
  */
 import {
   ERROR_CODES,
+  SELF_SERVICE_NAME,
   TABLE_SESSION_IDLE_TIMEOUT_MINUTES,
   TABLE_SESSION_STATUS_LABELS,
   type CreateTableSessionInput,
@@ -29,6 +30,8 @@ import {
   moveOrdersToSessionInTx,
 } from "../order/order.index.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
+import { signTableQr, verifyTableQr } from "./qr-token.js";
+import type { TableQrCode, QrOpenTableSessionResult } from "@restaurant/shared";
 import { toTableSession } from "./table-session.mapper.js";
 import { sessionRepo, type SessionWithTable } from "./table-session.repo.js";
 
@@ -328,4 +331,98 @@ export async function abandonIdleTableSessions(now: Date = new Date()): Promise<
     pinoLogger.info({ abandoned }, "idle table sessions abandoned");
   }
   return abandoned;
+}
+
+
+// ---------- 扫码开台（D11，P3）：桌码签名发放 + 验签开台 ----------
+
+/**
+ * 发放某桌的签名桌码（管理端桌台页「打印桌码」入口）。
+ * 签名 = HMAC(QR_TOKEN_SECRET, storeId:tableId)；桌码被篡改（换店/换桌）后验签必失败。
+ * 数据范围：先校验门店在范围内；桌台须存在且归属该店。
+ */
+export async function issueTableQrCode(storeId: string, tableId: string): Promise<TableQrCode> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, storeId);
+  const table = await sessionRepo.findTableById(tableId);
+  if (!table || table.storeId !== storeId) {
+    throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在", 404);
+  }
+  const signature = signTableQr(storeId, tableId);
+  const scanPath = `/scan?storeId=${storeId}&tableId=${tableId}&sig=${signature}`;
+  return {
+    storeId,
+    tableId,
+    tableName: table.name,
+    signature,
+    scanPath,
+    // 顾客端扫码入口尚未上线：qrContent 先用同样的相对路径作为占位内容，
+    // 前端可据此生成二维码；域名由部署环境自行拼接（浏览器 location.origin 或门店配置的顾客端地址）。
+    qrContent: scanPath,
+    issuedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * 扫码开台：验签（失败 403）→ 锁桌台行 → 有占用会话则直接返回既有会话（created=false），
+ * 否则自动开台（source=QR，openedBy 为空，openedByName 记「顾客自助」）返回 created=true。
+ *
+ * 并发语义：扫码与服务员开台同桌相撞时，后者拿到 409；扫码侧按 D11 是「自动进入已有会话」，
+ * 不是错误——用锁桌台行 + findActiveByTableInTx 在事务内判定，杜绝检查与插入之间的竞态。
+ * 必须带登录态调用：一期顾客端（小程序）未上线，此接口由员工/桌面端代顾客扫码时消费；
+ * 二期接顾客身份时仍走同一验签逻辑（QR 来源、openedBy 为空）。
+ */
+export async function qrOpenTableSession(input: {
+  storeId: string;
+  tableId: string;
+  signature: string;
+  partySize?: number;
+}): Promise<QrOpenTableSessionResult> {
+  if (!verifyTableQr(input.storeId, input.tableId, input.signature)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "桌码签名无效或已被篡改，请重新扫码", 403);
+  }
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, input.storeId);
+  const operator = await currentOperator();
+
+  let resultSession: { sessionId: string; created: boolean };
+  try {
+    resultSession = await db.transaction(async (tx) => {
+      const table = await sessionRepo.lockTableInTx(tx, input.tableId);
+      if (!table) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在", 404);
+      if (table.storeId !== input.storeId) {
+        throw new BusinessError(ERROR_CODES.FORBIDDEN, "桌码与桌台不符", 403);
+      }
+      if (table.status !== "ENABLED") {
+        throw new BusinessError(ERROR_CODES.CONFLICT, `桌台「${table.name}」已停用，不可开台`, 409);
+      }
+      const occupied = await sessionRepo.findActiveByTableInTx(tx, table.id);
+      if (occupied) {
+        // 同桌已有占用会话：扫码场景不是错误，直接进入该会话（D11）
+        return { sessionId: occupied.id, created: false };
+      }
+      const row = await sessionRepo.insertInTx(tx, {
+        storeId: table.storeId,
+        tableId: table.id,
+        status: "OPEN",
+        partySize: input.partySize ?? 1,
+        openedBy: operator.id,
+        // 扫码来源的展示署名：顾客自助（一期由员工代扫码，仍按扫码语义记 SELF_SERVICE_NAME）
+        openedByName: SELF_SERVICE_NAME,
+        source: "QR",
+        remark: null,
+      });
+      return { sessionId: row.id, created: true };
+    });
+  } catch (err) {
+    // 同桌并发：门店内另一路刚插入同张桌的占用会话 → 部分唯一索引冲突，重新读既有会话返回
+    if (isUniqueViolation(err)) {
+      const active = await sessionRepo.findActiveByTable(input.tableId);
+      if (active) return { session: await buildDetail(active.id), created: false };
+      throw new BusinessError(ERROR_CODES.CONFLICT, "该桌台已有进行中的会话，请刷新后重试", 409);
+    }
+    throw err;
+  }
+
+  return { session: await buildDetail(resultSession.sessionId), created: resultSession.created };
 }

@@ -181,6 +181,11 @@ describe("权限对齐：矩阵内容", () => {
       ...STORE_MANAGEMENT_ROLES,
     ]);
     expect([...PAGE_VISIBILITY.permissions]).toEqual([ROLE_CODES.SUPER_ADMIN]);
+    expect([...PAGE_VISIBILITY.operationLogs]).toEqual([
+      ROLE_CODES.SUPER_ADMIN,
+      ROLE_CODES.FINANCE,
+      ...STORE_MANAGEMENT_ROLES,
+    ]);
 
     for (const [key, roles] of Object.entries(PAGE_VISIBILITY)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);

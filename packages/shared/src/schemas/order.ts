@@ -114,6 +114,8 @@ export type KdsTicketsQuery = z.infer<typeof kdsTicketsQuerySchema>;
  */
 export const updateOrderStatusSchema = z.object({
   status: z.enum(ORDER_TARGET_STATUSES),
+  /** 取消原因（可选，落操作日志留痕；不填则记空） */
+  reason: z.string().trim().max(200).optional(),
 });
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
 
