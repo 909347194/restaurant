@@ -11,7 +11,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'dashboard',
     name: 'dashboard',
     component: () => import('@/modules/dashboard/views/DashboardView.vue'),
-    meta: { title: '首页' },
+    meta: { title: '经营概览', group: '工作台' },
   },
   {
     path: 'change-password',
@@ -23,25 +23,25 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: 'employees',
     name: 'employees',
     component: () => import('@/modules/employee/views/EmployeeListView.vue'),
-    meta: { title: '员工管理', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '员工管理', group: '人员管理', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
   {
     path: 'store/org',
     name: 'store-org',
     component: () => import('@/modules/store/views/StoreOrgView.vue'),
-    meta: { title: '组织与门店', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '组织与门店', group: '资源管理', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
   {
     path: 'store/categories',
     name: 'store-categories',
     component: () => import('@/modules/store/views/CategoryView.vue'),
-    meta: { title: '商品分类', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '商品分类', group: '资源管理', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
   {
     path: 'store/goods',
     name: 'store-goods',
     component: () => import('@/modules/store/views/GoodsLibraryView.vue'),
-    meta: { title: '品牌商品库', roles: [ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '品牌商品库', group: '资源管理', roles: [ROLE_CODES.SUPER_ADMIN] },
   },
   {
     path: 'store/menu',
@@ -49,6 +49,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import('@/modules/store/views/StoreMenuView.vue'),
     meta: {
       title: '门店菜品',
+      group: '资源管理',
       roles: [
         ROLE_CODES.SUPER_ADMIN,
         ROLE_CODES.STORE_MANAGER,
@@ -64,6 +65,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import('@/modules/order/views/OrderView.vue'),
     meta: {
       title: '订单管理',
+      group: '资金管理',
       roles: [
         ROLE_CODES.SUPER_ADMIN,
         ROLE_CODES.FINANCE,
@@ -75,10 +77,22 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'finance/payroll',
+    name: 'finance-payroll',
+    component: () => import('@/modules/finance/views/PayrollView.vue'),
+    meta: { title: '薪资核算', group: '资金管理', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+  },
+  {
     path: 'reports/sales',
     name: 'report-sales',
     component: () => import('@/modules/report/views/ReportView.vue'),
-    meta: { title: '经营报表', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+    meta: { title: '销售报表', group: '数据分析', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
+  },
+  {
+    path: 'reports/cost',
+    name: 'report-cost',
+    component: () => import('@/modules/report/views/CostView.vue'),
+    meta: { title: '成本分析', group: '数据分析', roles: [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] },
   },
 ]
 

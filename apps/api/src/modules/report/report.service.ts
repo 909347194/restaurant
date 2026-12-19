@@ -3,7 +3,7 @@
  * 营收只算已收款订单；商品排行读订单行快照，不随商品改名变化。
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
-import type { SalesReport, SalesReportQuery } from "@restaurant/shared";
+import type { SalesGranularity, SalesReport, SalesReportQuery } from "@restaurant/shared";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { storeRepo } from "../store/store.repo.js";
 import { reportRepo, type SalesReportRange } from "./report.repo.js";
@@ -31,10 +31,22 @@ function resolveRange(query: SalesReportQuery): {
   return { startDate, endDate, range: { start, endExclusive } };
 }
 
-function emptyReport(startDate: string, endDate: string): SalesReport {
+/** 未指定粒度时按区间跨度推断：跨度大用月，跨度小用日，避免折线图点过密/过疏。 */
+function resolveGranularity(startDate: string, endDate: string, hint?: SalesGranularity): SalesGranularity {
+  if (hint) return hint;
+  const spanDays = Math.round(
+    (new Date(`${endDate}T00:00:00.000Z`).getTime() - new Date(`${startDate}T00:00:00.000Z`).getTime()) /
+      DAY_MS,
+  );
+  return spanDays > 62 ? "MONTH" : "DAY";
+}
+
+function emptyReport(startDate: string, endDate: string, granularity: SalesGranularity): SalesReport {
   return {
     range: { startDate, endDate },
+    granularity,
     summary: { orderCount: 0, totalAmount: 0, averageOrderAmount: 0 },
+    trend: [],
     byStore: [],
     byGoods: [],
   };
@@ -46,13 +58,17 @@ function emptyReport(startDate: string, endDate: string): SalesReport {
  */
 export async function getSalesReport(query: SalesReportQuery): Promise<SalesReport> {
   const { startDate, endDate, range } = resolveRange(query);
+  const granularity = resolveGranularity(startDate, endDate, query.granularity);
   const scope = await resolveStoreScope();
   if (query.storeId) assertStoreInScope(scope, query.storeId);
   const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
-  if (storeIds.length === 0) return emptyReport(startDate, endDate);
+  if (storeIds.length === 0) return emptyReport(startDate, endDate, granularity);
 
-  const byStoreRows = await reportRepo.aggregateByStore(range, storeIds);
-  const orderIds = await reportRepo.listOrderIds(range, storeIds);
+  const [byStoreRows, trendRows, orderIds] = await Promise.all([
+    reportRepo.aggregateByStore(range, storeIds),
+    reportRepo.aggregateTrend(range, storeIds, granularity),
+    reportRepo.listOrderIds(range, storeIds),
+  ]);
   const byGoodsRows = await reportRepo.aggregateByGoods(orderIds);
 
   // 门店名取主数据：门店本身不是历史敏感项，只有订单行快照才不 JOIN
@@ -65,11 +81,17 @@ export async function getSalesReport(query: SalesReportQuery): Promise<SalesRepo
 
   return {
     range: { startDate, endDate },
+    granularity,
     summary: {
       orderCount,
       totalAmount,
       averageOrderAmount: orderCount > 0 ? money(totalAmount / orderCount) : 0,
     },
+    trend: trendRows.map((r) => ({
+      label: r.bucket,
+      orderCount: r.orderCount,
+      totalAmount: money(Number(r.totalAmount)),
+    })),
     byStore: byStoreRows.map((r) => ({
       storeId: r.storeId,
       storeName: storeNames.get(r.storeId) ?? "—",

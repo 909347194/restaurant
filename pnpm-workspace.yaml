@@ -1,3 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# pnpm 12：构建脚本白名单从 package.json 迁到此处（原 pnpm.onlyBuiltDependencies 已失效）
+allowBuilds:
+  esbuild: true
+  msgpackr-extract: true
+  vue-demi: true

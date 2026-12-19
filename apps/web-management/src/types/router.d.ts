@@ -11,6 +11,8 @@ declare module 'vue-router' {
     hidden?: boolean
     /** 页面级缓存开关（配合 <KeepAlive>） */
     keepAlive?: boolean
+    /** 侧边菜单所属功能域（工作台/人员管理/资源管理/资金管理/数据分析） */
+    group?: string
     /** 是否需要登录，默认 true；仅登录页等显式写 false */
     requiresAuth?: boolean
   }

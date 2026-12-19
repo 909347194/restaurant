@@ -1,11 +1,23 @@
 <script setup lang="ts">
 /**
- * 经营报表：财务跨店只读，按时间/门店汇总营收与商品排行。
- * 读订单快照，商品改名不影响历史报表。设计见 docs/design/2026-12-19-财务跨店报表设计.md。
+ * 销售报表：财务跨店只读，按时间/门店/粒度汇总营收与商品排行。
+ * 图表看趋势/对比/占比，表格看明细，Excel 导出多 sheet。
+ * 读订单快照，商品改名不影响历史报表。设计见 docs/design/2026-12-19-后台管理信息架构与数据分析设计.md。
  */
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { REVENUE_SCOPE_NOTE, type SalesReport } from '@restaurant/shared'
+import {
+  REVENUE_SCOPE_NOTE,
+  SALES_GRANULARITIES,
+  type SalesGranularity,
+  type SalesReport,
+} from '@restaurant/shared'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import EChart from '@/shared/charts/EChart.vue'
+import { goodsTopBarOption, storeBarOption, storePieOption, trendOption } from '@/shared/charts/options'
+import { exportExcel } from '@/shared/utils/export-excel'
 import { storeApi } from '@/modules/store/api/store.api'
 import { reportApi } from '../api/report.api'
 
@@ -19,33 +31,77 @@ const today = new Date()
 const startDate = ref(isoDate(new Date(today.getTime() - 29 * DAY_MS)))
 const endDate = ref(isoDate(today))
 const storeId = ref<string>('')
+const granularity = ref<SalesGranularity>('DAY')
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])
 
 const { data: report, isPending, isError, isFetching, refetch } = useQuery({
-  queryKey: computed(() => ['sales-report', startDate.value, endDate.value, storeId.value]),
+  queryKey: computed(() => ['sales-report', startDate.value, endDate.value, storeId.value, granularity.value]),
   queryFn: () => reportApi.sales({
     startDate: startDate.value,
     endDate: endDate.value,
+    granularity: granularity.value,
     ...(storeId.value ? { storeId: storeId.value } : {}),
   }),
 })
 const data = computed<SalesReport | null>(() => report.value ?? null)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const num = (n: number) => n.toLocaleString('zh-CN')
+
+const trendOpt = computed(() => trendOption(data.value?.trend ?? []))
+const storeBarOpt = computed(() => storeBarOption(data.value?.byStore ?? []))
+const storePieOpt = computed(() => storePieOption(data.value?.byStore ?? [], data.value?.summary.totalAmount ?? 0))
+const goodsTopOpt = computed(() => goodsTopBarOption(data.value?.byGoods ?? []))
+
+const granularityLabel: Record<SalesGranularity, string> = { DAY: '按日', MONTH: '按月', YEAR: '按年' }
+
+function onExport() {
+  const d = data.value
+  if (!d) return
+  exportExcel(`销售报表_${d.range.startDate}_${d.range.endDate}.xlsx`, [
+    {
+      name: '汇总',
+      headers: ['指标', '数值'],
+      rows: [
+        { 指标: '统计区间', 数值: `${d.range.startDate} ~ ${d.range.endDate}` },
+        { 指标: '已收款订单数', 数值: d.summary.orderCount },
+        { 指标: '营收合计', 数值: d.summary.totalAmount },
+        { 指标: '客单价', 数值: d.summary.averageOrderAmount },
+      ],
+    },
+    {
+      name: '门店对比',
+      headers: ['门店', '订单数', '营收'],
+      rows: d.byStore.map((s) => ({ 门店: s.storeName, 订单数: s.orderCount, 营收: s.totalAmount })),
+    },
+    {
+      name: '商品排行',
+      headers: ['商品（快照）', '单位', '计件', '称重', '销售额'],
+      rows: d.byGoods.map((g) => ({ '商品（快照）': g.goodsName, 单位: g.unit, 计件: g.quantity, 称重: g.weight, 销售额: g.lineAmount })),
+    },
+    {
+      name: '销售趋势',
+      headers: ['时间', '订单数', '销售额'],
+      rows: d.trend.map((p) => ({ 时间: p.label, 订单数: p.orderCount, 销售额: p.totalAmount })),
+    },
+  ])
+}
 </script>
 
 <template>
   <section class="space-y-4">
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-lg font-semibold">经营报表</h2>
+        <h2 class="text-lg font-semibold">销售报表</h2>
         <p class="text-xs text-muted-foreground">{{ REVENUE_SCOPE_NOTE }} · 商品名与单位取下单快照，不随改名变化。</p>
       </div>
-      <button class="h-9 rounded-md border px-3 text-sm" :disabled="isFetching" @click="refetch()">
-        {{ isFetching ? '刷新中…' : '刷新' }}
-      </button>
+      <div class="flex items-center gap-2">
+        <Button variant="outline" size="sm" :disabled="isFetching" @click="refetch()">
+          {{ isFetching ? '刷新中…' : '刷新' }}
+        </Button>
+        <Button size="sm" :disabled="!data" @click="onExport">导出 Excel</Button>
+      </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -57,78 +113,105 @@ const num = (n: number) => n.toLocaleString('zh-CN')
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
-      <span v-if="data" class="text-xs text-muted-foreground">{{ data.range.startDate }} ~ {{ data.range.endDate }}</span>
+      <select v-model="granularity" class="h-9 rounded-md border bg-background px-2" aria-label="趋势粒度">
+        <option v-for="g in SALES_GRANULARITIES" :key="g" :value="g">{{ granularityLabel[g] }}</option>
+      </select>
+      <span v-if="data" class="text-xs text-muted-foreground">{{ data.range.startDate }} ~ {{ data.range.endDate }} · 趋势{{ granularityLabel[data.granularity] }}</span>
     </div>
 
     <div v-if="isPending" class="rounded-lg border bg-card px-3 py-12 text-center text-sm text-muted-foreground">加载中…</div>
     <div v-else-if="isError" class="rounded-lg border bg-card px-3 py-12 text-center text-sm text-destructive">加载失败</div>
     <template v-else-if="data">
       <div class="grid gap-3 md:grid-cols-3">
-        <div class="rounded-lg border bg-card p-4">
-          <p class="text-xs text-muted-foreground">已收款订单</p>
-          <p class="mt-1 text-2xl font-semibold">{{ num(data.summary.orderCount) }}</p>
-        </div>
-        <div class="rounded-lg border bg-card p-4">
-          <p class="text-xs text-muted-foreground">营收合计</p>
-          <p class="mt-1 text-2xl font-semibold">{{ money(data.summary.totalAmount) }}</p>
-        </div>
-        <div class="rounded-lg border bg-card p-4">
-          <p class="text-xs text-muted-foreground">客单价</p>
-          <p class="mt-1 text-2xl font-semibold">{{ money(data.summary.averageOrderAmount) }}</p>
-        </div>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">已收款订单</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold">{{ num(data.summary.orderCount) }}</p></CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">营收合计</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.totalAmount) }}</p></CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">客单价</CardTitle></CardHeader>
+          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.averageOrderAmount) }}</p></CardContent>
+        </Card>
       </div>
 
-      <div class="overflow-hidden rounded-lg border bg-card">
-        <h3 class="border-b px-3 py-2 text-sm font-medium">门店对比</h3>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-sm">
-            <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
-              <tr>
-                <th class="px-3 py-2 font-medium">门店</th>
-                <th class="px-3 py-2 font-medium">订单数</th>
-                <th class="px-3 py-2 font-medium">营收</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="data.byStore.length === 0">
-                <td colspan="3" class="px-3 py-8 text-center text-muted-foreground">该时段暂无数据</td>
-              </tr>
-              <tr v-for="s in data.byStore" :key="s.storeId" class="border-b last:border-b-0">
-                <td class="px-3 py-2">{{ s.storeName }}</td>
-                <td class="px-3 py-2">{{ num(s.orderCount) }}</td>
-                <td class="px-3 py-2 font-medium">{{ money(s.totalAmount) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <Card>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">销售额趋势 <span class="text-xs font-normal text-muted-foreground">按{{ granularityLabel[data.granularity] }}</span></CardTitle></CardHeader>
+        <CardContent>
+          <div v-if="data.trend.length"><EChart :option="trendOpt" :height="260" /></div>
+          <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
+        </CardContent>
+      </Card>
+
+      <div class="grid gap-3 lg:grid-cols-2">
+        <Card>
+          <CardHeader class="pb-2"><CardTitle class="text-sm">门店销售额对比</CardTitle></CardHeader>
+          <CardContent>
+            <div v-if="data.byStore.length"><EChart :option="storeBarOpt" :height="260" /></div>
+            <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-2"><CardTitle class="text-sm">门店销售额占比</CardTitle></CardHeader>
+          <CardContent>
+            <div v-if="data.byStore.length"><EChart :option="storePieOpt" :height="260" /></div>
+            <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
+          </CardContent>
+        </Card>
       </div>
 
-      <div class="overflow-hidden rounded-lg border bg-card">
-        <h3 class="border-b px-3 py-2 text-sm font-medium">商品排行 <span class="text-xs text-muted-foreground">按销售额前 20</span></h3>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-sm">
-            <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
-              <tr>
-                <th class="px-3 py-2 font-medium">商品（下单快照）</th>
-                <th class="px-3 py-2 font-medium">计件</th>
-                <th class="px-3 py-2 font-medium">称重</th>
-                <th class="px-3 py-2 font-medium">销售额</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="data.byGoods.length === 0">
-                <td colspan="4" class="px-3 py-8 text-center text-muted-foreground">该时段暂无数据</td>
-              </tr>
-              <tr v-for="g in data.byGoods" :key="`${g.goodsName}-${g.unit}`" class="border-b last:border-b-0">
-                <td class="px-3 py-2">{{ g.goodsName }}</td>
-                <td class="px-3 py-2">{{ g.quantity > 0 ? `${num(g.quantity)} ${g.unit}` : '—' }}</td>
-                <td class="px-3 py-2">{{ g.weight > 0 ? `${g.weight} ${g.unit}` : '—' }}</td>
-                <td class="px-3 py-2 font-medium">{{ money(g.lineAmount) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <Card>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">商品销售额 TOP10</CardTitle></CardHeader>
+        <CardContent>
+          <div v-if="data.byGoods.length"><EChart :option="goodsTopOpt" :height="300" /></div>
+          <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">门店明细</CardTitle></CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>门店</TableHead><TableHead class="text-right">订单数</TableHead><TableHead class="text-right">营收</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-if="data.byStore.length === 0"><TableCell colspan="3" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
+              <TableRow v-for="s in data.byStore" :key="s.storeId">
+                <TableCell>{{ s.storeName }}</TableCell>
+                <TableCell class="text-right">{{ num(s.orderCount) }}</TableCell>
+                <TableCell class="text-right font-medium">{{ money(s.totalAmount) }}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader class="pb-2"><CardTitle class="text-sm">商品排行 <span class="text-xs font-normal text-muted-foreground">按销售额前 20</span></CardTitle></CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>商品（下单快照）</TableHead><TableHead class="text-right">计件</TableHead><TableHead class="text-right">称重</TableHead><TableHead class="text-right">销售额</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-if="data.byGoods.length === 0"><TableCell colspan="4" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
+              <TableRow v-for="g in data.byGoods" :key="`${g.goodsName}-${g.unit}`">
+                <TableCell>{{ g.goodsName }}</TableCell>
+                <TableCell class="text-right">{{ g.quantity > 0 ? `${num(g.quantity)} ${g.unit}` : '—' }}</TableCell>
+                <TableCell class="text-right">{{ g.weight > 0 ? `${g.weight} ${g.unit}` : '—' }}</TableCell>
+                <TableCell class="text-right font-medium">{{ money(g.lineAmount) }}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </template>
   </section>
 </template>

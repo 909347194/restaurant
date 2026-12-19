@@ -21,6 +21,13 @@ export default [
     },
   },
   {
+    // shadcn-vue 官方组件名（Card/Dialog/Input 等）为单词，属第三方约定，豁免多词命名规则
+    files: ['**/components/ui/**/*.vue'],
+    rules: {
+      'vue/multi-word-component-names': 'off',
+    },
+  },
+  {
     languageOptions: {
       globals: {
         ...globals.browser,

@@ -241,3 +241,37 @@ describe("报表：时间边界", () => {
     expect(report.byStore.some((s) => s.storeId === storeAId)).toBe(true);
   });
 });
+
+describe("报表：趋势粒度", () => {
+  it("趋势按日聚合，label 为 YYYY-MM-DD，且与汇总口径一致", async () => {
+    const id = await newPaidOrder(storeBId, storeGoodsBId);
+    await moveOrderTime(id, `${FIXED_DAY}T12:00:00.000Z`);
+    const report = await sales(`?startDate=${FIXED_DAY}&endDate=${FIXED_DAY}&granularity=DAY`);
+    expect(report.granularity).toBe("DAY");
+    const point = report.trend.find((p) => p.label === FIXED_DAY);
+    expect(point).toBeDefined();
+    expect(point!.orderCount).toBeGreaterThanOrEqual(1);
+    // 趋势金额合计 = 汇总金额（同一批订单）
+    const trendSum = report.trend.reduce((s, p) => s + p.totalAmount, 0);
+    expect(Math.round(trendSum)).toBe(Math.round(report.summary.totalAmount));
+  });
+
+  it("按月聚合 label 为 YYYY-MM；不传粒度时按跨度自动推断", async () => {
+    const monthly = await sales(`?startDate=2026-06-01&endDate=2026-06-30&granularity=MONTH&storeId=${storeBId}`);
+    expect(monthly.granularity).toBe("MONTH");
+    expect(monthly.trend.every((p) => /^\d{4}-\d{2}$/.test(p.label))).toBe(true);
+
+    const autoWide = await sales(`?startDate=2025-01-01&endDate=2026-06-30&storeId=${storeBId}`);
+    expect(autoWide.granularity).toBe("MONTH");
+    const autoNarrow = await sales(`?startDate=${FIXED_DAY}&endDate=${FIXED_DAY}&storeId=${storeBId}`);
+    expect(autoNarrow.granularity).toBe("DAY");
+  });
+
+  it("按北京时区分桶：UTC 属前一天但北京已当天，落在北京日桶", async () => {
+    const id = await newPaidOrder(storeBId, storeGoodsBId);
+    await moveOrderTime(id, "2026-06-14T20:00:00.000Z"); // 北京 06-15 04:00
+    const report = await sales(`?startDate=${FIXED_DAY}&endDate=${FIXED_DAY}&granularity=DAY&storeId=${storeBId}`);
+    expect(report.trend.some((p) => p.label === FIXED_DAY)).toBe(true);
+    expect(report.trend.some((p) => p.label === "2026-06-14")).toBe(false);
+  });
+});

@@ -4,7 +4,7 @@
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
 import { and, desc, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
-import { REVENUE_ORDER_STATUSES } from "@restaurant/shared";
+import { REVENUE_ORDER_STATUSES, type SalesGranularity } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import { orderItems, orders } from "../order/order.table.js";
 
@@ -28,6 +28,12 @@ export interface GoodsAggregateRow {
   lineAmount: string;
 }
 
+export interface TrendAggregateRow {
+  bucket: string;
+  orderCount: number;
+  totalAmount: string;
+}
+
 /** 已收款 + 时间区间 + 门店集合，三处筛选口径唯一。 */
 function buildWhere(range: SalesReportRange, storeIds: string[]): SQL {
   return and(
@@ -39,6 +45,33 @@ function buildWhere(range: SalesReportRange, storeIds: string[]): SQL {
 }
 
 export const reportRepo = {
+  /**
+   * 按日/月/年聚合销售额趋势；空门店集合返回空。
+   * 只用 orders（已收款+时间+门店），不 JOIN 主数据，口径与汇总一致。
+   * 用原生 SQL：drizzle 的 groupBy 对带参数的 to_char 表达式展开不稳定，fmt 来自白名单后用 sql.raw 注入。
+   */
+  async aggregateTrend(
+    range: SalesReportRange,
+    storeIds: string[],
+    granularity: SalesGranularity,
+  ): Promise<TrendAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const fmt = granularity === "DAY" ? "YYYY-MM-DD" : granularity === "MONTH" ? "YYYY-MM" : "YYYY";
+    const result = (await db.execute(sql`
+      select to_char(created_at at time zone 'Asia/Shanghai', ${sql.raw(`'${fmt}'`)}) as bucket,
+             count(*)::int as "orderCount",
+             coalesce(sum(total_amount), 0)::text as "totalAmount"
+      from orders
+      where status in (${sql.join(REVENUE_ORDER_STATUSES.map((s) => sql`${s}`), sql`, `)})
+        and created_at >= ${range.start}
+        and created_at < ${range.endExclusive}
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by bucket
+      order by bucket asc
+    `)) as unknown as { rows: TrendAggregateRow[] };
+    return result.rows;
+  },
+
   /** 按门店聚合订单数与营收；空门店集合返回空，绝不退化成查全部。 */
   async aggregateByStore(range: SalesReportRange, storeIds: string[]): Promise<StoreAggregateRow[]> {
     if (storeIds.length === 0) return [];

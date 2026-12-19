@@ -28,12 +28,5 @@
     "typescript-eslint": "^8.76.0",
     "vue-eslint-parser": "^10.5.1"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "msgpackr-extract",
-      "vue-demi"
-    ]
-  },
   "type": "module"
 }
