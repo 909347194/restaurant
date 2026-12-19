@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 点单购物车：行数量/重量、备注、小计与落单（触发云端后厨单打印） */
+/** 点单购物车：行数量/重量、备注、小计与落单（收款后出后厨单） */
 import { computed, ref } from "vue";
 import { Trash2 } from "lucide-vue-next";
 import { cartCount, cartTotal, lineAmount, lineUnitPrice, type CartLine } from "../cart";

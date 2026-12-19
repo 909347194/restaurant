@@ -49,6 +49,8 @@ export interface AuthSessionOptions {
   getServerUrl: () => string;
   filePath?: string;
   fetchImpl?: typeof fetch;
+  /** 安全降级告警（如 safeStorage 不可用而明文落盘），由主进程注入日志器 */
+  warn?: (message: string) => void;
 }
 
 /** 从 Set-Cookie 头里取 refresh token：undefined=没有该 Cookie，""=被清除，其他=新值 */
@@ -97,6 +99,7 @@ export class AuthSession implements AuthSessionLike {
   private readonly getServerUrl: () => string;
   private readonly fetchImpl: typeof fetch;
   private readonly filePath: string;
+  private readonly warn: (message: string) => void;
   private refreshToken: string | null = null;
   private accessToken: string | null = null;
   private accessExpiresAt = 0;
@@ -107,6 +110,7 @@ export class AuthSession implements AuthSessionLike {
   constructor(options: AuthSessionOptions) {
     this.getServerUrl = options.getServerUrl;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.warn = options.warn ?? ((message) => console.warn(message));
     this.filePath = options.filePath ?? join(app.getPath("userData"), "auth-session.json");
     this.load();
   }
@@ -169,6 +173,8 @@ export class AuthSession implements AuthSessionLike {
             encrypted: true,
           };
         } else {
+          // 明文落盘是安全降级：必须显式告警，让运维尽快修复 safeStorage 环境（README 承诺）
+          this.warn("[auth-session] safeStorage 不可用，refresh token 明文落盘（降级，请尽快恢复系统凭据加密）");
           data.refreshToken = { value: this.refreshToken, encrypted: false };
         }
       }

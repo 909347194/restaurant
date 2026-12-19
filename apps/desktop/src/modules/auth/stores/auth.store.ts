@@ -107,30 +107,26 @@ export const useAuthStore = defineStore("auth", () => {
     if (user.value) user.value = { ...user.value, mustChangePassword: false };
   }
 
-  /** 锁屏解锁：重新用当前工号 + 密码向服务端换新令牌（验证密码且续期） */
+  /**
+   * 锁屏解锁：重新用当前工号 + 密码向服务端换新令牌（验证密码 + 恢复会话）。
+   * 注意：不重置 loginAt——16 小时上限按当班登录起点绝对计算，解锁只是恢复当前会话，
+   * 否则反复锁屏解锁即可绕过强制重登（App.vue 的定时检查将永远不触发）。
+   */
   async function unlockWithPassword(password: string): Promise<void> {
     const employeeNo = user.value?.employeeNo;
     if (!employeeNo) throw new Error("当前无登录身份，请重新登录");
     const result = await authApi.login({ employeeNo, password });
     session.setAccessToken(result.accessToken);
     user.value = result.user;
+    // 桌面端：把新令牌交给主进程加密保管（打印桥依赖它持续续期）；捕获失败不阻断解锁
     if (isDesktop) {
       try {
         await desktop.auth.capture();
       } catch {
-        // 捕获失败不阻断解锁
+        // 主进程也会从响应头自动捕获，这里失败可降级
       }
     }
-    loginAt.value = Date.now();
-    writeLoginAt(loginAt.value);
-    // 桌面端：把 refresh token 交给主进程加密保管（打印桥依赖它持续续期）
-    if (isDesktop) {
-      try {
-        await desktop.auth.capture();
-      } catch {
-        // 捕获失败不影响本次登录；主进程也会从响应头自动捕获
-      }
-    }
+    // 不写 loginAt：解锁不续命，到期仍按首次登录时间强制重登
   }
 
   return {

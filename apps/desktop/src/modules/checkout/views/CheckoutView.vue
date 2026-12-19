@@ -94,7 +94,7 @@ async function confirmSettle() {
   settling.value = true;
   try {
     await tableSessionApi.settle(session.value.id);
-    toast.success("已结账，请打印小票并清台");
+    toast.success("已结账，小票已在收款时自动打印，可清台");
     settleOpen.value = false;
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
