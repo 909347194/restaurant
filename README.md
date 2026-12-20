@@ -17,7 +17,9 @@ packages/
   ui/               跨端 UI 基础组件（shadcn-vue，Web 管理端 / 桌面收银台共用）
   agent/            AI Agent 相关（占位）
 docs/
+  design/           设计/方案文档（按日期 YYYY-MM-DD-主题.md 命名，含方案、审查反思、待办梳理）
   devlog/           开发记录（按日期 YYYY-MM-DD.md 累积：决策 / 已做 / 遗留）
+  系统设计文档/      项目资产中的系统设计定稿（架构 / 业务领域 / 组织权限 / 前后端规范 / AI Agent）+ images/ 配图
 ```
 
 后端模块（apps/api/src/modules/）：`auth`（鉴权）、`employee`（员工档案）、`store`（组织树/门店/菜品/桌台档案 + scope）、`order`（下单/收款/售后调整）、`kds`（后厨大屏）、`report`（销售/净额/资金日报/成本）、`finance`（薪资）、`stock`（库存成本）、`print`（打印任务与设备）、`settlement`（日结锁定）、`session`（桌台会话）、`cash-shift`（交班记录）。门店接口挂 `/api/v1/store/*`，桌台会话 `/api/v1/table-sessions/*`，交班 `/api/v1/cash-shifts/*`。
