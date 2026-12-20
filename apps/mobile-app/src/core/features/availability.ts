@@ -20,6 +20,8 @@ export type FeatureKey =
   | "myProfile"
   | "posTables"
   | "posOrdering"
+  | "posDineInEntry"
+  | "posTakeoutEntry"
   | "posCheckout"
   | "ordering"
   | "salesReport";
@@ -86,6 +88,18 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     app: "pending",
     backend: "partial",
     note: "不另做原生代客点单 UI：员工代客走「换票进入顾客点单 H5」方案（见 docs/design/2026-12-21-顾客点单员工入口与H5外带模式设计.md）。后端缺员工入口 ticket、代客身份归属（目前顾客通道下单固定 CUSTOMER_QR / DINE_IN）。当前 App 只保留说明，不造假单。",
+  },
+  posDineInEntry: {
+    label: "堂食点单入口",
+    app: "pending",
+    backend: "partial",
+    note: "点单 Tab 的「堂食点单」入口只做壳：选桌（空闲可开台）→ 员工令牌换短时效一次性 ticket（POST /table-sessions/:id/entry-ticket）→ WebView 打开 H5 /entry?ticket= 换游客凭证后直进 /s/:sessionId/menu。设计已定稿（docs/design/2026-12-21-顾客点单员工入口与H5外带模式设计.md），后端缺换票/兑换接口、H5 缺 /entry 路由；上线前请用右上角扫桌码或让顾客自助扫码。",
+  },
+  posTakeoutEntry: {
+    label: "打包外带",
+    app: "pending",
+    backend: "missing",
+    note: "点单 Tab 的「打包外带」入口只做壳：方案是 H5 外带模式（无桌会话菜单/购物车/下单，dine_type=TAKEOUT、table_session_id 为空、归属操作员工），设计已定稿（同上文档 §3.5）。后端缺外带草稿/换票/外带购物车/外带下单接口与表，H5 缺 /takeout 路由；当前不产生任何订单。",
   },
   posCheckout: {
     label: "移动结账",
