@@ -4,7 +4,7 @@
  * 无 try-catch（全局错误中间件兜底）；仅 SSE 因流已开始须自行发 error 事件。
  */
 import type { Request, Response } from "express";
-import { agentChatSchema, agentListSessionsSchema } from "@restaurant/shared";
+import { agentChatSchema, agentListSessionsSchema, agentSessionIdParamSchema } from "@restaurant/shared";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { success } from "../../core/response/index.js";
 import { getAgentService } from "./agent.instance.js";
@@ -53,7 +53,8 @@ export async function listSessionsHandler(req: Request, res: Response): Promise<
 
 /** 会话详情（顾客，按 guestId 越权校验） */
 export async function getSessionHandler(req: Request, res: Response): Promise<void> {
-  success(res, await getAgentService().getSession(String(req.params.id)));
+  const { id } = agentSessionIdParamSchema.parse(req.params);
+  success(res, await getAgentService().getSession(id));
 }
 
 /** 当前角色信息 */

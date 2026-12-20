@@ -13,7 +13,6 @@ import {
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { ERROR_CODES } from "@restaurant/shared";
-import { resolveStoreScope, type StoreScope } from "../store/store.scope.js";
 import { createToolsForRole } from "./agent.tools.js";
 
 export interface AgentContextPolicy {
@@ -25,13 +24,16 @@ export interface AgentContextPolicy {
   memorySize: number;
 }
 
+/**
+ * 角色配置：上下文（提示词 + 上下文策略）与能力（工具集）由角色决定。
+ * 数据范围不在本表声明——它由「角色裁剪出的工具集 + 工具内部 service 层的
+ * resolveStoreScope()/requireGuestContext()」逐次鉴权保证，这才是唯一权威边界
+ * （见设计文档 §7）。一期单模型，不做 fast/strong 分级，避免接线却从不兑现的死字段。
+ */
 export interface AgentRoleConfig {
   systemPrompt: string;
   toolsFactory: (role: AgentRole) => AgentTool[];
-  /** 解析数据范围：顾客用令牌单店，员工用组织范围 */
-  resolveScope: () => Promise<StoreScope>;
   contextPolicy: AgentContextPolicy;
-  modelTier: "fast" | "strong";
 }
 
 const CUSTOMER_PROMPT = `你是餐厅的顾客点餐助手。只回答当前门店公开菜品信息：口味、价格、份量、过敏原提示、可售状态与搭配建议。
@@ -50,25 +52,6 @@ const SUPER_ADMIN_PROMPT = `你是经营分析助手。基于全部门店数据�
 硬性规则：指标口径复用后台报表；先汇总后下钻，避免无必要暴露个人级数据；区分事实与推测，相关性不等于因果。
 数据不足时回答"不足以判断"，不虚构数字。不执行任何写操作。`;
 
-/** 顾客数据范围：强制令牌绑定的单店，不读 ALS 的 roles，也不接受客户端参数 */
-async function customerScope(): Promise<StoreScope> {
-  const ctx = getContext();
-  if (ctx.identityType !== "customer" || !ctx.storeId) {
-    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "请重新扫码进入", 401);
-  }
-  return {
-    storeIds: [ctx.storeId],
-    anchor: null,
-    crossStore: false,
-    dataScopeWritable: false,
-  };
-}
-
-/** 员工/财务/超管数据范围：统一复用现有组织范围解析 */
-async function employeeScope(): Promise<StoreScope> {
-  return resolveStoreScope();
-}
-
 const policy = (persist: boolean, size = AGENT_CONTEXT_DEFAULTS.WINDOW_SIZE): AgentContextPolicy => ({
   persist,
   windowSize: size,
@@ -79,30 +62,22 @@ export const AGENT_ROLE_CONFIGS: Record<AgentRole, AgentRoleConfig> = {
   customer: {
     systemPrompt: CUSTOMER_PROMPT,
     toolsFactory: createToolsForRole,
-    resolveScope: customerScope,
     contextPolicy: policy(true, 50),
-    modelTier: "fast",
   },
   staff: {
     systemPrompt: STAFF_PROMPT,
     toolsFactory: createToolsForRole,
-    resolveScope: employeeScope,
     contextPolicy: policy(false, 50),
-    modelTier: "fast",
   },
   finance: {
     systemPrompt: FINANCE_PROMPT,
     toolsFactory: createToolsForRole,
-    resolveScope: employeeScope,
     contextPolicy: policy(false, 50),
-    modelTier: "strong",
   },
   super_admin: {
     systemPrompt: SUPER_ADMIN_PROMPT,
     toolsFactory: createToolsForRole,
-    resolveScope: employeeScope,
     contextPolicy: policy(false, 50),
-    modelTier: "strong",
   },
 };
 

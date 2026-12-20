@@ -65,6 +65,14 @@ function toPersistable(messages: AgentMessage[]): Message[] {
   });
 }
 
+/** 从落库的完整消息对象里提取正文；兼容早期只存裸正文的历史数据 */
+function messageBody(stored: unknown): unknown {
+  if (stored && typeof stored === "object" && "content" in stored && "role" in stored) {
+    return (stored as { content: unknown }).content;
+  }
+  return stored;
+}
+
 /** 从 agent_end 事件捕获 UI Action（toolResult 不在 state.messages 里，只能从事件取） */
 function captureUiActions(event: AgentEvent): AgentUiAction[] {
   if (event.type !== "agent_end") return [];
@@ -186,7 +194,11 @@ export class AgentService {
     const config = getRoleConfig(role);
     if (!config.contextPolicy.persist) return [];
     const rows = await repo.listMessages(sessionId, config.contextPolicy.windowSize);
-    return rows.map((r) => r.content as AgentMessage);
+    // 落库存的是完整精简消息（见 persistCustomerTurn），这里反序列化即可无损重建；
+    // 兼容历史脏数据：若缺 role 则跳过，避免把正文数组当消息喂给 pi。
+    return rows
+      .map((r) => r.content as AgentMessage)
+      .filter((m) => m && typeof m === "object" && (m.role === "user" || m.role === "assistant" || m.role === "toolResult"));
   }
 
   /**
@@ -254,8 +266,10 @@ export class AgentService {
       startSeq,
       messages: persistable.map((m) => ({
         role: m.role,
-        content: m.content,
-        toolName: m.role === "toolResult" ? ((m as { toolName?: string }).toolName ?? null) : null,
+        // 存完整精简消息而非裸正文：loadHistory 直接反序列化即可无损重建 AgentMessage，
+        // 否则 pi 拿到的是无 role 的正文数组，多轮对话上下文会畸形。
+        content: m,
+        toolName: m.role === "toolResult" ? ((m as ToolResultMessage).toolName ?? null) : null,
       })),
     });
   }
@@ -313,7 +327,7 @@ export class AgentService {
         id: m.id,
         seq: m.seq,
         role: m.role,
-        content: m.content,
+        content: messageBody(m.content),
         toolName: m.toolName,
         createdAt: m.createdAt.toISOString(),
       })),

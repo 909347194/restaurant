@@ -57,6 +57,12 @@ export const agentConversationDetailSchema = agentConversationSchema.extend({
 });
 export type AgentConversationDetail = z.infer<typeof agentConversationDetailSchema>;
 
+/** 会话详情路径参数：会话 ID 须为 UUID（落库主键），非法值在 controller 层拦为 400 */
+export const agentSessionIdParamSchema = z.object({
+  id: z.string().uuid("会话 ID 须为 UUID"),
+});
+export type AgentSessionIdParam = z.infer<typeof agentSessionIdParamSchema>;
+
 /** 会话列表查询：顾客按 guestId 归属，服务端强制过滤，不接收 guestId 参数 */
 export const agentListSessionsSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

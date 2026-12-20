@@ -13,6 +13,7 @@ import {
   AGENT_UI_ACTIONS,
   ERROR_CODES,
   ROLE_CODES,
+  agentSessionIdParamSchema,
   type AgentRole,
 } from "@restaurant/shared";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
@@ -220,6 +221,8 @@ describe("chat 落库与上下文策略", () => {
     const msgs = await pool.query("SELECT * FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
     expect(msgs.rows.length).toBeGreaterThanOrEqual(2);
     expect(msgs.rows[0].role).toBe("user");
+    // content 列必须存完整消息对象（带 role），否则 loadHistory 无法无损重建 pi 上下文（P0）
+    expect(msgs.rows[0].content).toMatchObject({ role: "user" });
   });
 
   it("内部人员对话不落库，且窗口策略 persist=false", async () => {
@@ -251,7 +254,14 @@ describe("chat 落库与上下文策略", () => {
 
     // 第二次工厂调用收到的 history 应包含第一轮消息（来自库，非内存）
     expect(spy.calls).toHaveLength(2);
-    expect(spy.calls[1]!.history.length).toBeGreaterThanOrEqual(2);
+    const history = spy.calls[1]!.history;
+    expect(history.length).toBeGreaterThanOrEqual(2);
+    // 关键断言：history 必须是结构合法的 pi 消息（带 role/content），
+    // 而不是裸正文数组——否则真实 pi 会因畸形 history 报错，此前的假测试只查 length 漏掉了。
+    for (const m of history) {
+      expect(["user", "assistant", "toolResult"]).toContain(m.role);
+      expect(m).toHaveProperty("content");
+    }
     const msgs = await pool.query("SELECT * FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
     expect(msgs.rows.length).toBeGreaterThanOrEqual(4);
   });
@@ -352,8 +362,16 @@ describe("SSE / 路由鉴权隔离", () => {
   });
 });
 
+describe("会话 ID 契约校验", () => {
+  it("会话详情路径参数拒绝非 UUID（防止落到 PG uuid 列触发 500）", () => {
+    expect(agentSessionIdParamSchema.safeParse({ id: randomUUID() }).success).toBe(true);
+    expect(agentSessionIdParamSchema.safeParse({ id: "not-a-uuid" }).success).toBe(false);
+    expect(agentSessionIdParamSchema.safeParse({ id: "s-x" }).success).toBe(false);
+  });
+});
+
 describe("UI Action 与持久化细节", () => {
-  it("toolResult 落库只保留 _uiAction、剥离其他 details", async () => {
+  it("toolResult 落库为完整精简消息，details 只留 _uiAction 且剥离敏感字段", async () => {
     seq += 1;
     const guestId = `g-detail-${seq}`;
     const sid = randomUUID();
@@ -366,8 +384,28 @@ describe("UI Action 与持久化细节", () => {
       [sid],
     );
     expect(msgs.rows).toHaveLength(1);
-    const details = msgs.rows[0].content;
-    // 内容里应只含精简后的结构，不含其它 details 字段
-    expect(JSON.stringify(details)).not.toContain("secret");
+    // content 列存的是完整精简消息对象（供 loadHistory 无损重建）
+    const stored = msgs.rows[0].content as { role: string; content: unknown; details?: Record<string, unknown> };
+    expect(stored.role).toBe("toolResult");
+    expect(stored.content).toBeDefined();
+    // details 经 toPersistable 精简：只保留白名单 _uiAction，secret 被剥离
+    expect(Object.keys(stored.details ?? {})).toEqual(["_uiAction"]);
+    expect(JSON.stringify(stored)).not.toContain("secret");
+  });
+
+  it("getSession 对外只返回正文，不暴露嵌套的完整存储对象", async () => {
+    seq += 1;
+    const guestId = `g-view-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy));
+    await als.run(customerCtx(guestId), () => service.chat({ sessionId: sid, message: "看历史" }));
+
+    const detail = await als.run(customerCtx(guestId), () => service.getSession(sid));
+    const userMsg = detail.messages.find((m) => m.role === "user");
+    expect(userMsg).toBeDefined();
+    // 对外 content 应是正文（字符串或内容块数组），不是 { role, content, ... } 完整对象
+    expect(userMsg!.content).not.toHaveProperty("role");
+    expect(JSON.stringify(userMsg!.content)).toContain("看历史");
   });
 });
