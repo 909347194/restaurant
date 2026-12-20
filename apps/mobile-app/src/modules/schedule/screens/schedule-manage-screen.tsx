@@ -30,7 +30,7 @@ import {
   monthKeyOf,
   todayString,
 } from "../lib/calendar";
-import { SHIFT_OPTIONS, SHIFT_STYLES, shiftLabel, shiftShortLabel } from "../lib/shift-style";
+import { SHIFT_OPTIONS, SHIFT_STYLES, shiftLabel } from "../lib/shift-style";
 
 /** 排班值：班次码，或 null = 未排（清空当天排班） */
 type ShiftValue = ScheduleShiftCode | null;
@@ -165,7 +165,7 @@ export function ScheduleManageScreen() {
         : ((serverMap.get(key)?.shiftCode as ScheduleShiftCode | undefined) ?? null);
       if (!value) continue;
       const bucket = map.get(workDate) ?? { work: 0, rest: 0 };
-      if (value === "REST") bucket.rest += 1;
+      if (value === "REST_FULL") bucket.rest += 1;
       else bucket.work += 1;
       map.set(workDate, bucket);
     }
@@ -319,12 +319,12 @@ export function ScheduleManageScreen() {
                         ) : null}
                       </View>
 
-                      {/* 班次段选：早 / 中 / 晚 / 休 / 未 */}
+                      {/* 班次段选：全天 / 休上午 / 休下午 / 休一天 / 未 */}
                       <View className="bg-muted mt-2.5 flex-row rounded-xl p-0.5">
                         {[
                           ...SHIFT_OPTIONS.map((code) => ({
                             code: code as ShiftValue,
-                            short: shiftShortLabel(code),
+                            short: shiftLabel(code),
                             label: shiftLabel(code),
                           })),
                           CLEAR_OPTION,
@@ -340,7 +340,7 @@ export function ScheduleManageScreen() {
                               onPress={() => chooseShift(employee.id, selectedDate, option.code)}
                               className={`flex-1 items-center rounded-[10px] py-1.5 active:opacity-80 ${
                                 active
-                                  ? style && option.code !== "REST"
+                                  ? style && option.code !== "REST_FULL"
                                     ? style.tint
                                     : "bg-card"
                                   : ""
@@ -349,7 +349,7 @@ export function ScheduleManageScreen() {
                               <Text
                                 className={`text-[12px] font-semibold ${
                                   active
-                                    ? style && option.code !== "REST"
+                                    ? style && option.code !== "REST_FULL"
                                       ? style.marker
                                       : "text-foreground"
                                     : "text-muted-foreground"
@@ -377,6 +377,9 @@ export function ScheduleManageScreen() {
               ))}
               <Text className="text-muted-foreground text-[11px]">未 = 不排班</Text>
             </View>
+            <Text className="text-muted-foreground mt-2 px-1 text-[11px] leading-4">
+              正常上班选「全天」；休息按半天或一天选「休上午 / 休下午 / 休一天」。
+            </Text>
           </>
         ) : null}
       </ScrollView>

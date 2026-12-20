@@ -2,7 +2,11 @@ import { useMemo, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarOff, Clock3, RefreshCw } from "lucide-react-native";
-import type { ScheduleEntry, ScheduleShiftCode } from "@restaurant/shared";
+import {
+  SCHEDULE_SHIFT_HINTS,
+  type ScheduleEntry,
+  type ScheduleShiftCode,
+} from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -27,7 +31,8 @@ import { SHIFT_OPTIONS, SHIFT_STYLES, shiftLabel, shiftShortLabel } from "../lib
 /**
  * 我的排班（员工本人视角，只读）。
  *
- * 版式：月历（早/中/晚/休 直接标在日期下面，一眼看整月）+ 选中日详情卡 + 班次图例。
+ * 版式：月历（全天/休上午/休下午/休一天 的短标 全/休上/休下/休 直接标在日期下面，一眼看整月）
+ * + 选中日详情卡 + 班次图例。
  * 数据：GET /schedules/my?from=&to=（服务端只按当前登录者查）。查询区间取月历 42 格的起止，
  * 相邻月补齐的格子也能看到班次，翻月时不会出现"边上几天突然没标记"。
  * 没有排班的日期显示「未排班」，不造默认班次；休息日显示「休」。
@@ -66,7 +71,11 @@ export function ScheduleScreen() {
     return { text: shiftShortLabel(code), className: SHIFT_STYLES[code].marker };
   };
 
-  /** 本月（不含补齐格）上班/休息天数统计 */
+  /**
+   * 本月（不含补齐格）上班/休息统计：
+   * 上班天数 = 当天有任何在岗的排班（全天 / 休上午 / 休下午）；休息天数按粒度累加
+   * （休一天 = 1，休上午 / 休下午 = 0.5），例如「上班 22 天 · 休 4.5 天」。
+   */
   const monthStats = useMemo(() => {
     let workDays = 0;
     let restDays = 0;
@@ -74,8 +83,12 @@ export function ScheduleScreen() {
       if (!cell.inMonth) continue;
       const entry = entryByDate.get(cell.date);
       if (!entry) continue;
-      if (entry.shiftCode === "REST") restDays += 1;
-      else workDays += 1;
+      if (entry.shiftCode === "REST_FULL") {
+        restDays += 1;
+      } else {
+        workDays += 1;
+        if (entry.shiftCode === "REST_AM" || entry.shiftCode === "REST_PM") restDays += 0.5;
+      }
     }
     return { workDays, restDays };
   }, [grid, entryByDate]);
@@ -111,7 +124,11 @@ export function ScheduleScreen() {
         </View>
         {!scheduleQuery.isLoading && !errorMessage ? (
           <Text className="text-muted-foreground text-[12px]">
-            本月 上班 {monthStats.workDays} 天 · 休 {monthStats.restDays} 天
+            本月 上班 {monthStats.workDays} 天 · 休{" "}
+            {Number.isInteger(monthStats.restDays)
+              ? monthStats.restDays
+              : monthStats.restDays.toFixed(1)}{" "}
+            天
           </Text>
         ) : null}
       </View>
@@ -174,17 +191,22 @@ export function ScheduleScreen() {
                   <Text className="text-foreground text-[17px] font-bold">
                     {shiftLabel(selectedShift)}
                   </Text>
-                  {selectedShift === "REST" ? (
+                  {selectedShift === "REST_FULL" ? (
                     <Text className="text-muted-foreground mt-0.5 text-[13px]">
-                      今天休息，无需打卡
+                      {SCHEDULE_SHIFT_HINTS.REST_FULL}
                     </Text>
                   ) : (
-                    <View className="mt-0.5 flex-row items-center gap-1.5">
-                      <Icon as={Clock3} size={13} className="text-muted-foreground" />
-                      <Text className="text-muted-foreground text-[13px]">
-                        {selectedEntry.startTime} – {selectedEntry.endTime}
+                    <>
+                      <View className="mt-0.5 flex-row items-center gap-1.5">
+                        <Icon as={Clock3} size={13} className="text-muted-foreground" />
+                        <Text className="text-muted-foreground text-[13px]">
+                          {selectedEntry.startTime} – {selectedEntry.endTime}
+                        </Text>
+                      </View>
+                      <Text className="text-muted-foreground mt-0.5 text-[12px]">
+                        {SCHEDULE_SHIFT_HINTS[selectedShift]}
                       </Text>
-                    </View>
+                    </>
                   )}
                 </View>
               </View>

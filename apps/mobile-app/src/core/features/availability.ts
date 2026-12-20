@@ -51,13 +51,13 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "我的排班",
     app: "ready",
     backend: "ready",
-    note: "我的排班已上线：自绘月历（早/中/晚/休 标在日期下方，周一开头）+ 选中日详情卡 + 本月上班/休息统计；数据 GET /schedules/my（服务端只按当前登录者查，员工只读本人排班）。班次默认时间取 shared SCHEDULE_SHIFT_TEMPLATES 快照。",
+    note: "我的排班已上线：自绘月历（全天=全 / 休上午=休上 / 休下午=休下 / 休一天=休 标在日期下方，周一开头）+ 选中日详情卡（在岗区间 + 一句话说明）+ 本月上班/休息统计（休上午·休下午按 0.5 天计）；数据 GET /schedules/my（服务端只按当前登录者查，员工只读本人排班）。在岗区间取 shared SCHEDULE_SHIFT_TEMPLATES 快照：全天 09:30–21:30、休上午=只上下午段 16:30–21:30、休下午=只上上午段 09:30–14:00。",
   },
   shiftRequest: {
     label: "排班与休息安排",
     app: "ready",
     backend: "ready",
-    note: "管理者排班已上线（schedule:manage：店长/厨师长，副厨师长经继承；超管可排）：选日期 → 当天本店在职员工逐人选 早/中/晚/休/未 → 暂存 → 批量保存 PUT /schedules（整批事务 + 操作日志 SCHEDULE_CHANGE）。「休」= 管理者直接排休，无需审批流；普通员工只能看本人排班。",
+    note: "管理者排班已上线（schedule:manage：店长/厨师长，副厨师长经继承；超管可排）：选日期 → 当天本店在职员工逐人选 全天/休上午/休下午/休一天/未 → 暂存 → 批量保存 PUT /schedules（整批事务 + 操作日志 SCHEDULE_CHANGE）。正常上班都是全天；休上午=只上下午段、休下午=只上上午段、休一天=管理者直接排休（无需审批流）；普通员工只能看本人排班。",
   },
   payroll: {
     label: "工资",

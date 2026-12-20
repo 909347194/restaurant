@@ -1,4 +1,4 @@
-/** schedule 模块 Drizzle 表定义：员工排班（按天班次，每人每天最多一条）。 */
+/** schedule 模块 Drizzle 表定义：员工排班（按天，每人每天最多一条；全天上班 / 休上午 / 休下午 / 休一天）。 */
 import { sql } from "drizzle-orm";
 import {
   check,
@@ -42,11 +42,11 @@ export const employeeSchedules = pgTable(
     index("idx_employee_schedules_store_date").on(t.storeId, t.workDate),
     check(
       "chk_employee_schedules_shift",
-      sql`${t.shiftCode} in ('MORNING','MIDDLE','EVENING','REST')`,
+      sql`${t.shiftCode} in ('FULL','REST_AM','REST_PM','REST_FULL')`,
     ),
     check(
       "chk_employee_schedules_time_pair",
-      sql`(${t.shiftCode} = 'REST' and ${t.startTime} is null and ${t.endTime} is null) or (${t.shiftCode} <> 'REST' and ${t.startTime} is not null and ${t.endTime} is not null)`,
+      sql`(${t.shiftCode} = 'REST_FULL' and ${t.startTime} is null and ${t.endTime} is null) or (${t.shiftCode} <> 'REST_FULL' and ${t.startTime} is not null and ${t.endTime} is not null)`,
     ),
   ],
 );

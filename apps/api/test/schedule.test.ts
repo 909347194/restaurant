@@ -119,29 +119,40 @@ afterAll(async () => {
 });
 
 describe("排班：写入权限", () => {
-  it("店长可批量排班（早班 + 休），返回时间快照与修改人", async () => {
+  it("店长可批量排班（全天 + 休一天），返回在岗区间快照与修改人", async () => {
     const res = await request(app)
       .put("/api/v1/schedules")
       .set(auth(storeManagerAToken))
       .send({
         storeId: storeAId,
         entries: [
-          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "MORNING" },
-          { employeeId: staffBId, workDate: "2026-12-22", shiftCode: "REST", note: "调休" },
+          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "FULL" },
+          { employeeId: staffBId, workDate: "2026-12-22", shiftCode: "REST_FULL", note: "调休" },
         ],
       });
     expect(res.status).toBe(200);
     const entries = res.body.data.entries as Array<Record<string, unknown>>;
     expect(entries).toHaveLength(2);
     const morning = entries.find((e) => e.employeeId === staffAId);
-    expect(morning?.shiftCode).toBe("MORNING");
-    expect(morning?.startTime).toBe("09:00");
-    expect(morning?.endTime).toBe("17:00");
+    expect(morning?.shiftCode).toBe("FULL");
+    expect(morning?.startTime).toBe("09:30");
+    expect(morning?.endTime).toBe("21:30");
     expect(morning?.updatedByName).toBe("排班店长A");
     const rest = entries.find((e) => e.employeeId === staffBId);
-    expect(rest?.shiftCode).toBe("REST");
+    expect(rest?.shiftCode).toBe("REST_FULL");
     expect(rest?.startTime).toBeNull();
     expect(rest?.note).toBe("调休");
+    // 休下午：只上上午段（09:30–14:00）
+    const pm = await request(app)
+      .put("/api/v1/schedules")
+      .set(auth(storeManagerAToken))
+      .send({
+        storeId: storeAId,
+        entries: [{ employeeId: staffBId, workDate: "2026-12-26", shiftCode: "REST_PM" }],
+      });
+    expect(pm.status).toBe(200);
+    expect(pm.body.data.entries[0].startTime).toBe("09:30");
+    expect(pm.body.data.entries[0].endTime).toBe("14:00");
   });
 
   it("厨师长可写；副厨师长经角色继承也可写", async () => {
@@ -150,7 +161,7 @@ describe("排班：写入权限", () => {
       .set(auth(headChefAToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-12-23", shiftCode: "EVENING" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-12-23", shiftCode: "REST_AM" }],
       });
     expect(chef.status).toBe(200);
 
@@ -159,7 +170,7 @@ describe("排班：写入权限", () => {
       .set(auth(deputyChefAToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffBId, workDate: "2026-12-23", shiftCode: "MIDDLE" }],
+        entries: [{ employeeId: staffBId, workDate: "2026-12-23", shiftCode: "REST_PM" }],
       });
     expect(deputy.status).toBe(200);
   });
@@ -171,7 +182,7 @@ describe("排班：写入权限", () => {
         .set(auth(token))
         .send({
           storeId: storeAId,
-          entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "MORNING" }],
+          entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "FULL" }],
         });
       expect(res.status).toBe(403);
     }
@@ -183,7 +194,7 @@ describe("排班：写入权限", () => {
       .set(auth(storeManagerBToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "MORNING" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "FULL" }],
       });
     expect(cross.status).toBe(403);
 
@@ -196,7 +207,7 @@ describe("排班：写入权限", () => {
           {
             employeeId: "00000000-0000-4000-8000-000000000000",
             workDate: "2026-12-24",
-            shiftCode: "MORNING",
+            shiftCode: "FULL",
           },
         ],
       });
@@ -214,8 +225,8 @@ describe("排班：写入权限", () => {
       .send({
         storeId: storeAId,
         entries: [
-          { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "MORNING" },
-          { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "REST" },
+          { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "FULL" },
+          { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "REST_FULL" },
         ],
       });
     expect(dup.status).toBe(400);
@@ -225,7 +236,7 @@ describe("排班：写入权限", () => {
       .set(auth(storeManagerAToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-02-30", shiftCode: "MORNING" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-02-30", shiftCode: "FULL" }],
       });
     expect(badDate.status).toBe(400);
 
@@ -273,19 +284,20 @@ describe("排班：读取与覆盖", () => {
       .set(auth(storeManagerAToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-12-22", shiftCode: "MIDDLE" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-12-22", shiftCode: "REST_PM" }],
       });
     expect(overwrite.status).toBe(200);
     expect(overwrite.body.data.entries).toHaveLength(1);
-    expect(overwrite.body.data.entries[0].shiftCode).toBe("MIDDLE");
-    expect(overwrite.body.data.entries[0].startTime).toBe("12:00");
+    expect(overwrite.body.data.entries[0].shiftCode).toBe("REST_PM");
+    expect(overwrite.body.data.entries[0].startTime).toBe("09:30");
+    expect(overwrite.body.data.entries[0].endTime).toBe("14:00");
 
     const rows = await pool.query(
       "SELECT shift_code FROM employee_schedules WHERE employee_id = $1 AND work_date = $2",
       [staffAId, "2026-12-22"],
     );
     expect(rows.rows).toHaveLength(1);
-    expect(rows.rows[0].shift_code).toBe("MIDDLE");
+    expect(rows.rows[0].shift_code).toBe("REST_PM");
 
     const clear = await request(app)
       .put("/api/v1/schedules")

@@ -2,11 +2,12 @@
  * 排班与休息安排业务规则。
  *
  * 口径（用户 2026-12-21 确认）：
- * - 按天班次：早/中/晚/休（REST = 管理者直接排休），每人每天最多一条；没有行 = 未排班；
+ * - 按天排班：正常上班都是「全天 FULL」；休息分「休上午 REST_AM / 休下午 REST_PM / 休一天 REST_FULL」
+ *   （休一天 = 管理者直接排休），每人每天最多一条；没有行 = 未排班；
  * - 读本人：任何登录员工只能读自己的排班（employeeId 只取当前登录者，不接受客户端传人）；
  * - 读/写门店排班：功能权限 schedule:manage（店长 / 厨师长；副厨师长经继承）+ 门店数据范围可写；
  * - 只能给「本店在职员工」排班（与门店群同一成员口径：挂门店或挂门店组织节点）；
- * - 班次起止时间取 shared 模板快照落库；「休」不带时间；
+ * - 在岗区间取 shared 模板快照落库（全天 09:30–21:30；休上午只上下午段；休下午只上上午段）；「休一天」不带时间；
  * - 批量写入整批成功或整批失败，写操作登记操作日志（SCHEDULE_CHANGE）。
  */
 import {
@@ -169,7 +170,10 @@ export async function batchUpsertSchedules(
         from,
         to,
         total: input.entries.length,
-        rest: input.entries.filter((entry) => entry.shiftCode === "REST").length,
+        restFull: input.entries.filter((entry) => entry.shiftCode === "REST_FULL").length,
+        restHalf: input.entries.filter(
+          (entry) => entry.shiftCode === "REST_AM" || entry.shiftCode === "REST_PM",
+        ).length,
         cleared: input.entries.filter((entry) => entry.shiftCode === null).length,
       },
       reason: null,
