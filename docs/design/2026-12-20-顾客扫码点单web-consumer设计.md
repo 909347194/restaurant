@@ -6,7 +6,7 @@
 | 创建日期 | 2026-12-20 |
 | 文档状态 | 设计稿：只定方案与边界，不含实现；评审后再拆实施任务 |
 | 文档定位 | 面向消费者的扫码点单 H5（`web-consumer`）产品、交互、前端架构、后端接口与多门店方案；同时定义它与未来点单小程序「同一产品、两个壳」的共享方式 |
-| 前置阅读 | `docs/业务场景与领域设计.md`（§3/§4/§5/§6）、`docs/餐饮管理系统架构设计.md`、`docs/客户端工程规范.md`、`docs/design/2026-12-19-收银端desktop设计.md`（D11）、`docs/组织与权限设计.md`（§9） |
+| 前置阅读 | `docs/系统设计文档/02-业务场景与领域设计.md`（§3/§4/§5/§6）、`docs/系统设计文档/01-餐饮管理系统架构设计.md`、`docs/系统设计文档/05-客户端工程规范.md`、`docs/design/2026-12-19-收银端desktop设计.md`（D11）、`docs/系统设计文档/03-组织与权限设计.md`（§9） |
 | 现状基线 | `master` 提交 `1121fa3`（门店级出单时机、行级退菜/售后退款、结账后加菜已落地） |
 
 > 一句话结论：`web-consumer` 不是把 `web-management` 或 `desktop` 改小，而是**第三条独立前端产品线**——公开互联网、手机浏览器、匿名顾客身份；它复用既有桌会话/订单/打印/KDS 领域能力，新增独立的 `/api/v1/consumer/*` 入口、游客凭证、服务端共享购物车与（二期）在线支付；业务逻辑沉到框架无关的 `packages/consumer-core`，供 H5 壳与未来小程序壳共用。
@@ -36,7 +36,7 @@
 
 ### 1.1 背景
 
-- 业务定位是**单品牌连锁自持门店、无骑手配送**，顾客点餐以**扫码**为主：先下单记账、餐后结账，也支持线上直接买单（`docs/业务场景与领域设计.md` §1）。
+- 业务定位是**单品牌连锁自持门店、无骑手配送**，顾客点餐以**扫码**为主：先下单记账、餐后结账，也支持线上直接买单（`docs/系统设计文档/02-业务场景与领域设计.md` §1）。
 - 既有系统只有两个员工端：
   - `web-management`：总部/财务/店长用的管理后台 + KDS 大屏；
   - `desktop`：门店 Electron 收银台 + 打印桥。
@@ -882,10 +882,10 @@ CREATE TABLE payment_refunds (
 
 ### 14.1 仓库内文档与代码索引
 
-- `docs/业务场景与领域设计.md`：§1 业务定位、§3 各端职责、§4 顾客就餐全流程、§5 桌会话/订单/账单/收款、§6.3 订单项状态机、§6.4 同桌共享购物车、§7 库存、§9 支付与对账。
-- `docs/餐饮管理系统架构设计.md`：§2 技术选型（小程序 Taro React、Web Vue3、拒绝 uni-app 的理由）、§4 代码组织、§7.2 实时推送、§7.3 认证授权、§8 多端架构。
-- `docs/客户端工程规范.md`：§2 共享层、§3 通用约定、§4 小程序、§7 Web。
-- `docs/组织与权限设计.md`：§4 数据范围、§9 顾客与员工账号隔离。
+- `docs/系统设计文档/02-业务场景与领域设计.md`：§1 业务定位、§3 各端职责、§4 顾客就餐全流程、§5 桌会话/订单/账单/收款、§6.3 订单项状态机、§6.4 同桌共享购物车、§7 库存、§9 支付与对账。
+- `docs/系统设计文档/01-餐饮管理系统架构设计.md`：§2 技术选型（小程序 Taro React、Web Vue3、拒绝 uni-app 的理由）、§4 代码组织、§7.2 实时推送、§7.3 认证授权、§8 多端架构。
+- `docs/系统设计文档/05-客户端工程规范.md`：§2 共享层、§3 通用约定、§4 小程序、§7 Web。
+- `docs/系统设计文档/03-组织与权限设计.md`：§4 数据范围、§9 顾客与员工账号隔离。
 - `docs/design/2026-12-19-收银端desktop设计.md`：D11 开台双入口与签名桌码/并发/幽灵会话；`docs/devlog/2026-12-20.md`：门店出单时机、退菜退款、reopen 的现状口径。
 - 代码索引：`apps/api/src/modules/session/table-qr.service.ts`、`apps/api/src/modules/session/table-session.service.ts`、`apps/api/src/modules/order/order.service.ts`、`apps/api/src/modules/order/order.print.ts`、`apps/api/src/infra/socket/socket.gateway.ts`、`packages/shared/src/constants/table-session.ts`、`packages/shared/src/constants/socket.ts`、`apps/web-management/src/modules/store/views/TableManageView.vue`（现有桌码生成）、`apps/desktop-cashier/src/modules/session/components/ScanOpenDialog.vue`（现有扫码交互）。
 

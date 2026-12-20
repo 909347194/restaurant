@@ -1,6 +1,6 @@
 # 餐饮管理系统 · 单仓（Monorepo）
 
-技术栈：TypeScript / Node 全栈，pnpm workspace + Turborepo，Express 5 + Drizzle/PostgreSQL，设计依据见项目资产《餐饮管理系统架构设计 v4.6》等文档。
+技术栈：TypeScript / Node 全栈，pnpm workspace + Turborepo，Express 5 + Drizzle/PostgreSQL，设计依据见项目资产《餐饮管理系统架构设计》（`docs/系统设计文档/01-餐饮管理系统架构设计.md`，v5.0）等文档。
 
 ## 结构
 
