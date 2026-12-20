@@ -17,3 +17,4 @@ export * from "./socket.js";
 export * from "./print.js";
 export * from "./settlement.js";
 export * from "./operation-log.js";
+export * from "./dish.js";
