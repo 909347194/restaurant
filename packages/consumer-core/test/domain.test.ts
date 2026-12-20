@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   canSubmitCart,
   cartItemSummary,
+  countConsumerOrderStatuses,
   defaultOptionIds,
   formatMoney,
+  groupConsumerMenu,
+  isCredentialExpired,
   isSessionOrderable,
   lineAmount,
   menuItemFromPrice,
@@ -12,10 +15,19 @@ import {
   newOpId,
   orderStatusLabel,
   previewUnitPrice,
+  qrResolveErrorCopy,
+  sessionOrderBlockReason,
   sessionStatusLabel,
   toggleOptionId,
 } from "../src/domain.js";
-import type { ConsumerCart, ConsumerCartItem, ConsumerMenuItem, ConsumerOrder, ConsumerSession } from "@restaurant/shared";
+import {
+  ERROR_CODES,
+  type ConsumerCart,
+  type ConsumerCartItem,
+  type ConsumerMenuItem,
+  type ConsumerOrder,
+  type ConsumerSession,
+} from "@restaurant/shared";
 
 function menuItem(overrides: Partial<ConsumerMenuItem> = {}): ConsumerMenuItem {
   return {
@@ -219,5 +231,79 @@ describe("购物车摘要与可提交判断", () => {
     const b = newOpId();
     expect(a.length).toBeGreaterThanOrEqual(8);
     expect(a).not.toBe(b);
+  });
+});
+
+describe("两壳共用的业务规则", () => {
+  it("菜单按分类顺序分组，空分类过滤，未知/缺失分类归入末尾「其他」", () => {
+    const groups = groupConsumerMenu({
+      categories: [
+        { id: "c1", name: "热菜", parentId: null, sortOrder: 1 },
+        { id: "c2", name: "主食", parentId: null, sortOrder: 2 },
+        { id: "c3", name: "空分类", parentId: null, sortOrder: 3 },
+      ],
+      items: [
+        menuItem({ storeGoodsId: "a", categoryId: "c2", name: "米饭" }),
+        menuItem({ storeGoodsId: "b", categoryId: "c1", name: "小炒肉" }),
+        menuItem({ storeGoodsId: "c", categoryId: null, name: "神秘菜" }),
+        menuItem({ storeGoodsId: "d", categoryId: "missing", name: "旧分类菜" }),
+        menuItem({ storeGoodsId: "e", categoryId: "c2", name: "面条" }),
+      ],
+    });
+    expect(groups.map((g) => g.id)).toEqual(["c1", "c2", "other"]);
+    expect(groups[0]!.items.map((i) => i.storeGoodsId)).toEqual(["b"]);
+    expect(groups[1]!.items.map((i) => i.storeGoodsId)).toEqual(["a", "e"]);
+    expect(groups[2]!.name).toBe("其他");
+    expect(groups[2]!.items.map((i) => i.storeGoodsId)).toEqual(["c", "d"]);
+  });
+
+  it("订单进度统计只计入对应状态", () => {
+    const counts = countConsumerOrderStatuses([
+      { status: "CREATED" },
+      { status: "PAID" },
+      { status: "PREPARING" },
+      { status: "COMPLETED" },
+      { status: "CANCELLED" },
+    ]);
+    expect(counts).toEqual({ active: 2, preparing: 1, done: 1 });
+  });
+
+  it("游客凭据提前 10 秒失效，非法时间视为过期，缺省不过期", () => {
+    const now = 1_000_000;
+    expect(isCredentialExpired(undefined, now)).toBe(false);
+    expect(isCredentialExpired(null, now)).toBe(false);
+    expect(isCredentialExpired("not-a-date", now)).toBe(true);
+    expect(isCredentialExpired(new Date(now + 10_001).toISOString(), now)).toBe(false);
+    expect(isCredentialExpired(new Date(now + 10_000).toISOString(), now)).toBe(true);
+    expect(isCredentialExpired(new Date(now + 5_000).toISOString(), now)).toBe(true);
+    expect(isCredentialExpired(new Date(now + 5_000).toISOString(), now, 0)).toBe(false);
+  });
+
+  it("桌码错误码文案统一映射，未知错误给通用兜底", () => {
+    expect(qrResolveErrorCopy(ERROR_CODES.SELF_OPEN_DISABLED).title).toBe("请先让服务员开台");
+    expect(qrResolveErrorCopy(ERROR_CODES.CONSUMER_ORDERING_DISABLED).title).toBe("本店暂未开放扫码点单");
+    expect(qrResolveErrorCopy(ERROR_CODES.CONSUMER_ORDERING_PAUSED).title).toBe("本店暂时停止接单");
+    expect(qrResolveErrorCopy(ERROR_CODES.TABLE_PENDING_CLEAN).title).toBe("该桌正在结账清台");
+    expect(qrResolveErrorCopy(ERROR_CODES.FORBIDDEN).title).toBe("桌码无效或已失效");
+    expect(qrResolveErrorCopy(123456).title).toBe("暂时无法进入点单");
+    expect(qrResolveErrorCopy(null).title).toBe("暂时无法进入点单");
+  });
+
+  it("会话不可点单原因：紧凑/详细两套文案与可点单空串", () => {
+    const open = { status: "OPEN" as const, settings: { acceptingOrders: true } };
+    expect(sessionOrderBlockReason(open, "compact")).toBe("");
+    expect(sessionOrderBlockReason(open, "detail")).toBe("");
+
+    const paused = { status: "OPEN" as const, settings: { acceptingOrders: false } };
+    expect(sessionOrderBlockReason(paused, "compact")).toBe("暂停接单中");
+    expect(sessionOrderBlockReason(paused, "detail")).toBe("本店暂时停止接单，请稍后再试");
+
+    const settled = { status: "SETTLED" as const, settings: { acceptingOrders: true } };
+    expect(sessionOrderBlockReason(settled, "compact")).toBe("已结账，待清台");
+    expect(sessionOrderBlockReason(settled, "detail")).toContain("已结账");
+
+    const closed = { status: "CLOSED" as const, settings: { acceptingOrders: true } };
+    expect(sessionOrderBlockReason(closed, "compact")).toBe("本次用餐已结束");
+    expect(sessionOrderBlockReason(closed, "detail")).toBe("本次用餐已结束，请重新扫码");
   });
 });

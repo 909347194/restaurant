@@ -1,11 +1,13 @@
 import {
   CONSUMER_ORDER_STATUS_LABELS,
   CONSUMER_SESSION_STATUS_LABELS,
+  ERROR_CODES,
   type ConsumerCart,
   type ConsumerCartItem,
-  type ConsumerOrder,
+  type ConsumerMenu,
   type ConsumerMenuItem,
   type ConsumerMenuOptionGroup,
+  type ConsumerOrder,
   type ConsumerSession,
 } from "@restaurant/shared";
 
@@ -123,4 +125,113 @@ export function needsOptionSheet(item: ConsumerMenuItem): boolean {
 /** 会话是否仍允许顾客点单 */
 export function isSessionOrderable(session: { status: string; settings: { acceptingOrders: boolean } }): boolean {
   return session.status === "OPEN" && session.settings.acceptingOrders;
+}
+
+export interface ConsumerMenuCategoryGroup {
+  id: string;
+  name: string;
+  items: ConsumerMenuItem[];
+}
+
+/**
+ * 菜单分类分组（H5 与小程序共用，保证两壳展示顺序完全一致）：
+ * - 按后端 categories 顺序输出「有菜的分类」；
+ * - 保留菜品在 items 中的原有顺序；
+ * - categoryId 为空或指向已不存在分类的菜品统一归入末尾「其他」。
+ */
+export function groupConsumerMenu(
+  menu: Pick<ConsumerMenu, "categories" | "items">,
+): ConsumerMenuCategoryGroup[] {
+  const categoryMap = new Map(menu.categories.map((category) => [category.id, category]));
+  const itemsByCategory = new Map<string, ConsumerMenuItem[]>();
+  for (const item of menu.items) {
+    const key = item.categoryId && categoryMap.has(item.categoryId) ? item.categoryId : "other";
+    if (!itemsByCategory.has(key)) itemsByCategory.set(key, []);
+    itemsByCategory.get(key)!.push(item);
+  }
+
+  const ordered: ConsumerMenuCategoryGroup[] = [];
+  for (const category of menu.categories) {
+    const items = itemsByCategory.get(category.id);
+    if (items?.length) ordered.push({ id: category.id, name: category.name, items });
+  }
+  const other = itemsByCategory.get("other");
+  if (other?.length) ordered.push({ id: "other", name: "其他", items: other });
+  return ordered;
+}
+
+export interface ConsumerOrderStatusCounts {
+  active: number;
+  preparing: number;
+  done: number;
+}
+
+/** 订单轮次进度统计（H5 与小程序订单页共用） */
+export function countConsumerOrderStatuses(
+  orders: readonly Pick<ConsumerOrder, "status">[],
+): ConsumerOrderStatusCounts {
+  const counts: ConsumerOrderStatusCounts = { active: 0, preparing: 0, done: 0 };
+  for (const order of orders) {
+    if (order.status === "CREATED" || order.status === "PAID") counts.active += 1;
+    else if (order.status === "PREPARING") counts.preparing += 1;
+    else if (order.status === "COMPLETED") counts.done += 1;
+  }
+  return counts;
+}
+
+/**
+ * 游客凭据是否过期：默认提前 10 秒视为失效，避免请求发出瞬间刚好过期。
+ * 缺少 expiresAt 视为不过期（兼容旧本地数据）；无法解析的时间视为已过期。
+ */
+export function isCredentialExpired(
+  expiresAt: string | null | undefined,
+  now: number = Date.now(),
+  skewMs: number = 10_000,
+): boolean {
+  if (!expiresAt) return false;
+  const time = new Date(expiresAt).getTime();
+  if (Number.isNaN(time)) return true;
+  return time <= now + skewMs;
+}
+
+export interface ConsumerQrErrorCopy {
+  title: string;
+  hint: string;
+}
+
+/** 桌码解析（qr/resolve）错误码 → 统一用户文案（H5 与小程序扫码页共用） */
+export function qrResolveErrorCopy(code: number | null | undefined): ConsumerQrErrorCopy {
+  switch (code) {
+    case ERROR_CODES.SELF_OPEN_DISABLED:
+      return { title: "请先让服务员开台", hint: "开台后重新扫描同一张桌码即可点单" };
+    case ERROR_CODES.CONSUMER_ORDERING_DISABLED:
+      return { title: "本店暂未开放扫码点单", hint: "请直接联系服务员为您点单" };
+    case ERROR_CODES.CONSUMER_ORDERING_PAUSED:
+      return { title: "本店暂时停止接单", hint: "请稍后再试，或联系服务员" };
+    case ERROR_CODES.TABLE_PENDING_CLEAN:
+      return { title: "该桌正在结账清台", hint: "请稍候片刻后重新扫码，或联系服务员" };
+    case ERROR_CODES.FORBIDDEN:
+      return { title: "桌码无效或已失效", hint: "请扫描桌台上最新的二维码" };
+    default:
+      return { title: "暂时无法进入点单", hint: "请检查网络或重新扫描桌台二维码" };
+  }
+}
+
+export type SessionBlockCopyStyle = "compact" | "detail";
+
+/** 当前桌会话不可点单原因（可点单返回空串）；compact 用于菜单/状态提示，detail 用于购物车与按钮 */
+export function sessionOrderBlockReason(
+  session: { status: ConsumerSession["status"]; settings: { acceptingOrders: boolean } },
+  style: SessionBlockCopyStyle = "detail",
+): string {
+  if (session.status === "SETTLED") {
+    return style === "compact" ? "已结账，待清台" : "本桌已结账，暂不能继续下单；如需加菜请联系服务员";
+  }
+  if (session.status !== "OPEN") {
+    return style === "compact" ? "本次用餐已结束" : "本次用餐已结束，请重新扫码";
+  }
+  if (!session.settings.acceptingOrders) {
+    return style === "compact" ? "暂停接单中" : "本店暂时停止接单，请稍后再试";
+  }
+  return "";
 }

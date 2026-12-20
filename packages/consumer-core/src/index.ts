@@ -4,3 +4,5 @@ export * from "./domain.js";
 export * from "./errors.js";
 export * from "./queries.js";
 export * from "./realtime.js";
+export * from "./templates.js";
+export * from "./theme.js";

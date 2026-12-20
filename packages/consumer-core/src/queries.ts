@@ -17,23 +17,40 @@ export const consumerInvalidateTargets = {
   orders: (sessionId: string) => [consumerQueryKeys.session(sessionId)],
 };
 
+/**
+ * 两壳共用的 staleTime / 轮询节奏（毫秒）。
+ * 实时通道正常时由事件失效驱动；断线/未接入实时时靠这里的轮询兜底，避免各端各写一套数字。
+ */
+export const CONSUMER_QUERY_TIMING = {
+  sessionStaleMs: 5_000,
+  sessionPollMs: 15_000,
+  menuStaleMs: 30_000,
+  menuPollMs: 60_000,
+  cartPollMs: 15_000,
+} as const;
+
 export function createConsumerQueryOptions(api: ConsumerApi, token: string, sessionId: string) {
   return {
     session: {
       queryKey: consumerQueryKeys.session(sessionId),
       queryFn: () => api.getSession(token),
-      staleTime: 5_000,
+      staleTime: CONSUMER_QUERY_TIMING.sessionStaleMs,
+      refetchInterval: CONSUMER_QUERY_TIMING.sessionPollMs,
       retry: false,
     },
     menu: {
       queryKey: consumerQueryKeys.menu(sessionId),
       queryFn: () => api.getMenu(token),
-      staleTime: 30_000,
+      staleTime: CONSUMER_QUERY_TIMING.menuStaleMs,
+      refetchInterval: CONSUMER_QUERY_TIMING.menuPollMs,
+      retry: false,
     },
     cart: {
       queryKey: consumerQueryKeys.cart(sessionId),
       queryFn: () => api.getCart(token),
       staleTime: 0,
+      refetchInterval: CONSUMER_QUERY_TIMING.cartPollMs,
+      retry: false,
     },
   };
 }
