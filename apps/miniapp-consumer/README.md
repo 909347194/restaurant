@@ -110,6 +110,6 @@ apps/miniapp-consumer
 - ✅ M2 游客点单闭环页面：首页 / 门店预览 / 扫码开台 / 点单 Tab / 菜单（两模板 + 规格弹层）/ 购物车 / 当前桌订单 / 我的 / 我的订单空态；`typecheck`/`lint`/`build:weapp` 通过，待连本地后端走通
 - ✅ M3 微信登录与会员历史订单：`Taro.login` → 登录/登出、会话内绑定与解绑（共享购物车不丢）、首页与「我的」真实登录态、最近订单、历史订单分页、会员 401 只清会员态；后端接口与迁移见 `apps/api/migrations/0035_consumer_members.sql`，微信后台需配置 `WECHAT_MINI_APPID` / `WECHAT_MINI_SECRET` 与 request 合法域名
 - ✅ M1：`@restaurant/ui-react` 基座建立并接入弹层/步进器/状态视图；本机 PostgreSQL 14 + Redis 6 已配置，`consumer-auth` / `consumer-ordering` / `qr-open-session` 集成测试 34 项通过
-- ✅ M4 实时通道：`consumer-core/socketio.ts` 编解码 + `platform/realtime.ts` 直连 Socket.IO v4；事件失效（菜单变更同时失效 menu+cart）、每次 connected 全量失效、断线轮询兜底、切后台暂停轮询、菜单页实时状态指示
+- ✅ M4 实时通道：`consumer-core/socketio.ts` 编解码 + `platform/realtime.ts` 直连 Socket.IO v4；事件失效（菜单变更 menu+cart、门店公开配置变更 session+menu+cart，与 H5 共用映射）、每次 connected 全量失效、断线轮询兜底、切后台暂停轮询、菜单页实时状态指示
 - ✅ M5 组件与视觉资源：全部交互组件迁移 `@restaurant/ui-react`；Tab 图标与默认头像资源就绪
 - ⏳ 待下一阶段：6 套主题视觉走查、隐私合规/合法域名配置、真机与开发者工具联调验收；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与 request/socket 合法域名

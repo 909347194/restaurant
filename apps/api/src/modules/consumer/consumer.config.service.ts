@@ -27,6 +27,7 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
+import { emitConsumerStoreUpdated } from "../../infra/socket/socket.gateway.js";
 import { assertPermission, assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { storeRepo } from "../store/store.repo.js";
 import { storeConsumerSettings, storeConsumerSettingsRevisions, type StoreConsumerSettingsRow } from "./consumer.table.js";
@@ -265,7 +266,7 @@ export async function updateStoreConsumerSettings(
   const { operator, store } = await currentOperatorStore(storeId);
   const before = await loadStoreConsumerSettings(storeId);
   const next = buildNextSnapshot(before, input);
-  return persistSettingsSnapshot(
+  const saved = await persistSettingsSnapshot(
     storeId,
     store.name,
     operator,
@@ -274,6 +275,9 @@ export async function updateStoreConsumerSettings(
     canBrand ? "HQ" : "STORE",
     null,
   );
+  // 事务已提交：通知本店全部在线顾客壳（H5 与各端小程序同房间，同一事件口径）
+  emitConsumerStoreUpdated(storeId);
+  return saved;
 }
 
 function mapRevisionRow(row: typeof storeConsumerSettingsRevisions.$inferSelect): ConsumerSettingsRevision {
@@ -332,7 +336,7 @@ export async function rollbackStoreConsumerSettings(
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "历史版本快照无效，无法回滚", 400);
   }
   const before = await loadStoreConsumerSettings(storeId);
-  return persistSettingsSnapshot(
+  const saved = await persistSettingsSnapshot(
     storeId,
     store.name,
     operator,
@@ -341,4 +345,6 @@ export async function rollbackStoreConsumerSettings(
     "ROLLBACK",
     `回滚至 v${revision.version}`,
   );
+  emitConsumerStoreUpdated(storeId);
+  return saved;
 }

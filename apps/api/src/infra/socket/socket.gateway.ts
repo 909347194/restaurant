@@ -345,6 +345,18 @@ export function emitConsumerMenuChanged(storeId: string): void {
 }
 
 /**
+ * 门店公开配置变更通知（管理端改主题/模板/公告/开关或基础资料后调用）。
+ * 同一门店 Room 内所有平台的顾客壳（H5/微信/支付宝/抖音小程序）都会同步失效 session/menu/cart。
+ */
+export function emitConsumerStoreUpdated(storeId: string): void {
+  if (!io) return;
+  io.to(consumerStoreRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_STORE_UPDATED, {
+    storeId,
+    at: new Date().toISOString(),
+  });
+}
+
+/**
  * 新任务/补打任务的实时下发。
  * 只把「本店在线客户端声明可处理的打印机」对应的 PENDING 置 SENT 并精确投递：
  * - 源头过滤：dispatchPending 只取在线编码并集，无人能打的任务保持 PENDING 等重连补发；

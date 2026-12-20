@@ -40,7 +40,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
-import { emitConsumerMenuChanged } from "../../infra/socket/socket.gateway.js";
+import { emitConsumerMenuChanged, emitConsumerStoreUpdated } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
@@ -455,9 +455,12 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
       }
       return row;
     });
+    emitConsumerStoreUpdated(id);
     return toStore(updated!);
   }
-  return toStore((await storeRepo.updateById(id, patch))!);
+  const updated = toStore((await storeRepo.updateById(id, patch))!);
+  emitConsumerStoreUpdated(id);
+  return updated;
 }
 
 /** 品牌层菜单变更影响所有营业门店：逐店通知在线顾客刷新菜单（无 Socket 连接时静默忽略） */

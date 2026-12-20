@@ -14,6 +14,9 @@ export function mapRealtimeEvent(event: string): ConsumerRealtimeScope[] | null 
     case SOCKET_EVENTS.CONSUMER_MENU_CHANGED:
       // 菜单变化同时影响购物车行的可售状态与算价（售罄/下架/规格选项/改价），两者一起失效
       return ["menu", "cart"];
+    case SOCKET_EVENTS.CONSUMER_STORE_UPDATED:
+      // 门店公开配置/基础资料变更：主题模板、公告、点单开关、名称地址等同时影响会话与菜单/购物车
+      return ["session", "menu", "cart"];
     default:
       return null;
   }

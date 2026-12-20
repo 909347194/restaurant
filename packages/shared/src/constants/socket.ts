@@ -21,6 +21,8 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_ORDER_UPDATED: "consumer:order:updated",
   /** 顾客端：门店菜单变更（改价/沽清/上下架），前端失效重拉 */
   CONSUMER_MENU_CHANGED: "consumer:menu:changed",
+  /** 顾客端：门店公开配置/基础资料变更（主题/模板/公告/开关/名称/地址等），全平台顾客壳同步刷新 */
+  CONSUMER_STORE_UPDATED: "consumer:store:updated",
   /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
   CONSUMER_ORDER_CREATED: "consumer:order:created",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */

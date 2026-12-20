@@ -145,6 +145,7 @@ describe("实时事件映射与查询键", () => {
     expect(mapRealtimeEvent(SOCKET_EVENTS.CONSUMER_SESSION_UPDATED)).toEqual(["session", "cart"]);
     expect(mapRealtimeEvent(SOCKET_EVENTS.CONSUMER_ORDER_UPDATED)).toEqual(["session", "cart"]);
     expect(mapRealtimeEvent(SOCKET_EVENTS.CONSUMER_MENU_CHANGED)).toEqual(["menu", "cart"]);
+    expect(mapRealtimeEvent(SOCKET_EVENTS.CONSUMER_STORE_UPDATED)).toEqual(["session", "menu", "cart"]);
     expect(mapRealtimeEvent("unknown")).toBeNull();
   });
 
