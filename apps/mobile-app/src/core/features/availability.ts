@@ -115,9 +115,9 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   salesReport: {
     label: "经营数据",
-    app: "pending",
+    app: "ready",
     backend: "ready",
-    note: "接口已就绪（/reports/sales，门店管理层按数据范围可见），App 端图表待实现。",
+    note: "App 经营数据页已上线（只读）：GET /reports/sales 按 report:sales:read + 组织子树范围过滤，支持近 7 天/近 30 天/本月/上月快捷区间；展示净销售额（已扣退款与折扣）与原始流水、订单数、客单价，自绘柱状趋势图（默认高亮峰值日，点柱切换），多店视角追加门店对比，商品排行取前 8。无权限的角色看到明确的「没有查看权限」而不是空表。",
   },
 };
 

@@ -15,8 +15,8 @@ import type { FeatureKey } from "@/src/core/features/availability";
 import {
   canManageSchedule,
   canUsePos,
+  canViewSalesReport,
   isHeadquarters,
-  isStoreManagement,
 } from "@/src/core/permissions/access";
 
 /**
@@ -125,12 +125,13 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   {
     key: "salesReport",
     title: "经营数据",
-    description: "本店销售与客单概览",
+    description: "销售趋势、客单价、商品排行",
     icon: BarChart3,
     href: "/reports",
     feature: "salesReport",
     group: "me",
-    visible: isStoreManagement,
+    // 与后端 report:sales:read 同口径：门店管理层 + 财务/总部（跨店视角）
+    visible: canViewSalesReport,
   },
   {
     key: "payroll",

@@ -56,6 +56,19 @@ export function canManageSchedule(user: AuthUser | null): boolean {
   ]);
 }
 
+/**
+ * 经营数据（销售报表）。
+ * 后端是 report:sales:read（财务 / 超管 / 门店管理层）；旧令牌没下发 permissions 时
+ * 回退到「门店管理层或总部职能」这条同一口径的角色线，不放宽也不收紧。
+ */
+export function canViewSalesReport(user: AuthUser | null): boolean {
+  if (!user) return false;
+  if (user.permissions && user.permissions.length > 0) {
+    return hasPermission(user, PERMISSIONS.REPORT_SALES_READ);
+  }
+  return isStoreManagement(user) || isHeadquarters(user);
+}
+
 /** 门店管理层（店长/经理/厨师长/副厨师长）：可见经营入口 */
 export function isStoreManagement(user: AuthUser | null): boolean {
   return hasAnyRole(user, STORE_MANAGEMENT_ROLES);
