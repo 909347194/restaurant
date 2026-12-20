@@ -21,12 +21,6 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: "经营概览", group: "工作台" },
   },
   {
-    path: "change-password",
-    name: "change-password",
-    component: () => import("@/modules/auth/views/ChangePasswordView.vue"),
-    meta: { title: "修改密码", hidden: true },
-  },
-  {
     // 我的档案：不设 roles/permissions——任何已登录、已改密员工可见（接口侧零参数只返回本人）
     path: "profile",
     name: "my-profile",
@@ -255,6 +249,15 @@ export const routes: RouteRecordRaw[] = [
     name: "login",
     component: () => import("@/modules/auth/views/LoginView.vue"),
     meta: { title: "登录", requiresAuth: false, hidden: true },
+  },
+  {
+    // 修改密码：独立布局（不进 AdminLayout）。否则强制改密期间后台布局仍会挂载并预取
+    // /store/stores 等接口，密码未改前的受限令牌会吃 403 并把错误缓存进门店查询，
+    // 改密成功后顶栏拿不到门店列表（单店徽标 / 运营页门店下拉全空）。
+    path: "/change-password",
+    name: "change-password",
+    component: () => import("@/modules/auth/views/ChangePasswordView.vue"),
+    meta: { title: "修改密码", requiresAuth: true, hidden: true },
   },
   {
     path: "/",

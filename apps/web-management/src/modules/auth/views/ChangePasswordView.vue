@@ -58,7 +58,9 @@ const onSubmit = handleSubmit(async (values) => {
 </script>
 
 <template>
-  <section class="mx-auto max-w-md space-y-4">
+  <!-- 独立布局页（不套 AdminLayout）：强制改密期间不预取后台接口、不展示侧边菜单 -->
+  <div class="flex min-h-screen items-center justify-center bg-muted/40 p-4">
+  <section class="w-full max-w-md space-y-4">
     <div>
       <h2 class="text-lg font-semibold">修改密码</h2>
       <p v-if="authStore.user?.mustChangePassword" class="text-xs text-muted-foreground">
@@ -96,4 +98,5 @@ const onSubmit = handleSubmit(async (values) => {
       </button>
     </form>
   </section>
+  </div>
 </template>

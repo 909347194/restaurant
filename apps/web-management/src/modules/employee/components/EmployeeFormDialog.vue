@@ -43,55 +43,6 @@ const submitError = ref("");
 const attempted = ref(false);
 const queryClient = useQueryClient();
 
-/** 财务指定门店范围（独立于 vee-validate 表单，提交时合并进契约值） */
-const scopeStoreIds = ref<string[]>([]);
-const storesQuery = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
-const activeStores = computed(() =>
-  (storesQuery.data.value ?? []).filter((s) => s.status === "ACTIVE"),
-);
-const isFinance = computed(() => (roles.value ?? []).includes(ROLE_CODES.FINANCE));
-const isSuperAdmin = computed(() => (roles.value ?? []).includes(ROLE_CODES.SUPER_ADMIN));
-
-/**
- * 账号级权限例外：默认「按角色」，切到「自定义」才写例外。
- * 角色基线由服务端按当前角色实时算（与鉴权同一份配置），不信任前端静态矩阵。
- */
-const overrideMode = ref<"role" | "custom">("role");
-const permissionGrants = ref<PermissionCode[]>([]);
-const permissionRevokes = ref<PermissionCode[]>([]);
-const rolesKey = computed(() => [...(roles.value ?? [])].sort().join(","));
-const roleBaselineQuery = useQuery({
-  queryKey: computed(() => ["role-permissions", rolesKey.value]),
-  queryFn: () => permissionApi.rolePermissions(roles.value ?? []),
-  enabled: computed(() => (roles.value?.length ?? 0) > 0),
-});
-const roleBaseline = computed(() => roleBaselineQuery.data.value?.permissions ?? []);
-/** 超管是全量角色：例外无意义且易误配，直接禁用自定义 */
-const overrideDisabled = computed(() => isSuperAdmin.value);
-
-/**
- * 角色变了，基线也变：把已不成立的例外剪掉（授予的码现在角色自带 / 收回的码已不在基线），
- * 免得界面上挂着「收回 −1」却什么都没收回。后端计算本身是幂等的，这里只是让配置口径干净。
- */
-watch(roleBaseline, (baseline) => {
-  if (!roleBaselineQuery.isSuccess.value) return;
-  const base = new Set(baseline);
-  const nextGrants = permissionGrants.value.filter((p) => !base.has(p));
-  const nextRevokes = permissionRevokes.value.filter((p) => base.has(p));
-  if (nextGrants.length !== permissionGrants.value.length) permissionGrants.value = nextGrants;
-  if (nextRevokes.length !== permissionRevokes.value.length) permissionRevokes.value = nextRevokes;
-});
-
-watch(
-  overrideDisabled,
-  (disabled) => {
-    if (!disabled) return;
-    overrideMode.value = "role";
-    permissionGrants.value = [];
-    permissionRevokes.value = [];
-  },
-  { immediate: true },
-);
 /** 总部职能线（超管/财务）不绑定任何门店 */
 const isHqSelected = computed(() => (roles.value ?? []).some((r) => isHqRole(r)));
 function toggleScopeStore(id: string) {
@@ -173,6 +124,56 @@ const [bankCardNo, bankCardAttrs] = defineField("bankCardNo");
 const [bankName, bankNameAttrs] = defineField("bankName");
 const [remark, remarkAttrs] = defineField("remark");
 const [initialPassword, passwordAttrs] = defineField("initialPassword");
+
+/** 财务指定门店范围（独立于 vee-validate 表单，提交时合并进契约值） */
+const scopeStoreIds = ref<string[]>([]);
+const storesQuery = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
+const activeStores = computed(() =>
+  (storesQuery.data.value ?? []).filter((s) => s.status === "ACTIVE"),
+);
+const isFinance = computed(() => (roles.value ?? []).includes(ROLE_CODES.FINANCE));
+const isSuperAdmin = computed(() => (roles.value ?? []).includes(ROLE_CODES.SUPER_ADMIN));
+
+/**
+ * 账号级权限例外：默认「按角色」，切到「自定义」才写例外。
+ * 角色基线由服务端按当前角色实时算（与鉴权同一份配置），不信任前端静态矩阵。
+ */
+const overrideMode = ref<"role" | "custom">("role");
+const permissionGrants = ref<PermissionCode[]>([]);
+const permissionRevokes = ref<PermissionCode[]>([]);
+const rolesKey = computed(() => [...(roles.value ?? [])].sort().join(","));
+const roleBaselineQuery = useQuery({
+  queryKey: computed(() => ["role-permissions", rolesKey.value]),
+  queryFn: () => permissionApi.rolePermissions(roles.value ?? []),
+  enabled: computed(() => (roles.value?.length ?? 0) > 0),
+});
+const roleBaseline = computed(() => roleBaselineQuery.data.value?.permissions ?? []);
+/** 超管是全量角色：例外无意义且易误配，直接禁用自定义 */
+const overrideDisabled = computed(() => isSuperAdmin.value);
+
+/**
+ * 角色变了，基线也变：把已不成立的例外剪掉（授予的码现在角色自带 / 收回的码已不在基线），
+ * 免得界面上挂着「收回 −1」却什么都没收回。后端计算本身是幂等的，这里只是让配置口径干净。
+ */
+watch(roleBaseline, (baseline) => {
+  if (!roleBaselineQuery.isSuccess.value) return;
+  const base = new Set(baseline);
+  const nextGrants = permissionGrants.value.filter((p) => !base.has(p));
+  const nextRevokes = permissionRevokes.value.filter((p) => base.has(p));
+  if (nextGrants.length !== permissionGrants.value.length) permissionGrants.value = nextGrants;
+  if (nextRevokes.length !== permissionRevokes.value.length) permissionRevokes.value = nextRevokes;
+});
+
+watch(
+  overrideDisabled,
+  (disabled) => {
+    if (!disabled) return;
+    overrideMode.value = "role";
+    permissionGrants.value = [];
+    permissionRevokes.value = [];
+  },
+  { immediate: true },
+);
 
 function fillForm() {
   const e = props.employee;
