@@ -3,7 +3,8 @@
  * - 持久化：loginAt 随会话落盘、登出/清会话一并删除、文件权限 0600、safeStorage 不可用降级明文；
  * - 登出：主进程带 Cookie 调 /auth/logout 吊销 refresh token 后清本地；
  * - 续期分级：401 → expired（清会话）；网络异常 / 5xx → transient（退避重试后保留会话）；成功轮换不触发吊销；
- * - 重新登录/解锁换新令牌 → 自动吊销被替换的旧 refresh token。
+ * - 重新登录/解锁换新令牌 → 自动吊销被替换的旧 refresh token；
+ * - 身份快照：/auth/me 下发的门店、角色与权限码随 auth:bootstrap 交给独立窗口做自检。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -170,6 +171,42 @@ describe("AuthSession", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await promise).toEqual({ token: null, reason: "transient" });
     expect(session.isAuthenticated()).toBe(true);
+  });
+
+  it("身份快照：/auth/me 的门店、角色与权限码随 getIdentity 返回，供独立窗口自检", async () => {
+    const { session, calls } = make(async (url) => {
+      if (url.endsWith("/auth/refresh")) {
+        return new Response(JSON.stringify({ code: 0, data: { accessToken: "a.b.c" } }), { status: 200 });
+      }
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              id: "u1",
+              employeeNo: "E001",
+              name: "张店长",
+              storeId: "store-1",
+              roles: ["STORE_MANAGER"],
+              permissions: ["menu:store:write", "menu:price:write"],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+    session.captureFromResponseHeaders({ "set-cookie": ["rm_refresh_token=token-1; Path=/; HttpOnly"] });
+
+    const identity = await session.getIdentity();
+    expect(identity).toEqual({
+      storeId: "store-1",
+      name: "张店长",
+      employeeNo: "E001",
+      roles: ["STORE_MANAGER"],
+      permissions: ["menu:store:write", "menu:price:write"],
+    });
+    expect(calls.some((c) => c.url.endsWith("/auth/me"))).toBe(true);
   });
 
   it("重新登录/解锁换到新的 refresh token：自动吊销被替换的旧 token（不留孤儿会话）", async () => {

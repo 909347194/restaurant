@@ -550,13 +550,21 @@ function registerIpcHandlers(): void {
     requireAuth().markLogin();
   });
   handle(IPC_CHANNELS.authGetLoginAt, () => requireAuth().getLoginAt());
-  // 第二屏引导：只把短期 access token 与门店身份交给渲染层，不暴露 refresh token
+  // 独立窗口引导：只把短期 access token 与设备身份（含角色/权限码）交给渲染层，不暴露 refresh token
   handle(IPC_CHANNELS.authBootstrap, async () => {
     const token = await requireAuth().getAccessToken();
     const identity = await requireAuth().getIdentity();
     return {
       token,
-      identity: identity ? { storeId: identity.storeId, name: identity.name } : null,
+      identity: identity
+        ? {
+            storeId: identity.storeId,
+            name: identity.name,
+            employeeNo: identity.employeeNo,
+            roles: identity.roles,
+            permissions: identity.permissions,
+          }
+        : null,
     };
   });
 
