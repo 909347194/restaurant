@@ -38,8 +38,12 @@ const VARIANT_META: Record<AppVariant, { bundleSuffix: string; displayName: stri
 };
 
 const DEV_API_BASE_URL = "http://127.0.0.1:3000/api/v1";
-/** 本机跑 web-consumer 时的默认地址（apps/web-consumer 开发端口 5175） */
-const DEV_CONSUMER_APP_URL = "http://127.0.0.1:5175";
+/**
+ * 本机跑 web-consumer 时的默认地址。必须用 localhost 而不是 127.0.0.1：
+ * 后端 CONSUMER_APP_BASE_URL 的默认值是 http://localhost:5175，签发的桌码 scanUrl
+ * 也用它；App 的同源校验按 host 字面量比较，写成 127.0.0.1 会把本机桌码判成"外站码"。
+ */
+const DEV_CONSUMER_APP_URL = "http://localhost:5175";
 
 const meta = VARIANT_META[APP_VARIANT];
 

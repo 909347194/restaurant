@@ -8,8 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev",
+    "build": "turbo run build --filter=!@restaurant/mobile-app",
+    "dev": "turbo run dev --filter=!@restaurant/mobile-app",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "test": "turbo run test",

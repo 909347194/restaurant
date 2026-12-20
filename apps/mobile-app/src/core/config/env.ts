@@ -21,7 +21,9 @@ const extraSchema = z.object({
 const parsed = extraSchema.safeParse(Constants.expoConfig?.extra ?? {});
 
 if (!parsed.success) {
-  const details = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("；");
+  const details = parsed.error.issues
+    .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+    .join("；");
   throw new Error(`应用配置无效（app.config.ts → extra）：${details}`);
 }
 
@@ -33,6 +35,7 @@ export const env = {
 /** 结构化日志出口：开发期打点，生产期只保留 warn 以上，避免泄漏敏感上下文 */
 export const logger = {
   debug(...args: unknown[]): void {
+    // eslint-disable-next-line no-console -- 开发期调试日志，生产期不上报
     if (env.isDev) console.log("[mobile]", ...args);
   },
   warn(...args: unknown[]): void {
