@@ -22,6 +22,7 @@ import { payrollApi, payrollKeys } from "../api";
 import {
   currentMonth,
   formatAmount,
+  formatDeduction,
   formatMonthTitle,
   formatPaidAt,
   shiftMonth,
@@ -46,7 +47,7 @@ function ItemGroup({
           {PAYROLL_ITEM_KIND_LABELS[kind]}（{items.length}）
         </Text>
         <Text className="text-muted-foreground text-[11px]">
-          {deduction ? `合计 -${formatAmount(total)}` : `合计 ${formatAmount(total)}`}
+          {deduction ? `合计 ${formatDeduction(total)}` : `合计 ${formatAmount(total)}`}
         </Text>
       </View>
       <View className="border-border/70 bg-card mt-2 overflow-hidden rounded-2xl border">
@@ -65,7 +66,7 @@ function ItemGroup({
                 deduction ? "text-muted-foreground" : "text-foreground",
               )}
             >
-              {deduction ? `-${formatAmount(item.amount)}` : formatAmount(item.amount)}
+              {deduction ? formatDeduction(item.amount) : formatAmount(item.amount)}
             </Text>
           </View>
         ))}
@@ -110,7 +111,7 @@ function StatementBody({ statement }: { statement: PayrollStatement }) {
           <View className="flex-1">
             <Text className="text-[11px] text-white/70">扣款合计</Text>
             <Text className="mt-0.5 text-[14px] font-semibold text-white tabular-nums">
-              −¥{formatAmount(statement.deductionAmount)}
+              -¥{formatAmount(statement.deductionAmount)}
             </Text>
           </View>
           <View className="flex-1 items-end">
