@@ -46,6 +46,8 @@ export const PERMISSIONS = {
   KDS_ACCESS: "kds:access",
   // 排班管理（店长 / 厨师长）：设置本店员工每天的班次与休息（副厨师长经继承获得）
   SCHEDULE_MANAGE: "schedule:manage",
+  // 公告发布（仅 Web 管理后台）：员工 App 只读，店长/厨师长等门店角色一律不能发
+  ANNOUNCEMENT_PUBLISH: "announcement:publish",
   // 日结
   SETTLEMENT_LOCK: "settlement:lock",
   SETTLEMENT_READ: "settlement:read",
@@ -127,6 +129,8 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
   }
   // 总部配置写：仅超管（由原 18 处硬编码 ROLE_CODES.SUPER_ADMIN 收敛而来）
   grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.STORE_CONFIG_WRITE);
+  // 公告发布：仅超管（用户口径：公告只在 Web 管理后台发，店长不能发；可通过账号权限例外单独授予）
+  grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.ANNOUNCEMENT_PUBLISH);
 
   // 排班管理（用户口径：店长与厨师长设置本店排班与休息；副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）
   for (const role of [
@@ -260,6 +264,7 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
   [PERMISSIONS.PRINT_MANAGE]: "打印管理",
   [PERMISSIONS.KDS_ACCESS]: "后厨大屏查看",
   [PERMISSIONS.SCHEDULE_MANAGE]: "排班管理",
+  [PERMISSIONS.ANNOUNCEMENT_PUBLISH]: "公告发布",
   [PERMISSIONS.SETTLEMENT_LOCK]: "日结锁定",
   [PERMISSIONS.SETTLEMENT_READ]: "日结单查看",
   [PERMISSIONS.POS_FLOOR_WRITE]: "开台点单",
@@ -276,7 +281,11 @@ export const PERMISSION_GROUPS = [
   {
     key: "hq",
     label: "总部配置",
-    permissions: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.STORE_CONFIG_WRITE],
+    permissions: [
+      PERMISSIONS.EMPLOYEE_MANAGE,
+      PERMISSIONS.STORE_CONFIG_WRITE,
+      PERMISSIONS.ANNOUNCEMENT_PUBLISH,
+    ],
   },
   {
     key: "finance",

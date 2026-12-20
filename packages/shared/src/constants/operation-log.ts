@@ -18,6 +18,8 @@ export const OPERATION_LOG_ACTION_TYPES = [
   "CONSUMER_CONFIG_CHANGE",
   "EMPLOYEE_CHANGE",
   "SCHEDULE_CHANGE",
+  "ANNOUNCEMENT_PUBLISH",
+  "ANNOUNCEMENT_REVOKE",
 ] as const;
 export type OperationLogActionType = (typeof OPERATION_LOG_ACTION_TYPES)[number];
 
@@ -35,6 +37,8 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
   CONSUMER_CONFIG_CHANGE: "顾客点单配置变更",
   EMPLOYEE_CHANGE: "员工档案变更",
   SCHEDULE_CHANGE: "排班变更",
+  ANNOUNCEMENT_PUBLISH: "发布公告",
+  ANNOUNCEMENT_REVOKE: "撤回公告",
 };
 
 /** 操作对象类型：统一由各业务模块登记，便于按「是什么被改」检索。 */
@@ -47,6 +51,7 @@ export const OPERATION_LOG_TARGET_TYPES = [
   "STORE",
   "EMPLOYEE",
   "SCHEDULE",
+  "ANNOUNCEMENT",
   "OTHER",
 ] as const;
 export type OperationLogTargetType = (typeof OPERATION_LOG_TARGET_TYPES)[number];
@@ -60,6 +65,7 @@ export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string>
   STORE: "门店",
   EMPLOYEE: "员工",
   SCHEDULE: "排班",
+  ANNOUNCEMENT: "公告",
   OTHER: "其他",
 };
 

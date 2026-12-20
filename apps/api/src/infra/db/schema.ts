@@ -16,4 +16,5 @@ export * from "../../modules/dish/dish.table.js";
 export * from "../../modules/chat/chat.table.js";
 export * from "../../modules/schedule/schedule.table.js";
 export * from "../../modules/payroll/payroll.table.js";
+export * from "../../modules/announcement/announcement.table.js";
 export * from "../../modules/attendance/attendance.table.js";

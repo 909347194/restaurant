@@ -15,6 +15,7 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   SOCKET_EVENTS,
+  type Announcement,
   type StoreChatMessage,
   type StoreChatMessageList,
 } from "@restaurant/shared";
@@ -29,6 +30,8 @@ import { Screen } from "@/src/core/ui/screen";
 import { connectStaffSocket, type RealtimeStatus } from "@/src/core/realtime/socket";
 import { cn } from "@/lib/utils";
 import { chatApi, chatKeys } from "../api";
+import { AnnouncementBanner } from "@/src/modules/announcement/components/announcement-banner";
+import { AnnouncementDetailSheet } from "@/src/modules/announcement/components/announcement-detail-sheet";
 import { ChatMessageBubble } from "../components/message-bubble";
 import { NameAvatar } from "../components/name-avatar";
 import { needsTimeDivider, newClientMsgId } from "../lib/format";
@@ -77,6 +80,7 @@ export function StoreChatScreen() {
   const storeId = user?.storeId ?? null;
 
   const [draft, setDraft] = useState("");
+  const [openedAnnouncements, setOpenedAnnouncements] = useState<Announcement[]>([]);
   const [sendError, setSendError] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [refreshing, setRefreshing] = useState(false);
@@ -292,6 +296,9 @@ export function StoreChatScreen() {
           </Pressable>
         </View>
 
+        {/* 群聊顶部悬浮公告条（管理后台发布，带时效；没有生效公告时不占位） */}
+        <AnnouncementBanner onOpen={setOpenedAnnouncements} />
+
         <KeyboardAvoidingView
           className="flex-1"
           behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -479,6 +486,10 @@ export function StoreChatScreen() {
           )}
         </KeyboardAvoidingView>
       </View>
+      <AnnouncementDetailSheet
+        items={openedAnnouncements}
+        onClose={() => setOpenedAnnouncements([])}
+      />
     </Screen>
   );
 }

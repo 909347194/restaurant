@@ -28,6 +28,7 @@ import { rbacRouter } from "./modules/rbac/rbac.route.js";
 import { reportRouter } from "./modules/report/report.index.js";
 import { scheduleRouter } from "./modules/schedule/schedule.index.js";
 import { payrollRouter } from "./modules/payroll/payroll.index.js";
+import { announcementRouter } from "./modules/announcement/announcement.index.js";
 import { attendanceRouter } from "./modules/attendance/attendance.index.js";
 import { stockRouter } from "./modules/stock/stock.index.js";
 import { settlementRouter } from "./modules/settlement/settlement.index.js";
@@ -90,6 +91,7 @@ export function createApp(): Express {
   app.use(`${api}/chat`, chatRouter);
   app.use(`${api}/schedules`, scheduleRouter);
   app.use(`${api}/payroll`, payrollRouter);
+  app.use(`${api}/announcements`, announcementRouter);
   app.use(`${api}/attendance`, attendanceRouter);
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

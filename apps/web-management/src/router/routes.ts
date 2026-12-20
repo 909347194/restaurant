@@ -5,6 +5,7 @@
  */
 import type { RouteRecordRaw } from "vue-router";
 import {
+  PERMISSIONS,
   PAGE_ACCESS,
   PAGE_ACCESS_PERMISSION,
   PAGE_VISIBILITY,
@@ -36,6 +37,17 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       group: "人员管理",
       roles: [...PAGE_ACCESS.employees],
       permissions: PAGE_ACCESS_PERMISSION.employees,
+    },
+  },
+  {
+    // 公告管理：只在管理后台发布 → 员工 App 群聊顶部时效悬浮条（默认仅超管 announcement:publish）
+    path: "announcements",
+    name: "announcements",
+    component: () => import("@/modules/announcement/views/AnnouncementView.vue"),
+    meta: {
+      title: "公告管理",
+      group: "人员管理",
+      permissions: PERMISSIONS.ANNOUNCEMENT_PUBLISH,
     },
   },
   {
