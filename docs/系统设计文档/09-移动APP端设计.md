@@ -1,6 +1,6 @@
 # 移动 APP 端设计
 
-> 定位：**每个员工人手一个的原生 RN 应用**，一个 APP 承载两种能力——员工模式与点单模式。状态：规划。
+> 定位：**每个员工人手一个的原生 RN 应用**，一个 APP 承载两种能力——员工模式与点单模式。状态：骨架已落地（M0：工程骨架 + 点单 WebView 壳，见 `apps/mobile-app`）。
 > 端总览见《餐饮管理系统架构设计》8.1、8.3；门店群规则见《业务场景与领域设计》3.1。
 
 ## 1. 基本信息
@@ -10,8 +10,8 @@
 | 定位 | 员工端（员工模式）+ 顾客端（点单模式），同处一应用 |
 | 端（应用） | 移动 APP（原生 React Native） |
 | 使用者 | 每个员工；点单模式下顾客/店员也可用 |
-| 技术栈 | 原生 React Native + TypeScript（不经 Taro） |
-| 状态 | 规划 |
+| 技术栈 | React Native 0.85 + Expo SDK 56（托管工作流）+ TypeScript；expo-router + NativeWind v4 + React Native Reusables；EAS Build 分发 |
+| 状态 | 骨架已落地（M0）；业务能力按里程碑推进 |
 | 总览表对应行 | 员工端 · 移动 APP 的员工模式；顾客端 · 移动 APP 的点单模式 |
 
 ## 2. 定位与职责
@@ -30,6 +30,7 @@
 
 - 与 `web-consumer`、小程序同类：看菜单、加购、下单、叫号、看订单进度（见《系统架构设计》8.2）。
 - 顾客、店员都可在应用内切换使用——"员工端 + 顾客点单端"是定位不同、同处一应用的两套能力。
+- **实现口径（2026-12-20 决策）**：点单模式在 App 内是 **WebView 壳**——原生扫码（expo-camera）→ 同源校验 → 加载 `web-consumer` H5 的 `/scan?storeId=&tableId=&sig=`；点单界面只有一套（不复制第二套 UI）。游客令牌留在 WebView 内，与员工令牌物理隔离。详见 `docs/design/2026-12-20-移动APP工程结构与信息架构设计.md` §9。
 
 ## 3. 边界：明确不做什么
 
@@ -56,12 +57,13 @@
 
 - **`apps/api` 是唯一事实源**：员工、订单、门店群等所有读写只走 `api`，与其他端不直连。
 - `packages/shared`：点餐业务层、角色/权限口径、Zod schema 与顾客端共用；门店群规则复用 `resolveStoreScope()` 的 `crossStore` 判定。
-- `packages/api-client`：类型化接口与统一响应/错误出口。
+- 点单界面经 WebView 直接复用 `web-consumer`（`packages/consumer-core` 由 web-consumer 消费，App 不直接依赖）。
+- `packages/api-client`：类型化接口与统一响应/错误出口（当前仍为占位；各端消费 `packages/shared` 的契约类型）。
 - Socket.IO：门店群消息走门店 Room；订单进度走桌会话 Room。
 - 原生适配：定位、推送等 RN 原生模块只在 APP 壳内实现。
 
 ## 6. 落地状态与相关文档
 
-- 代码：`apps/mobile-app`（规划，尚未创建）。
+- 代码：`apps/mobile-app` 已创建（M0 工程骨架：三 Tab 信息架构、会话四态、能力登记、点单 WebView 壳）；工程结构与决策见 `docs/design/2026-12-20-移动APP工程结构与信息架构设计.md`。
 - 门店群设计稿：`docs/design/2026-12-20-移动APP门店群自动建群设计.md`（含现状基线、缺口、接口/表设计、事件映射、安全边界与待评审项）。
 - 依赖的前置能力：员工角色与门店归属数据、门店群消息通道、点单模式接口（同顾客端）。
