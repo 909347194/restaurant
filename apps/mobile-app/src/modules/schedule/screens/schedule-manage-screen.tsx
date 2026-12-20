@@ -339,13 +339,17 @@ export function ScheduleManageScreen() {
                               accessibilityState={{ selected: active }}
                               onPress={() => chooseShift(employee.id, selectedDate, option.code)}
                               className={`flex-1 items-center rounded-[10px] py-1.5 active:opacity-80 ${
-                                active ? (style ? style.tint : "bg-card") : ""
+                                active
+                                  ? style && option.code !== "REST"
+                                    ? style.tint
+                                    : "bg-card"
+                                  : ""
                               }`}
                             >
                               <Text
                                 className={`text-[12px] font-semibold ${
                                   active
-                                    ? style
+                                    ? style && option.code !== "REST"
                                       ? style.marker
                                       : "text-foreground"
                                     : "text-muted-foreground"
@@ -367,7 +371,7 @@ export function ScheduleManageScreen() {
               {SHIFT_OPTIONS.map((code) => (
                 <View key={code} className={`rounded-full px-2 py-0.5 ${SHIFT_STYLES[code].chip}`}>
                   <Text className={`text-[11px] font-semibold ${SHIFT_STYLES[code].marker}`}>
-                    {shiftShortLabel(code)} = {shiftLabel(code)}
+                    {shiftLabel(code)}
                   </Text>
                 </View>
               ))}

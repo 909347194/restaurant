@@ -104,7 +104,7 @@ export function ScheduleScreen() {
           {SHIFT_OPTIONS.map((code) => (
             <View key={code} className={`rounded-full px-2 py-0.5 ${SHIFT_STYLES[code].chip}`}>
               <Text className={`text-[11px] font-semibold ${SHIFT_STYLES[code].marker}`}>
-                {shiftShortLabel(code)} · {shiftLabel(code)}
+                {shiftLabel(code)}
               </Text>
             </View>
           ))}
