@@ -79,3 +79,46 @@ export const CONSUMER_SESSION_STATUS_LABELS = Object.freeze({
 
 /** 称重菜在顾客端不开放自助下单（展示但引导找服务员） */
 export const CONSUMER_WEIGHTED_ITEM_REASON = "称重菜请找服务员点单";
+
+/** 顾客登录渠道：P0 仅 WECHAT，其余枚举预留（配置好对应 appid/secret 后才启用） */
+export const AUTH_PROVIDERS = ["WECHAT", "ALIPAY", "DOUYIN"] as const;
+export type AuthProvider = (typeof AUTH_PROVIDERS)[number];
+export const AUTH_PROVIDER_LABELS = Object.freeze({
+  WECHAT: "微信",
+  ALIPAY: "支付宝",
+  DOUYIN: "抖音",
+} as const);
+
+/**
+ * 顾客壳/客户端平台：写会话令牌 channel 与订单 client_platform。
+ * 默认 H5（兼容既有网页端点单）；小程序端传自己的平台值。
+ */
+export const CONSUMER_CLIENT_PLATFORMS = [
+  "H5",
+  "WECHAT_MINI",
+  "ALIPAY_MINI",
+  "DOUYIN_MINI",
+] as const;
+export type ConsumerClientPlatform = (typeof CONSUMER_CLIENT_PLATFORMS)[number];
+export const CONSUMER_DEFAULT_CLIENT_PLATFORM: ConsumerClientPlatform = "H5";
+
+export function isConsumerClientPlatform(value: unknown): value is ConsumerClientPlatform {
+  return (
+    typeof value === "string" &&
+    (CONSUMER_CLIENT_PLATFORMS as readonly string[]).includes(value)
+  );
+}
+
+/** 会话 channel → 订单 source 映射：只在服务端按令牌 channel 推导，不信任请求体 */
+export function consumerOrderSourceForChannel(
+  channel: ConsumerClientPlatform,
+): "CUSTOMER_QR" | "CUSTOMER_MINI" {
+  return channel === "H5" ? "CUSTOMER_QR" : "CUSTOMER_MINI";
+}
+
+/** 会员账号令牌有效期（秒）：首页无桌会话也能看跨桌历史订单 */
+export const CONSUMER_MEMBER_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+/** 顾客会员状态 */
+export const CONSUMER_MEMBER_STATUSES = ["ACTIVE", "DISABLED"] as const;
+export type ConsumerMemberStatus = (typeof CONSUMER_MEMBER_STATUSES)[number];

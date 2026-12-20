@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
+  AUTH_PROVIDERS,
   CONSUMER_BRAND_URL_MAX_LENGTH,
   CONSUMER_CART_MAX_QUANTITY,
   CONSUMER_CART_REMARK_MAX_LENGTH,
+  CONSUMER_CLIENT_PLATFORMS,
+  CONSUMER_MEMBER_STATUSES,
   CONSUMER_HERO_TITLE_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
   CONSUMER_TEMPLATE_KEYS,
@@ -216,6 +219,8 @@ export const consumerQrResolveSchema = z.object({
     .min(TABLE_SESSION_PARTY_SIZE_MIN, "人数至少 1 人")
     .max(TABLE_SESSION_PARTY_SIZE_MAX, "人数超出上限")
     .optional(),
+  /** 客户端平台：缺省按 H5 兼容既有网页端点单；小程序传 WECHAT_MINI 等 */
+  clientPlatform: z.enum(CONSUMER_CLIENT_PLATFORMS).optional(),
 });
 export type ConsumerQrResolveInput = z.infer<typeof consumerQrResolveSchema>;
 
@@ -363,3 +368,80 @@ export const consumerSubmitOrderResultSchema = z.object({
   session: consumerSessionSchema,
 });
 export type ConsumerSubmitOrderResult = z.infer<typeof consumerSubmitOrderResultSchema>;
+
+// ---------- 会员登录 / 账号令牌 ----------
+
+export const consumerLoginSchema = z.object({
+  provider: z.enum(AUTH_PROVIDERS),
+  code: z.string().trim().min(1, "缺少登录凭证").max(512, "登录凭证过长"),
+});
+export type ConsumerLoginInput = z.infer<typeof consumerLoginSchema>;
+
+export const consumerMemberSchema = z.object({
+  id: z.string(),
+  status: z.enum(CONSUMER_MEMBER_STATUSES),
+  nickname: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type ConsumerMember = z.infer<typeof consumerMemberSchema>;
+
+/** 登录结果：账号令牌 +（若携带有效桌会话令牌）重新签发带 mid 的会话令牌 */
+export const consumerLoginResultSchema = z.object({
+  memberToken: z.string(),
+  memberExpiresAt: z.string(),
+  member: consumerMemberSchema,
+  guestToken: z.string().nullable(),
+  guestExpiresAt: z.string().nullable(),
+});
+export type ConsumerLoginResult = z.infer<typeof consumerLoginResultSchema>;
+
+/** 登出结果：清除会话令牌里的会员绑定后重新签发；无桌会话时为 null */
+export const consumerLogoutResultSchema = z.object({
+  guestToken: z.string().nullable(),
+  guestExpiresAt: z.string().nullable(),
+});
+export type ConsumerLogoutResult = z.infer<typeof consumerLogoutResultSchema>;
+
+// ---------- 我的订单（会员跨桌历史，账号令牌鉴权） ----------
+
+export const consumerMemberOrdersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(10),
+});
+export type ConsumerMemberOrdersQuery = z.infer<typeof consumerMemberOrdersQuerySchema>;
+
+export const consumerMemberOrderItemSchema = z.object({
+  goodsName: z.string(),
+  quantity: z.number().int(),
+});
+export type ConsumerMemberOrderItem = z.infer<typeof consumerMemberOrderItemSchema>;
+
+export const consumerMemberOrderSchema = z.object({
+  orderId: z.string(),
+  orderNo: z.string(),
+  storeId: z.string(),
+  storeName: z.string(),
+  tableNo: z.string().nullable(),
+  status: z.enum(["CREATED", "PAID", "PREPARING", "COMPLETED", "CANCELLED"]),
+  totalAmount: z.number(),
+  netAmount: z.number(),
+  paidAmount: z.number(),
+  unpaidAmount: z.number(),
+  paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
+  source: z.enum(ORDER_SOURCES),
+  itemCount: z.number().int(),
+  items: z.array(consumerMemberOrderItemSchema),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+});
+export type ConsumerMemberOrder = z.infer<typeof consumerMemberOrderSchema>;
+
+export const consumerMemberOrderPageSchema = z.object({
+  items: z.array(consumerMemberOrderSchema),
+  page: z.number().int(),
+  pageSize: z.number().int(),
+  total: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type ConsumerMemberOrderPage = z.infer<typeof consumerMemberOrderPageSchema>;
