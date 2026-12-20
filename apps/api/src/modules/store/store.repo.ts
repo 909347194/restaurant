@@ -2,7 +2,7 @@
  * store 数据访问：组织单元树（邻接表 + 闭包表）、门店、菜品库、门店菜品。
  * 闭包表维护：新增节点把「所有祖先 + 自己」 Cross Join 写闭包；删除节点先删子树闭包。
  */
-import { and, asc, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type {
   AvailableGoodsQuery,
   ListGoodsQuery,
@@ -150,6 +150,44 @@ export const storeRepo = {
 
   async listAll(): Promise<StoreRow[]> {
     return db.select().from(stores).orderBy(asc(stores.createdAt));
+  },
+
+  /** 是否有「在营且配置了坐标」的门店：没有时考勤无法做距离校验（如实告知，不假装通过） */
+  async hasActiveWithLocation(): Promise<boolean> {
+    const rows = await db
+      .select({ id: stores.id })
+      .from(stores)
+      .where(and(eq(stores.status, "ACTIVE"), isNotNull(stores.location)))
+      .limit(1);
+    return rows.length > 0;
+  },
+
+  /**
+   * 距离给定坐标最近的在营门店（可选半径内）。
+   *
+   * PostGIS 口径：location 是 SRID 4326 的 geometry，转 geography 后
+   * ST_Distance / ST_DWithin 的距离直接是「米」，不用自己算 haversine；
+   * ST_DWithin 走 GIST 索引（idx_stores_location），门店多也不会退化成全表扫描。
+   * 注意 ST_MakePoint 的第一个参数是经度（x），第二个是纬度（y）。
+   */
+  async findNearestStore(
+    point: { latitude: number; longitude: number },
+    maxDistanceM?: number,
+  ): Promise<{ id: string; name: string; distanceMeters: number } | null> {
+    const pointSql = sql`ST_SetSRID(ST_MakePoint(${point.longitude}::double precision, ${point.latitude}::double precision), 4326)::geography`;
+    const distance = sql<number>`ST_Distance(${stores.location}::geography, ${pointSql})`;
+    const conditions = [eq(stores.status, "ACTIVE"), isNotNull(stores.location)];
+    if (maxDistanceM !== undefined) {
+      conditions.push(sql`ST_DWithin(${stores.location}::geography, ${pointSql}, ${maxDistanceM})`);
+    }
+    const rows = await db
+      .select({ id: stores.id, name: stores.name, distance: distance })
+      .from(stores)
+      .where(and(...conditions))
+      .orderBy(distance)
+      .limit(1);
+    const row = rows[0];
+    return row ? { id: row.id, name: row.name, distanceMeters: Number(row.distance) } : null;
   },
 
   async listByIds(ids: string[]): Promise<StoreRow[]> {

@@ -1,5 +1,6 @@
 /** store 模块 Drizzle 表定义：组织树 / 门店 / 品牌商品库 / 门店商品 / 分类 / 分发。 */
 import { sql } from "drizzle-orm";
+import { geometryPoint } from "../../infra/db/columns.js";
 import {
   check,
   index,
@@ -59,6 +60,18 @@ export const stores = pgTable(
     address: varchar("address", { length: 200 }),
     phone: varchar("phone", { length: 20 }),
     businessHours: varchar("business_hours", { length: 100 }),
+    /** 门店坐标（迁移 0037）：考勤打卡围栏用；未配置为 NULL（不谎称校验通过） */
+    latitude: numeric("latitude", { precision: 9, scale: 6 }),
+    longitude: numeric("longitude", { precision: 9, scale: 6 }),
+    /**
+     * PostGIS 点（WGS84 / SRID 4326），由经纬度即时生成：只读，不参与写入。
+     * 空间查询（ST_DWithin / ST_Distance，geography 口径 = 米）走它 + GIST 索引。
+     */
+    location: geometryPoint("location").generatedAlwaysAs(
+      sql`case when latitude is null or longitude is null then null
+          else ST_SetSRID(ST_MakePoint(longitude::double precision, latitude::double precision), 4326)
+      end`,
+    ),
     /** 门店级出单时机（迁移 0024）：ON_ORDER=落单即出后厨单；ON_PAY=收款后出后厨单 */
     kitchenPrintTiming: varchar("kitchen_print_timing", { length: 16 }).notNull().default("ON_ORDER"),
     status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),

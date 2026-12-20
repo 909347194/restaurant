@@ -58,13 +58,23 @@ export const updateOrgUnitSchema = z
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateOrgUnitInput = z.infer<typeof updateOrgUnitSchema>;
 
-
 /** 门店对外联系电话：允许固话（区号-号码）或手机号，空值表示不展示 */
 export const storePhoneSchema = z
   .string()
   .trim()
   .max(20, "联系电话最多 20 字符")
   .regex(/^[0-9+\-() ]{6,20}$/, "联系电话格式不正确（支持手机号或 0xx-xxxxxxx 固话）");
+
+/** 门店纬度：-90 ~ 90（6 位小数 ≈ 0.1 米精度，足够围栏判定） */
+export const storeLatitudeSchema = z
+  .number()
+  .min(-90, "纬度须在 -90 ~ 90 之间")
+  .max(90, "纬度须在 -90 ~ 90 之间");
+/** 门店经度：-180 ~ 180 */
+export const storeLongitudeSchema = z
+  .number()
+  .min(-180, "经度须在 -180 ~ 180 之间")
+  .max(180, "经度须在 -180 ~ 180 之间");
 
 /** 门店（挂在 STORE 类型组织单元上的经营实体） */
 export const storeSchema = z.object({
@@ -74,6 +84,12 @@ export const storeSchema = z.object({
   address: z.string().nullable(),
   phone: z.string().nullable(),
   businessHours: z.string().nullable(),
+  /**
+   * 门店坐标（考勤围栏用）：未配置为 null。
+   * 之所以挂在门店而不是员工：围栏是「这家店在哪」的事实，全店共用一份。
+   */
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
   /** 门店级出单时机：后厨单在落单时出（ON_ORDER）还是收款后出（ON_PAY） */
   kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS),
   status: z.enum(ORG_UNIT_STATUSES),
@@ -104,6 +120,9 @@ export const createStoreSchema = z
     phone: storePhoneSchema.nullable().optional(),
     businessHours: z.string().trim().max(100).nullable().optional(),
     kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
+    /** 门店坐标（WGS84/GCJ02 由采集端决定）：考勤围栏 100m 判定基准；不填则不做距离校验 */
+    latitude: storeLatitudeSchema.nullable().optional(),
+    longitude: storeLongitudeSchema.nullable().optional(),
   })
   .superRefine((v, ctx) => {
     if (v.orgUnitId) return;
@@ -122,6 +141,9 @@ export const updateStoreSchema = z
     address: z.string().trim().max(200).nullable().optional(),
     phone: storePhoneSchema.nullable().optional(),
     businessHours: z.string().trim().max(100).nullable().optional(),
+    /** 门店坐标（WGS84/GCJ02 由采集端决定）：考勤围栏 100m 判定基准；不填则不做距离校验 */
+    latitude: storeLatitudeSchema.nullable().optional(),
+    longitude: storeLongitudeSchema.nullable().optional(),
     /** 出单时机（门店级开关）：店长/经理或超管可改，见 store.service 字段级权限 */
     kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
     status: z.enum(ORG_UNIT_STATUSES).optional(),
