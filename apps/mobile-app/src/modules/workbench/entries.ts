@@ -111,7 +111,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   {
     key: "ordering",
     title: "顾客点单",
-    description: "扫码进入的顾客点单界面",
+    description: "扫码打开顾客点单页（与桌上 H5 同一界面）",
     icon: ScanLine,
     href: "/ordering",
     feature: "ordering",

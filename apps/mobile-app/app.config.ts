@@ -38,6 +38,8 @@ const VARIANT_META: Record<AppVariant, { bundleSuffix: string; displayName: stri
 };
 
 const DEV_API_BASE_URL = "http://127.0.0.1:3000/api/v1";
+/** 本机跑 web-consumer 时的默认地址（apps/web-consumer 开发端口 5175） */
+const DEV_CONSUMER_APP_URL = "http://127.0.0.1:5175";
 
 const meta = VARIANT_META[APP_VARIANT];
 
@@ -80,8 +82,26 @@ function resolveSocketUrl(apiBaseUrl: string): string {
   return (raw || stripApiPath(apiBaseUrl)).replace(/\/+$/, "");
 }
 
+/**
+ * 解析顾客点单页（web-consumer H5）地址。点单模式在 App 内是 WebView 壳：
+ * 只加载这一域名的页面，扫码得到的桌码也必须与它同源。
+ * 与 API 地址同规则：只有 development 有本机默认值，preview / production 缺失即抛错。
+ */
+function resolveConsumerAppUrl(): string {
+  const raw = process.env.EXPO_PUBLIC_CONSUMER_APP_URL?.trim();
+  if (raw) return raw.replace(/\/+$/, "");
+  if (APP_VARIANT !== "development") {
+    throw new Error(
+      `APP_VARIANT=${APP_VARIANT} 缺少 EXPO_PUBLIC_CONSUMER_APP_URL：顾客点单模式需要点单页地址。` +
+        "请在 EAS 构建环境变量或本地 .env.local 中提供（例：https://order.<域名>）。",
+    );
+  }
+  return DEV_CONSUMER_APP_URL;
+}
+
 const apiBaseUrl = resolveApiBaseUrl();
 const socketUrl = resolveSocketUrl(apiBaseUrl);
+const consumerAppUrl = resolveConsumerAppUrl();
 
 /** EAS 项目 ID 由 `eas init` 生成后经 EAS 环境变量注入，不进仓库；未配置时不写空字段 */
 const easProjectId = process.env.EAS_PROJECT_ID?.trim() || undefined;
@@ -150,6 +170,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     [
+      "expo-camera",
+      {
+        // 只扫码，不录音：不申请麦克风权限，审核也少一项说明
+        cameraPermission: "用于扫描桌台二维码进入顾客点单；仅在扫码时使用相机。",
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
+    [
       "expo-notifications",
       {
         // 排班变更、公告、代客点单提醒走推送；图标为纯白剪影
@@ -165,6 +194,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     apiBaseUrl,
     socketUrl,
+    consumerAppUrl,
     appVariant: APP_VARIANT,
     ...(easProjectId ? { eas: { projectId: easProjectId } } : {}),
   },

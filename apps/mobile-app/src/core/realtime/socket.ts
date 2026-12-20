@@ -12,7 +12,8 @@ import { peekAccessToken } from "../auth/token-store";
  * 3. 断线重连由 socket.io 自己负责（指数退避），业务层只订阅事件，不写重连逻辑。
  *
  * App 端目前只用到「门店 Room」的广播（顾客自助下单提醒、KDS 变更）；
- * 顾客点单模式的实时通道由 packages/consumer-core 的适配器单独建立（游客令牌，权限面更小）。
+ * 顾客点单模式在 App 内由 WebView 承载（web-consumer H5），其游客实时通道在 WebView 内部建立，
+ * 与这里的员工连接不是同一条（游客令牌，权限面更小，物理隔离）。
  */
 export type RealtimeStatus = "connected" | "disconnected" | "reconnecting";
 

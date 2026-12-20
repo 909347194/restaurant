@@ -13,6 +13,8 @@ const extraSchema = z.object({
   apiBaseUrl: z.string().url("apiBaseUrl 必须是完整 URL"),
   /** Socket.IO 服务端根地址（不带 /api/v1） */
   socketUrl: z.string().url("socketUrl 必须是完整 URL"),
+  /** 顾客点单页地址（web-consumer H5 根地址，不含 /scan；点单模式 WebView 只加载这一域名） */
+  consumerAppUrl: z.string().url("consumerAppUrl 必须是完整 URL"),
   appVariant: z.enum(["development", "preview", "production"]),
 });
 

@@ -95,9 +95,9 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   ordering: {
     label: "顾客点单",
-    app: "pending",
+    app: "ready",
     backend: "ready",
-    note: "后端 /consumer/* 与 packages/consumer-core 均已就绪；App 端只做壳（适配器 + 单一 UI），不复制 web-consumer 的第二套界面。",
+    note: "App 端是 web-consumer 的 WebView 壳：原生扫码 → 同源校验 → 加载点单页（唯一 UI）；游客令牌留在 WebView 内，与员工令牌隔离。",
   },
   salesReport: {
     label: "经营数据",
