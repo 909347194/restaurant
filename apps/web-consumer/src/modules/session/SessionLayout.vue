@@ -24,13 +24,11 @@ const { token, sessionQuery, session } = useConsumerQueries(sessionId)
 
 const realtimeStatus = ref<'connected' | 'disconnected' | 'reconnecting'>('disconnected')
 let connection: RealtimeConnection | null = null
-let everDisconnected = false
 
 function startRealtime(): void {
   connection?.disconnect()
   connection = null
   realtimeStatus.value = 'disconnected'
-  everDisconnected = false
   if (!token.value || !sessionId.value) return
   connection = connectConsumerRealtime(socketAdapter, token.value, {
     onInvalidate(scopes: ConsumerRealtimeScope[]) {
@@ -46,9 +44,8 @@ function startRealtime(): void {
     },
     onStatus(status) {
       realtimeStatus.value = status
-      if (status === 'disconnected' || status === 'reconnecting') everDisconnected = true
-      if (status === 'connected' && everDisconnected) {
-        everDisconnected = false
+      // 首次连接与断线重连都全量失效：覆盖首次连接前/断线期间漏掉的事件
+      if (status === 'connected') {
         void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId.value) })
       }
     },

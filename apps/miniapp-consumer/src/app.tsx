@@ -1,6 +1,6 @@
 import { useEffect, type PropsWithChildren } from "react";
 
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, focusManager } from "@tanstack/react-query";
 import Taro from "@tarojs/taro";
 
 import { consumerMemberQueryKeys } from "@restaurant/consumer-core";
@@ -19,7 +19,8 @@ import "@/styles/index.css";
  * 应用入口：只挂全局 Provider，不包页面壳（Taro 会把每个页面渲染为独立 page）。
  * - 启动时恢复最近一次桌会话与会员态；
  * - 游客接口 401：清空本地游客凭据并回到扫码页（扫码页负责提示过期）；
- * - 会员接口 401：只清会员态与会员缓存，不打断当前桌会话与购物车。
+ * - 会员接口 401：只清会员态与会员缓存，不打断当前桌会话与购物车；
+ * - 前后台切换同步 React Query 焦点：切后台暂停轮询（实时连接由页面生命周期自动断开/重连），回前台恢复。
  */
 function App({ children }: PropsWithChildren) {
   useEffect(() => {
@@ -37,9 +38,18 @@ function App({ children }: PropsWithChildren) {
       toast("登录已过期，请重新登录");
     });
 
+    const handleAppShow = () => focusManager.setFocused(true);
+    const handleAppHide = () => focusManager.setFocused(false);
+    Taro.onAppShow(handleAppShow);
+    Taro.onAppHide(handleAppHide);
+    focusManager.setFocused(true);
+
     return () => {
       setUnauthorizedHandler(null);
       setMemberUnauthorizedHandler(null);
+      Taro.offAppShow(handleAppShow);
+      Taro.offAppHide(handleAppHide);
+      focusManager.setFocused(undefined);
     };
   }, []);
 

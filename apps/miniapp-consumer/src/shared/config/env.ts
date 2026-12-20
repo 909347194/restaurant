@@ -3,6 +3,9 @@ import type { ConsumerClientPlatform } from "@restaurant/shared";
 /** 顾客端 API 基础地址（Taro 仅注入 TARO_APP_ 前缀的环境变量，见 .env.example） */
 export const API_BASE_URL: string = process.env.TARO_APP_API_BASE_URL ?? "";
 
+/** 实时通道地址（可选覆盖）；缺省由 API_BASE_URL 推导为 ws(s)://<host>/socket.io/ */
+export const SOCKET_URL: string = process.env.TARO_APP_SOCKET_URL ?? "";
+
 /** 当前编译目标端 */
 export const TARO_ENV_NAME: string = process.env.TARO_ENV;
 

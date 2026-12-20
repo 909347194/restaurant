@@ -11,6 +11,8 @@ import {
   isSessionOrderable,
 } from "@restaurant/consumer-core";
 
+import { useSessionRealtime } from "@/modules/session/use-session-realtime";
+
 import { consumerApi } from "@/shared/api";
 
 import { useGuestStore, type GuestCredential } from "@/shared/stores/guest";
@@ -73,6 +75,7 @@ export function useSessionQueries(sessionId: string) {
   const sessionQuery = useQuery({ ...options.session, enabled });
   const menuQuery = useQuery({ ...options.menu, enabled });
   const cartQuery = useQuery({ ...options.cart, enabled });
+  const realtimeStatus = useSessionRealtime(sessionId, token);
 
   const session = sessionQuery.data ?? null;
   const orderable = session ? isSessionOrderable(session) : false;
@@ -86,6 +89,7 @@ export function useSessionQueries(sessionId: string) {
     cartQuery,
     session,
     orderable,
+    realtimeStatus,
     timing: CONSUMER_QUERY_TIMING,
   };
 }
