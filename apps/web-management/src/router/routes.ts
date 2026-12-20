@@ -1,6 +1,6 @@
 /**
  * 静态路由表（单一事实源）：侧边菜单由本表过滤派生，不另维护菜单配置。
- * meta 字段约定见 src/types/router.d.ts。
+ * meta 字段约定见 src/types/router.d.ts（requireStore 标记「必须落到具体一家店」的页面）。
  * 页面角色门槛统一引用 shared 的 PAGE_ACCESS / PAGE_VISIBILITY，不在这里写角色数组。
  */
 import type { RouteRecordRaw } from "vue-router";
@@ -82,13 +82,19 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       title: "门店菜品",
       group: "资源管理",
       roles: [...PAGE_VISIBILITY.storeMenu],
+      requireStore: true,
     },
   },
   {
     path: "store/tables",
     name: "store-tables",
     component: () => import("@/modules/store/views/TableManageView.vue"),
-    meta: { title: "桌台管理", group: "资源管理", roles: [...PAGE_VISIBILITY.diningTables] },
+    meta: {
+      title: "桌台管理",
+      group: "资源管理",
+      roles: [...PAGE_VISIBILITY.diningTables],
+      requireStore: true,
+    },
   },
   {
     path: "stock/inventories",
@@ -160,6 +166,8 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       group: "资金管理",
       roles: [...POS_ACCESS.shiftRead],
       permissions: POS_ACCESS_PERMISSION.shiftRead,
+      // 交班记录按单店查询：顶栏「当前门店」选择器不提供「全部门店」
+      requireStore: true,
     },
   },
   {

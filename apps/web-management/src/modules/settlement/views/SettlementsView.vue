@@ -4,7 +4,7 @@
  * 边界：只做店外锁定/反结与审计，不产生收银动作；开班/结班/交接归 desktop 店内端。
  * 反结是资金闸门危险操作：必填原因 + ConfirmDialog 危险高亮。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
@@ -18,7 +18,7 @@ import {
   type Settlement,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { settlementApi } from '../api/settlement.api'
 
 const queryClient = useQueryClient()
@@ -29,19 +29,19 @@ const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.daily
 const money = (n: number) => `¥${n.toFixed(2)}`
 const fmt = (v: string | null) => (v ? new Date(v).toLocaleString('zh-CN') : '—')
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
 
-const filterStoreId = ref('')
 const filterStatus = ref<Settlement['status'] | ''>('')
 const filterFrom = ref('')
 const filterTo = ref('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed<Partial<ListSettlementsQuery>>(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
   from: filterFrom.value || undefined,
   to: filterTo.value || undefined,
@@ -81,7 +81,7 @@ const lockStoreId = ref('')
 const lockDate = ref(beijingBizDate())
 const locking = ref(false)
 function openLock(): void {
-  lockStoreId.value = filterStoreId.value || storeList.value[0]?.id || ''
+  lockStoreId.value = storeId.value || storeList.value[0]?.id || ''
   lockDate.value = beijingBizDate()
   lockOpen.value = true
 }
@@ -136,9 +136,9 @@ async function doUnlock(): Promise<void> {
     </div>
 
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-      <label class="flex flex-col gap-1 text-xs">
+      <label v-if="isCrossStore" class="flex flex-col gap-1 text-xs">
         <span>门店</span>
-        <select v-model="filterStoreId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" @change="page = 1">
+        <select v-model="storeId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" aria-label="门店">
           <option value="">全部门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>

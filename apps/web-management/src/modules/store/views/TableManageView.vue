@@ -5,7 +5,7 @@
  * （PAGE_ACCESS_PERMISSION.diningTables，与后端 requirePermission 同源，账号例外生效）。
  * 桌面收银台桌图与扫码点餐只读消费同一份档案，这里不维护占用态（占用由会话派生）。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import QRCode from 'qrcode'
@@ -18,21 +18,17 @@ import {
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '../store-context'
 
 const auth = useAuthStore()
 const queryClient = useQueryClient()
 const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.diningTables))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-const storeId = ref('')
-watch(
-  storeList,
-  (list) => {
-    if (!storeId.value && list.length > 0) storeId.value = list[0]!.id
-  },
-  { immediate: true },
-)
+/**
+ * 当前门店（全局门店上下文）：桌台按单店维护，requireStore 在上下文为「全部门店」时
+ * 自动落到范围内第一家并同步顶栏；在顶栏或本页切店，其他运营页一并跟随。
+ */
+const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 
 const tablesQuery = useQuery({
   queryKey: computed(() => ['dining-tables', storeId.value]),
@@ -189,10 +185,9 @@ function copyScanPath(): void {
     </div>
 
     <div class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
-      <label class="flex items-center gap-2 text-sm">
+      <label v-if="isCrossStore" class="flex items-center gap-2 text-sm">
         <span class="text-muted-foreground">门店</span>
-        <select v-model="storeId" class="h-9 rounded-md border bg-background px-2 text-sm">
-          <option v-if="storeList.length === 0" value="" disabled>暂无可选门店</option>
+        <select v-model="storeId" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="门店">
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
       </label>

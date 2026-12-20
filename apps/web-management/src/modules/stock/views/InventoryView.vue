@@ -3,7 +3,7 @@
  * 库存台账：按门店 × 商品查看库存数量与移动加权平均成本，可导出；
  * 点某行下钻查看该商品的库存流水。库存为参考值，沽清以店员手工置为准。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
@@ -14,7 +14,7 @@ import {
   type InventoryMovement,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
 import { exportExcel } from '@/shared/utils/export-excel'
 
@@ -23,16 +23,15 @@ const auth = useAuthStore()
 /** B1/B3：盘点调整为库存写入口，仅超管/店长可见（财务只读） */
 const canAdjust = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockAdjust))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-
-const filterStoreId = ref('')
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const keyword = ref('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   keyword: keyword.value || undefined,
 }))
 
@@ -168,7 +167,7 @@ async function submitAdjust(): Promise<void> {
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="filterStoreId" class="h-9 rounded-md border px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>

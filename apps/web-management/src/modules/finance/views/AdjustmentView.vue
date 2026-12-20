@@ -18,28 +18,28 @@ import {
 import { Button } from '@restaurant/ui'
 import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { adjustmentApi } from '@/modules/order/api/adjustment.api'
 import { orderApi } from '@/modules/order/api/order.api'
 
 const route = useRoute()
 const queryClient = useQueryClient()
 
-const filterStoreId = ref('')
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
+const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
+
 const filterType = ref<'' | OrderAdjustmentType>('')
 const filterOrderId = ref(typeof route.query.orderId === 'string' ? route.query.orderId : '')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   type: filterType.value || undefined,
   orderId: filterOrderId.value || undefined,
 }))
-
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
 
 const { data, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['order-adjustments', params.value]),
@@ -274,7 +274,7 @@ const money = (n: number) => `¥${n.toFixed(2)}`
     </Card>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="filterStoreId" class="h-9 rounded-md border bg-background px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>

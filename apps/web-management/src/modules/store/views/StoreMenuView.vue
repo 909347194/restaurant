@@ -11,6 +11,7 @@ import {
   type StoreGoodsStatus,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
+import { useStoreContext } from '../store-context'
 import { storeApi } from '../api/store.api'
 
 const queryClient = useQueryClient()
@@ -23,14 +24,11 @@ const canChangeStatus = computed(
     auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE) ||
     auth.hasPermission(PERMISSIONS.POS_FLOOR_WRITE),
 )
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-const selectedStoreId = ref<string>('')
-watch(storeList, (list) => {
-  if (!selectedStoreId.value && list.length > 0) selectedStoreId.value = list[0]!.id
-}, { immediate: true })
-
-const storeId = computed(() => selectedStoreId.value)
+/**
+ * 当前门店（全局门店上下文）：本页必须落到具体一家店，requireStore 在上下文为「全部门店」时
+ * 自动落到范围内第一家并同步顶栏；在顶栏或本页切店，其他运营页一并跟随。
+ */
+const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 const keyword = ref('')
 const statusFilter = ref<'' | StoreGoodsStatus>('')
 const page = ref(1)
@@ -191,7 +189,7 @@ function restoreOnSale(sd: StoreGoods) {
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="selectedStoreId" class="h-9 rounded-md border px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <input v-model="keyword" class="h-9 w-48 rounded-md border px-3" placeholder="菜名 / 编码" />

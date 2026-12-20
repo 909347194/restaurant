@@ -6,7 +6,7 @@
  * 本页只提供列表、详情、收款审计字段与售后登记入口，不做交易写入。
  * 后端接口仍由店内端使用，两端不直连——状态经 API 落地后各端按需读取。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
@@ -20,9 +20,8 @@ import {
   orderItemEffectiveQuantity,
   type Order,
   type OrderStatus,
-  type Store,
 } from '@restaurant/shared'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { orderApi } from '../api/order.api'
 
@@ -31,18 +30,19 @@ const authStore = useAuthStore()
 /** 售后登记按功能权限码判定（order:adjust:write，与后端 requirePermission 同源，账号例外生效） */
 const canManageAdjustment = computed(() => authStore.hasPermission(PAGE_ACCESS_PERMISSION.orderAdjustments))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed<Store[]>(() => stores.value ?? [])
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
 
 // ---------- 订单列表（只读） ----------
-const filterStoreId = ref<string>('')
 const filterStatus = ref<'' | OrderStatus>('')
 const keyword = ref('')
 const page = ref(1)
+// 顶栏/页内切店后回到第一页，避免停在高页码看到空列表
+watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value, pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
   keyword: keyword.value || undefined,
 }))
@@ -88,7 +88,7 @@ function goAdjustment() {
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="filterStoreId" class="h-9 rounded-md border px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>

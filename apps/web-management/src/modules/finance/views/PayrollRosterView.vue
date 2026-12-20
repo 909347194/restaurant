@@ -28,8 +28,11 @@ const keywordInput = ref("");
 const keyword = ref("");
 const reveal = ref(false);
 
+/** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
+ * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
 const { data: stores } = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
 const storeList = computed(() => stores.value ?? []);
+const isCrossStore = computed(() => storeList.value.length > 1);
 
 const params = computed(() => ({
   storeId: storeId.value || undefined,
@@ -165,7 +168,7 @@ async function onExport() {
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="storeId" class="h-9 rounded-md border bg-background px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店筛选">
         <option value="">全部门店（数据范围内）</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>

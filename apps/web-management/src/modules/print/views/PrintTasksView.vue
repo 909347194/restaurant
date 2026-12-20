@@ -4,7 +4,7 @@
  * 对「结果未知」任务做人工确认（已打印/未打印）与补打审批。
  * 管理端不直连门店硬件：补打经 API 落库后由云端 Socket.IO 下发到桌面端。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
@@ -18,7 +18,7 @@ import {
   type PrintTaskStatus,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
 
 const queryClient = useQueryClient()
@@ -26,16 +26,15 @@ const auth = useAuthStore()
 /** 打印管理按功能权限码判定（print:manage，与后端 requirePermission 同源，账号例外生效） */
 const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.printManagement))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-
-const filterStoreId = ref('')
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const filterStatus = ref<PrintTaskStatus | ''>('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed<Partial<ListPrintTasksQuery>>(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
 }))
 
@@ -157,9 +156,9 @@ function canReprint(row: PrintTask): boolean {
 
     <!-- 筛选 -->
     <div class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
-      <label class="flex items-center gap-2 text-sm">
+      <label v-if="isCrossStore" class="flex items-center gap-2 text-sm">
         <span class="text-muted-foreground">门店</span>
-        <select v-model="filterStoreId" class="h-9 rounded-md border bg-background px-2 text-sm" @change="page = 1">
+        <select v-model="storeId" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="门店">
           <option value="">全部门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>

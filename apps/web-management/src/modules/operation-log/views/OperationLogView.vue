@@ -17,8 +17,11 @@ import {
 import { storeApi } from '@/modules/store/api/store.api'
 import { operationLogApi } from '../api/operation-log.api'
 
+/** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
+ * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => (stores.value ?? []) as Array<{ id: string; name: string }>)
+const isCrossStore = computed(() => storeList.value.length > 1)
 const storeName = (id: string | null): string =>
   id ? (storeList.value.find((s) => s.id === id)?.name ?? '—') : '总部'
 
@@ -99,9 +102,9 @@ function resetFilters(): void {
     </div>
 
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-      <label class="flex flex-col gap-1 text-xs">
+      <label v-if="isCrossStore" class="flex flex-col gap-1 text-xs">
         <span>门店</span>
-        <select v-model="filterStoreId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" @change="page = 1">
+        <select v-model="filterStoreId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" aria-label="门店筛选" @change="page = 1">
           <option value="">全部门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>

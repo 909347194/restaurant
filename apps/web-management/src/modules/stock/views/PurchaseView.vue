@@ -18,6 +18,7 @@ import {
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
 
 const queryClient = useQueryClient()
@@ -25,16 +26,15 @@ const auth = useAuthStore()
 /** B1：财务只读采购单——前端隐藏建单/审核入口（后端仍有静态角色门槛兜底） */
 const canWrite = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockPurchases))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-
-const filterStoreId = ref('')
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const filterStatus = ref<'' | PurchaseOrderStatus>('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
 }))
 
@@ -126,7 +126,8 @@ function loadMoreGoods(): void {
 }
 
 function openCreate(): void {
-  createStoreId.value = storeList.value[0]?.id ?? ''
+  // 建单门店默认跟随当前门店（顶栏/本页筛选），当前是「全部门店」时才退回范围内第一家；避免筛选在 B 店却建到 A 店
+  createStoreId.value = storeId.value || storeList.value[0]?.id || ''
   supplierName.value = ''
   note.value = ''
   items.value = [{ goodsId: '', quantity: undefined, unitCost: undefined }]
@@ -197,7 +198,7 @@ async function submitCreate(): Promise<void> {
     <p class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{{ WEIGHTED_AVERAGE_COST_NOTE }}</p>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="filterStoreId" class="h-9 rounded-md border px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>

@@ -4,10 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { canAccessRoute } from '@/router/access'
 import { adminChildrenRoutes } from '@/router/routes'
+import { useStoreContext } from '@/modules/store/store-context'
 
 const authStore = useAuthStore()
 const router = useRouter()
 const route = useRoute()
+/** 顶栏「当前门店」：全站门店运营页共用的作业门店；经营统计/报表页仍按数据范围全部门店汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 
 /** 菜单按 group 分组：保持路由表顺序，组只出现一次；未隐藏 + 与路由守卫同一套准入判定（canAccessRoute） */
 const menuGroups = computed(() => {
@@ -68,6 +71,26 @@ async function onLogout() {
           </template>
         </nav>
         <div class="flex items-center gap-3 text-sm">
+          <label
+            v-if="isCrossStore"
+            class="flex items-center gap-1.5 text-muted-foreground"
+            title="当前门店：作用于门店运营页（订单、库存、采购、日结、打印、售后调整、门店菜品、桌台、交班）；经营报表默认全部门店汇总"
+          >
+            <span class="text-xs">当前门店</span>
+            <select
+              v-model="storeId"
+              class="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
+              aria-label="切换当前门店"
+            >
+              <option v-if="!route.meta.requireStore" value="">全部门店</option>
+              <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
+            </select>
+          </label>
+          <span
+            v-else-if="storeList.length === 1"
+            class="rounded-md border px-2 py-1 text-xs text-muted-foreground"
+            title="当前账号的数据范围仅此一家门店"
+          >{{ storeList[0]?.name }}</span>
           <span class="text-muted-foreground">{{ authStore.user?.name }}</span>
           <button class="rounded-md border px-3 py-1 text-xs hover:bg-muted" @click="onLogout">
             退出登录

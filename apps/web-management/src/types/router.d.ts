@@ -14,6 +14,11 @@ declare module 'vue-router' {
     permissions?: PermissionCode | readonly PermissionCode[]
     /** 不在侧边菜单显示（如 403、详情页） */
     hidden?: boolean
+    /**
+     * 单店型页面（门店菜品/桌台/交班）：必须落到具体一家店。
+     * 顶栏「当前门店」选择器据此不提供「全部门店」选项；上下文为全部门店时页面自动落到范围内第一家。
+     */
+    requireStore?: boolean
     /** 页面级缓存开关（配合 <KeepAlive>） */
     keepAlive?: boolean
     /** 侧边菜单所属功能域（工作台/人员管理/资源管理/资金管理/数据分析） */

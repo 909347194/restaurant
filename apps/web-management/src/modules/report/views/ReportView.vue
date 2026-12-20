@@ -30,6 +30,8 @@ const endDate = ref(todayISO())
 const storeId = ref<string>('')
 const granularity = ref<SalesGranularity>('DAY')
 
+/** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
+ * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
 /**
  * 可查门店完全由数据决定：GET /stores 已按当前账号的数据范围收口
  * （超管/全量财务=全部、白名单财务=白名单、门店线=所辖门店、空范围=空），
@@ -126,8 +128,8 @@ async function onExport() {
       <input v-model="startDate" type="date" class="h-9 rounded-md border bg-background px-2" />
       <label class="text-muted-foreground">结束</label>
       <input v-model="endDate" type="date" class="h-9 rounded-md border bg-background px-2" />
-      <select v-model="storeId" class="h-9 rounded-md border bg-background px-2">
-        <option value="">{{ isCrossStore ? '全部门店' : '本店' }}</option>
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店筛选">
+        <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <select v-model="granularity" class="h-9 rounded-md border bg-background px-2" aria-label="趋势粒度">
