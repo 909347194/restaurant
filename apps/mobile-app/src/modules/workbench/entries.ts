@@ -12,7 +12,12 @@ import type { LucideIcon } from "lucide-react-native";
 import type { AuthUser } from "@restaurant/shared";
 
 import type { FeatureKey } from "@/src/core/features/availability";
-import { canUsePos, isHeadquarters, isStoreManagement } from "@/src/core/permissions/access";
+import {
+  canManageSchedule,
+  canUsePos,
+  isHeadquarters,
+  isStoreManagement,
+} from "@/src/core/permissions/access";
 
 /**
  * 工作台入口表（App 的"首页导航"唯一事实源）。
@@ -60,7 +65,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   {
     key: "schedule",
     title: "我的排班",
-    description: "本周班次与休息日",
+    description: "本月班次与休息日",
     icon: CalendarDays,
     href: "/schedule",
     feature: "schedule",
@@ -75,7 +80,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/schedule-manage",
     feature: "shiftRequest",
     group: "today",
-    visible: isStoreManagement,
+    visible: canManageSchedule,
   },
   {
     key: "announcement",

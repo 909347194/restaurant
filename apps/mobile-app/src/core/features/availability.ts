@@ -49,15 +49,15 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   schedule: {
     label: "我的排班",
-    app: "pending",
-    backend: "missing",
-    note: "后端无排班与班次表：缺 shift/schedule 表与「我的排班」读接口。",
+    app: "ready",
+    backend: "ready",
+    note: "我的排班已上线：自绘月历（早/中/晚/休 标在日期下方，周一开头）+ 选中日详情卡 + 本月上班/休息统计；数据 GET /schedules/my（服务端只按当前登录者查，员工只读本人排班）。班次默认时间取 shared SCHEDULE_SHIFT_TEMPLATES 快照。",
   },
   shiftRequest: {
-    label: "休息与调休安排",
-    app: "pending",
-    backend: "missing",
-    note: "厨师长安排后厨休息属于排班写操作，依赖排班模型与审批流，二者均未落地。",
+    label: "排班与休息安排",
+    app: "ready",
+    backend: "ready",
+    note: "管理者排班已上线（schedule:manage：店长/厨师长，副厨师长经继承；超管可排）：选日期 → 当天本店在职员工逐人选 早/中/晚/休/未 → 暂存 → 批量保存 PUT /schedules（整批事务 + 操作日志 SCHEDULE_CHANGE）。「休」= 管理者直接排休，无需审批流；普通员工只能看本人排班。",
   },
   payroll: {
     label: "工资",

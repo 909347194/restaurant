@@ -1,4 +1,5 @@
 import {
+  PERMISSIONS,
   POS_ACCESS,
   POS_ACCESS_PERMISSION,
   ROLE_LABELS,
@@ -37,6 +38,22 @@ export function canUsePos(user: AuthUser | null, key: PosAccessKey): boolean {
     return hasPermission(user, POS_ACCESS_PERMISSION[key]);
   }
   return hasAnyRole(user, POS_ACCESS[key]);
+}
+
+/**
+ * 排班管理（店长 / 厨师长；副厨师长经角色继承获得）。
+ * 优先用服务端下发的 permissions（schedule:manage）；旧令牌未带 permissions 时回退到同一份角色口径。
+ */
+export function canManageSchedule(user: AuthUser | null): boolean {
+  if (!user) return false;
+  if (user.permissions && user.permissions.length > 0) {
+    return hasPermission(user, PERMISSIONS.SCHEDULE_MANAGE);
+  }
+  return hasAnyRole(user, [
+    ROLE_CODES.STORE_MANAGER,
+    ROLE_CODES.HEAD_CHEF,
+    ROLE_CODES.DEPUTY_HEAD_CHEF,
+  ]);
 }
 
 /** 门店管理层（店长/经理/厨师长/副厨师长）：可见经营入口 */
