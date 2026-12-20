@@ -1,6 +1,7 @@
 /**
- * Agent 角色配置注册表：上下文（数据范围 + 上下文策略）与能力（工具集）都由角色决定。
- * 借鉴 TutorAgent 的 RoleConfig = systemPrompt + toolsFactory，本项目扩展数据范围与上下文策略。
+ * Agent 角色配置注册表：上下文（上下文策略）与能力（工具集）都由角色决定。
+ * 提示词不在这里——由 agent.prompt.ts 的固定模板按角色 + 实际工具集动态生成，
+ * 避免"提示词声明的能力"与"实际注入的工具"漂移。
  * 新增角色只加一条配置，不改主循环；未知角色 fail-close。
  */
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -25,32 +26,16 @@ export interface AgentContextPolicy {
 }
 
 /**
- * 角色配置：上下文（提示词 + 上下文策略）与能力（工具集）由角色决定。
+ * 角色配置：上下文策略与能力（工具集）由角色决定。
+ * 提示词由 agent.prompt.ts 按角色 + 工具集动态生成，不在本表持有静态字符串。
  * 数据范围不在本表声明——它由「角色裁剪出的工具集 + 工具内部 service 层的
  * resolveStoreScope()/requireGuestContext()」逐次鉴权保证，这才是唯一权威边界
  * （见设计文档 §7）。一期单模型，不做 fast/strong 分级，避免接线却从不兑现的死字段。
  */
 export interface AgentRoleConfig {
-  systemPrompt: string;
   toolsFactory: (role: AgentRole) => AgentTool[];
   contextPolicy: AgentContextPolicy;
 }
-
-const CUSTOMER_PROMPT = `你是餐厅的顾客点餐助手。只回答当前门店公开菜品信息：口味、价格、份量、过敏原提示、可售状态与搭配建议。
-硬性规则：只推荐当前门店在售、未售罄的菜品；价格与可售状态以工具返回为准，不得编造；内部成本、毛利、库存数据绝不可提及。
-先解决顾客问题，再在有帮助时自然推荐。信息不确定时明确说明并引导顾客询问店员。不替顾客下单、不承诺折扣。`;
-
-const STAFF_PROMPT = `你是门店岗位助手。基于当前岗位授权的数据回答：本店销售概览、在售菜品与沽空状态、流程指引。
-硬性规则：只使用工具返回的授权范围内数据；不得越店查询；成本、毛利、薪酬等敏感字段不在你的可用数据中，也不要推测。
-区分事实与建议；数据不足时明确说明。`;
-
-const FINANCE_PROMPT = `你是财务经营助手。基于授权门店的销售报表做只读分析：门店对比、销售趋势、净销售额。
-硬性规则：所有指标口径复用后台报表，不自行定义或计算；回答注明时间范围与门店范围；区分事实与推测。
-不执行任何写操作，不编造数据。`;
-
-const SUPER_ADMIN_PROMPT = `你是经营分析助手。基于全部门店数据做只读经营分析：门店对比、趋势、异常摘要。
-硬性规则：指标口径复用后台报表；先汇总后下钻，避免无必要暴露个人级数据；区分事实与推测，相关性不等于因果。
-数据不足时回答"不足以判断"，不虚构数字。不执行任何写操作。`;
 
 const policy = (persist: boolean, size = AGENT_CONTEXT_DEFAULTS.WINDOW_SIZE): AgentContextPolicy => ({
   persist,
@@ -60,22 +45,18 @@ const policy = (persist: boolean, size = AGENT_CONTEXT_DEFAULTS.WINDOW_SIZE): Ag
 
 export const AGENT_ROLE_CONFIGS: Record<AgentRole, AgentRoleConfig> = {
   customer: {
-    systemPrompt: CUSTOMER_PROMPT,
     toolsFactory: createToolsForRole,
     contextPolicy: policy(true, 50),
   },
   staff: {
-    systemPrompt: STAFF_PROMPT,
     toolsFactory: createToolsForRole,
     contextPolicy: policy(false, 50),
   },
   finance: {
-    systemPrompt: FINANCE_PROMPT,
     toolsFactory: createToolsForRole,
     contextPolicy: policy(false, 50),
   },
   super_admin: {
-    systemPrompt: SUPER_ADMIN_PROMPT,
     toolsFactory: createToolsForRole,
     contextPolicy: policy(false, 50),
   },

@@ -23,6 +23,7 @@ import { BusinessError } from "../src/core/errors/business.error.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { createToolsForRole } from "../src/modules/agent/agent.tools.js";
+import { buildSystemPrompt } from "../src/modules/agent/agent.prompt.js";
 import { resolveAgentRole } from "../src/modules/agent/agent.role-config.js";
 import { createAgentService } from "../src/modules/agent/agent.instance.js";
 import type { AgentFactory, AgentFactoryInput, AgentLike } from "../src/modules/agent/agent.types.js";
@@ -196,6 +197,55 @@ describe("createToolsForRole 能力裁剪", () => {
     expect(names("finance")).not.toContain("list_store_dishes");
     expect(names("super_admin")).toContain("get_store_sales");
     expect(names("unknown_role" as AgentRole)).toEqual([]);
+  });
+});
+
+describe("系统提示词：固定结构 + 动态能力注入", () => {
+  const SECTIONS = ["# 角色", "# 行为准则", "# 可用能力", "# 工作方式", "# 禁止"];
+
+  it("所有角色共用固定五段式结构，公共准则只维护一份", () => {
+    for (const role of ["customer", "staff", "finance", "super_admin"] as AgentRole[]) {
+      const prompt = buildSystemPrompt(role, createToolsForRole(role));
+      // 五段齐全且顺序固定
+      let cursor = -1;
+      for (const section of SECTIONS) {
+        const at = prompt.indexOf(section);
+        expect(at, `${role} 缺少分节 ${section}`).toBeGreaterThan(-1);
+        expect(at, `${role} 分节顺序错乱 ${section}`).toBeGreaterThan(cursor);
+        cursor = at;
+      }
+      // 公共准则四句话都在（单一事实源注入）
+      expect(prompt).toContain("数据真实");
+      expect(prompt).toContain("严守边界");
+      expect(prompt).toContain("工具纪律");
+      expect(prompt).toContain("精简作答");
+    }
+  });
+
+  it("能力清单由实际工具集动态生成，与角色裁剪同源", () => {
+    const customerPrompt = buildSystemPrompt("customer", createToolsForRole("customer"));
+    const financePrompt = buildSystemPrompt("finance", createToolsForRole("finance"));
+
+    // 顾客提示词声明的工具 = 顾客真实持有的工具
+    expect(customerPrompt).toContain("search_store_menu");
+    expect(customerPrompt).not.toContain("get_store_comparison");
+    // 财务提示词声明的工具 = 财务真实持有的工具
+    expect(financePrompt).toContain("get_store_comparison");
+    expect(financePrompt).toContain("get_sales_trend");
+    expect(financePrompt).not.toContain("search_store_menu");
+  });
+
+  it("能力表随传入工具集变化（提示词与工具单一事实源）", () => {
+    // 同一角色，显式传入不同工具集，能力段应随之变化
+    const withTools = buildSystemPrompt("customer", createToolsForRole("customer"));
+    const withoutTools = buildSystemPrompt("customer", []);
+    expect(withTools).toContain("search_store_menu");
+    expect(withoutTools).toContain("没有可用工具");
+    expect(withoutTools).not.toContain("search_store_menu");
+  });
+
+  it("未知角色 fail-close，不返回空壳提示词", () => {
+    expect(() => buildSystemPrompt("unknown_role" as AgentRole, [])).toThrow(/未知的助手角色/);
   });
 });
 

@@ -29,6 +29,7 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { ERROR_CODES } from "@restaurant/shared";
 import { buildGetApiKey, buildModel, type AgentModelConfig } from "./agent.model.js";
+import { buildSystemPrompt } from "./agent.prompt.js";
 import { getRoleConfig, resolveAgentRole } from "./agent.role-config.js";
 import { SessionRegistry } from "./agent.session.js";
 import type { AgentFactory, AgentLike } from "./agent.types.js";
@@ -177,13 +178,15 @@ export class AgentService {
     return { ownerKey, conversationId: sessionId, role };
   }
 
-  /** 创建 Agent：历史消息 + 角色工具集；生产用真 pi Agent，测试可注入 fake */
+  /** 创建 Agent：历史消息 + 角色工具集 + 动态提示词；生产用真 pi Agent，测试可注入 fake */
   private createAgent(sessionId: string, role: AgentRole, history: AgentMessage[]): AgentLike {
     const config = getRoleConfig(role);
+    const tools = config.toolsFactory(role);
     return this.agentFactory({
       sessionId,
-      systemPrompt: config.systemPrompt,
-      tools: config.toolsFactory(role),
+      // 提示词按角色 + 实际工具集动态生成，能力清单与注入工具同源，永不漂移
+      systemPrompt: buildSystemPrompt(role, tools),
+      tools,
       model: this.model,
       history,
       windowSize: config.contextPolicy.windowSize,
