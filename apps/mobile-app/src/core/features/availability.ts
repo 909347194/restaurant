@@ -43,7 +43,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "签到打卡",
     app: "pending",
     backend: "missing",
-    note: "后端无 attendance 模块：缺签到（定位/围栏校验）、签退、补卡、日/月汇总接口。App 端已备好 expo-location 与权限文案，接口就绪即可接。",
+    note: "后端无 attendance 模块：缺签到（定位/围栏校验）、签退、补卡、日/月汇总接口。App 端已备好「考勤」页（打卡/工资两列）与 expo-location 权限文案，接口就绪即可接；当前只展示真实身份与待接入说明，不造假打卡记录。",
   },
   schedule: {
     label: "我的排班",
@@ -71,15 +71,15 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   storeChat: {
     label: "门店群",
-    app: "pending",
-    backend: "missing",
-    note: "门店群自动建群仅有设计稿（docs/design/2026-12-20-移动APP门店群自动建群设计.md），后端无 chat 模块与消息表。",
+    app: "ready",
+    backend: "ready",
+    note: "对讲机式全员群已上线：按门店自动派生（无群表/成员表），GET /chat/store、GET/POST /chat/messages + Socket STORE_CHAT_MESSAGE 实时直达，消息落库 store_chat_messages。底部「门店」Tab 直达。",
   },
   posTables: {
     label: "桌台与桌态",
     app: "ready",
     backend: "ready",
-    note: "只读桌台与桌态已上线（GET /store/stores/:id/tables + GET /table-sessions）；开台/代客点单/收款等写操作留给后续里程碑，页内已标明。",
+    note: "「门店」现场大盘已上线（GET /store/stores/:id/tables + GET /table-sessions）：空桌/在吃/待清/累计消费/未收金额，30 秒自动刷新；开台/代客加菜/移动结账等写操作留给后续里程碑，页内已标明。",
   },
   posOrdering: {
     label: "代客点单",

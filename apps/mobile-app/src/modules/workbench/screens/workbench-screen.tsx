@@ -1,6 +1,8 @@
 import { useCallback, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
-import { Bell, MapPin, UtensilsCrossed } from "lucide-react-native";
+import { router } from "expo-router";
+import { Bell, ChevronLeft, MapPin, UtensilsCrossed } from "lucide-react-native";
+import { Pressable } from "react-native";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
@@ -22,7 +24,7 @@ function greeting(): string {
 }
 
 /**
- * 工作台（首页）· 视觉参考霸王茶姬 / 星巴克首页：
+ * 工作台 · 视觉参考霸王茶姬 / 星巴克首页（入口聚合页，从「首页」右上或「我」进入）：
  * 顶上是整块深绿品牌头图区（品牌标 + 门店 + 问候语 + 身份胶囊），
  * 下面是叠在头图上的米白圆角内容页（"Sheet"），入口宫格落在内容页里。
  *
@@ -59,6 +61,17 @@ export function WorkbenchScreen() {
         <View className="bg-primary px-5 pb-12 pt-3">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-2.5">
+              {router.canGoBack() ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="返回"
+                  hitSlop={10}
+                  onPress={() => router.back()}
+                  className="bg-primary-foreground/15 h-9 w-9 items-center justify-center rounded-full active:opacity-80"
+                >
+                  <Icon as={ChevronLeft} size={18} className="text-primary-foreground" />
+                </Pressable>
+              ) : null}
               <View className="bg-primary-foreground/15 h-10 w-10 items-center justify-center rounded-2xl">
                 <Icon as={UtensilsCrossed} size={18} className="text-primary-foreground" />
               </View>
@@ -68,7 +81,9 @@ export function WorkbenchScreen() {
                 </Text>
                 <View className="mt-0.5 flex-row items-center gap-1">
                   <Icon as={MapPin} size={12} className="text-primary-foreground/80" />
-                  <Text className="text-primary-foreground text-[13px] font-semibold">{storeName}</Text>
+                  <Text className="text-primary-foreground text-[13px] font-semibold">
+                    {storeName}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -92,12 +107,16 @@ export function WorkbenchScreen() {
             </View>
             {isStoreManagement(user) ? (
               <View className="bg-primary-foreground/10 rounded-full px-3 py-1">
-                <Text className="text-primary-foreground/85 text-[11px] font-medium">门店管理层</Text>
+                <Text className="text-primary-foreground/85 text-[11px] font-medium">
+                  门店管理层
+                </Text>
               </View>
             ) : null}
             {isHeadquarters(user) ? (
               <View className="bg-primary-foreground/10 rounded-full px-3 py-1">
-                <Text className="text-primary-foreground/85 text-[11px] font-medium">总部视角（跨店只读）</Text>
+                <Text className="text-primary-foreground/85 text-[11px] font-medium">
+                  总部视角（跨店只读）
+                </Text>
               </View>
             ) : null}
           </View>
@@ -109,7 +128,9 @@ export function WorkbenchScreen() {
             <View key={section.group} className="mb-7 last:mb-0">
               <View className="mb-3 flex-row items-center gap-2 px-1">
                 <View className="bg-primary h-4 w-1 rounded-full" />
-                <Text className="text-foreground text-[15px] font-bold tracking-tight">{section.label}</Text>
+                <Text className="text-foreground text-[15px] font-bold tracking-tight">
+                  {section.label}
+                </Text>
               </View>
               <View className="flex-row flex-wrap justify-between gap-y-3">
                 {section.entries.map((entry) => (

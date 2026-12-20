@@ -13,10 +13,7 @@ import { OrderingWebView } from "../components/ordering-webview";
 import { QrScanner } from "../components/qr-scanner";
 import { resolveOrderingUrl } from "../lib/scan-payload";
 
-type OrderingStage =
-  | { kind: "idle" }
-  | { kind: "scanning" }
-  | { kind: "ordering"; url: string };
+type OrderingStage = { kind: "idle" } | { kind: "scanning" } | { kind: "ordering"; url: string };
 
 /**
  * 顾客点单模式（App 内的「点单模式」）。
@@ -27,7 +24,7 @@ type OrderingStage =
  *
  * 注意：员工「代客点单 / 收银」不在这里，走工作台的「桌台」入口（员工令牌 + POS 接口）。
  */
-export function OrderingScreen() {
+export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const [stage, setStage] = useState<OrderingStage>({ kind: "idle" });
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -61,6 +58,7 @@ export function OrderingScreen() {
       <Screen>
         <ScreenHeader
           title="顾客点单"
+          showBack={!embedded}
           description="顾客视角 · 由门店点单页承载"
           right={
             <Button variant="outline" size="sm" onPress={openScanner}>
@@ -76,7 +74,11 @@ export function OrderingScreen() {
 
   return (
     <Screen>
-      <ScreenHeader title="顾客点单" description="与顾客扫桌码看到的是同一个点单界面" />
+      <ScreenHeader
+        title="顾客点单"
+        showBack={!embedded}
+        description="与顾客扫桌码看到的是同一个点单界面"
+      />
       <ScreenScroll>
         <View className="border-border/70 bg-card items-center gap-3 rounded-3xl border p-6">
           <View className="bg-primary/10 h-16 w-16 items-center justify-center rounded-2xl">

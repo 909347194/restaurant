@@ -5,10 +5,10 @@ import { useState } from "react";
 import {
   CalendarDays,
   ChevronRight,
+  LayoutGrid,
   Info,
   KeyRound,
   LogOut,
-  MessageSquare,
   ShieldCheck,
   UserRound,
   Wallet,
@@ -68,7 +68,9 @@ export function ProfileScreen() {
       >
         <View className="bg-primary px-5 pb-16 pt-3">
           <View className="flex-row items-center justify-between">
-            <Text className="text-primary-foreground text-[28px] font-bold leading-9 tracking-tight">我的</Text>
+            <Text className="text-primary-foreground text-[28px] font-bold leading-9 tracking-tight">
+              我的
+            </Text>
             <View className="bg-primary-foreground/15 rounded-full px-3 py-1">
               <Text className="text-primary-foreground text-[11px] font-medium">
                 {STATUS_LABELS[user?.status ?? ""] ?? user?.status ?? "—"}
@@ -112,18 +114,31 @@ export function ProfileScreen() {
           </View>
 
           <ListGroup title="我的工作">
-            <ListRow icon={CalendarDays} title="我的排班" onPress={() => router.push("/schedule")} />
-            <ListRow icon={Wallet} title="工资" onPress={() => router.push("/payroll")} />
-            <ListRow icon={MessageSquare} title="门店群" onPress={() => router.push("/chat")} last />
+            <ListRow icon={LayoutGrid} title="工作台" onPress={() => router.push("/workbench")} />
+            <ListRow
+              icon={CalendarDays}
+              title="我的排班"
+              onPress={() => router.push("/schedule")}
+            />
+            <ListRow icon={Wallet} title="工资" onPress={() => router.push("/payroll")} last />
           </ListGroup>
 
           <ListGroup title="账号与安全">
-            <ListRow icon={KeyRound} title="修改密码" onPress={() => router.push("/change-password")} />
+            <ListRow
+              icon={KeyRound}
+              title="修改密码"
+              onPress={() => router.push("/change-password")}
+            />
             <ListRow icon={ShieldCheck} title="登录设备" value="当前设备" last />
           </ListGroup>
 
           <ListGroup title="关于">
-            <ListRow icon={Info} title="版本" value={Constants.expoConfig?.version ?? "1.0.0"} last />
+            <ListRow
+              icon={Info}
+              title="版本"
+              value={Constants.expoConfig?.version ?? "1.0.0"}
+              last
+            />
           </ListGroup>
 
           <View className="mt-5">

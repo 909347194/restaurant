@@ -4,7 +4,6 @@ import {
   CalendarDays,
   ClipboardCheck,
   Megaphone,
-  MessageSquare,
   ScanLine,
   Users,
   Wallet,
@@ -90,8 +89,8 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   },
   {
     key: "posTables",
-    title: "桌台",
-    description: "看桌态、开台、加菜",
+    title: "门店现场",
+    description: "桌态、在吃时长、未收金额",
     icon: Armchair,
     href: "/pos/tables",
     feature: "posTables",
@@ -137,16 +136,6 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     feature: "payroll",
     group: "me",
     visible: notHeadquarters,
-  },
-  {
-    key: "storeChat",
-    title: "门店群",
-    description: "本店员工群消息",
-    icon: MessageSquare,
-    href: "/chat",
-    feature: "storeChat",
-    group: "me",
-    visible: everyone,
   },
 ];
 

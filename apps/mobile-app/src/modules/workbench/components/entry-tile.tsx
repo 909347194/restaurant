@@ -34,7 +34,9 @@ export function EntryTile({ entry }: { entry: WorkbenchEntry }) {
         ) : null}
       </View>
 
-      <Text className="text-foreground mt-3 text-[15px] font-semibold tracking-tight">{entry.title}</Text>
+      <Text className="text-foreground mt-3 text-[15px] font-semibold tracking-tight">
+        {entry.title}
+      </Text>
       <Text className="text-muted-foreground mt-1 text-[12px] leading-4" numberOfLines={2}>
         {entry.description}
       </Text>

@@ -1,3 +1,3 @@
-import { TablesScreen } from "@/src/modules/pos/screens/tables-screen";
+import { StoreOverviewScreen } from "@/src/modules/pos/screens/store-overview-screen";
 
-export default TablesScreen;
+export default StoreOverviewScreen;
