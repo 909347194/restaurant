@@ -126,54 +126,62 @@ page {
   transform: scale(0.97);
 }
 
-/* 基础 shadcn token（保留给 @restaurant/ui-react 组件 token 映射） */
-page {
-  --radius: 0.625rem;
-  --background: oklch(0.99 0 0);
-  --foreground: oklch(0.24 0.01 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.24 0.01 260);
-  --primary: oklch(0.55 0.19 260);
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.96 0.004 260);
-  --secondary-foreground: oklch(0.24 0.01 260);
-  --muted: oklch(0.96 0.004 260);
-  --muted-foreground: oklch(0.5 0.01 260);
-  --accent: oklch(0.95 0.01 260);
-  --accent-foreground: oklch(0.24 0.01 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.24 0.01 260);
-  --destructive: oklch(0.58 0.22 27);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.91 0.005 260);
-  --input: oklch(0.91 0.005 260);
-  --ring: oklch(0.55 0.19 260);
+/*
+ * shadcn 语义 token → 顾客端主题色（@restaurant/ui-react 组件只写 bg-primary / text-foreground 等类名）。
+ * 挂在每个 .theme-* 根节点上，门店强调色内联覆盖 --c-primary 时会自动跟随。
+ */
+.theme-classic,
+.theme-tea,
+.theme-coffee,
+.theme-bistro,
+.theme-bbq,
+.theme-hotpot {
+  --radius: 0.875rem;
+  --background: var(--c-bg);
+  --foreground: var(--c-text);
+  --card: var(--c-surface);
+  --card-foreground: var(--c-text);
+  --primary: var(--c-primary);
+  --primary-foreground: var(--c-on-primary);
+  --secondary: var(--c-surface-2);
+  --secondary-foreground: var(--c-text);
+  --muted: var(--c-surface-2);
+  --muted-foreground: var(--c-muted);
+  --accent: var(--c-primary-weak);
+  --accent-foreground: var(--c-primary);
+  --popover: var(--c-surface);
+  --popover-foreground: var(--c-text);
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: var(--c-border);
+  --input: var(--c-border);
+  --ring: var(--c-primary);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+/* 未包裹 PageRoot 时的兜底（例如全局弹层） */
+page {
+  --radius: 0.875rem;
+  --background: #fff7f2;
+  --foreground: #2a1e1a;
+  --card: #ffffff;
+  --card-foreground: #2a1e1a;
+  --primary: #c8452d;
+  --primary-foreground: #ffffff;
+  --secondary: #fbf3ed;
+  --secondary-foreground: #2a1e1a;
+  --muted: #fbf3ed;
+  --muted-foreground: #8c7b72;
+  --accent: #fce8e2;
+  --accent-foreground: #c8452d;
+  --popover: #ffffff;
+  --popover-foreground: #2a1e1a;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: rgba(42, 30, 26, 0.08);
+  --input: rgba(42, 30, 26, 0.08);
+  --ring: #c8452d;
 }
+
 
 page,
 view,

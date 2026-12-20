@@ -22,9 +22,10 @@ import {
 
 import { consumerApi } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
-import { BottomSheet } from "@/shared/ui/bottom-sheet";
+import { QuantityStepper, Sheet } from "@restaurant/ui-react";
+
 import { PageRoot } from "@/shared/ui/page-root";
-import { QuantityStepper } from "@/shared/ui/quantity-stepper";
+
 import { ErrorView, LoadingView } from "@/shared/ui/states";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
@@ -466,7 +467,7 @@ export default function CartPage() {
       ) : null}
 
       {/* 清空确认 */}
-      <BottomSheet
+      <Sheet
         open={clearConfirmOpen}
         title="清空购物车？"
         onClose={() => setClearConfirmOpen(false)}
@@ -497,7 +498,7 @@ export default function CartPage() {
             </View>
           </View>
         </View>
-      </BottomSheet>
+      </Sheet>
     </PageRoot>
   );
 }

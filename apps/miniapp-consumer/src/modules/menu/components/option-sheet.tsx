@@ -16,8 +16,7 @@ import {
   type ConsumerMenuItem,
 } from "@restaurant/shared";
 
-import { BottomSheet } from "@/shared/ui/bottom-sheet";
-import { QuantityStepper } from "@/shared/ui/quantity-stepper";
+import { QuantityStepper, Sheet } from "@restaurant/ui-react";
 
 export interface OptionSheetAddPayload {
   skuId?: string;
@@ -73,7 +72,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
   }
 
   return (
-    <BottomSheet open={open && !!item} onClose={onClose}>
+    <Sheet open={open && !!item} onClose={onClose}>
       {item ? (
         <View className="px-5 pb-6 pt-4">
           <View className="flex items-start gap-3.5">
@@ -239,6 +238,6 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
           ) : null}
         </View>
       ) : null}
-    </BottomSheet>
+    </Sheet>
   );
 }

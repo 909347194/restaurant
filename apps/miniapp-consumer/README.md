@@ -9,7 +9,7 @@
 - **Tailwind CSS 4 + weapp-tailwindcss 5**（`WeappTailwindcss` webpack 插件唯一接管生成，`@import "tailwindcss"` 入口，不再叠加 `@tailwindcss/postcss`）
 - **React Query** 管服务端状态，**zustand** 管壳层状态
 - 业务逻辑与 API 定义来自 `@restaurant/consumer-core` / `@restaurant/shared`，本包不重复实现
-- UI 组件规划为 `@restaurant/ui-react`（taro-shadcn 移植，与网页端 shadcn-vue 同一套设计令牌）；M2 先以 `src/shared/ui` 基础件实现游客点单闭环，后续再迁到 `@restaurant/ui-react`
+- 基础组件来自 `@restaurant/ui-react`（与网页端 shadcn-vue 同一套语义 token 与 cva/cn 风格），已用于规格/购物车弹层、数量步进器与 Loading/Error/Empty 状态；`src/shared/ui` 只保留与具体门店主题绑定的页面壳（PageRoot、states 包装）；其余页面在 M5 全量替换
 
 ## 常用命令
 
@@ -51,7 +51,7 @@ apps/miniapp-consumer
 │   │   ├── query/client.ts     # React Query QueryClient
 │   │   ├── stores/             # zustand：guest（游客桌会话，过期自动清理）/ member（微信登录态）
 │   │   ├── theme/              # useStoreTheme：主题 class + 强调色 CSS 变量
-│   │   ├── ui/                 # PageRoot / BottomSheet / QuantityStepper / Loading/Error/Empty
+│   │   ├── ui/                 # PageRoot / Loading/Error/Empty 包装（基础组件来自 @restaurant/ui-react）
 │   │   ├── lib/                # cn() / toast / format / scan（二维码解析）
 │   │   └── hooks/              # 业务无关 hooks（预留）
 │   ├── styles/                 # index.css（Tailwind/weapp-tailwindcss 入口）、theme.css（设计令牌）
@@ -109,4 +109,5 @@ apps/miniapp-consumer
 - ✅ M1 主题/模板上移至 `consumer-core`；小程序 6 套主题 CSS 变量 + `useStoreTheme`
 - ✅ M2 游客点单闭环页面：首页 / 门店预览 / 扫码开台 / 点单 Tab / 菜单（两模板 + 规格弹层）/ 购物车 / 当前桌订单 / 我的 / 我的订单空态；`typecheck`/`lint`/`build:weapp` 通过，待连本地后端走通
 - ✅ M3 微信登录与会员历史订单：`Taro.login` → 登录/登出、会话内绑定与解绑（共享购物车不丢）、首页与「我的」真实登录态、最近订单、历史订单分页、会员 401 只清会员态；后端接口与迁移见 `apps/api/migrations/0035_consumer_members.sql`，微信后台需配置 `WECHAT_MINI_APPID` / `WECHAT_MINI_SECRET` 与 request 合法域名
-- ⏳ 待下一阶段：`@restaurant/ui-react` 组件库、realtime 方案落地、Tab 图标与视觉打磨；`apps/api/test/consumer-auth.test.ts` 待 PostgreSQL 环境执行
+- ✅ M1：`@restaurant/ui-react` 基座建立并接入弹层/步进器/状态视图；本机 PostgreSQL 14 + Redis 6 已配置，`consumer-auth` / `consumer-ordering` / `qr-open-session` 集成测试 34 项通过
+- ⏳ 待下一阶段：realtime 方案落地、Tab 图标与视觉打磨、M5 全量组件替换；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与合法域名
