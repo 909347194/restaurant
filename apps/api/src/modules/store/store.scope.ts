@@ -68,7 +68,8 @@ export async function computeStoreScope(identity: StoreScopeIdentity): Promise<S
     // 财务若配置了门店白名单：只看白名单内的店（只读）。
     // 关键：crossStore 必须为 false——仓储层用它决定是否绕过 storeIds 过滤，
     // 若仍为 true，白名单会被忽略、退回全店，隔离形同虚设。
-    const whitelist = isFinance ? (identity.scopeStoreIds ?? []) : [];
+    // 超管始终全店，忽略白名单（防止兼财务角色时被错误限权）
+    const whitelist = isFinance && !isSuper ? (identity.scopeStoreIds ?? []) : [];
     if (whitelist.length > 0) {
       const scoped = await storeRepo.listByIds([...whitelist]);
       return {

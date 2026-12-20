@@ -195,6 +195,7 @@ const accessLabels: Record<keyof typeof PAGE_ACCESS, { label: string; note: stri
 }
 const visibilityLabels: Record<keyof typeof PAGE_VISIBILITY, { label: string; note: string }> = {
   storeOrg: { label: '组织与门店', note: '组织树与门店档案' },
+  consumerBrand: { label: '门店风格与品牌', note: '总部统一配置主题/模板/素材/公告，支持发布回滚' },
   storeCategories: { label: '商品分类', note: '总部配置' },
   storeGoods: { label: '品牌商品库', note: '商品、分类与分发范围' },
   storeMenu: { label: '门店菜品', note: '按数据范围看本店或全店' },

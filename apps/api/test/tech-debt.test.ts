@@ -14,6 +14,7 @@ const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
 let superToken = "";
 let superEmployeeId = "";
+let testStoreId = "";
 
 function auth(token: string) { return { Authorization: `Bearer ${token}` }; }
 
@@ -27,7 +28,17 @@ beforeAll(async () => {
   await pool.query(
     "TRUNCATE TABLE order_items, orders, refresh_tokens, employees, stores, org_closure, org_units RESTART IDENTITY CASCADE",
   );
-  await seedHq();
+  const hq = await seedHq();
+  const unit = await pool.query<{ id: string }>(
+    `INSERT INTO org_units (code, name, type, parent_id, status)
+     VALUES ('TECH_STORE', '技术债测试门店', 'STORE', $1, 'ACTIVE') RETURNING id`,
+    [hq.id],
+  );
+  const store = await pool.query<{ id: string }>(
+    `INSERT INTO stores (org_unit_id, name, status) VALUES ($1, '技术债测试门店', 'ACTIVE') RETURNING id`,
+    [unit.rows[0]!.id],
+  );
+  testStoreId = store.rows[0]!.id;
   const seeded = await seedSuperAdmin();
   await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [seeded.employeeNo]);
   superToken = await login(seeded.employeeNo, SUPER_PASSWORD);
@@ -41,6 +52,7 @@ describe("敏感字段加密：工资卡号", () => {
   it("落库为密文，接口读写仍为明文（service 边界透明加解密）", async () => {
     const created = await request(app).post("/api/v1/employees").set(auth(superToken)).send({
       name: "加密测试员工", phone: "13700001234", roles: [ROLE_CODES.STAFF],
+      storeId: testStoreId,
       hireDate: "2026-01-01", monthlySalary: 5000, bankCardNo: CARD,
       initialPassword: "Encrypt@123",
     });
@@ -101,6 +113,7 @@ describe("强制改密守卫：覆盖全部业务路由", () => {
   it("未改密账户访问任一业务路由都被 40301 硬拦", async () => {
     const created = await request(app).post("/api/v1/employees").set(auth(superToken)).send({
       name: "未改密守卫测试", phone: "13700005678", roles: [ROLE_CODES.STAFF],
+      storeId: testStoreId,
       hireDate: "2026-01-01", monthlySalary: 5000, initialPassword: "First@123456",
     });
     expect(created.status).toBe(201);

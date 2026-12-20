@@ -10,10 +10,12 @@ import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import {
-  ALL_ROLE_CODES,
   GENDERS,
+  HQ_ROLE_CODES,
   ROLE_LABELS,
   ROLE_CODES,
+  STORE_ROLE_CODES,
+  isHqRole,
   createEmployeeSchema,
   updateEmployeeSchema,
   type CreateEmployeeInput,
@@ -34,12 +36,18 @@ const emit = defineEmits<{ close: []; saved: [] }>()
 
 const isEdit = computed(() => Boolean(props.employee))
 const submitError = ref('')
+/** 仅在用户点击保存后展示字段校验错误，避免切换角色时整表错误提前跳出 */
+const attempted = ref(false)
 const queryClient = useQueryClient()
 
 /** 财务指定门店范围（独立于 vee-validate 表单，提交时合并进契约值） */
 const scopeStoreIds = ref<string[]>([])
 const storesQuery = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
+const activeStores = computed(() => (storesQuery.data.value ?? []).filter((s) => s.status === 'ACTIVE'))
 const isFinance = computed(() => (roles.value ?? []).includes(ROLE_CODES.FINANCE))
+const isSuperAdmin = computed(() => (roles.value ?? []).includes(ROLE_CODES.SUPER_ADMIN))
+/** 总部职能线（超管/财务）不绑定任何门店 */
+const isHqSelected = computed(() => (roles.value ?? []).some((r) => isHqRole(r)))
 function toggleScopeStore(id: string) {
   const cur = scopeStoreIds.value
   scopeStoreIds.value = cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id]
@@ -51,7 +59,7 @@ const GENDER_LABELS: Record<Gender, string> = { MALE: '男', FEMALE: '女', UNKN
 function normalizeRaw(raw: Record<string, unknown>): Record<string, unknown> {
   const blankToNull = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? null : v)
   const numeric = (v: unknown) =>
-    typeof v === 'string' && v.trim() !== '' ? Number(v) : v
+    typeof v === 'string' ? (v.trim() === '' ? undefined : Number(v)) : v
   return {
     ...raw,
     storeId: blankToNull(raw.storeId),
@@ -118,6 +126,7 @@ function fillForm() {
   })
   scopeStoreIds.value = e?.scopeStoreIds ?? []
   submitError.value = ''
+  attempted.value = false
 }
 
 watch(
@@ -128,9 +137,25 @@ watch(
   { immediate: true },
 )
 
+/**
+ * 角色线与归属联动：
+ * - 总部职能（超管/财务）与门店职能互斥，且超管与财务也不混配；
+ * - 门店职能内部可多岗兼职（如店长兼厨师长）。
+ */
 function toggleRole(role: RoleCode) {
   const current = roles.value ?? []
-  roles.value = current.includes(role) ? current.filter((r) => r !== role) : [...current, role]
+  if (current.includes(role)) {
+    roles.value = current.filter((r) => r !== role)
+    return
+  }
+  if (isHqRole(role)) {
+    roles.value = [role]
+    storeId.value = ''
+    scopeStoreIds.value = []
+    return
+  }
+  const storeOnly = current.filter((r) => !isHqRole(r))
+  roles.value = [...storeOnly, role]
 }
 
 const saveMutation = useMutation({
@@ -145,14 +170,22 @@ const saveMutation = useMutation({
   },
 })
 
-const onSubmit = handleSubmit(async (values) => {
+const submitForm = handleSubmit(async (values) => {
   submitError.value = ''
+  const roleList = values.roles ?? []
+  const hqLine = roleList.some((r) => isHqRole(r))
+  if (!hqLine && !values.storeId) {
+    submitError.value = '门店职能员工必须选择所属门店；总部职能（超管/财务）无需选择门店'
+    return
+  }
   try {
     // 经 shared schema 预处理后，values 已是契约类型（空串已转 null、月薪已转 number）
-    // 财务白名单独立注入；非财务强制清空，避免角色变更后残留白名单被后端校验拒绝
+    // 财务白名单仅财务角色可用；总部角色清空门店归属；门店角色清空组织挂点（统一归具体门店）
     const payload = {
       ...values,
-      scopeStoreIds: isFinance.value ? scopeStoreIds.value : [],
+      storeId: hqLine ? null : values.storeId || null,
+      orgUnitId: null,
+      scopeStoreIds: isFinance.value && !isSuperAdmin.value ? scopeStoreIds.value : [],
     }
     await saveMutation.mutateAsync(payload as unknown as CreateEmployeeInput | UpdateEmployeeInput)
     emit('saved')
@@ -162,7 +195,13 @@ const onSubmit = handleSubmit(async (values) => {
   }
 })
 
+async function onSubmit(event?: Event): Promise<void> {
+  attempted.value = true
+  await submitForm(event)
+}
+
 function onCancel() {
+  attempted.value = false
   resetForm()
   emit('close')
 }
@@ -186,13 +225,13 @@ function onCancel() {
         <label class="flex flex-col gap-1">
           <span>姓名 *</span>
           <input v-model="name" v-bind="nameAttrs" class="h-9 rounded-md border px-3" />
-          <span v-if="errors.name" class="text-xs text-destructive">{{ errors.name }}</span>
+          <span v-if="attempted && errors.name" class="text-xs text-destructive">{{ errors.name }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
           <span>手机号 *</span>
           <input v-model="phone" v-bind="phoneAttrs" class="h-9 rounded-md border px-3" />
-          <span v-if="errors.phone" class="text-xs text-destructive">{{ errors.phone }}</span>
+          <span v-if="attempted && errors.phone" class="text-xs text-destructive">{{ errors.phone }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -205,7 +244,7 @@ function onCancel() {
         <label class="flex flex-col gap-1">
           <span>入职日期 *</span>
           <input v-model="hireDate" v-bind="hireDateAttrs" type="date" class="h-9 rounded-md border px-3" />
-          <span v-if="errors.hireDate" class="text-xs text-destructive">{{ errors.hireDate }}</span>
+          <span v-if="attempted && errors.hireDate" class="text-xs text-destructive">{{ errors.hireDate }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -218,17 +257,27 @@ function onCancel() {
             min="0"
             class="h-9 rounded-md border px-3"
           />
-          <span v-if="errors.monthlySalary" class="text-xs text-destructive">{{ errors.monthlySalary }}</span>
+          <span v-if="attempted && errors.monthlySalary" class="text-xs text-destructive">{{ errors.monthlySalary }}</span>
         </label>
 
-        <label class="flex flex-col gap-1">
-          <span>所属门店 ID（总部角色留空）</span>
-          <input
-            v-model="storeId"
-            v-bind="storeIdAttrs"
-            class="h-9 rounded-md border px-3"
-            placeholder="门店模块接入后改为选择"
-          />
+        <div v-if="isHqSelected" class="flex flex-col gap-1 rounded-md border border-dashed p-2.5">
+          <span class="text-xs font-medium">归属：总部职能（不绑定门店）</span>
+          <span class="text-xs text-muted-foreground">
+            {{ isSuperAdmin ? '超级管理员：全局全店权限，不归属任何单一门店。' : '财务：总部职能不绑定门店；可在下方按需限定只读门店范围。' }}
+          </span>
+        </div>
+        <label v-else class="flex flex-col gap-1">
+          <span>所属门店 *</span>
+          <select v-model="storeId" v-bind="storeIdAttrs" class="h-9 rounded-md border px-2">
+            <option value="">请选择具体门店</option>
+            <option v-for="store in activeStores" :key="store.id" :value="store.id">
+              {{ store.name }}
+            </option>
+          </select>
+          <span class="text-xs text-muted-foreground">
+            门店职能员工必须归属具体门店；{{ employee?.orgUnitId && !employee?.storeId ? '当前按组织节点授权，保存后将收敛到所选门店。' : '数据范围随门店归属确定。' }}
+          </span>
+          <span v-if="storesQuery.isPending.value" class="text-xs text-muted-foreground">门店加载中…</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -239,7 +288,7 @@ function onCancel() {
             class="h-9 rounded-md border px-3"
             placeholder="12-19 位数字"
           />
-          <span v-if="errors.bankCardNo" class="text-xs text-destructive">{{ errors.bankCardNo }}</span>
+          <span v-if="attempted && errors.bankCardNo" class="text-xs text-destructive">{{ errors.bankCardNo }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -247,21 +296,37 @@ function onCancel() {
           <input v-model="bankName" v-bind="bankNameAttrs" class="h-9 rounded-md border px-3" />
         </label>
 
-        <div class="col-span-2 flex flex-col gap-1">
-          <span>角色 *（可多选，权限取并集）</span>
-          <div class="flex flex-wrap gap-2">
-            <button
-              v-for="r in ALL_ROLE_CODES"
-              :key="r"
-              type="button"
-              class="rounded-md border px-2 py-1 text-xs"
-              :class="roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'"
-              @click="toggleRole(r)"
-            >
-              {{ ROLE_LABELS[r] }}
-            </button>
+        <div class="col-span-2 flex flex-col gap-2">
+          <span>角色 *（总部职能与门店职能互斥；门店内可多岗兼职）</span>
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="w-16 text-xs text-muted-foreground">总部职能</span>
+              <button
+                v-for="r in HQ_ROLE_CODES"
+                :key="r"
+                type="button"
+                class="rounded-md border px-2 py-1 text-xs"
+                :class="roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'"
+                @click="toggleRole(r)"
+              >
+                {{ ROLE_LABELS[r] }}
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="w-16 text-xs text-muted-foreground">门店职能</span>
+              <button
+                v-for="r in STORE_ROLE_CODES"
+                :key="r"
+                type="button"
+                class="rounded-md border px-2 py-1 text-xs"
+                :class="roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'"
+                @click="toggleRole(r)"
+              >
+                {{ ROLE_LABELS[r] }}
+              </button>
+            </div>
           </div>
-          <span v-if="errors.roles" class="text-xs text-destructive">{{ errors.roles }}</span>
+          <span v-if="attempted && errors.roles" class="text-xs text-destructive">{{ errors.roles }}</span>
         </div>
 
         <!-- 财务专属：指定门店范围（白名单）。不勾 = 全店只读，勾选 = 仅这几家店 -->
@@ -304,7 +369,7 @@ function onCancel() {
             class="h-9 rounded-md border px-3"
             placeholder="至少 8 位，含字母和数字"
           />
-          <span v-if="errors.initialPassword" class="text-xs text-destructive">{{ errors.initialPassword }}</span>
+          <span v-if="attempted && errors.initialPassword" class="text-xs text-destructive">{{ errors.initialPassword }}</span>
         </label>
 
         <label class="col-span-2 flex flex-col gap-1">

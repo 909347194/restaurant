@@ -1,8 +1,14 @@
 /** store controller：校验入参、调 service、组织响应；不写 try-catch（全局错误中间件兜底）。 */
 import type { Request, Response } from "express";
-import { updateStoreConsumerSettingsSchema } from "@restaurant/shared";
+import { rollbackStoreConsumerSettingsSchema, updateStoreConsumerSettingsSchema } from "@restaurant/shared";
 import { page, success } from "../../core/response/index.js";
-import { getStoreConsumerSettings, updateStoreConsumerSettings } from "../consumer/consumer.index.js";
+import {
+  getStoreConsumerSettings,
+  listConsumerSettingsRevisions,
+  listStoreConsumerSettings,
+  rollbackStoreConsumerSettings,
+  updateStoreConsumerSettings,
+} from "../consumer/consumer.index.js";
 import {
   availableGoodsQuerySchema,
   createCategorySchema,
@@ -84,9 +90,14 @@ export async function updateStoreHandler(req: Request, res: Response): Promise<v
   success(res, await updateStore(String(req.params.id), updateStoreSchema.parse(req.body)));
 }
 
-/** 门店级顾客扫码点单配置：读按数据范围；写由 service 做可写范围 + 收银线/超管权限校验 */
+/** 门店级顾客扫码点单配置：读按数据范围；写由 service 做可写范围 + 字段级权限（总部品牌 / 门店快捷开关） */
 export async function getStoreConsumerSettingsHandler(req: Request, res: Response): Promise<void> {
   success(res, await getStoreConsumerSettings(String(req.params.storeId)));
+}
+
+/** 总部概览：数据范围内全部门店的顾客配置 */
+export async function listStoreConsumerSettingsHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await listStoreConsumerSettings());
 }
 
 export async function updateStoreConsumerSettingsHandler(req: Request, res: Response): Promise<void> {
@@ -95,6 +106,20 @@ export async function updateStoreConsumerSettingsHandler(req: Request, res: Resp
     await updateStoreConsumerSettings(
       String(req.params.storeId),
       updateStoreConsumerSettingsSchema.parse(req.body),
+    ),
+  );
+}
+
+export async function listConsumerSettingsRevisionsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await listConsumerSettingsRevisions(String(req.params.storeId)));
+}
+
+export async function rollbackStoreConsumerSettingsHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await rollbackStoreConsumerSettings(
+      String(req.params.storeId),
+      rollbackStoreConsumerSettingsSchema.parse(req.body),
     ),
   );
 }

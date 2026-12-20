@@ -24,7 +24,9 @@ import type {
   SetGoodsScopesInput,
   Store,
   StoreConsumerSettings,
+  ConsumerSettingsRevision,
   StoreGoods,
+  RollbackStoreConsumerSettingsInput,
   TableQr,
   UpdateGoodsInput,
   UpdateGoodsSkuInput,
@@ -54,11 +56,17 @@ export const storeApi = {
   updateStore: (id: string, input: UpdateStoreInput) =>
     http.patch<Store>(`/store/stores/${id}`, input),
 
-  // 顾客扫码点单配置（门店级）
+  // 顾客扫码点单配置（总部统一治理：主题/模板/品牌/公告 + 发布历史与回滚）
+  consumerSettingsOverview: () =>
+    http.get<StoreConsumerSettings[]>('/store/stores/consumer-settings'),
   consumerSettings: (storeId: string) =>
     http.get<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings`),
   updateConsumerSettings: (storeId: string, input: UpdateStoreConsumerSettingsInput) =>
     http.patch<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings`, input),
+  consumerSettingsRevisions: (storeId: string) =>
+    http.get<ConsumerSettingsRevision[]>(`/store/stores/${storeId}/consumer-settings/revisions`),
+  rollbackConsumerSettings: (storeId: string, input: RollbackStoreConsumerSettingsInput) =>
+    http.post<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings/rollback`, input),
 
   // 商品分类树
   categories: () => http.get<Category[]>('/store/categories'),

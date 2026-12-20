@@ -23,6 +23,26 @@ export type RoleCode = (typeof ROLE_CODES)[keyof typeof ROLE_CODES];
 
 export const ALL_ROLE_CODES: readonly RoleCode[] = Object.values(ROLE_CODES);
 
+/** 总部职能线：全局管理/跨店事务，不绑定任何单一门店 */
+export const HQ_ROLE_CODES: readonly RoleCode[] = [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN];
+
+/** 门店职能线：必须归属具体门店（或门店所在组织节点） */
+export const STORE_ROLE_CODES: readonly RoleCode[] = [
+  ROLE_CODES.STAFF,
+  ROLE_CODES.MANAGER,
+  ROLE_CODES.HEAD_CHEF,
+  ROLE_CODES.DEPUTY_HEAD_CHEF,
+  ROLE_CODES.STORE_MANAGER,
+];
+
+export function isHqRole(role: RoleCode | string): boolean {
+  return (HQ_ROLE_CODES as readonly string[]).includes(role);
+}
+
+export function isStoreRole(role: RoleCode | string): boolean {
+  return (STORE_ROLE_CODES as readonly string[]).includes(role);
+}
+
 /**
  * 门店管理层：看本店经营数据（销售报表/经营概览）、订单、门店菜品。
  * 与「总部职能（超管/财务）跨店」相对；普通员工 STAFF 不在内。

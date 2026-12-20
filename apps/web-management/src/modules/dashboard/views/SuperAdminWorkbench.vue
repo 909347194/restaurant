@@ -40,6 +40,7 @@ const shortcuts: Shortcut[] = [
   { name: 'employees', title: '员工管理', desc: '账户、角色与门店归属' },
   { name: 'permission-matrix', title: '权限矩阵', desc: '角色与页面访问口径一览（只读）' },
   { name: 'store-org', title: '组织与门店', desc: '组织树与门店档案' },
+  { name: 'store-consumer-brand', title: '门店风格与品牌', desc: '顾客端主题/模板/品牌素材与发布回滚' },
   { name: 'store-goods', title: '品牌商品库', desc: '商品、分类与分发范围' },
   { name: 'store-tables', title: '桌台档案', desc: '店内收银台只读消费的桌台配置' },
   { name: 'stock-purchases', title: '采购入库', desc: '采购建单与审核入库' },

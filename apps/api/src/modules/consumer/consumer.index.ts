@@ -3,6 +3,9 @@ export { consumerRouter } from "./consumer.route.js";
 export { authenticateGuest } from "./consumer.auth.js";
 export {
   getStoreConsumerSettings,
+  listConsumerSettingsRevisions,
+  listStoreConsumerSettings,
   loadStoreConsumerSettings,
+  rollbackStoreConsumerSettings,
   updateStoreConsumerSettings,
 } from "./consumer.config.service.js";

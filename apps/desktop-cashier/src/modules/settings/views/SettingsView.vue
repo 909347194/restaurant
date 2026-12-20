@@ -13,14 +13,12 @@ import { toast } from "vue-sonner";
 import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
   CONSUMER_TEMPLATE_LABELS,
-  CONSUMER_THEME_PRESETS,
   CONSUMER_THEME_PRESET_LABELS,
   KITCHEN_PRINT_TIMINGS,
   KITCHEN_PRINT_TIMING_HINTS,
   KITCHEN_PRINT_TIMING_LABELS,
   PERMISSIONS,
   POS_ACCESS_PERMISSION,
-  type ConsumerThemePreset,
   type KitchenPrintTiming,
 } from "@restaurant/shared";
 import {
@@ -235,7 +233,7 @@ async function saveTiming() {
   }
 }
 
-// ---------- 顾客扫码点单配置（门店级：开关/接单/自助开台/主题/公告） ----------
+// ---------- 顾客扫码点单（门店只保留运营快捷开关；主题/模板/品牌/公告由总部管理后台统一配置） ----------
 const consumerQuery = useQuery({
   queryKey: computed(() => ["consumer-settings", posStore.storeId]),
   queryFn: () => storeApi.consumerSettings(posStore.storeId),
@@ -245,8 +243,6 @@ const consumerDraft = ref({
   orderingEnabled: false,
   acceptingOrders: true,
   allowSelfOpen: true,
-  announcement: "",
-  themePreset: "CLASSIC" as ConsumerThemePreset,
 });
 watch(
   () => consumerQuery.data.value,
@@ -256,12 +252,14 @@ watch(
       orderingEnabled: settings.orderingEnabled,
       acceptingOrders: settings.acceptingOrders,
       allowSelfOpen: settings.allowSelfOpen,
-      announcement: settings.announcement ?? "",
-      themePreset: settings.themePreset,
     };
   },
   { immediate: true },
 );
+const consumerThemeLabel = computed(() => {
+  const preset = consumerQuery.data.value?.themePreset;
+  return preset ? CONSUMER_THEME_PRESET_LABELS[preset] : "—";
+});
 const consumerTemplateLabel = computed(() => {
   const key = consumerQuery.data.value?.templateKey;
   return key ? CONSUMER_TEMPLATE_LABELS[key] : "—";
@@ -274,9 +272,7 @@ const consumerDirty = computed(() => {
   return (
     d.orderingEnabled !== saved.orderingEnabled ||
     d.acceptingOrders !== saved.acceptingOrders ||
-    d.allowSelfOpen !== saved.allowSelfOpen ||
-    (d.announcement.trim() || null) !== (saved.announcement ?? null) ||
-    d.themePreset !== saved.themePreset
+    d.allowSelfOpen !== saved.allowSelfOpen
   );
 });
 async function saveConsumerSettings() {
@@ -285,14 +281,13 @@ async function saveConsumerSettings() {
   consumerSaving.value = true;
   try {
     const d = consumerDraft.value;
+    // 仅提交门店运营快捷开关；品牌/视觉字段由总部管理后台维护，后端字段级权限也会拒绝门店越界修改
     await storeApi.updateConsumerSettings(storeId, {
       orderingEnabled: d.orderingEnabled,
       acceptingOrders: d.acceptingOrders,
       allowSelfOpen: d.allowSelfOpen,
-      announcement: d.announcement.trim() || null,
-      themePreset: d.themePreset,
     });
-    toast.success("顾客扫码点单配置已保存，顾客刷新页面后生效");
+    toast.success("门店点单开关已更新，顾客刷新页面后生效");
     await queryClient.invalidateQueries({ queryKey: ["consumer-settings", storeId] });
   } catch {
     // 请求层已提示
@@ -791,8 +786,8 @@ function addressPlaceholder(transport: PrinterTransport): string {
               <span class="text-xs text-muted-foreground">{{ currentStore?.name ?? "未选择门店" }}</span>
             </div>
             <p class="mb-3 text-xs text-muted-foreground">
-              控制本店桌码（顾客 H5 扫码）是否开放点单、是否暂停接单与页面风格；仅影响顾客自助入口，不影响店内员工点单。
-              布局模板（当前：{{ consumerTemplateLabel }}）、Logo、封面、主标题等品牌素材由总部在管理后台统一配置。
+              门店只负责开放/接单/自助开台三个快捷开关；仅影响顾客自助入口，不影响店内员工点单。
+              主题风格、布局模板、公告与 Logo/封面/主标题等品牌素材由总部在管理后台统一配置与发布。
             </p>
             <div v-if="consumerQuery.isPending.value" class="py-4 text-center text-xs text-muted-foreground">加载中…</div>
             <div v-else class="space-y-2.5 text-sm">
@@ -817,29 +812,19 @@ function addressPlaceholder(transport: PrinterTransport): string {
                 </span>
                 <input v-model="consumerDraft.allowSelfOpen" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
               </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-xs font-medium text-muted-foreground">顾客端主题风格（按门店设置）</span>
-                <select v-model="consumerDraft.themePreset" class="h-9 rounded-md border bg-background px-2 text-sm" :disabled="!canEditTiming || !currentStore">
-                  <option v-for="preset in CONSUMER_THEME_PRESETS" :key="preset" :value="preset">
-                    {{ CONSUMER_THEME_PRESET_LABELS[preset] }}
-                  </option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-xs font-medium text-muted-foreground">门店公告（选填，最多 200 字）</span>
-                <textarea
-                  v-model="consumerDraft.announcement"
-                  rows="2"
-                  maxlength="200"
-                  placeholder="如：本店招牌现点现做，请耐心等待～"
-                  class="resize-none rounded-md border bg-background px-3 py-2 text-sm"
-                  :disabled="!canEditTiming || !currentStore"
-                />
-              </label>
+              <div class="rounded-lg border border-dashed bg-muted/30 p-3 text-xs">
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>当前主题：<span class="font-medium text-foreground">{{ consumerThemeLabel }}</span></span>
+                  <span>布局模板：<span class="font-medium text-foreground">{{ consumerTemplateLabel }}</span></span>
+                </div>
+                <p class="mt-1.5 leading-relaxed text-muted-foreground">
+                  主题、布局模板、公告、Logo、封面、主标题与自定义强调色由总部管理后台统一配置并发布，门店端仅只读展示；如需调整请联系总部。
+                </p>
+              </div>
             </div>
             <div class="mt-3 flex items-center justify-between gap-2">
               <span class="text-xs text-muted-foreground">
-                {{ canEditTiming ? "修改后对全店生效（含管理后台）" : "仅店长/经理或超管可修改" }}
+                {{ canEditTiming ? "仅保存门店运营开关；视觉与品牌配置由总部管理" : "仅店长/经理或超管可修改" }}
               </span>
               <button
                 class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"

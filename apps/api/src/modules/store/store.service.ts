@@ -36,7 +36,7 @@ import {
   type UpdateStoreGoodsInput,
   type UpdateStoreInput,
 } from "@restaurant/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
@@ -65,7 +65,9 @@ import {
 } from "./store.visibility.js";
 import {
   goods,
+  orgUnits,
   storeGoods,
+  stores,
   type CategoryRow,
   type DiningTableRow,
   type GoodsRow,
@@ -259,6 +261,25 @@ export async function updateOrgUnit(id: string, input: UpdateOrgUnitInput): Prom
   const patch: Partial<typeof row> = {};
   if (input.name !== undefined) patch.name = input.name;
   if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder;
+  // 门店名称以组织单元与门店实体两处冗余保存：改名时同事务同步，避免组织树与门店列表/顾客端口径不一致
+  if (row.type === "STORE" && input.name !== undefined) {
+    const boundStore = await storeRepo.findByOrgUnitId(id);
+    if (boundStore) {
+      const updatedUnit = await db.transaction(async (tx) => {
+        const [unit] = await tx
+          .update(orgUnits)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(eq(orgUnits.id, id))
+          .returning();
+        await tx
+          .update(stores)
+          .set({ name: input.name!, updatedAt: new Date() })
+          .where(eq(stores.orgUnitId, id));
+        return unit;
+      });
+      return toOrgUnit(updatedUnit ?? row);
+    }
+  }
   return toOrgUnit((await orgUnitRepo.updateById(id, patch)) ?? row);
 }
 
@@ -274,29 +295,97 @@ export async function listStores(): Promise<Store[]> {
   return rows.map(toStore);
 }
 
-/** 新建门店（仅超管）：组织单元须为 STORE 类型且尚未绑定门店 */
+/** 校验门店可以挂载的父组织节点（与组织单元创建规则保持一致） */
+async function assertStoreParent(parentId: string): Promise<OrgUnitRow> {
+  const parent = await orgUnitRepo.findById(parentId);
+  if (!parent) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "上级组织不存在", 400);
+  if (parent.status !== "ACTIVE") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "不能在停用组织下新建门店", 400);
+  }
+  if (parent.type !== "HQ" && parent.type !== "CONCEPT" && parent.type !== "REGION") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "门店只能挂在总部、业态或区域下", 400);
+  }
+  return parent;
+}
+
+/**
+ * 新建门店（仅超管）：
+ * - 传 orgUnitId：复用尚未绑定门店的 STORE 组织单元；
+ * - 传 name + code + parentId：同一事务内创建 STORE 组织单元、闭包与门店实体，避免两步操作中途失败。
+ */
 export async function createStore(input: CreateStoreInput): Promise<Store> {
   requireStoreConfigWrite();
-  const unit = await orgUnitRepo.findById(input.orgUnitId);
-  if (!unit || unit.type !== "STORE") {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "必须选择门店类型的组织单元", 400);
+  if (input.orgUnitId) {
+    const unit = await orgUnitRepo.findById(input.orgUnitId);
+    if (!unit || unit.type !== "STORE") {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "必须选择门店类型的组织单元", 400);
+    }
+    const exists = await storeRepo.findByOrgUnitId(input.orgUnitId);
+    if (exists) throw new BusinessError(ERROR_CODES.CONFLICT, "该组织单元已绑定门店", 409);
+    try {
+      const row = await storeRepo.insert({
+        orgUnitId: input.orgUnitId,
+        name: unit.name,
+        address: input.address ?? null,
+        phone: input.phone ?? null,
+        businessHours: input.businessHours ?? null,
+        kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
+        status: "ACTIVE",
+      });
+      return toStore(row);
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new BusinessError(ERROR_CODES.CONFLICT, "该组织单元已绑定门店", 409);
+      }
+      throw err;
+    }
   }
-  const exists = await storeRepo.findByOrgUnitId(input.orgUnitId);
-  if (exists) throw new BusinessError(ERROR_CODES.CONFLICT, "该组织单元已绑定门店", 409);
+
+  if (!input.name || !input.code || !input.parentId) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "请填写完整的门店名称、编码与上级组织", 400);
+  }
+  await assertStoreParent(input.parentId);
   try {
-    const row = await storeRepo.insert({
-      orgUnitId: input.orgUnitId,
-      name: unit.name,
-      address: input.address ?? null,
-      phone: input.phone ?? null,
-      businessHours: input.businessHours ?? null,
-      kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
-      status: "ACTIVE",
+    const row = await db.transaction(async (tx) => {
+      const [unit] = await tx
+        .insert(orgUnits)
+        .values({
+          code: input.code!,
+          name: input.name!,
+          type: "STORE",
+          parentId: input.parentId!,
+          sortOrder: 0,
+          status: "ACTIVE",
+        })
+        .returning();
+      if (!unit) throw new Error("创建门店组织单元失败");
+      await tx.execute(sql`
+        insert into org_closure (ancestor_id, descendant_id, depth)
+        select ancestor_id, ${unit.id}::uuid, depth + 1
+        from org_closure
+        where descendant_id = ${input.parentId}::uuid
+        union all
+        select ${unit.id}::uuid, ${unit.id}::uuid, 0
+      `);
+      const [store] = await tx
+        .insert(stores)
+        .values({
+          orgUnitId: unit.id,
+          name: input.name!,
+          address: input.address ?? null,
+          phone: input.phone ?? null,
+          businessHours: input.businessHours ?? null,
+          kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
+          status: "ACTIVE",
+        })
+        .returning();
+      if (!store) throw new Error("创建门店失败");
+      return store;
     });
     return toStore(row);
   } catch (err) {
     if (isUniqueViolation(err)) {
-      throw new BusinessError(ERROR_CODES.CONFLICT, "该组织单元已绑定门店", 409);
+      throw new BusinessError(ERROR_CODES.CONFLICT, "门店编码已存在", 409);
     }
     throw err;
   }
@@ -315,11 +404,21 @@ export async function getStore(id: string): Promise<Store> {
 }
 
 export async function updateStore(id: string, input: UpdateStoreInput): Promise<Store> {
-  await getStoreInScope(id);
+  const current = await getStoreInScope(id);
   const scope = await resolveStoreScope();
   requireWritable(scope);
-  // 字段级功能权限：出单时机是收银动线设置，只给收银线（店长/经理）与总部配置写（超管）；
-  // 普通员工/厨师线即使能改门店其他资料也不能切换全店出单口径。
+  // 字段级功能权限：
+  // - 名称/地址/电话/营业时间/启停状态 = 门店基础档案，归总部配置写（超管）；
+  // - 出单时机是收银动线设置，店长/经理与超管可改。
+  const hasProfileField =
+    input.name !== undefined ||
+    input.address !== undefined ||
+    input.phone !== undefined ||
+    input.businessHours !== undefined ||
+    input.status !== undefined;
+  if (hasProfileField) {
+    assertPermission("门店基础资料与启停状态由总部管理后台统一维护", PERMISSIONS.STORE_CONFIG_WRITE);
+  }
   if (input.kitchenPrintTiming !== undefined) {
     assertPermission(
       "无门店出单时机设置权限（需店长/经理或超管）",
@@ -328,11 +427,36 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
     );
   }
   const patch: Partial<StoreRow> = {};
+  if (input.name !== undefined) patch.name = input.name;
   if (input.address !== undefined) patch.address = input.address;
   if (input.phone !== undefined) patch.phone = input.phone;
   if (input.businessHours !== undefined) patch.businessHours = input.businessHours;
   if (input.kitchenPrintTiming !== undefined) patch.kitchenPrintTiming = input.kitchenPrintTiming;
   if (input.status !== undefined) patch.status = input.status;
+
+  const nameChanged = input.name !== undefined && input.name !== current.name;
+  const statusChanged = input.status !== undefined && input.status !== current.status;
+  if (nameChanged || statusChanged) {
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(stores)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(eq(stores.id, id))
+        .returning();
+      if (nameChanged || statusChanged) {
+        await tx
+          .update(orgUnits)
+          .set({
+            ...(nameChanged ? { name: input.name! } : {}),
+            ...(statusChanged ? { status: input.status! } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(orgUnits.id, current.orgUnitId));
+      }
+      return row;
+    });
+    return toStore(updated!);
+  }
   return toStore((await storeRepo.updateById(id, patch))!);
 }
 

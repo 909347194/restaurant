@@ -138,30 +138,120 @@ describe("门店", () => {
     expect(dup.status).toBe(409);
   });
 
-  it("非门店职能线（总部超管以外的角色）无门店归属时可见集合为空", async () => {
-    // 建一个只有 STAFF 角色、无门店归属的员工（模拟总部职能线但非超管/财务）
+  it("门店职能员工必须归属具体门店；归属后仅见本店；非超管不可建商品", async () => {
+    // 门店角色悬空 → 400，避免建出一个没有任何门店范围的不可用账户
     const noStore = await request(app)
       .post("/api/v1/employees")
       .set(auth(superToken))
       .send({
-        name: "总部 Staff",
-        phone: "13700009991",
+        name: "悬空 Staff",
+        phone: "13700009990",
         roles: [ROLE_CODES.STAFF],
         hireDate: "2026-12-19",
         monthlySalary: 3000,
         initialPassword: "Staff@123456",
       });
-    expect(noStore.status).toBe(201);
-    const staff = await login(noStore.body.data.employeeNo, "Staff@123456");
+    expect(noStore.status).toBe(400);
+    expect(noStore.body.code).toBe(ERROR_CODES.VALIDATION_FAILED);
+    expect(noStore.body.message).toContain("必须归属具体门店");
+
+    // 总部职能（财务/超管）不能绑定门店；总部与门店角色不能混配
+    const financeWithStore = await request(app)
+      .post("/api/v1/employees")
+      .set(auth(superToken))
+      .send({
+        name: "越界财务",
+        phone: "13700009992",
+        roles: [ROLE_CODES.FINANCE],
+        storeId: storeAId,
+        hireDate: "2026-12-19",
+        monthlySalary: 3000,
+        initialPassword: "Finance@123456",
+      });
+    expect(financeWithStore.status).toBe(400);
+    expect(financeWithStore.body.message).toContain("总部职能员工不绑定");
+
+    const mixed = await request(app)
+      .post("/api/v1/employees")
+      .set(auth(superToken))
+      .send({
+        name: "混配角色",
+        phone: "13700009993",
+        roles: [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STAFF],
+        storeId: storeAId,
+        hireDate: "2026-12-19",
+        monthlySalary: 3000,
+        initialPassword: "Mixed@123456",
+      });
+    expect(mixed.status).toBe(400);
+    expect(mixed.body.message).toContain("不能同时分配");
+
+    // 归属上海一店后只可见本店
+    const assigned = await request(app)
+      .post("/api/v1/employees")
+      .set(auth(superToken))
+      .send({
+        name: "门店 Staff",
+        phone: "13700009991",
+        roles: [ROLE_CODES.STAFF],
+        storeId: storeAId,
+        hireDate: "2026-12-19",
+        monthlySalary: 3000,
+        initialPassword: "Staff@123456",
+      });
+    expect(assigned.status).toBe(201);
+    const staff = await login(assigned.body.data.employeeNo, "Staff@123456");
     await request(app)
       .post("/api/v1/auth/change-password")
       .set(auth(staff.token))
       .send({ oldPassword: "Staff@123456", newPassword: "Changed@123456" });
-    const staff2 = await login(noStore.body.data.employeeNo, "Changed@123456");
+    const staff2 = await login(assigned.body.data.employeeNo, "Changed@123456");
 
     const list = await request(app).get("/api/v1/store/stores").set(auth(staff2.token));
     expect(list.status).toBe(200);
-    expect(list.body.data).toEqual([]);
+    expect(list.body.data.map((s: { id: string }) => s.id)).toEqual([storeAId]);
+  });
+
+  it("一站式新建门店 + 改名同步组织树 + 支持固话；普通员工不可改门店档案", async () => {
+    const created = await request(app)
+      .post("/api/v1/store/stores")
+      .set(auth(superToken))
+      .send({
+        name: "杭州烤肉店",
+        code: "STORE_HZ",
+        parentId: hqId,
+        phone: "0571-88886666",
+        address: "杭州市西湖区",
+        businessHours: "11:00-23:00",
+        kitchenPrintTiming: "ON_ORDER",
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ name: "杭州烤肉店", phone: "0571-88886666" });
+    const newStoreId = created.body.data.id as string;
+
+    const dupCode = await request(app)
+      .post("/api/v1/store/stores")
+      .set(auth(superToken))
+      .send({ name: "重复编码店", code: "STORE_HZ", parentId: hqId });
+    expect(dupCode.status).toBe(409);
+
+    const renamed = await request(app)
+      .patch(`/api/v1/store/stores/${newStoreId}`)
+      .set(auth(superToken))
+      .send({ name: "杭州烤肉旗舰店", address: "杭州市西湖区文三路 1 号" });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.data.name).toBe("杭州烤肉旗舰店");
+
+    const org = await request(app).get("/api/v1/store/org-units").set(auth(superToken));
+    const hzUnit = (org.body.data as Array<{ code: string; name: string }>).find((u) => u.code === "STORE_HZ");
+    expect(hzUnit?.name).toBe("杭州烤肉旗舰店");
+
+    const staff = await login((await pool.query("select employee_no from employees where name='门店 Staff'")).rows[0].employee_no, "Changed@123456");
+    const forbidden = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}`)
+      .set(auth(staff.token))
+      .send({ name: "员工越界改名" });
+    expect(forbidden.status).toBe(403);
   });
 });
 
@@ -199,7 +289,7 @@ describe("品牌商品库（总部维护）", () => {
   });
 
   it("非超管不可建商品（403）", async () => {
-    const staff = await login((await pool.query("select employee_no from employees where name='总部 Staff'")).rows[0].employee_no, "Changed@123456");
+    const staff = await login((await pool.query("select employee_no from employees where name='门店 Staff'")).rows[0].employee_no, "Changed@123456");
     const res = await request(app)
       .post("/api/v1/store/goods")
       .set(auth(staff.token))

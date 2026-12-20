@@ -201,7 +201,7 @@ describe("门店级配置", () => {
     expect(res.body.code).toBe(ERROR_CODES.CONSUMER_ORDERING_DISABLED);
   });
 
-  it("普通员工无配置权限 403；店长可开启并设置公告", async () => {
+  it("普通员工无配置权限；店长仅可改运营开关，总部可发布品牌配置", async () => {
     const denied = await request(app)
       .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
       .set(auth(staffToken))
@@ -209,12 +209,37 @@ describe("门店级配置", () => {
     expect(denied.status).toBe(403);
     expect(PERMISSIONS.POS_CASHIER_WRITE).toBeTruthy();
 
-    const saved = await request(app)
+    // 门店（店长/经理）只允许三个运营快捷开关
+    const quick = await request(app)
       .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
       .set(auth(managerToken))
+      .send({ orderingEnabled: true, allowSelfOpen: true, acceptingOrders: true });
+    expect(quick.status).toBe(200);
+    expect(quick.body.data).toMatchObject({
+      orderingEnabled: true,
+      acceptingOrders: true,
+      allowSelfOpen: true,
+      themePreset: "CLASSIC",
+      templateKey: "QUICK_ORDER",
+      announcement: null,
+    });
+
+    // 门店越界改主题/模板/公告/品牌素材 → 403，且不产生部分写入
+    const forbidden = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(managerToken))
+      .send({ orderingEnabled: false, themePreset: "TEA", announcement: "越界公告" });
+    expect(forbidden.status).toBe(403);
+    const afterForbidden = await request(app)
+      .get(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(managerToken));
+    expect(afterForbidden.body.data).toMatchObject({ orderingEnabled: true, themePreset: "CLASSIC", announcement: null });
+
+    // 总部（超管）负责主题、模板、品牌素材与公告，保存即发布
+    const saved = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(superToken))
       .send({
-        orderingEnabled: true,
-        allowSelfOpen: true,
         announcement: "扫码点单更快捷",
         themePreset: "TEA",
         templateKey: "GROUP_DINING",
@@ -238,20 +263,85 @@ describe("门店级配置", () => {
     });
   });
 
+  it("发布记录与回滚：每次保存生成版本，仅总部可回滚，回滚作为新版本重新发布", async () => {
+    const listForManager = await request(app)
+      .get(`/api/v1/store/stores/${storeAId}/consumer-settings/revisions`)
+      .set(auth(managerToken));
+    expect(listForManager.status).toBe(200);
+    const revisions = listForManager.body.data as Array<Record<string, any>>;
+    expect(revisions.length).toBeGreaterThanOrEqual(2);
+    expect(revisions[0]).toMatchObject({ version: 2, source: "HQ" });
+    expect(revisions[0]!.snapshot).toMatchObject({ themePreset: "TEA", templateKey: "GROUP_DINING", accentColor: "#9A3E1F" });
+    expect(revisions[1]).toMatchObject({ version: 1, source: "STORE" });
+    expect(revisions[1]!.snapshot).toMatchObject({ orderingEnabled: true, themePreset: "CLASSIC" });
+
+    // 店长与普通员工不能回滚（总部权限）
+    const managerRollback = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/consumer-settings/rollback`)
+      .set(auth(managerToken))
+      .send({ revisionId: revisions[1]!.id });
+    expect(managerRollback.status).toBe(403);
+    const staffRollback = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/consumer-settings/rollback`)
+      .set(auth(staffToken))
+      .send({ revisionId: revisions[1]!.id });
+    expect(staffRollback.status).toBe(403);
+
+    // 超管回滚到 v1：主题/模板/公告/品牌恢复为默认，保留当时开启的运营开关
+    const rolled = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/consumer-settings/rollback`)
+      .set(auth(superToken))
+      .send({ revisionId: revisions[1]!.id });
+    expect(rolled.status).toBe(200);
+    expect(rolled.body.data).toMatchObject({
+      orderingEnabled: true,
+      allowSelfOpen: true,
+      themePreset: "CLASSIC",
+      templateKey: "QUICK_ORDER",
+      logoUrl: null,
+      coverUrl: null,
+      heroTitle: null,
+      accentColor: null,
+      announcement: null,
+    });
+
+    const after = await request(app)
+      .get(`/api/v1/store/stores/${storeAId}/consumer-settings/revisions`)
+      .set(auth(superToken));
+    expect(after.body.data[0]).toMatchObject({ version: 3, source: "ROLLBACK", note: "回滚至 v1" });
+
+    // 回滚到 v2 恢复品牌配置，供后续扫码/菜单用例继续验证
+    const restored = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/consumer-settings/rollback`)
+      .set(auth(superToken))
+      .send({ revisionId: revisions[0]!.id });
+    expect(restored.status).toBe(200);
+    expect(restored.body.data).toMatchObject({ themePreset: "TEA", templateKey: "GROUP_DINING", announcement: "扫码点单更快捷" });
+
+    // 概览接口：总部一次拿到所有门店配置
+    const overview = await request(app)
+      .get("/api/v1/store/stores/consumer-settings")
+      .set(auth(superToken));
+    expect(overview.status).toBe(200);
+    expect(overview.body.data).toEqual(
+      expect.arrayContaining([expect.objectContaining({ storeId: storeAId, templateKey: "GROUP_DINING" })]),
+    );
+  });
+
   it("非法强调色 / 模板 / 图片地址被校验拒绝 400", async () => {
     const badAccent = await request(app)
       .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
-      .set(auth(managerToken))
+      .set(auth(superToken))
       .send({ accentColor: "red" });
     expect(badAccent.status).toBe(400);
     const badTemplate = await request(app)
       .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
-      .set(auth(managerToken))
+      .set(auth(superToken))
       .send({ templateKey: "UNKNOWN" });
     expect(badTemplate.status).toBe(400);
     const badLogo = await request(app)
       .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
-      .set(auth(managerToken))
+      .set(auth(superToken))
       .send({ logoUrl: "javascript:alert(1)" });
     expect(badLogo.status).toBe(400);
   });

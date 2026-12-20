@@ -69,6 +69,35 @@ export const updateStoreConsumerSettingsSchema = z
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateStoreConsumerSettingsInput = z.infer<typeof updateStoreConsumerSettingsSchema>;
 
+/** 已发布配置快照（用于总部发布记录与回滚；不含 storeId/updatedAt 等元信息） */
+export const consumerSettingsSnapshotSchema = storeConsumerSettingsSchema.omit({
+  storeId: true,
+  updatedAt: true,
+});
+export type ConsumerSettingsSnapshot = z.infer<typeof consumerSettingsSnapshotSchema>;
+
+export const CONSUMER_SETTINGS_REVISION_SOURCES = ["HQ", "STORE", "ROLLBACK"] as const;
+export type ConsumerSettingsRevisionSource = (typeof CONSUMER_SETTINGS_REVISION_SOURCES)[number];
+
+export const consumerSettingsRevisionSchema = z.object({
+  id: z.string(),
+  storeId: z.string(),
+  version: z.number().int(),
+  snapshot: consumerSettingsSnapshotSchema,
+  source: z.enum(CONSUMER_SETTINGS_REVISION_SOURCES),
+  operatorName: z.string().nullable(),
+  note: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type ConsumerSettingsRevision = z.infer<typeof consumerSettingsRevisionSchema>;
+
+export const rollbackStoreConsumerSettingsSchema = z.object({
+  revisionId: z.string().uuid("版本 ID 须为 UUID"),
+});
+export type RollbackStoreConsumerSettingsInput = z.infer<
+  typeof rollbackStoreConsumerSettingsSchema
+>;
+
 // ---------- 公开门店 / 桌台 ----------
 
 export const consumerStorePublicSchema = z.object({

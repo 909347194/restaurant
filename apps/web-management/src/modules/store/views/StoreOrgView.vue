@@ -1,29 +1,24 @@
 <script setup lang="ts">
 /**
- * 组织与门店管理（超管）：左侧组织树（总部→区域→门店），右侧门店列表。
- * 组织单元与门店均在此配置；总部为唯一根节点，不参与经营统计。
+ * 组织与门店管理（总部超管）：
+ * - 左侧组织树（总部→业态/区域→门店，递归缩进展示），点击节点可筛选右侧门店；
+ * - 右侧门店列表支持一站式新建门店（同时创建 STORE 组织单元）或绑定已有门店组织；
+ * - 门店基础档案（名称/地址/电话/营业时间/启停状态）与出单时机在此维护；
+ * - 门店名称修改与所属组织单元名称同事务同步，避免组织树、门店列表、顾客端口径不一致；
+ * - 顾客端主题/模板/品牌/公告统一在「门店风格与品牌」页配置，不在本页混排。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  CONSUMER_HERO_TITLE_MAX_LENGTH,
-  CONSUMER_TEMPLATE_HINTS,
-  CONSUMER_TEMPLATE_KEYS,
-  CONSUMER_TEMPLATE_LABELS,
-  CONSUMER_THEME_PRESETS,
-  CONSUMER_THEME_PRESET_LABELS,
   KITCHEN_PRINT_TIMINGS,
   KITCHEN_PRINT_TIMING_HINTS,
   KITCHEN_PRINT_TIMING_LABELS,
   ORG_UNIT_LABELS,
-  type ConsumerTemplateKey,
-  type ConsumerThemePreset,
   type KitchenPrintTiming,
   type OrgUnit,
   type OrgUnitType,
   type Store,
-  type StoreConsumerSettings,
 } from '@restaurant/shared'
 type CreatableOrgType = Exclude<OrgUnitType, 'HQ'>
 import { storeApi } from '../api/store.api'
@@ -42,18 +37,25 @@ const units = computed(() => orgUnits.value ?? [])
 const allStores = computed(() => stores.value ?? [])
 const selectedUnitId = ref<string | null>(null)
 
-// 树：按 parentId 组织（配置态前端构树，闭包用于后端数据范围）
-interface TreeNode { unit: OrgUnit; children: TreeNode[] }
-const tree = computed(() => {
-  const map = new Map<string, TreeNode>()
-  for (const u of units.value) map.set(u.id, { unit: u, children: [] })
-  const roots: TreeNode[] = []
+/** 邻接表转树 + 深度优先展开为带层级的扁平列表（支持总部→业态→区域→门店任意层级） */
+interface FlatNode { unit: OrgUnit; depth: number }
+const flatTree = computed<FlatNode[]>(() => {
+  const children = new Map<string | null, OrgUnit[]>()
+  const ids = new Set(units.value.map((u) => u.id))
   for (const u of units.value) {
-    const node = map.get(u.id)!
-    if (u.parentId && map.has(u.parentId)) map.get(u.parentId)!.children.push(node)
-    else roots.push(node)
+    const parent = u.parentId && ids.has(u.parentId) ? u.parentId : null
+    if (!children.has(parent)) children.set(parent, [])
+    children.get(parent)!.push(u)
   }
-  return roots
+  const result: FlatNode[] = []
+  const walk = (parentId: string | null, depth: number) => {
+    for (const unit of children.get(parentId) ?? []) {
+      result.push({ unit, depth })
+      walk(unit.id, depth + 1)
+    }
+  }
+  walk(null, 0)
+  return result
 })
 
 const storeByUnit = computed(() => {
@@ -62,133 +64,83 @@ const storeByUnit = computed(() => {
   return map
 })
 
-// ---------- 顾客扫码点单配置（门店级） ----------
-const consumerOpen = ref(false)
-const consumerStore = ref<Store | null>(null)
-const consumerLoading = ref(false)
-const consumerSaving = ref(false)
-const DEFAULT_ACCENT = '#C8452D'
-const consumerForm = ref({
-  orderingEnabled: false,
-  acceptingOrders: true,
-  allowSelfOpen: true,
-  announcement: '',
-  themePreset: 'CLASSIC' as ConsumerThemePreset,
-  templateKey: 'QUICK_ORDER' as ConsumerTemplateKey,
-  logoUrl: '',
-  coverUrl: '',
-  heroTitle: '',
-  accentColor: DEFAULT_ACCENT,
+const selectedUnit = computed(() => units.value.find((u) => u.id === selectedUnitId.value) ?? null)
+const selectedUnitSubtree = computed<Set<string> | null>(() => {
+  if (!selectedUnitId.value) return null
+  const children = new Map<string, string[]>()
+  for (const u of units.value) {
+    if (!u.parentId) continue
+    if (!children.has(u.parentId)) children.set(u.parentId, [])
+    children.get(u.parentId)!.push(u.id)
+  }
+  const result = new Set<string>()
+  const stack = [selectedUnitId.value]
+  while (stack.length) {
+    const id = stack.pop()!
+    result.add(id)
+    stack.push(...(children.get(id) ?? []))
+  }
+  return result
 })
-const accentEnabled = ref(false)
-
-const consumerAppUrl = (
-  (import.meta.env.VITE_CONSUMER_APP_URL as string | undefined) ?? 'http://localhost:5175'
-).replace(/\/+$/, '')
-
-const consumerPreviewQuery = ref('')
-let consumerPreviewTimer: ReturnType<typeof setTimeout> | null = null
-
-function buildConsumerPreviewQuery(): string {
-  const f = consumerForm.value
-  const params = new URLSearchParams()
-  params.set('themePreset', f.themePreset)
-  params.set('templateKey', f.templateKey)
-  if (f.logoUrl.trim()) params.set('logoUrl', f.logoUrl.trim())
-  if (f.coverUrl.trim()) params.set('coverUrl', f.coverUrl.trim())
-  if (f.heroTitle.trim()) params.set('heroTitle', f.heroTitle.trim())
-  if (accentEnabled.value) params.set('accentColor', f.accentColor)
-  if (f.announcement.trim()) params.set('announcement', f.announcement.trim())
-  return params.toString()
-}
-
-const consumerPreviewUrl = computed(() => {
-  if (!consumerStore.value) return ''
-  const qs = consumerPreviewQuery.value
-  return `${consumerAppUrl}/preview/${consumerStore.value.id}${qs ? `?${qs}` : ''}`
+const filteredStores = computed(() => {
+  const subtree = selectedUnitSubtree.value
+  if (!subtree) return allStores.value
+  return allStores.value.filter((s) => subtree.has(s.orgUnitId))
 })
 
-watch(
-  [consumerForm, accentEnabled],
-  () => {
-    if (!consumerOpen.value) return
-    if (consumerPreviewTimer) clearTimeout(consumerPreviewTimer)
-    consumerPreviewTimer = setTimeout(() => {
-      consumerPreviewQuery.value = buildConsumerPreviewQuery()
-    }, 300)
-  },
-  { deep: true },
-)
-
-async function openConsumer(s: Store): Promise<void> {
-  consumerStore.value = s
-  consumerOpen.value = true
-  consumerLoading.value = true
-  try {
-    const settings: StoreConsumerSettings = await storeApi.consumerSettings(s.id)
-    consumerForm.value = {
-      orderingEnabled: settings.orderingEnabled,
-      acceptingOrders: settings.acceptingOrders,
-      allowSelfOpen: settings.allowSelfOpen,
-      announcement: settings.announcement ?? '',
-      themePreset: settings.themePreset,
-      templateKey: settings.templateKey,
-      logoUrl: settings.logoUrl ?? '',
-      coverUrl: settings.coverUrl ?? '',
-      heroTitle: settings.heroTitle ?? '',
-      accentColor: settings.accentColor ?? DEFAULT_ACCENT,
-    }
-    accentEnabled.value = Boolean(settings.accentColor)
-    consumerPreviewQuery.value = buildConsumerPreviewQuery()
-  } catch {
-    consumerOpen.value = false
-  } finally {
-    consumerLoading.value = false
-  }
+function selectUnit(unit: OrgUnit): void {
+  selectedUnitId.value = selectedUnitId.value === unit.id ? null : unit.id
 }
 
-async function saveConsumer(): Promise<void> {
-  const target = consumerStore.value
-  if (!target || consumerSaving.value) return
-  consumerSaving.value = true
-  try {
-    await storeApi.updateConsumerSettings(target.id, {
-      orderingEnabled: consumerForm.value.orderingEnabled,
-      acceptingOrders: consumerForm.value.acceptingOrders,
-      allowSelfOpen: consumerForm.value.allowSelfOpen,
-      announcement: consumerForm.value.announcement.trim() || null,
-      themePreset: consumerForm.value.themePreset,
-      templateKey: consumerForm.value.templateKey,
-      logoUrl: consumerForm.value.logoUrl.trim() || null,
-      coverUrl: consumerForm.value.coverUrl.trim() || null,
-      heroTitle: consumerForm.value.heroTitle.trim() || null,
-      accentColor: accentEnabled.value ? consumerForm.value.accentColor : null,
-    })
-    toast.success(`「${target.name}」顾客扫码点单配置已保存`)
-    consumerOpen.value = false
-  } catch {
-    // 请求层已提示
-  } finally {
-    consumerSaving.value = false
-  }
-}
-
-// 新建组织单元弹窗
+// ---------- 新建组织单元 ----------
 const unitOpen = ref(false)
-const unitForm = ref<{ code: string; name: string; type: CreatableOrgType; parentId: string }>({
-  code: '', name: '', type: 'STORE', parentId: '',
+const unitParent = ref<OrgUnit | null>(null)
+const unitForm = ref<{ code: string; name: string; type: CreatableOrgType }>({
+  code: '',
+  name: '',
+  type: 'STORE',
 })
 const unitError = ref('')
-function openUnit(unit: OrgUnit) {
-  unitForm.value = { code: '', name: '', type: 'STORE', parentId: unit.id }
+const unitTypeOptions = computed<Array<{ value: CreatableOrgType; label: string }>>(() => {
+  const parentType = unitParent.value?.type
+  if (parentType === 'HQ') {
+    return [
+      { value: 'CONCEPT', label: '业态' },
+      { value: 'REGION', label: '区域' },
+      { value: 'STORE', label: '门店' },
+    ]
+  }
+  if (parentType === 'CONCEPT') {
+    return [
+      { value: 'REGION', label: '区域' },
+      { value: 'STORE', label: '门店' },
+    ]
+  }
+  return [
+    { value: 'CONCEPT', label: '业态' },
+    { value: 'STORE', label: '门店' },
+  ]
+})
+function openUnit(parent: OrgUnit): void {
+  unitParent.value = parent
+  const options = unitTypeOptions.value
+  unitForm.value = { code: '', name: '', type: options[0]?.value ?? 'STORE' }
   unitError.value = ''
   unitOpen.value = true
 }
-async function submitUnit() {
+async function submitUnit(): Promise<void> {
+  if (!unitParent.value) return
   unitError.value = ''
   try {
-    await storeApi.createOrgUnit({ ...unitForm.value, sortOrder: 0 })
-    await queryClient.invalidateQueries({ queryKey: ['org-units'] })
+    await storeApi.createOrgUnit({
+      ...unitForm.value,
+      parentId: unitParent.value.id,
+      sortOrder: 0,
+    })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['org-units'] }),
+      queryClient.invalidateQueries({ queryKey: ['stores'] }),
+    ])
     unitOpen.value = false
     toast.success('组织单元已创建')
   } catch (err) {
@@ -196,37 +148,142 @@ async function submitUnit() {
   }
 }
 
-// 新建门店弹窗：选一个尚未绑定门店的 STORE 单元
+// ---------- 新建门店（一站式新建 / 绑定已有 STORE 组织） ----------
 const storeOpen = ref(false)
-const storeForm = ref({ orgUnitId: '', address: '', phone: '' })
+const storeMode = ref<'new' | 'existing'>('new')
 const storeError = ref('')
+const storeSubmitting = ref(false)
+const storeForm = ref({
+  parentId: '',
+  name: '',
+  code: '',
+  orgUnitId: '',
+  address: '',
+  phone: '',
+  businessHours: '',
+  kitchenPrintTiming: 'ON_ORDER' as KitchenPrintTiming,
+})
+const parentUnitOptions = computed(() =>
+  units.value.filter((u) => u.status === 'ACTIVE' && (u.type === 'HQ' || u.type === 'CONCEPT' || u.type === 'REGION')),
+)
 const freeStoreUnits = computed(() =>
   units.value.filter((u) => u.type === 'STORE' && !storeByUnit.value.has(u.id)),
 )
-function openStore() {
-  storeForm.value = { orgUnitId: freeStoreUnits.value[0]?.id ?? '', address: '', phone: '' }
+function openStore(): void {
+  const hq = units.value.find((u) => u.type === 'HQ')
+  storeMode.value = 'new'
+  storeForm.value = {
+    parentId: hq?.id ?? '',
+    name: '',
+    code: '',
+    orgUnitId: freeStoreUnits.value[0]?.id ?? '',
+    address: '',
+    phone: '',
+    businessHours: '',
+    kitchenPrintTiming: 'ON_ORDER',
+  }
   storeError.value = ''
   storeOpen.value = true
 }
-async function submitStore() {
+async function submitStore(): Promise<void> {
   storeError.value = ''
+  if (storeMode.value === 'existing' && !storeForm.value.orgUnitId) {
+    storeError.value = '请选择要绑定的门店组织单元，或切换到「新建门店」'
+    return
+  }
+  storeSubmitting.value = true
   try {
-    await storeApi.createStore({
-      orgUnitId: storeForm.value.orgUnitId,
-      address: storeForm.value.address || null,
-      phone: storeForm.value.phone || null,
-    })
-    await queryClient.invalidateQueries({ queryKey: ['stores'] })
+    const common = {
+      address: storeForm.value.address.trim() || null,
+      phone: storeForm.value.phone.trim() || null,
+      businessHours: storeForm.value.businessHours.trim() || null,
+      kitchenPrintTiming: storeForm.value.kitchenPrintTiming,
+    }
+    if (storeMode.value === 'existing') {
+      await storeApi.createStore({ ...common, orgUnitId: storeForm.value.orgUnitId })
+    } else {
+      await storeApi.createStore({
+        ...common,
+        name: storeForm.value.name.trim(),
+        code: storeForm.value.code.trim(),
+        parentId: storeForm.value.parentId,
+      })
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['stores'] }),
+      queryClient.invalidateQueries({ queryKey: ['org-units'] }),
+      queryClient.invalidateQueries({ queryKey: ['consumer-settings-overview'] }),
+    ])
     storeOpen.value = false
-    toast.success('门店已创建')
+    toast.success('门店已创建，可前往「门店风格与品牌」配置顾客端风格')
   } catch (err) {
     storeError.value = err instanceof Error ? err.message : '创建失败'
+  } finally {
+    storeSubmitting.value = false
   }
 }
 
-// 门店级「出单时机」开关：总部/超管在此统一配置，店长/经理也可在收银台设置页切换
+// ---------- 编辑门店档案 ----------
+const editOpen = ref(false)
+const editTarget = ref<Store | null>(null)
+const editError = ref('')
+const editSubmitting = ref(false)
+const editForm = ref({
+  name: '',
+  address: '',
+  phone: '',
+  businessHours: '',
+  status: 'ACTIVE' as 'ACTIVE' | 'DISABLED',
+  kitchenPrintTiming: 'ON_ORDER' as KitchenPrintTiming,
+})
+function openEdit(store: Store): void {
+  editTarget.value = store
+  editForm.value = {
+    name: store.name,
+    address: store.address ?? '',
+    phone: store.phone ?? '',
+    businessHours: store.businessHours ?? '',
+    status: store.status,
+    kitchenPrintTiming: store.kitchenPrintTiming,
+  }
+  editError.value = ''
+  editOpen.value = true
+}
+async function submitEdit(): Promise<void> {
+  const target = editTarget.value
+  if (!target || editSubmitting.value) return
+  editError.value = ''
+  if (!editForm.value.name.trim()) {
+    editError.value = '请输入门店名称'
+    return
+  }
+  editSubmitting.value = true
+  try {
+    await storeApi.updateStore(target.id, {
+      name: editForm.value.name.trim(),
+      address: editForm.value.address.trim() || null,
+      phone: editForm.value.phone.trim() || null,
+      businessHours: editForm.value.businessHours.trim() || null,
+      status: editForm.value.status,
+      kitchenPrintTiming: editForm.value.kitchenPrintTiming,
+    })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['stores'] }),
+      queryClient.invalidateQueries({ queryKey: ['org-units'] }),
+      queryClient.invalidateQueries({ queryKey: ['consumer-settings-overview'] }),
+    ])
+    editOpen.value = false
+    toast.success(`「${editForm.value.name.trim()}」门店档案已更新`)
+  } catch (err) {
+    editError.value = err instanceof Error ? err.message : '保存失败'
+  } finally {
+    editSubmitting.value = false
+  }
+}
+
+// 门店级「出单时机」快捷切换（店长/经理在收银台设置页也可调整）
 const timingSavingId = ref<string | null>(null)
-async function updateTiming(store: Store, timing: KitchenPrintTiming) {
+async function updateTiming(store: Store, timing: KitchenPrintTiming): Promise<void> {
   if (timingSavingId.value || timing === store.kitchenPrintTiming) return
   timingSavingId.value = store.id
   try {
@@ -246,100 +303,130 @@ async function updateTiming(store: Store, timing: KitchenPrintTiming) {
     <div class="flex items-center justify-between">
       <div>
         <h2 class="text-lg font-semibold">组织与门店</h2>
-        <p class="text-xs text-muted-foreground">总部为唯一根节点；门店挂在区域或总部下，按组织树隔离数据范围。</p>
+        <p class="text-xs text-muted-foreground">
+          总部为唯一根节点，可按「总部 → 业态 / 区域 → 门店」管理；员工归属与数据范围以组织树和门店为准。
+        </p>
       </div>
       <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="openStore">新建门店</button>
     </div>
 
-    <div class="grid grid-cols-[260px_1fr] gap-4">
-      <!-- 组织树 -->
+    <div class="grid grid-cols-[280px_1fr] gap-4">
+      <!-- 组织树（完整层级） -->
       <div class="rounded-lg border bg-card p-2">
-        <p class="px-2 py-1 text-xs font-medium text-muted-foreground">组织架构</p>
+        <div class="flex items-center justify-between px-2 py-1">
+          <p class="text-xs font-medium text-muted-foreground">组织架构</p>
+          <button
+            v-if="selectedUnitId"
+            class="text-[11px] text-primary hover:underline"
+            @click="selectedUnitId = null"
+          >查看全部门店</button>
+        </div>
         <div v-if="orgPending" class="px-2 py-4 text-sm text-muted-foreground">加载中…</div>
         <ul v-else class="space-y-0.5 text-sm">
-          <li v-for="root in tree" :key="root.unit.id">
-            <div class="flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-muted">
-              <button class="flex-1 text-left" @click="selectedUnitId = root.unit.id">
-                <span class="font-medium">{{ root.unit.name }}</span>
-                <span class="ml-1 text-xs text-muted-foreground">{{ ORG_UNIT_LABELS[root.unit.type] }}</span>
-              </button>
-              <button v-if="root.unit.type !== 'STORE'" class="text-xs text-primary" @click="openUnit(root.unit)">+</button>
-            </div>
-            <ul class="ml-4 space-y-0.5 border-l pl-2">
-              <li v-for="child in root.children" :key="child.unit.id" class="flex items-center justify-between rounded-md px-2 py-1 hover:bg-muted">
-                <button class="flex-1 text-left" @click="selectedUnitId = child.unit.id">
-                  {{ child.unit.name }}
-                  <span class="text-xs text-muted-foreground">{{ ORG_UNIT_LABELS[child.unit.type] }}</span>
-                  <span v-if="storeByUnit.has(child.unit.id)" class="ml-1 text-xs text-green-600">已开</span>
-                </button>
-                <button v-if="child.unit.type === 'REGION'" class="text-xs text-primary" @click="openUnit(child.unit)">+</button>
-              </li>
-            </ul>
+          <li
+            v-for="node in flatTree"
+            :key="node.unit.id"
+            class="flex items-center justify-between gap-1 rounded-md px-2 py-1.5 hover:bg-muted"
+            :class="selectedUnitId === node.unit.id ? 'bg-primary/10 text-primary' : ''"
+            :style="{ paddingLeft: `${8 + node.depth * 14}px` }"
+          >
+            <button class="min-w-0 flex-1 truncate text-left" @click="selectUnit(node.unit)">
+              <span :class="node.unit.type === 'HQ' ? 'font-medium' : ''">{{ node.unit.name }}</span>
+              <span class="ml-1 text-[11px] text-muted-foreground">{{ ORG_UNIT_LABELS[node.unit.type] }}</span>
+              <span
+                v-if="node.unit.type === 'STORE'"
+                class="ml-1 text-[11px]"
+                :class="storeByUnit.has(node.unit.id) ? 'text-green-600' : 'text-muted-foreground'"
+              >{{ storeByUnit.has(node.unit.id) ? '已开店' : '待开店' }}</span>
+            </button>
+            <button
+              v-if="node.unit.type !== 'STORE'"
+              class="shrink-0 rounded px-1 text-xs text-primary hover:bg-primary/10"
+              title="新建下级组织"
+              @click="openUnit(node.unit)"
+            >+</button>
           </li>
         </ul>
       </div>
 
       <!-- 门店列表 -->
-      <div class="overflow-x-auto rounded-lg border bg-card">
-        <table class="w-full text-left text-sm">
-          <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
-            <tr>
-              <th class="px-3 py-2 font-medium">门店</th>
-              <th class="px-3 py-2 font-medium">地址</th>
-              <th class="px-3 py-2 font-medium">联系电话</th>
-              <th class="px-3 py-2 font-medium">营业时间</th>
-              <th class="px-3 py-2 font-medium" title="后厨单（KITCHEN）在落单时出还是收款后出；结账单恒在收款时出">出单时机</th>
-              <th class="px-3 py-2 font-medium">扫码点单</th>
-              <th class="px-3 py-2 font-medium">状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="storePending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
-            <tr v-else-if="allStores.length === 0"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无门店，点击右上角新建</td></tr>
-            <tr v-for="s in allStores" :key="s.id" class="border-b last:border-b-0">
-              <td class="px-3 py-2 font-medium">{{ s.name }}</td>
-              <td class="px-3 py-2 text-xs">{{ s.address ?? '—' }}</td>
-              <td class="px-3 py-2 text-xs">{{ s.phone ?? '—' }}</td>
-              <td class="px-3 py-2 text-xs">{{ s.businessHours ?? '—' }}</td>
-              <td class="px-3 py-2">
-                <select
-                  :value="s.kitchenPrintTiming"
-                  class="h-8 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
-                  :disabled="timingSavingId === s.id"
-                  :title="KITCHEN_PRINT_TIMING_HINTS[s.kitchenPrintTiming]"
-                  @change="updateTiming(s, ($event.target as HTMLSelectElement).value as KitchenPrintTiming)"
-                >
-                  <option v-for="timing in KITCHEN_PRINT_TIMINGS" :key="timing" :value="timing">
-                    {{ KITCHEN_PRINT_TIMING_LABELS[timing] }}
-                  </option>
-                </select>
-                <div class="mt-1 text-[11px] text-muted-foreground">{{ s.kitchenPrintTiming === 'ON_ORDER' ? '正餐先吃后付' : '快餐先付后吃' }}</div>
-              </td>
-              <td class="px-3 py-2">
-                <button class="h-8 rounded-md border px-3 text-xs hover:bg-muted" @click="openConsumer(s)">
-                  配置
-                </button>
-              </td>
-              <td class="px-3 py-2 text-xs">{{ s.status === 'ACTIVE' ? '正常' : '停用' }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="min-w-0 space-y-2">
+        <div v-if="selectedUnit" class="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>当前筛选：{{ selectedUnit.name }}（含下级组织门店）</span>
+          <button class="text-primary hover:underline" @click="selectedUnitId = null">清除筛选</button>
+        </div>
+        <div class="overflow-x-auto rounded-lg border bg-card">
+          <table class="w-full text-left text-sm">
+            <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
+              <tr>
+                <th class="px-3 py-2 font-medium">门店</th>
+                <th class="px-3 py-2 font-medium">地址</th>
+                <th class="px-3 py-2 font-medium">联系电话</th>
+                <th class="px-3 py-2 font-medium">营业时间</th>
+                <th class="px-3 py-2 font-medium" title="后厨单（KITCHEN）在落单时出还是收款后出；结账单恒在收款时出">出单时机</th>
+                <th class="px-3 py-2 font-medium">状态</th>
+                <th class="px-3 py-2 font-medium">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="storePending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+              <tr v-else-if="filteredStores.length === 0">
+                <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">
+                  {{ selectedUnit ? '该组织下暂无门店' : '暂无门店，点击右上角新建' }}
+                </td>
+              </tr>
+              <tr v-for="s in filteredStores" :key="s.id" class="border-b last:border-b-0">
+                <td class="px-3 py-2 font-medium">{{ s.name }}</td>
+                <td class="px-3 py-2 text-xs">{{ s.address ?? '—' }}</td>
+                <td class="px-3 py-2 text-xs">{{ s.phone ?? '—' }}</td>
+                <td class="px-3 py-2 text-xs">{{ s.businessHours ?? '—' }}</td>
+                <td class="px-3 py-2">
+                  <select
+                    :value="s.kitchenPrintTiming"
+                    class="h-8 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+                    :disabled="timingSavingId === s.id"
+                    :title="KITCHEN_PRINT_TIMING_HINTS[s.kitchenPrintTiming]"
+                    @change="updateTiming(s, ($event.target as HTMLSelectElement).value as KitchenPrintTiming)"
+                  >
+                    <option v-for="timing in KITCHEN_PRINT_TIMINGS" :key="timing" :value="timing">
+                      {{ KITCHEN_PRINT_TIMING_LABELS[timing] }}
+                    </option>
+                  </select>
+                  <div class="mt-1 text-[11px] text-muted-foreground">
+                    {{ s.kitchenPrintTiming === 'ON_ORDER' ? '正餐先吃后付' : '快餐先付后吃' }}
+                  </div>
+                </td>
+                <td class="px-3 py-2 text-xs">
+                  <span :class="s.status === 'ACTIVE' ? 'text-green-600' : 'text-muted-foreground'">
+                    {{ s.status === 'ACTIVE' ? '正常' : '停用' }}
+                  </span>
+                </td>
+                <td class="px-3 py-2">
+                  <button class="h-8 rounded-md border px-3 text-xs hover:bg-muted" @click="openEdit(s)">编辑</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
     <!-- 新建组织单元 -->
     <div v-if="unitOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <form class="w-[400px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitUnit">
-        <h3 class="mb-4 text-base font-semibold">新建组织单元</h3>
+        <h3 class="mb-1 text-base font-semibold">新建组织单元</h3>
+        <p class="mb-4 text-xs text-muted-foreground">上级组织：{{ unitParent?.name }}（{{ unitParent ? ORG_UNIT_LABELS[unitParent.type] : '' }}）</p>
         <div class="flex flex-col gap-3 text-sm">
           <label class="flex flex-col gap-1"><span>名称 *</span><input v-model="unitForm.name" class="h-9 rounded-md border px-3" /></label>
           <label class="flex flex-col gap-1"><span>编码 *（大写字母/数字）</span><input v-model="unitForm.code" class="h-9 rounded-md border px-3" /></label>
           <label class="flex flex-col gap-1"><span>类型</span>
             <select v-model="unitForm.type" class="h-9 rounded-md border px-2">
-              <option value="REGION">区域</option>
-              <option value="STORE">门店</option>
+              <option v-for="opt in unitTypeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </label>
+          <p v-if="unitForm.type === 'STORE'" class="text-xs text-muted-foreground">
+            门店类型组织单元需在「新建门店」中绑定为经营实体；如直接开新店，建议使用右上角「新建门店」一步完成。
+          </p>
           <p v-if="unitError" class="text-xs text-destructive">{{ unitError }}</p>
         </div>
         <div class="mt-6 flex justify-end gap-2">
@@ -351,184 +438,120 @@ async function updateTiming(store: Store, timing: KitchenPrintTiming) {
 
     <!-- 新建门店 -->
     <div v-if="storeOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <form class="w-[400px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitStore">
-        <h3 class="mb-4 text-base font-semibold">新建门店</h3>
+      <form class="w-[460px] max-h-[90vh] overflow-y-auto rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitStore">
+        <h3 class="mb-3 text-base font-semibold">新建门店</h3>
+        <div class="mb-4 flex gap-2 text-xs">
+          <button
+            type="button"
+            class="rounded-md px-3 py-1.5"
+            :class="storeMode === 'new' ? 'bg-primary text-primary-foreground' : 'border text-muted-foreground'"
+            @click="storeMode = 'new'"
+          >新建门店（同时建组织）</button>
+          <button
+            type="button"
+            class="rounded-md px-3 py-1.5"
+            :class="storeMode === 'existing' ? 'bg-primary text-primary-foreground' : 'border text-muted-foreground'"
+            :disabled="freeStoreUnits.length === 0"
+            :title="freeStoreUnits.length === 0 ? '当前没有未绑定的 STORE 组织单元' : undefined"
+            @click="storeMode = 'existing'"
+          >绑定已有门店组织{{ freeStoreUnits.length ? `（${freeStoreUnits.length}）` : '' }}</button>
+        </div>
         <div class="flex flex-col gap-3 text-sm">
-          <label class="flex flex-col gap-1"><span>组织单元 *</span>
-            <select v-model="storeForm.orgUnitId" class="h-9 rounded-md border px-2">
-              <option v-for="u in freeStoreUnits" :key="u.id" :value="u.id">{{ u.name }}</option>
+          <template v-if="storeMode === 'new'">
+            <label class="flex flex-col gap-1"><span>上级组织 *</span>
+              <select v-model="storeForm.parentId" class="h-9 rounded-md border px-2">
+                <option v-for="u in parentUnitOptions" :key="u.id" :value="u.id">
+                  {{ u.name }}（{{ ORG_UNIT_LABELS[u.type] }}）
+                </option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1"><span>门店名称 *</span>
+              <input v-model="storeForm.name" class="h-9 rounded-md border px-3" placeholder="如：光谷烤肉店" />
+            </label>
+            <label class="flex flex-col gap-1"><span>门店编码 *（大写字母/数字）</span>
+              <input v-model="storeForm.code" class="h-9 rounded-md border px-3" placeholder="如：WHGG_01" />
+            </label>
+          </template>
+          <template v-else>
+            <label class="flex flex-col gap-1"><span>门店组织单元 *</span>
+              <select v-model="storeForm.orgUnitId" class="h-9 rounded-md border px-2">
+                <option v-for="u in freeStoreUnits" :key="u.id" :value="u.id">{{ u.name }}</option>
+              </select>
+            </label>
+          </template>
+          <label class="flex flex-col gap-1"><span>地址</span>
+            <input v-model="storeForm.address" class="h-9 rounded-md border px-3" />
+          </label>
+          <label class="flex flex-col gap-1"><span>联系电话（手机或固话）</span>
+            <input v-model="storeForm.phone" class="h-9 rounded-md border px-3" placeholder="如 027-87654321 或 13800000000" />
+          </label>
+          <label class="flex flex-col gap-1"><span>营业时间</span>
+            <input v-model="storeForm.businessHours" class="h-9 rounded-md border px-3" placeholder="如 10:00-22:00" />
+          </label>
+          <label class="flex flex-col gap-1"><span>出单时机</span>
+            <select v-model="storeForm.kitchenPrintTiming" class="h-9 rounded-md border px-2">
+              <option v-for="timing in KITCHEN_PRINT_TIMINGS" :key="timing" :value="timing">
+                {{ KITCHEN_PRINT_TIMING_LABELS[timing] }}（{{ KITCHEN_PRINT_TIMING_HINTS[timing] }}）
+              </option>
             </select>
           </label>
-          <label class="flex flex-col gap-1"><span>地址</span><input v-model="storeForm.address" class="h-9 rounded-md border px-3" /></label>
-          <label class="flex flex-col gap-1"><span>联系电话</span><input v-model="storeForm.phone" class="h-9 rounded-md border px-3" /></label>
+          <p class="text-xs text-muted-foreground">新门店默认未开启顾客扫码点单；创建后前往「门店风格与品牌」统一配置。</p>
           <p v-if="storeError" class="text-xs text-destructive">{{ storeError }}</p>
         </div>
         <div class="mt-6 flex justify-end gap-2">
           <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="storeOpen = false">取消</button>
-          <button type="submit" class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground">创建</button>
+          <button
+            type="submit"
+            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
+            :disabled="storeSubmitting"
+          >{{ storeSubmitting ? '创建中…' : '创建' }}</button>
         </div>
       </form>
     </div>
 
-    <!-- 顾客扫码点单配置（总部统一配置 + 移动端实时预览） -->
-    <div v-if="consumerOpen && consumerStore" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <form
-        class="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-card shadow-lg"
-        @submit.prevent="saveConsumer"
-      >
-        <div class="flex items-start justify-between gap-4 border-b px-6 py-4">
-          <div>
-            <h3 class="text-base font-semibold">顾客扫码点单 · {{ consumerStore.name }}</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
-              总部统一配置门店的顾客端视觉、布局模板与品牌素材；保存后立即生效。左侧修改，右侧实时预览。
-            </p>
-          </div>
-          <button type="button" class="h-8 rounded-md border px-3 text-xs" @click="consumerOpen = false">关闭</button>
+    <!-- 编辑门店档案 -->
+    <div v-if="editOpen && editTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+      <form class="w-[460px] max-h-[90vh] overflow-y-auto rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitEdit">
+        <h3 class="mb-1 text-base font-semibold">编辑门店档案</h3>
+        <p class="mb-4 text-xs text-muted-foreground">门店名称修改会同步更新组织树与顾客端展示名称。</p>
+        <div class="flex flex-col gap-3 text-sm">
+          <label class="flex flex-col gap-1"><span>门店名称 *</span>
+            <input v-model="editForm.name" class="h-9 rounded-md border px-3" />
+          </label>
+          <label class="flex flex-col gap-1"><span>地址</span>
+            <input v-model="editForm.address" class="h-9 rounded-md border px-3" />
+          </label>
+          <label class="flex flex-col gap-1"><span>联系电话（手机或固话）</span>
+            <input v-model="editForm.phone" class="h-9 rounded-md border px-3" />
+          </label>
+          <label class="flex flex-col gap-1"><span>营业时间</span>
+            <input v-model="editForm.businessHours" class="h-9 rounded-md border px-3" placeholder="如 10:00-22:00" />
+          </label>
+          <label class="flex flex-col gap-1"><span>出单时机</span>
+            <select v-model="editForm.kitchenPrintTiming" class="h-9 rounded-md border px-2">
+              <option v-for="timing in KITCHEN_PRINT_TIMINGS" :key="timing" :value="timing">
+                {{ KITCHEN_PRINT_TIMING_LABELS[timing] }}
+              </option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1"><span>经营状态</span>
+            <select v-model="editForm.status" class="h-9 rounded-md border px-2">
+              <option value="ACTIVE">正常营业</option>
+              <option value="DISABLED">停用（顾客端不再展示，组织范围同步失效）</option>
+            </select>
+          </label>
+          <p v-if="editForm.status === 'DISABLED' && editTarget.status === 'ACTIVE'" class="text-xs text-amber-700">
+            停用后该门店将从顾客端公开门店列表移除，员工数据范围随组织节点停用一并失效；已有营业数据保留。
+          </p>
+          <p v-if="editError" class="text-xs text-destructive">{{ editError }}</p>
         </div>
-
-        <div v-if="consumerLoading" class="py-16 text-center text-sm text-muted-foreground">加载中…</div>
-        <div v-else class="grid min-h-0 flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-          <div class="flex flex-col gap-4 text-sm">
-            <section class="space-y-3 rounded-lg border p-4">
-              <h4 class="text-sm font-semibold">开放与接单</h4>
-              <label class="flex items-center justify-between gap-3">
-                <span>
-                  <span class="font-medium">开启扫码点单</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后顾客扫码会提示暂未开放，不影响店内员工点单</span>
-                </span>
-                <input v-model="consumerForm.orderingEnabled" type="checkbox" class="h-4 w-4" />
-              </label>
-              <label class="flex items-center justify-between gap-3">
-                <span>
-                  <span class="font-medium">正常接单</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">高峰/临时情况可暂停接单，顾客仍可查看已下单内容</span>
-                </span>
-                <input v-model="consumerForm.acceptingOrders" type="checkbox" class="h-4 w-4" />
-              </label>
-              <label class="flex items-center justify-between gap-3">
-                <span>
-                  <span class="font-medium">允许顾客自助开台</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后需服务员先开台，顾客扫码才能加入点单</span>
-                </span>
-                <input v-model="consumerForm.allowSelfOpen" type="checkbox" class="h-4 w-4" />
-              </label>
-            </section>
-
-            <section class="space-y-3 rounded-lg border p-4">
-              <h4 class="text-sm font-semibold">主题与布局模板</h4>
-              <label class="flex flex-col gap-1">
-                <span>页面主题风格</span>
-                <select v-model="consumerForm.themePreset" class="h-9 rounded-md border bg-background px-2">
-                  <option v-for="preset in CONSUMER_THEME_PRESETS" :key="preset" :value="preset">
-                    {{ CONSUMER_THEME_PRESET_LABELS[preset] }}
-                  </option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span>业态布局模板</span>
-                <select v-model="consumerForm.templateKey" class="h-9 rounded-md border bg-background px-2">
-                  <option v-for="key in CONSUMER_TEMPLATE_KEYS" :key="key" :value="key">
-                    {{ CONSUMER_TEMPLATE_LABELS[key] }}
-                  </option>
-                </select>
-                <span class="text-xs text-muted-foreground">{{ CONSUMER_TEMPLATE_HINTS[consumerForm.templateKey] }}</span>
-              </label>
-              <label class="flex items-center justify-between gap-3">
-                <span>
-                  <span class="font-medium">自定义强调色</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">可选，覆盖主题主色；会自动匹配按钮文字对比色</span>
-                </span>
-                <input v-model="accentEnabled" type="checkbox" class="h-4 w-4" />
-              </label>
-              <div v-if="accentEnabled" class="flex items-center gap-2">
-                <input v-model="consumerForm.accentColor" type="color" class="h-9 w-12 rounded border bg-background p-0.5" />
-                <input
-                  v-model="consumerForm.accentColor"
-                  type="text"
-                  maxlength="7"
-                  pattern="^#[0-9A-Fa-f]{6}$"
-                  class="h-9 w-28 rounded-md border bg-background px-2 font-mono text-xs"
-                />
-                <span class="text-xs text-muted-foreground">格式 #RRGGBB</span>
-              </div>
-            </section>
-
-            <section class="space-y-3 rounded-lg border p-4">
-              <h4 class="text-sm font-semibold">门店品牌素材</h4>
-              <label class="flex flex-col gap-1">
-                <span>品牌 Logo 图片地址（选填）</span>
-                <input
-                  v-model="consumerForm.logoUrl"
-                  type="url"
-                  placeholder="https://cdn.example.com/store/logo.png"
-                  class="h-9 rounded-md border bg-background px-3"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span>门店封面图地址（选填）</span>
-                <input
-                  v-model="consumerForm.coverUrl"
-                  type="url"
-                  placeholder="https://cdn.example.com/store/cover.jpg"
-                  class="h-9 rounded-md border bg-background px-3"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span>门店主标题（选填，最多 {{ CONSUMER_HERO_TITLE_MAX_LENGTH }} 字）</span>
-                <input
-                  v-model="consumerForm.heroTitle"
-                  type="text"
-                  :maxlength="CONSUMER_HERO_TITLE_MAX_LENGTH"
-                  placeholder="如：炭火现烤 · 聚餐首选"
-                  class="h-9 rounded-md border bg-background px-3"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span>门店公告（选填，最多 200 字）</span>
-                <textarea
-                  v-model="consumerForm.announcement"
-                  rows="3"
-                  maxlength="200"
-                  placeholder="如：本店招牌菜现点现做，请耐心等待～"
-                  class="rounded-md border bg-background px-3 py-2 text-sm"
-                />
-              </label>
-              <p class="text-xs text-muted-foreground">
-                图片请使用 https 公网地址；暂不支持后台上传文件，可先上传至对象存储 / 图床后粘贴链接。
-              </p>
-            </section>
-          </div>
-
-          <div class="hidden flex-col items-center lg:flex">
-            <div class="mb-2 flex w-[390px] items-center justify-between text-xs text-muted-foreground">
-              <span>顾客端实时预览（390 × 680）</span>
-              <a :href="consumerPreviewUrl" target="_blank" rel="noreferrer" class="text-primary hover:underline">新窗口打开</a>
-            </div>
-            <iframe
-              v-if="consumerPreviewUrl"
-              :key="consumerPreviewUrl"
-              :src="consumerPreviewUrl"
-              title="顾客端风格预览"
-              class="h-[680px] w-[390px] rounded-[28px] border bg-background shadow-xl"
-            />
-            <p class="mt-3 w-[390px] text-xs leading-relaxed text-muted-foreground">
-              预览中的菜品为示例占位；实际营业菜单、库存与价格以门店上架商品为准。未保存的修改仅影响预览，不会写入门店。
-            </p>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between gap-3 border-t px-6 py-4">
-          <span class="text-xs text-muted-foreground">配置变更会写入操作日志；模板需当前 web-consumer 版本已支持。</span>
-          <div class="flex gap-2">
-            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="consumerOpen = false">取消</button>
-            <button
-              type="submit"
-              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
-              :disabled="consumerLoading || consumerSaving"
-            >
-              {{ consumerSaving ? '保存中…' : '保存' }}
-            </button>
-          </div>
+        <div class="mt-6 flex justify-end gap-2">
+          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="editOpen = false">取消</button>
+          <button
+            type="submit"
+            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
+            :disabled="editSubmitting"
+          >{{ editSubmitting ? '保存中…' : '保存' }}</button>
         </div>
       </form>
     </div>

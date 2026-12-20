@@ -8,6 +8,7 @@ import {
   jsonb,
   pgTable,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -33,6 +34,28 @@ export const storeConsumerSettings = pgTable("store_consumer_settings", {
   updatedBy: uuid("updated_by").references(() => employees.id, { onDelete: "set null" }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** 门店顾客点单配置发布记录：每次保存/快捷开关/回滚写入全量快照，支持按版本回滚 */
+export const storeConsumerSettingsRevisions = pgTable(
+  "store_consumer_settings_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    snapshot: jsonb("snapshot").notNull(),
+    source: varchar("source", { length: 16 }).notNull().default("HQ"),
+    operatorId: uuid("operator_id").references(() => employees.id, { onDelete: "set null" }),
+    operatorName: varchar("operator_name", { length: 64 }),
+    note: varchar("note", { length: 200 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_store_consumer_revisions_store_version").on(t.storeId, t.version),
+    index("idx_store_consumer_revisions_store_created").on(t.storeId, t.createdAt),
+  ],
+);
 
 /** 共享购物车头：一个桌会话一份，version 每次变更 +1 */
 export const sessionCarts = pgTable("session_carts", {
@@ -83,6 +106,7 @@ export const sessionCartOps = pgTable(
 );
 
 export type StoreConsumerSettingsRow = typeof storeConsumerSettings.$inferSelect;
+export type StoreConsumerSettingsRevisionRow = typeof storeConsumerSettingsRevisions.$inferSelect;
 export type SessionCartRow = typeof sessionCarts.$inferSelect;
 export type SessionCartItemRow = typeof sessionCartItems.$inferSelect;
 export type NewSessionCartItemRow = typeof sessionCartItems.$inferInsert;

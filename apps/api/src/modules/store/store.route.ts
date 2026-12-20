@@ -32,12 +32,15 @@ import {
   getStoreHandler,
   getStoreConsumerSettingsHandler,
   listAvailableGoodsHandler,
+  listConsumerSettingsRevisionsHandler,
+  listStoreConsumerSettingsHandler,
   listCategoriesHandler,
   listDiningTablesHandler,
   listGoodsHandler,
   listOrgUnitsHandler,
   listStoreGoodsHandler,
   listStoresHandler,
+  rollbackStoreConsumerSettingsHandler,
   setGoodsScopesHandler,
   updateCategoryHandler,
   updateDiningTableHandler,
@@ -59,12 +62,16 @@ storeRouter.patch("/org-units/:id", requirePermission(PERMISSIONS.STORE_CONFIG_W
 
 // 门店（读按数据范围，写按权限）
 storeRouter.get("/stores", listStoresHandler);
+// 顾客配置概览须排在 /stores/:id 之前，避免被动态段吃掉
+storeRouter.get("/stores/consumer-settings", listStoreConsumerSettingsHandler);
 storeRouter.get("/stores/:id", getStoreHandler);
 storeRouter.post("/stores", createStoreHandler);
 storeRouter.patch("/stores/:id", updateStoreHandler);
-// 门店级顾客扫码点单配置（读：数据范围内；写：店长/经理或超管，service 校验并留痕）
+// 门店级顾客扫码点单配置（读：数据范围内；写：总部全量 / 店长经理运营开关，service 做字段级权限并留痕）
 storeRouter.get("/stores/:storeId/consumer-settings", getStoreConsumerSettingsHandler);
 storeRouter.patch("/stores/:storeId/consumer-settings", updateStoreConsumerSettingsHandler);
+storeRouter.get("/stores/:storeId/consumer-settings/revisions", listConsumerSettingsRevisionsHandler);
+storeRouter.post("/stores/:storeId/consumer-settings/rollback", rollbackStoreConsumerSettingsHandler);
 
 // 商品分类树（配置态：仅超管写，读开放给登录用户）
 storeRouter.get("/categories", listCategoriesHandler);

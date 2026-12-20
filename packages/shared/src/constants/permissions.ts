@@ -118,6 +118,8 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
 export const PAGE_VISIBILITY = {
   /** 组织与门店：总部配置，仅超管 */
   storeOrg: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 门店风格与品牌：总部统一治理（主题/模板/品牌素材/公告/发布回滚），仅超管 */
+  consumerBrand: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 商品分类：总部配置，仅超管 */
   storeCategories: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 品牌商品库：总部配置，仅超管 */

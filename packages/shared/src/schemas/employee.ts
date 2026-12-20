@@ -29,8 +29,8 @@ export const bankCardNoSchema = z
 
 /** 月薪（元），最多两位小数 */
 export const monthlySalarySchema = z
-  .number()
-  .finite()
+  .number({ required_error: "请输入月薪", invalid_type_error: "请输入月薪" })
+  .finite("请输入有效月薪")
   .min(0, "薪资不能为负")
   .max(9_999_999.99, "薪资超出范围")
   .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, "薪资最多两位小数");

@@ -17,6 +17,12 @@ const queryClient = useQueryClient()
 // 改价要 menu:price:write（超管/店长/厨师长/副厨师长）：后端 service 会拦，前端同步隐藏入口
 const auth = useAuthStore()
 const canEditPrice = computed(() => auth.hasPermission(PERMISSIONS.MENU_PRICE_WRITE))
+const canManageMenu = computed(() => auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE))
+const canChangeStatus = computed(
+  () =>
+    auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE) ||
+    auth.hasPermission(PERMISSIONS.POS_FLOOR_WRITE),
+)
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])
 const selectedStoreId = ref<string>('')
@@ -176,7 +182,12 @@ function restoreOnSale(sd: StoreGoods) {
         <h2 class="text-lg font-semibold">门店菜品</h2>
         <p class="text-xs text-muted-foreground">查看门店在售菜品与价格；改价必须在总部给定范围内。</p>
       </div>
-      <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" :disabled="!storeId" @click="openAdd">上架菜品</button>
+      <button
+        v-if="canManageMenu"
+        class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+        :disabled="!storeId"
+        @click="openAdd"
+      >上架菜品</button>
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -203,7 +214,11 @@ function restoreOnSale(sd: StoreGoods) {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
-          <tr v-else-if="rows.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">本店暂无菜品，点击右上角上架</td></tr>
+          <tr v-else-if="rows.length === 0">
+            <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
+              {{ canManageMenu ? '本店暂无菜品，点击右上角上架' : '本店暂无菜品，请联系店长或总部从品牌库上架' }}
+            </td>
+          </tr>
           <tr v-for="sd in rows" :key="sd.id" class="border-b last:border-b-0">
             <td class="px-3 py-2">{{ sd.goods?.name ?? sd.goodsId }}</td>
             <td class="px-3 py-2 text-xs">{{ sd.goods?.category ?? '—' }}</td>
@@ -227,9 +242,19 @@ function restoreOnSale(sd: StoreGoods) {
                   <button v-if="editingPrice === sd.id" class="rounded border px-2 py-1" @click="savePrice(sd)">保存</button>
                   <button v-else class="rounded border px-2 py-1" @click="startEdit(sd)">改价</button>
                 </template>
-                <button v-if="sd.status === 'ON_SALE'" class="rounded border px-2 py-1" @click="markSoldOut(sd)">沽清</button>
-                <button v-if="sd.status === 'SOLD_OUT'" class="rounded border px-2 py-1" @click="restoreOnSale(sd)">恢复在售</button>
-                <button class="rounded border px-2 py-1" @click="toggleStatus(sd)">{{ sd.status === 'ON_SALE' || sd.status === 'SOLD_OUT' ? '下架' : '上架' }}</button>
+                <template v-if="canChangeStatus">
+                  <button v-if="sd.status === 'ON_SALE'" class="rounded border px-2 py-1" @click="markSoldOut(sd)">沽清</button>
+                  <button v-if="sd.status === 'SOLD_OUT'" class="rounded border px-2 py-1" @click="restoreOnSale(sd)">恢复在售</button>
+                  <button
+                    v-if="sd.status === 'ON_SALE' || sd.status === 'SOLD_OUT' || canManageMenu"
+                    class="rounded border px-2 py-1"
+                    @click="toggleStatus(sd)"
+                  >{{ sd.status === 'ON_SALE' || sd.status === 'SOLD_OUT' ? '下架' : '上架' }}</button>
+                </template>
+                <span
+                  v-if="!canEditPrice && !canChangeStatus"
+                  class="text-xs text-muted-foreground"
+                >只读（无门店菜品操作权限）</span>
               </div>
             </td>
           </tr>

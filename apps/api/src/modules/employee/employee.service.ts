@@ -6,6 +6,8 @@ import {
   ERROR_CODES,
   FUND_REVIEW_ROLES,
   ROLE_CODES,
+  isHqRole,
+  isStoreRole,
   type AuthUser,
   type ChangePasswordInput,
   type CreateEmployeeInput,
@@ -24,16 +26,52 @@ import { employeeRepo, type EmployeePatch } from "./employee.repo.js";
 import type { EmployeeRow } from "./employee.table.js";
 
 /**
- * 校验员工归属合法性——这是多业态隔离的写入口防线：
- * - orgUnitId 指向的节点须存在、未停用；
- * - 总部节点不能作为归属（超管/财务本就走全店分支，挂 HQ 只会制造越权歧义）；
- * - storeId 与 orgUnitId 同时填时，门店的挂点必须落在该组织节点子树内，
- *   杜绝「烤肉经理同时挂火锅业态」这类矛盾配置。
+ * 校验员工角色线与归属合法性——这是总部/门店分层的写入口防线：
+ * - 总部职能线（超管/财务）与门店职能线角色不能混配，权限口径不叠加成歧义；
+ * - 总部职能不绑定具体门店/组织节点（财务可选门店白名单只读；超管全店）；
+ * - 门店职能必须归属具体门店（storeId）或门店所在组织节点（orgUnitId，兼容区域/业态挂点），不能悬空；
+ * - orgUnitId 须存在、未停用且不能是总部根；
+ * - storeId 须存在且未停用；与 orgUnitId 同时填时，门店必须落在该组织节点子树内。
  */
 async function validateOrgAssignment(
+  roles: readonly RoleCode[],
   storeId: string | null | undefined,
   orgUnitId: string | null | undefined,
 ): Promise<void> {
+  const hasHq = roles.some((r) => isHqRole(r));
+  const hasStore = roles.some((r) => isStoreRole(r));
+  if (hasHq && hasStore) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "总部职能角色与门店职能角色不能同时分配，请分开建档",
+      400,
+    );
+  }
+  if (hasHq) {
+    if (storeId || orgUnitId) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "总部职能员工不绑定具体门店或组织节点；财务如需限制范围请使用指定门店白名单",
+        400,
+      );
+    }
+    return;
+  }
+  if (!storeId && !orgUnitId) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "门店职能员工必须归属具体门店",
+      400,
+    );
+  }
+  let store: Awaited<ReturnType<typeof storeRepo.findById>> = null;
+  if (storeId) {
+    store = await storeRepo.findById(storeId);
+    if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+    if (store.status !== "ACTIVE") {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "门店已停用，不可分配员工", 400);
+    }
+  }
   if (orgUnitId) {
     const unit = await orgUnitRepo.findById(orgUnitId);
     if (!unit) throw new BusinessError(ERROR_CODES.NOT_FOUND, "组织节点不存在", 404);
@@ -44,9 +82,7 @@ async function validateOrgAssignment(
       throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "组织节点已停用", 400);
     }
   }
-  if (storeId && orgUnitId) {
-    const store = await storeRepo.findById(storeId);
-    if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+  if (store && orgUnitId) {
     const subtree = await orgUnitRepo.descendantIds(orgUnitId);
     if (!subtree.includes(store.orgUnitId)) {
       throw new BusinessError(
@@ -80,7 +116,7 @@ async function validateScopeStoreIds(
   const unique = [...new Set(ids)];
   if (unique.length === 0) return { scopeStoreIds: [], storeId, orgUnitId };
 
-  if (!roles?.includes(ROLE_CODES.FINANCE)) {
+  if (!roles?.includes(ROLE_CODES.FINANCE) || roles.includes(ROLE_CODES.SUPER_ADMIN)) {
     throw new BusinessError(
       ERROR_CODES.VALIDATION_FAILED,
       "仅财务角色可配置指定门店范围",
@@ -160,7 +196,7 @@ export async function createEmployee(
   input: CreateEmployeeInput,
   operatorId: string,
 ): Promise<EmployeeProfile> {
-  await validateOrgAssignment(input.storeId, input.orgUnitId);
+  await validateOrgAssignment(input.roles, input.storeId, input.orgUnitId);
   const scope = await validateScopeStoreIds(input.scopeStoreIds, input.roles, input.storeId, input.orgUnitId);
   const employeeNo = await employeeRepo.nextEmployeeNo();
   const passwordHash = await hashPassword(input.initialPassword);
@@ -234,10 +270,11 @@ export async function updateEmployee(
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可再调整角色或归属", 400);
   }
 
-  if (input.storeId !== undefined || input.orgUnitId !== undefined) {
+  if (input.roles !== undefined || input.storeId !== undefined || input.orgUnitId !== undefined) {
+    const nextRoles = input.roles ?? (row.roles as RoleCode[]);
     const nextStoreId = input.storeId !== undefined ? input.storeId : row.storeId;
     const nextOrgUnitId = input.orgUnitId !== undefined ? input.orgUnitId : row.orgUnitId;
-    await validateOrgAssignment(nextStoreId, nextOrgUnitId);
+    await validateOrgAssignment(nextRoles, nextStoreId, nextOrgUnitId);
   }
 
   // 白名单最终态校验：取「改后」的角色与归属合并判断，避免分次修改留下矛盾配置

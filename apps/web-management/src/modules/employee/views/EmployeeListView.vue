@@ -6,11 +6,14 @@
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
+  ROLE_CODES,
   ROLE_LABELS,
+  isHqRole,
   type EmployeeProfile,
   type EmployeeStatus,
 } from '@restaurant/shared'
 import { employeeApi } from '../api/employee.api'
+import { storeApi } from '../../store/api/store.api'
 import EmployeeFormDialog from '../components/EmployeeFormDialog.vue'
 import ResetPasswordDialog from '../components/ResetPasswordDialog.vue'
 import FundPinDialog from '../components/FundPinDialog.vue'
@@ -39,6 +42,23 @@ const { data, isPending, isError, error } = useQuery({
   queryKey: computed(() => ['employees', params.value]),
   queryFn: () => employeeApi.list(params.value),
 })
+const { data: storesData } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
+const { data: orgUnitsData } = useQuery({ queryKey: ['org-units'], queryFn: () => storeApi.orgUnits() })
+const storeNameById = computed(() => new Map((storesData.value ?? []).map((s) => [s.id, s.name])))
+const orgNameById = computed(() => new Map((orgUnitsData.value ?? []).map((u) => [u.id, u.name])))
+
+/** 员工归属口径：总部职能不绑定门店；门店职能展示具体门店或组织授权范围 */
+function affiliationText(e: EmployeeProfile): string {
+  const roles = e.roles ?? []
+  if (roles.some((r) => isHqRole(r))) {
+    if (roles.includes(ROLE_CODES.SUPER_ADMIN)) return '总部 · 全局全店'
+    const n = e.scopeStoreIds?.length ?? 0
+    return n > 0 ? `总部 · 财务（限定 ${n} 家门店）` : '总部 · 财务（全店只读）'
+  }
+  if (e.storeId) return storeNameById.value.get(e.storeId) ?? '门店（已归档/未找到）'
+  if (e.orgUnitId) return `${orgNameById.value.get(e.orgUnitId) ?? '组织节点'}（组织范围）`
+  return '未分配门店'
+}
 
 const rows = computed(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)
@@ -219,6 +239,7 @@ function onSaved(employeeName?: string) {
             <th class="px-3 py-2 font-medium">姓名</th>
             <th class="px-3 py-2 font-medium">手机号</th>
             <th class="px-3 py-2 font-medium">角色</th>
+            <th class="px-3 py-2 font-medium">所属门店 / 总部职能</th>
             <th class="px-3 py-2 font-medium">入职日期</th>
             <th class="px-3 py-2 font-medium">月薪（元）</th>
             <th class="px-3 py-2 font-medium">状态</th>
@@ -227,15 +248,15 @@ function onSaved(employeeName?: string) {
         </thead>
         <tbody>
           <tr v-if="isPending">
-            <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+            <td colspan="9" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
           </tr>
           <tr v-else-if="isError">
-            <td colspan="8" class="px-3 py-8 text-center text-destructive">
+            <td colspan="9" class="px-3 py-8 text-center text-destructive">
               加载失败：{{ error?.message }}
             </td>
           </tr>
           <tr v-else-if="rows.length === 0">
-            <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">暂无员工数据</td>
+            <td colspan="9" class="px-3 py-8 text-center text-muted-foreground">暂无员工数据</td>
           </tr>
           <tr v-for="e in rows" v-else :key="e.id" class="border-b last:border-b-0">
             <td class="px-3 py-2 font-mono text-xs">{{ e.employeeNo }}</td>
@@ -249,6 +270,13 @@ function onSaved(employeeName?: string) {
                   class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
                 >{{ ROLE_LABELS[r] }}</span>
               </span>
+            </td>
+            <td class="px-3 py-2 text-xs">
+              <span
+                v-if="e.roles.some((r) => isHqRole(r))"
+                class="rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-primary"
+              >{{ affiliationText(e) }}</span>
+              <span v-else>{{ affiliationText(e) }}</span>
             </td>
             <td class="px-3 py-2 text-xs">{{ e.hireDate }}</td>
             <td class="px-3 py-2 text-xs">{{ e.monthlySalary.toFixed(2) }}</td>

@@ -9,7 +9,6 @@ import {
   STORE_GOODS_STATUSES,
 } from "../constants/org.js";
 import { KITCHEN_PRINT_TIMINGS } from "../constants/print.js";
-import { phoneSchema } from "./employee.js";
 import { pageQuerySchema } from "./api.js";
 
 /** 组织单元 ID（UUID） */
@@ -59,6 +58,14 @@ export const updateOrgUnitSchema = z
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateOrgUnitInput = z.infer<typeof updateOrgUnitSchema>;
 
+
+/** 门店对外联系电话：允许固话（区号-号码）或手机号，空值表示不展示 */
+export const storePhoneSchema = z
+  .string()
+  .trim()
+  .max(20, "联系电话最多 20 字符")
+  .regex(/^[0-9+\-() ]{6,20}$/, "联系电话格式不正确（支持手机号或 0xx-xxxxxxx 固话）");
+
 /** 门店（挂在 STORE 类型组织单元上的经营实体） */
 export const storeSchema = z.object({
   id: z.string(),
@@ -75,19 +82,45 @@ export const storeSchema = z.object({
 export type Store = z.infer<typeof storeSchema>;
 
 /** 新建门店：关联一个 STORE 类型组织单元，一一对应 */
-export const createStoreSchema = z.object({
-  orgUnitId: orgUnitIdSchema,
-  address: z.string().trim().max(200).nullable().optional(),
-  phone: phoneSchema.nullable().optional(),
-  businessHours: z.string().trim().max(100).nullable().optional(),
-  kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
-});
+const orgUnitCodeInputSchema = z
+  .string()
+  .trim()
+  .min(1, "请输入编码")
+  .max(32, "编码最多 32 字")
+  .regex(/^[A-Z0-9_-]+$/, "编码仅允许大写字母、数字、下划线、连字符");
+
+/**
+ * 新建门店：
+ * - 复用已有 STORE 组织单元：传 orgUnitId；
+ * - 一站式新建：传 name + code + parentId，后端在同一事务内创建门店组织单元、闭包与门店实体。
+ */
+export const createStoreSchema = z
+  .object({
+    orgUnitId: orgUnitIdSchema.optional(),
+    name: z.string().trim().min(1, "请输入门店名称").max(64, "门店名称最多 64 字").optional(),
+    code: orgUnitCodeInputSchema.optional(),
+    parentId: orgUnitIdSchema.optional(),
+    address: z.string().trim().max(200).nullable().optional(),
+    phone: storePhoneSchema.nullable().optional(),
+    businessHours: z.string().trim().max(100).nullable().optional(),
+    kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.orgUnitId) return;
+    if (!v.name) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["name"], message: "请输入门店名称" });
+    if (!v.code) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["code"], message: "请输入门店编码" });
+    if (!v.parentId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["parentId"], message: "请选择上级组织" });
+    }
+  });
 export type CreateStoreInput = z.infer<typeof createStoreSchema>;
 
 export const updateStoreSchema = z
   .object({
+    /** 门店名称：与所属 STORE 组织单元名称同步修改 */
+    name: z.string().trim().min(1, "请输入门店名称").max(64, "门店名称最多 64 字").optional(),
     address: z.string().trim().max(200).nullable().optional(),
-    phone: phoneSchema.nullable().optional(),
+    phone: storePhoneSchema.nullable().optional(),
     businessHours: z.string().trim().max(100).nullable().optional(),
     /** 出单时机（门店级开关）：店长/经理或超管可改，见 store.service 字段级权限 */
     kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),

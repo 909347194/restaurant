@@ -7,15 +7,29 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ERROR_CODES, ROLE_CODES } from "@restaurant/shared";
 import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
-import { seedSuperAdmin } from "../src/infra/db/seed.js";
+import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
 let superEmployeeNo = "";
+let testStoreId = "";
 
 beforeAll(async () => {
-  await pool.query("TRUNCATE TABLE refresh_tokens, employees RESTART IDENTITY CASCADE");
+  await pool.query(
+    "TRUNCATE TABLE refresh_tokens, employees, stores, org_closure, org_units RESTART IDENTITY CASCADE",
+  );
   await pool.query("ALTER SEQUENCE employee_no_seq RESTART WITH 10000000001");
+  const hq = await seedHq();
+  const unit = await pool.query<{ id: string }>(
+    `INSERT INTO org_units (code, name, type, parent_id, status)
+     VALUES ('AUTH_STORE', '认证测试门店', 'STORE', $1, 'ACTIVE') RETURNING id`,
+    [hq.id],
+  );
+  const store = await pool.query<{ id: string }>(
+    `INSERT INTO stores (org_unit_id, name, status) VALUES ($1, '认证测试门店', 'ACTIVE') RETURNING id`,
+    [unit.rows[0]!.id],
+  );
+  testStoreId = store.rows[0]!.id;
   const seeded = await seedSuperAdmin();
   superEmployeeNo = seeded.employeeNo;
   // 真实场景：超管早已改过初始密码。标记为已改密，避免强制改密硬拦影响本文件的管理接口测试；
@@ -67,6 +81,7 @@ async function createEmployee(
       phone: nextPhone(),
       gender: "MALE",
       roles: [ROLE_CODES.STAFF],
+      storeId: testStoreId,
       hireDate: "2026-12-19",
       monthlySalary: 5000.5,
       bankCardNo: "6222021234567890",
@@ -204,6 +219,7 @@ describe("员工管理：仅超级管理员", () => {
         name: "重号",
         phone,
         roles: [ROLE_CODES.STAFF],
+        storeId: testStoreId,
         hireDate: "2026-12-19",
         monthlySalary: 4000,
         initialPassword: "Init@123456",
@@ -225,6 +241,7 @@ describe("员工管理：仅超级管理员", () => {
         name: "不合规",
         phone: nextPhone(),
         roles: [ROLE_CODES.STAFF],
+        storeId: testStoreId,
         hireDate: "2026-12-19",
         monthlySalary: -1,
         initialPassword: "123",

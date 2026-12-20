@@ -50,6 +50,12 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: '组织与门店', group: '资源管理', roles: [...PAGE_VISIBILITY.storeOrg] },
   },
   {
+    path: 'store/consumer-brand',
+    name: 'store-consumer-brand',
+    component: () => import('@/modules/store/views/ConsumerBrandView.vue'),
+    meta: { title: '门店风格与品牌', group: '资源管理', roles: [...PAGE_VISIBILITY.consumerBrand] },
+  },
+  {
     path: 'store/categories',
     name: 'store-categories',
     component: () => import('@/modules/store/views/CategoryView.vue'),

@@ -18,6 +18,7 @@ import {
   PERMISSIONS,
   ROLE_CODES,
   effectivePermissionsOf,
+  isHqRole,
   type PermissionCode,
   type RoleCode,
 } from "@restaurant/shared";
@@ -55,7 +56,7 @@ async function newActiveEmployee(name: string, role: RoleCode, storeId?: string)
       name,
       phone,
       roles: [role],
-      ...(storeId ? { storeId } : {}),
+      ...(storeId && !isHqRole(role) ? { storeId } : {}),
       hireDate: "2026-01-01",
       monthlySalary: 8000,
       initialPassword: "Init@123456",
