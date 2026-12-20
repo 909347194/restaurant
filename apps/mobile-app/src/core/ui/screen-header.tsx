@@ -17,13 +17,15 @@ export interface ScreenHeaderProps {
 }
 
 /**
- * 统一标题栏。返回键用 router.back()，但先判断能不能回：
- * 从推送/深链直接进入二级页时栈里只有这一页，back() 会静默无反应，
- * 此时退回首页，避免用户点了返回"卡住"。
+ * 统一标题栏（二级页）。
+ *
+ * 参考微信二级页：左侧圆形返回键（白底细边，触感区域 40pt），标题 22px 粗体压在米白底上，
+ * 副标题降一级用小字灰；右侧留给动作按钮。返回键用 router.back()，但先判断能不能回：
+ * 从推送/深链直接进入二级页时栈里只有这一页，back() 会静默无反应，此时退回首页。
  */
 export function ScreenHeader({ title, description, showBack = true, right, className }: ScreenHeaderProps) {
   return (
-    <View className={cn("flex-row items-start gap-3 px-4 pb-3 pt-2", className)}>
+    <View className={cn("flex-row items-start gap-3 px-4 pb-4 pt-3", className)}>
       {showBack ? (
         <Pressable
           accessibilityRole="button"
@@ -33,20 +35,16 @@ export function ScreenHeader({ title, description, showBack = true, right, class
             if (router.canGoBack()) router.back();
             else router.replace("/");
           }}
-          className="active:bg-accent mt-0.5 h-9 w-9 items-center justify-center rounded-full"
+          className="border-border bg-card active:bg-accent mt-0.5 h-10 w-10 items-center justify-center rounded-full border"
         >
           <Icon as={ChevronLeft} size={20} className="text-foreground" />
         </Pressable>
       ) : null}
 
-      <View className="flex-1">
-        <Text variant="h3" className="text-[22px] leading-7">
-          {title}
-        </Text>
+      <View className="flex-1 pt-0.5">
+        <Text className="text-foreground text-[22px] font-bold leading-7 tracking-tight">{title}</Text>
         {description ? (
-          <Text variant="muted" className="mt-1">
-            {description}
-          </Text>
+          <Text className="text-muted-foreground mt-1 text-[13px] leading-5">{description}</Text>
         ) : null}
       </View>
 

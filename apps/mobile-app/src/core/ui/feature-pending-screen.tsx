@@ -29,8 +29,8 @@ export function FeaturePendingScreen({
       <ScreenHeader title={title} description={description} />
       <ScreenScroll>
         <PendingFeature title={state.label} state={state} className="mt-2" />
-        <View className="mt-6 rounded-2xl border border-dashed border-border p-4">
-          <Text variant="muted" className="text-xs leading-5">
+        <View className="bg-muted/70 mt-5 rounded-2xl p-4">
+          <Text className="text-muted-foreground text-[12px] leading-5">
             本页保留入口与骨架，接口落地后直接替换内容区，不改路由、不改权限判定。
           </Text>
         </View>

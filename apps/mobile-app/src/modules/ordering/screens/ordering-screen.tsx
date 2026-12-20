@@ -78,8 +78,8 @@ export function OrderingScreen() {
     <Screen>
       <ScreenHeader title="顾客点单" description="与顾客扫桌码看到的是同一个点单界面" />
       <ScreenScroll>
-        <View className="border-border bg-card items-center gap-3 rounded-2xl border p-6">
-          <View className="bg-primary/10 h-14 w-14 items-center justify-center rounded-2xl">
+        <View className="border-border/70 bg-card items-center gap-3 rounded-3xl border p-6">
+          <View className="bg-primary/10 h-16 w-16 items-center justify-center rounded-2xl">
             <Icon as={ScanLine} size={26} className="text-primary" />
           </View>
           <Text variant="large">扫描桌台二维码开始点单</Text>

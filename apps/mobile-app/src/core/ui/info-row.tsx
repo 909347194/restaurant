@@ -15,10 +15,10 @@ export function InfoRow({
 }) {
   return (
     <View className={cn("flex-row items-start justify-between gap-6 py-2.5", className)}>
-      <Text variant="muted" className="shrink-0">
-        {label}
+      <Text className="text-muted-foreground shrink-0 text-[13px]">{label}</Text>
+      <Text className="text-foreground flex-1 text-right text-[14px] font-semibold">
+        {value && value.trim() ? value : "—"}
       </Text>
-      <Text className="flex-1 text-right text-sm font-medium">{value && value.trim() ? value : "—"}</Text>
     </View>
   );
 }

@@ -3,73 +3,84 @@
 @tailwind utilities;
 
 /*
- * 语义色板：与 web-management / desktop-cashier 同一套词表（background/foreground/card/
- * primary/secondary/muted/accent/destructive + 餐饮扩展 success/warning/info）。
- * 只在这里定义变量，组件里一律写语义名，禁止写死 #hex —— 暗色模式与品牌换肤都靠这一处。
+ * 语义色板（2026-12-20 视觉改版 v2：茶墨绿 + 宣纸米白）。
+ * 参考微信 / 抖音的顶栏与底栏信息层级、霸王茶姬与星巴克的「深色品牌头图 + 浅色圆角内容页」
+ * 层次：深绿只用于品牌头图区（hero）、主按钮、选中态；内容区是暖米白底 + 纯白圆角卡片。
+ *
+ * 与 web-management / desktop-cashier 同一套语义词表；只在这里定义变量，
+ * 组件里一律写语义名，禁止写死 #hex —— 暗色模式与品牌换肤都靠这一处。
+ * 改色时同步 lib/theme.ts（原生导航/启动屏吃十六进制）与 app.config.ts（启动屏底色）。
  */
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 4%;
+    --background: 42 39% 94%; /* #F5F1E8 宣纸米白 */
+    --foreground: 144 8% 12%; /* #1B201D 墨色 */
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 4%;
+    --card-foreground: 144 8% 12%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 4%;
-    --primary: 15 90% 48%;
+    --popover-foreground: 144 8% 12%;
+    --primary: 162 67% 18%; /* #0F4C3A 茶墨绿 */
     --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 96%;
-    --secondary-foreground: 240 6% 10%;
-    --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 46%;
-    --accent: 240 5% 96%;
-    --accent-foreground: 240 6% 10%;
-    --destructive: 0 72% 51%;
+    --secondary: 41 40% 88%;
+    --secondary-foreground: 152 15% 17%;
+    --muted: 41 37% 90%;
+    --muted-foreground: 40 9% 45%;
+    --accent: 39 45% 91%;
+    --accent-foreground: 152 15% 17%;
+    --destructive: 5 59% 44%; /* #B23A2E 朱砂红 */
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 90%;
-    --input: 240 6% 90%;
-    --ring: 15 90% 48%;
-    --radius: 0.75rem;
+    --border: 39 34% 85%;
+    --input: 39 34% 85%;
+    --ring: 162 67% 18%;
+    --radius: 1rem;
 
-    --success: 152 60% 36%;
+    --success: 154 46% 34%;
     --success-foreground: 0 0% 100%;
-    --warning: 38 92% 50%;
-    --warning-foreground: 26 60% 12%;
-    --info: 217 76% 52%;
+    --warning: 38 61% 47%; /* #C08A2E 暖金 */
+    --warning-foreground: 38 72% 10%;
+    --info: 204 42% 40%;
     --info-foreground: 0 0% 100%;
 
-    --chart-1: 15 90% 48%;
-    --chart-2: 173 58% 39%;
-    --chart-3: 217 76% 52%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 57%;
+    --chart-1: 162 67% 18%;
+    --chart-2: 38 61% 47%;
+    --chart-3: 5 59% 44%;
+    --chart-4: 204 42% 40%;
+    --chart-5: 40 9% 45%;
   }
 
   .dark:root {
-    --background: 240 10% 6%;
-    --foreground: 0 0% 96%;
-    --card: 240 8% 10%;
-    --card-foreground: 0 0% 96%;
-    --popover: 240 8% 10%;
-    --popover-foreground: 0 0% 96%;
-    --primary: 15 90% 55%;
+    --background: 158 27% 6%; /* #0B1310 墨绿夜底 */
+    --foreground: 140 17% 93%;
+    --card: 150 21% 9%;
+    --card-foreground: 140 17% 93%;
+    --popover: 150 21% 9%;
+    --popover-foreground: 140 17% 93%;
+    --primary: 161 49% 34%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 16%;
-    --secondary-foreground: 0 0% 96%;
-    --muted: 240 5% 16%;
-    --muted-foreground: 240 5% 65%;
-    --accent: 240 5% 18%;
-    --accent-foreground: 0 0% 96%;
-    --destructive: 0 70% 50%;
+    --secondary: 154 21% 13%;
+    --secondary-foreground: 140 17% 93%;
+    --muted: 155 21% 11%;
+    --muted-foreground: 150 8% 64%;
+    --accent: 154 21% 15%;
+    --accent-foreground: 140 17% 93%;
+    --destructive: 8 51% 50%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 5% 20%;
-    --input: 240 5% 20%;
-    --ring: 15 90% 55%;
+    --border: 150 17% 18%;
+    --input: 150 17% 18%;
+    --ring: 161 43% 43%;
+    --radius: 1rem;
 
-    --success: 152 55% 42%;
+    --success: 156 44% 44%;
     --success-foreground: 0 0% 100%;
-    --warning: 38 88% 56%;
-    --warning-foreground: 26 60% 10%;
-    --info: 217 70% 60%;
+    --warning: 38 60% 56%;
+    --warning-foreground: 36 82% 7%;
+    --info: 204 39% 54%;
     --info-foreground: 0 0% 100%;
+
+    --chart-1: 161 49% 34%;
+    --chart-2: 38 60% 56%;
+    --chart-3: 8 51% 50%;
+    --chart-4: 204 39% 54%;
+    --chart-5: 150 8% 64%;
   }
 }

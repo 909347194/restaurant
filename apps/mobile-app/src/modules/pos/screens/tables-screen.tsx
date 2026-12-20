@@ -142,9 +142,10 @@ export function TablesScreen() {
 
         {zones.map(({ zone, items }) => (
           <View key={zone} className="mt-5">
-            <Text variant="muted" className="mb-2 ml-1 text-xs">
-              {zone}
-            </Text>
+            <View className="mb-2 ml-1 flex-row items-center gap-2">
+              <View className="bg-primary h-3.5 w-1 rounded-full" />
+              <Text className="text-foreground text-[13px] font-semibold">{zone}</Text>
+            </View>
             <View className="flex-row flex-wrap justify-between gap-y-3">
               {items.map((item) => {
                 const occupancy = occupancyOf(item.session);

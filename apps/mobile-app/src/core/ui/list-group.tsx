@@ -8,20 +8,18 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 /**
- * 分组列表（微信「我」/ 京东「我的」的经典结构）。
+ * 分组列表（微信「我」/ 京东「我的」的经典结构，按新视觉改版）。
  *
- * 用它而不用一堆零散 Card 的原因：列表行天然支持"进入下一页"的心智（右侧箭头），
- * 且行高一致时单手扫视最快。分组标题写在组上方而不是卡片内，减少视觉噪音。
+ * 组标题写在卡片外上方（小字、灰、左对齐）；行内图标统一收进 36pt 圆角小方块（浅米底 + 品牌绿图标），
+ * 让每一行左侧有稳定的视觉锚点。行高一致时单手扫视最快。
  */
 export function ListGroup({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <View className="mt-4">
+    <View className="mt-5">
       {title ? (
-        <Text variant="muted" className="mb-2 ml-1 text-xs">
-          {title}
-        </Text>
+        <Text className="text-muted-foreground mb-2 ml-2 text-[13px] font-medium">{title}</Text>
       ) : null}
-      <View className="border-border bg-card overflow-hidden rounded-2xl border">{children}</View>
+      <View className="border-border/70 bg-card overflow-hidden rounded-3xl border">{children}</View>
     </View>
   );
 }
@@ -39,35 +37,34 @@ export interface ListRowProps {
 }
 
 export function ListRow({ icon, title, value, onPress, last, destructive, right }: ListRowProps) {
-  const content = (
-    <>
-      <Icon as={icon} size={18} className={destructive ? "text-destructive" : "text-foreground"} />
-      <Text className={cn("flex-1", destructive && "text-destructive")}>{title}</Text>
-      {value ? (
-        <Text variant="muted" className="text-sm">
-          {value}
-        </Text>
-      ) : null}
-      {right ?? (onPress ? <Icon as={ChevronRight} size={16} className="text-muted-foreground" /> : null)}
-    </>
-  );
-
   const body = (
     <View className="flex-row items-center gap-3 px-4 py-3.5">
-      {content}
+      <View
+        className={cn(
+          "h-9 w-9 items-center justify-center rounded-xl",
+          destructive ? "bg-destructive/10" : "bg-primary/10",
+        )}
+      >
+        <Icon as={icon} size={18} className={destructive ? "text-destructive" : "text-primary"} />
+      </View>
+      <Text className={cn("text-foreground flex-1 text-[15px] font-medium", destructive && "text-destructive")}>
+        {title}
+      </Text>
+      {value ? <Text className="text-muted-foreground text-[13px]">{value}</Text> : null}
+      {right ?? (onPress ? <Icon as={ChevronRight} size={16} className="text-muted-foreground" /> : null)}
     </View>
   );
 
   return (
     <View>
       {onPress ? (
-        <Pressable accessibilityRole="button" onPress={onPress} className="active:bg-accent">
+        <Pressable accessibilityRole="button" onPress={onPress} className="active:bg-accent/70">
           {body}
         </Pressable>
       ) : (
         body
       )}
-      {last ? null : <View className="bg-border ml-11 h-px" />}
+      {last ? null : <View className="bg-border/70 ml-[64px] h-px" />}
     </View>
   );
 }
