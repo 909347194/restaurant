@@ -17,6 +17,7 @@ export const OPERATION_LOG_ACTION_TYPES = [
   "STORE_SWITCH",
   "CONSUMER_CONFIG_CHANGE",
   "EMPLOYEE_CHANGE",
+  "SCHEDULE_CHANGE",
 ] as const;
 export type OperationLogActionType = (typeof OPERATION_LOG_ACTION_TYPES)[number];
 
@@ -33,6 +34,7 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
   STORE_SWITCH: "切换门店",
   CONSUMER_CONFIG_CHANGE: "顾客点单配置变更",
   EMPLOYEE_CHANGE: "员工档案变更",
+  SCHEDULE_CHANGE: "排班变更",
 };
 
 /** 操作对象类型：统一由各业务模块登记，便于按「是什么被改」检索。 */
@@ -44,6 +46,7 @@ export const OPERATION_LOG_TARGET_TYPES = [
   "RBAC",
   "STORE",
   "EMPLOYEE",
+  "SCHEDULE",
   "OTHER",
 ] as const;
 export type OperationLogTargetType = (typeof OPERATION_LOG_TARGET_TYPES)[number];
@@ -56,6 +59,7 @@ export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string>
   RBAC: "角色权限",
   STORE: "门店",
   EMPLOYEE: "员工",
+  SCHEDULE: "排班",
   OTHER: "其他",
 };
 

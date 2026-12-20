@@ -26,6 +26,7 @@ import { operationLogRouter } from "./modules/operation-log/operation-log.index.
 import { printRouter } from "./modules/print/print.index.js";
 import { rbacRouter } from "./modules/rbac/rbac.route.js";
 import { reportRouter } from "./modules/report/report.index.js";
+import { scheduleRouter } from "./modules/schedule/schedule.index.js";
 import { stockRouter } from "./modules/stock/stock.index.js";
 import { settlementRouter } from "./modules/settlement/settlement.index.js";
 import { tableSessionRouter } from "./modules/session/table-session.index.js";
@@ -85,6 +86,7 @@ export function createApp(): Express {
   app.use(`${api}/rbac`, rbacRouter);
   app.use(`${api}/operation-logs`, operationLogRouter);
   app.use(`${api}/chat`, chatRouter);
+  app.use(`${api}/schedules`, scheduleRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);
