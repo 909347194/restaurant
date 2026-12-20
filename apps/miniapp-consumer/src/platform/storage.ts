@@ -1,20 +1,32 @@
+import Taro from "@tarojs/taro";
+
 import type { StorageAdapter } from "@restaurant/consumer-core";
 
 /**
- * 非 weapp 端的兜底存储实现（内存 Map）。
- * 真正的小程序端使用同目录的 storage.weapp.ts（Taro 按目标端后缀自动选择）；
- * 后续接入支付宝/抖音时各自补 `storage.alipay.ts` / `storage.tt.ts` 即可，业务层无感。
+ * 跨端小程序持久化：Taro 同步存储 API（微信/支付宝/抖音统一），只存小字符串，不做大对象缓存。
+ * 存储写满/隐私模式时静默降级，不阻断下单主流程。
  */
-const memory = new Map<string, string>();
-
 export const storageAdapter: StorageAdapter = {
   getItem(key) {
-    return memory.get(key) ?? null;
+    try {
+      const value: unknown = Taro.getStorageSync(key);
+      return typeof value === "string" && value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
   },
   setItem(key, value) {
-    memory.set(key, value);
+    try {
+      Taro.setStorageSync(key, value);
+    } catch {
+      // ignore
+    }
   },
   removeItem(key) {
-    memory.delete(key);
+    try {
+      Taro.removeStorageSync(key);
+    } catch {
+      // ignore
+    }
   },
 };

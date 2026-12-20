@@ -431,6 +431,12 @@ importers:
       '@tarojs/plugin-framework-react':
         specifier: 4.3.3
         version: 4.3.3(@pmmmwh/react-refresh-webpack-plugin@0.5.17(react-refresh@0.14.2)(type-fest@4.41.0)(webpack-dev-server@4.15.2(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(webpack@5.91.0(@swc/core@1.3.96(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(esbuild@0.21.5)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.35)(uglify-js@3.19.3)))(webpack@5.91.0(@swc/core@1.3.96(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(esbuild@0.21.5)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.35)(uglify-js@3.19.3)))(@tarojs/helper@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/runtime@4.3.3)(@tarojs/shared@4.3.3)(react@18.3.1)(webpack@5.91.0(@swc/core@1.3.96(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(esbuild@0.21.5)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.35)(uglify-js@3.19.3))
+      '@tarojs/plugin-platform-alipay':
+        specifier: 4.3.3
+        version: 4.3.3(@tarojs/service@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/shared@4.3.3)
+      '@tarojs/plugin-platform-tt':
+        specifier: 4.3.3
+        version: 4.3.3(@tarojs/service@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/shared@4.3.3)
       '@tarojs/plugin-platform-weapp':
         specifier: 4.3.3
         version: 4.3.3(@tarojs/service@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/shared@4.3.3)
@@ -4327,6 +4333,20 @@ packages:
         optional: true
       webpack:
         optional: true
+
+  '@tarojs/plugin-platform-alipay@4.3.3':
+    resolution: {integrity: sha512-/7s1bsdYMbbxzN2eivWtbCQqDUTYsnrykuARCJNnoMrAKEyHvCaJSuDlbB82wx8ma5KbLbkXscASBCwors/ttg==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@tarojs/service': 4.3.3
+      '@tarojs/shared': 4.3.3
+
+  '@tarojs/plugin-platform-tt@4.3.3':
+    resolution: {integrity: sha512-ihrV/E6uaRiP6zIV2SAQNKshE0cpgPf8M1vmh+PIXk8kF9o56UgS7aBUQ2I6qr9f1+Knex9Dd3gx2A3wyasSPg==}
+    engines: {node: '>= 18'}
+    peerDependencies:
+      '@tarojs/service': 4.3.3
+      '@tarojs/shared': 4.3.3
 
   '@tarojs/plugin-platform-weapp@4.3.3':
     resolution: {integrity: sha512-DqMCHEKTtcWrwmD+rvJcGaWdLx0fpKD5b65llULbslcN2j7m53Hs4IZ3snNrgH+APDCDROfIR7DXfEuABHMpvQ==}
@@ -15340,6 +15360,17 @@ snapshots:
       '@pmmmwh/react-refresh-webpack-plugin': 0.5.17(react-refresh@0.14.2)(type-fest@4.41.0)(webpack-dev-server@4.15.2(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(webpack@5.91.0(@swc/core@1.3.96(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(esbuild@0.21.5)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.35)(uglify-js@3.19.3)))(webpack@5.91.0(@swc/core@1.3.96(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(esbuild@0.21.5)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.35)(uglify-js@3.19.3))
       react: 18.3.1
       webpack: 5.91.0(@swc/core@1.3.96(@swc/helpers@0.5.24))(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.35))(csso@5.0.5)(esbuild@0.21.5)(html-minifier-terser@6.1.0)(lightningcss@1.33.0)(postcss@8.5.35)(uglify-js@3.19.3)
+
+  '@tarojs/plugin-platform-alipay@4.3.3(@tarojs/service@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/shared@4.3.3)':
+    dependencies:
+      '@tarojs/service': 4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0)
+      '@tarojs/shared': 4.3.3
+
+  '@tarojs/plugin-platform-tt@4.3.3(@tarojs/service@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/shared@4.3.3)':
+    dependencies:
+      '@tarojs/service': 4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0)
+      '@tarojs/shared': 4.3.3
+      webpack-sources: 3.8.1
 
   '@tarojs/plugin-platform-weapp@4.3.3(@tarojs/service@4.3.3(@swc/helpers@0.5.24)(supports-color@7.2.0))(@tarojs/shared@4.3.3)':
     dependencies:

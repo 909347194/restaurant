@@ -19,6 +19,7 @@ import { Badge, Button, Input } from "@restaurant/ui-react";
 import defaultAvatar from "@/assets/avatar-default.png";
 
 import { scanAdapter } from "@/platform/scan";
+import { PLATFORM_TEXT } from "@/shared/config/env";
 
 import { consumerApi } from "@/shared/api";
 import { formatDateTime, orderItemsSummary } from "@/shared/lib/format";
@@ -93,7 +94,7 @@ export default function HomePage() {
 
   return (
     <PageRoot theme="CLASSIC" className="pb-10">
-      {/* 顶部：登录状态条（游客默认头像 + 微信用户占位，不做强制登录） */}
+      {/* 顶部：登录状态条（游客默认头像 + 平台用户占位，不做强制登录） */}
       <View className="flex items-center justify-between px-4 pb-3 pt-4">
         <View className="flex items-center gap-2.5">
           <Image
@@ -103,7 +104,7 @@ export default function HomePage() {
           />
           <View>
             <Text className="block text-[14px] font-semibold">
-              {validMember?.nickname || "微信用户"}
+              {validMember?.nickname || PLATFORM_TEXT.defaultUserName}
             </Text>
             <Text className="block text-[11px] text-[var(--c-muted)]">
               {validMember ? "已登录" : "游客模式 · 扫码即可点单"}
@@ -117,7 +118,7 @@ export default function HomePage() {
             loading={authBusy === "login"}
             onClick={() => void loginMember()}
           >
-            {authBusy === "login" ? "登录中…" : "微信登录"}
+            {authBusy === "login" ? "登录中…" : PLATFORM_TEXT.loginAction}
           </Button>
         )}
       </View>

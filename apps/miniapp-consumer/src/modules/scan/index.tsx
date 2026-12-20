@@ -19,7 +19,7 @@ import { consumerApi } from "@/shared/api";
 import { decodeOnce } from "@/shared/lib/format";
 import { parseQrContent, type TableQrParams } from "@/shared/lib/scan";
 import { toast } from "@/shared/lib/toast";
-import { CLIENT_PLATFORM } from "@/shared/config/env";
+import { CLIENT_PLATFORM, PLATFORM_TEXT } from "@/shared/config/env";
 import { useGuestStore } from "@/shared/stores/guest";
 import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { useStoreTheme } from "@/shared/theme/use-store-theme";
@@ -195,7 +195,7 @@ export default function ScanPage() {
           <Text className="mt-2 max-w-[270px] text-[13.5px] leading-relaxed text-[var(--c-muted)]">
             {expired
               ? "本次用餐凭证已失效，请重新扫描桌上二维码进入点单。"
-              : "使用手机相机或微信扫一扫，扫描桌台上的专属二维码即可开始点单。"}
+              : PLATFORM_TEXT.scanHint}
           </Text>
           <Button
             className="mt-7 h-auto w-full max-w-[280px] py-3.5 text-[15px] shadow-lg"

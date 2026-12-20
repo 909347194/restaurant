@@ -6,6 +6,10 @@
   "scripts": {
     "dev:weapp": "taro build --type weapp --watch",
     "build:weapp": "taro build --type weapp",
+    "dev:alipay": "taro build --type alipay --watch",
+    "build:alipay": "taro build --type alipay",
+    "dev:tt": "taro build --type tt --watch",
+    "build:tt": "taro build --type tt",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "clean": "rm -rf dist .turbo node_modules/.tmp"
@@ -19,6 +23,8 @@
     "@tarojs/components": "4.3.3",
     "@tarojs/helper": "4.3.3",
     "@tarojs/plugin-framework-react": "4.3.3",
+    "@tarojs/plugin-platform-alipay": "4.3.3",
+    "@tarojs/plugin-platform-tt": "4.3.3",
     "@tarojs/plugin-platform-weapp": "4.3.3",
     "@tarojs/react": "4.3.3",
     "@tarojs/runtime": "4.3.3",

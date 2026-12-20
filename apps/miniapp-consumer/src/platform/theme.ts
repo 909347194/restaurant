@@ -1,3 +1,5 @@
+import Taro from "@tarojs/taro";
+
 export interface PlatformTheme {
   /** 导航栏背景色（hex） */
   navigationBarBackgroundColor: string;
@@ -12,8 +14,16 @@ export interface ThemeAdapter {
   apply(theme: PlatformTheme): void;
 }
 
+/**
+ * 跨端导航栏主题：Taro.setNavigationBarColor 在支付宝端映射到 my.setNavigationBar，
+ * 微信/抖音端走原生同名 API；不支持的端由 Taro 自动忽略，不影响页面内 CSS 变量主题。
+ */
 export const themeAdapter: ThemeAdapter = {
-  apply() {
-    // 非 weapp 端由各自端实现
+  apply(theme: PlatformTheme) {
+    void Taro.setNavigationBarColor({
+      frontColor: theme.navigationBarTextStyle === "white" ? "#ffffff" : "#000000",
+      backgroundColor: theme.navigationBarBackgroundColor,
+      animation: { duration: 200, timingFunc: "easeIn" },
+    });
   },
 };

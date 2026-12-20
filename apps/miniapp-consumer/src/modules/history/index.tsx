@@ -12,6 +12,7 @@ import { CONSUMER_ORDER_STATUS_LABELS } from "@restaurant/shared";
 import { Badge, Button } from "@restaurant/ui-react";
 
 import { consumerApi } from "@/shared/api";
+import { PLATFORM_TEXT } from "@/shared/config/env";
 import { formatDateTime, orderItemsSummary } from "@/shared/lib/format";
 import { useGuestStore } from "@/shared/stores/guest";
 import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
@@ -30,7 +31,7 @@ const STATUS_STYLE: Record<string, string> = {
 
 /**
  * 我的订单（历史订单）：
- * - 仅微信登录后可见（跨桌、跨店），只返回当前会员本人订单；
+ * - 仅平台账号登录后可见（跨桌、跨店），只返回当前会员本人订单；
  * - 分页懒加载，下拉刷新第一页；登录过期由全局会员 401 处理清会员态后回到登录闸门。
  */
 export default function HistoryPage() {
@@ -95,7 +96,7 @@ export default function HistoryPage() {
       <View className="px-4 pt-5">
         <Text className="block text-[22px] font-bold">我的订单</Text>
         <Text className="mt-1 block text-[13px] text-[var(--c-muted)]">
-          按订单轮次倒序展示，仅包含当前微信账号本人提交的订单
+          {`按订单轮次倒序展示，${PLATFORM_TEXT.historyListHint}`}
         </Text>
       </View>
 
@@ -103,7 +104,7 @@ export default function HistoryPage() {
         <View className="px-4 pt-4">
           <EmptyView
             title="登录后查看历史订单"
-            message="游客模式下只能查看当前桌台的订单；微信登录后可跨桌、跨店查看本人历史订单。"
+            message={PLATFORM_TEXT.historyGuestMessage}
             actionLabel="去登录"
             onAction={() => void Taro.switchTab({ url: "/modules/profile/index" })}
             secondaryLabel={hasCurrentSession ? "查看当前桌订单" : "先去扫码点单"}
@@ -127,7 +128,7 @@ export default function HistoryPage() {
         <View className="px-4 pt-4">
           <EmptyView
             title="暂无历史订单"
-            message="登录后在本店下单，订单会自动归属到当前微信账号并显示在这里。"
+            message={PLATFORM_TEXT.historyBindHint}
             actionLabel={hasCurrentSession ? "查看当前桌订单" : "去扫码点单"}
             onAction={goScanOrCurrent}
           />

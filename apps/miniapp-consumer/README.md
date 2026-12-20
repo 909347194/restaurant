@@ -15,8 +15,10 @@
 
 ```bash
 # 在仓库根目录执行
-pnpm --filter @restaurant/miniapp-consumer dev:weapp     # 监听构建，产物 dist/，用微信开发者工具打开本目录
-pnpm --filter @restaurant/miniapp-consumer build:weapp   # 生产构建
+pnpm --filter @restaurant/miniapp-consumer dev:weapp     # 微信：监听构建，产物 dist/，用微信开发者工具打开本目录
+pnpm --filter @restaurant/miniapp-consumer build:weapp   # 微信：生产构建
+pnpm --filter @restaurant/miniapp-consumer build:alipay  # 支付宝：预留构建（已可编译，待配置 appid/后端渠道后联调）
+pnpm --filter @restaurant/miniapp-consumer build:tt      # 抖音：预留构建（已可编译，待配置 appid/后端渠道后联调）
 pnpm --filter @restaurant/miniapp-consumer typecheck     # 类型检查（已纳入根 turbo typecheck）
 pnpm --filter @restaurant/miniapp-consumer lint          # ESLint（已纳入根 turbo lint）
 ```
@@ -37,10 +39,10 @@ apps/miniapp-consumer
 │   ├── app.tsx                 # 入口：Provider + 启动恢复游客/会员态 + 游客/会员 401 分流
 │   ├── app.config.ts           # 页面注册 + 3 个 Tab（首页 / 点单 / 我的）
 │   ├── platform/               # 平台适配层（页面只 import `@/platform`）
-│   │   ├── auth(.weapp).ts     #   登录取码（wx.login）
-│   │   ├── scan(.weapp).ts     #   扫一扫
-│   │   ├── storage(.weapp).ts  #   持久化（其余端兜底内存）
-│   │   ├── theme(.weapp).ts    #   导航栏/窗口主题
+│   │   ├── auth.ts             #   静默登录取 code（Taro.login，provider 按 TARO_ENV 映射）
+│   │   ├── scan.ts             #   扫一扫（Taro.scanCode）
+│   │   ├── storage.ts          #   持久化（Taro 同步存储）
+│   │   ├── theme.ts            #   导航栏主题（Taro.setNavigationBarColor）
 │   │   ├── request.ts          #   Taro.request 封装，对齐 H5 的 ConsumerApiError / 401 语义
 │   │   ├── realtime.ts         #   实时通道（Taro.connectSocket 直连 Socket.IO v4，握手/心跳/退避重连）
 │   │   └── index.ts            #   统一出口
@@ -86,14 +88,15 @@ apps/miniapp-consumer
 - **存储隔离**：小程序 key 统一 `consumer_miniapp:` 前缀（如 `consumer_miniapp:guest:${sessionId}`、`consumer_miniapp:member:session`），不与 H5 的 `consumer_guest:` 冲突。
 - **后端命名空间**：只调用 `/api/v1/consumer/*`，只做加法；本包不新增管理/配置入口（配置写端只有 web-management）。
 - **端分工**：H5 是分享/预览/桌面浏览的基准；小程序负责扫码、桌会话点单、微信登录与支付唤起。前台支付与在线支付都是共享订单/支付域的两种方式，小程序只展示不使用。
-- **只支持小程序端**：`outputRoot: dist` 只构建 weapp（后续 alipay/tt），不产出 H5。
+- **只支持小程序端**：`outputRoot: dist` 可构建 weapp / alipay / tt，不产出 H5。
 - **不做会员折扣与积分**：会员态只承载身份/头像/历史订单。
 
 ## 新增小程序平台（如支付宝 / 抖音）
 
-1. `package.json` 补 `@tarojs/plugin-platform-alipay` / `@tarojs/plugin-platform-tt` 依赖与 `dev:alipay` / `build:alipay` 等脚本。
-2. `platform/` 下补对应后缀文件（如 `auth.alipay.ts`、`scan.tt.ts`），页面代码无需改动。
-3. `app.config.ts` 的 `tabBar` 可用 Taro 多端配置文件拆分为 `app.config.weapp.ts` 等（按平台差异处理图标与标题）。
+1. `package.json` 已预置 `@tarojs/plugin-platform-alipay` / `@tarojs/plugin-platform-tt` 与 `dev/build:alipay`、`dev/build:tt` 脚本（三端均已验证可编译）。
+2. `src/platform/*` 统一使用 Taro 跨端 API，`CLIENT_PLATFORM` / `AUTH_PROVIDER` / `PLATFORM_TEXT` 在 `shared/config/env.ts` 按 `TARO_ENV` 自动映射，页面与业务代码无需改动；如某端有无法统一的 API 差异，再补 `*.alipay.ts` / `*.tt.ts` 覆盖。
+3. 平台上线前需在对应开放平台配置 request/socket 合法域名、隐私协议与 `project.*.json`；后端再补对应登录 provider（`ALIPAY` / `DOUYIN`）的 appid/secret 与换取接口。
+4. `app.config.ts` 的 `tabBar` 如某端字段有差异，可用 Taro 多端配置拆分 `app.config.weapp.ts` 等。
 4. `config/index.ts` 增加 `alipay` / `tt` 配置段（编译目标由 `taro build --type` 指定）。
 
 ## 构建注意（共享包源码编译）
@@ -112,4 +115,5 @@ apps/miniapp-consumer
 - ✅ M1：`@restaurant/ui-react` 基座建立并接入弹层/步进器/状态视图；本机 PostgreSQL 14 + Redis 6 已配置，`consumer-auth` / `consumer-ordering` / `qr-open-session` 集成测试 34 项通过
 - ✅ M4 实时通道：`consumer-core/socketio.ts` 编解码 + `platform/realtime.ts` 直连 Socket.IO v4；事件失效（菜单变更 menu+cart、门店公开配置变更 session+menu+cart，与 H5 共用映射）、每次 connected 全量失效、断线轮询兜底、切后台暂停轮询、菜单页实时状态指示
 - ✅ M5 组件与视觉资源：全部交互组件迁移 `@restaurant/ui-react`；Tab 图标与默认头像资源就绪
+- ✅ 多端预留：支付宝/抖音平台插件与构建脚本就绪，`build:alipay` / `build:tt` / `build:weapp` 均通过；登录/扫码/存储/主题/实时适配器统一基于 Taro 跨端 API，平台文案与渠道由 `TARO_ENV` 映射
 - ⏳ 待下一阶段：6 套主题视觉走查、隐私合规/合法域名配置、真机与开发者工具联调验收；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与 request/socket 合法域名

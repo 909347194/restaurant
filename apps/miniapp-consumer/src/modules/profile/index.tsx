@@ -6,6 +6,7 @@ import { Button } from "@restaurant/ui-react";
 
 import defaultAvatar from "@/assets/avatar-default.png";
 
+import { PLATFORM_TEXT } from "@/shared/config/env";
 import { useGuestStore } from "@/shared/stores/guest";
 import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { toast } from "@/shared/lib/toast";
@@ -49,7 +50,7 @@ export default function ProfilePage() {
 
   function handleHistory(): void {
     if (!validMember) {
-      toast("微信登录后可查看历史订单");
+      toast(PLATFORM_TEXT.historyNeedLogin);
       return;
     }
     void Taro.navigateTo({ url: "/modules/history/index" });
@@ -73,7 +74,7 @@ export default function ProfilePage() {
 
   return (
     <PageRoot theme={session?.store ?? "CLASSIC"} className="pb-10">
-      {/* 身份卡片：默认头像 + 微信用户占位，游客/微信登录不阻断点单 */}
+      {/* 身份卡片：默认头像 + 平台用户占位，游客/平台登录不阻断点单 */}
       <View className="px-4 pt-5">
         <View className="c-card flex items-center gap-4 p-5">
           {validMember?.avatarUrl ? (
@@ -91,7 +92,7 @@ export default function ProfilePage() {
           )}
           <View className="min-w-0 flex-1">
             <Text className="block truncate text-[19px] font-bold">
-              {validMember?.nickname || "微信用户"}
+              {validMember?.nickname || PLATFORM_TEXT.defaultUserName}
             </Text>
             <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
               {validMember ? "已登录 · 可查看跨桌历史订单" : "游客模式 · 无需登录即可扫码点单"}
@@ -114,7 +115,7 @@ export default function ProfilePage() {
               loading={busy === "login"}
               onClick={handleLogin}
             >
-              {busy === "login" ? "登录中…" : "微信登录"}
+              {busy === "login" ? "登录中…" : PLATFORM_TEXT.loginAction}
             </Button>
           )}
         </View>
@@ -209,7 +210,7 @@ export default function ProfilePage() {
               <View>
                 <Text className="block text-[14px] font-medium">我的订单</Text>
                 <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
-                  {validMember ? "查看跨桌历史订单" : "微信登录后可查看"}
+                  {validMember ? "查看跨桌历史订单" : PLATFORM_TEXT.profileHistoryHint}
                 </Text>
               </View>
             </View>

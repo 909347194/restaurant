@@ -7,6 +7,7 @@ import { Button } from "@restaurant/ui-react";
 
 import { scanAdapter } from "@/platform/scan";
 
+import { PLATFORM_TEXT } from "@/shared/config/env";
 import { parseQrContent } from "@/shared/lib/scan";
 import { toast } from "@/shared/lib/toast";
 import { useGuestStore } from "@/shared/stores/guest";
@@ -172,7 +173,7 @@ export default function OrderPage() {
           </View>
 
           <Text className="mt-6 block text-center text-[11.5px] text-[var(--c-muted)]">
-            无需登录，扫码即可点单 · 微信登录后可查看历史订单
+            {PLATFORM_TEXT.orderFooterHint}
           </Text>
         </>
       )}

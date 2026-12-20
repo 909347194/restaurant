@@ -1,7 +1,13 @@
+import Taro from "@tarojs/taro";
+
+import type { AuthProvider } from "@restaurant/shared";
+
+import { AUTH_PROVIDER, PLATFORM_LABEL } from "@/shared/config/env";
+
 export interface AuthLoginPayload {
-  /** 服务端登录渠道标识（与后端/consumer-core 约定对齐后收敛到 shared 常量） */
-  provider: "WECHAT";
-  /** 小程序 wx.login 返回的临时登录凭证 */
+  /** 服务端登录渠道标识：按当前编译端 TARO_ENV 映射（微信/支付宝/抖音） */
+  provider: AuthProvider;
+  /** 小程序端静默登录返回的临时凭证（Taro.login 已归一化为 code） */
   code: string;
 }
 
@@ -10,9 +16,17 @@ export interface AuthAdapter {
   login(): Promise<AuthLoginPayload>;
 }
 
-/** 非 weapp 端的兜底：不支持的登录方式明确报错，不伪造身份 */
+/**
+ * 跨端登录适配：Taro.login 在微信/支付宝/抖音端已统一为静默取 code，
+ * provider 由编译端映射（weapp→WECHAT、alipay→ALIPAY、tt→DOUYIN），不伪造身份。
+ * 后端未配置对应渠道 appid/secret 时会明确返回不支持，壳层直接展示错误。
+ */
 export const authAdapter: AuthAdapter = {
-  login() {
-    return Promise.reject(new Error("当前端尚未接入微信登录，请在小程序端使用"));
+  async login() {
+    const res = await Taro.login();
+    if (!res.code) {
+      throw new Error(`${PLATFORM_LABEL}登录失败：未获取到登录凭证`);
+    }
+    return { provider: AUTH_PROVIDER, code: res.code };
   },
 };

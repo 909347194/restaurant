@@ -11,6 +11,7 @@ import {
 import { authAdapter } from "@/platform/auth";
 
 import { consumerApi } from "@/shared/api";
+import { PLATFORM_TEXT } from "@/shared/config/env";
 import { toast } from "@/shared/lib/toast";
 import { useGuestStore } from "@/shared/stores/guest";
 import {
@@ -20,7 +21,7 @@ import {
 
 /**
  * 会员登录/登出动作（首页与「我的」共用，业务规则只写一份）：
- * - 登录：wx.login 取 code → 登录接口 → 存会员态；若当前在桌会话内，接口返回带 mid 的新会话令牌，
+ * - 登录：平台静默取 code → 登录接口 → 存会员态；若当前在桌会话内，接口返回带 mid 的新会话令牌，
  *   更新游客凭据但保留同一桌会话与共享购物车；随后失效本桌会话查询与会员查询。
  * - 登出：调用登出接口换取不带 mid 的会话令牌（桌会话/购物车继续有效），清会员态与会员缓存；
  *   有桌会话且接口失败时保留会员态并提示重试，避免本地已退出但会话令牌仍绑定会员。
@@ -64,7 +65,7 @@ export function useMemberAuth() {
       toast("登录成功", "success");
       return true;
     } catch (error) {
-      toast(error instanceof Error ? error.message : "微信登录失败，请重试");
+      toast(error instanceof Error ? error.message : PLATFORM_TEXT.loginFailFallback);
       return false;
     } finally {
       setBusy(null);
