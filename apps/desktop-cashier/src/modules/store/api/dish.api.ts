@@ -1,0 +1,27 @@
+/**
+ * 菜品档案接口（店长工作台）：
+ * - 门店层经营信息：本店读写（数据范围由后端锁本店）；
+ * - 品牌层事实：只读消费 getFacts（价格/库存由业务接口提供，不在此）。
+ */
+import type {
+  DishFactsView,
+  StoreDishProfile,
+  UpsertStoreDishProfileInput,
+} from "@restaurant/shared";
+import { http } from "@/api/http";
+
+export const dishApi = {
+  /** 门店层经营信息（本店） */
+  storeProfile: (storeId: string, goodsId: string) =>
+    http.get<StoreDishProfile | null>(`/dishes/stores/${storeId}/goods/${goodsId}/profile`),
+  /** 批量读门店层经营信息 */
+  storeProfiles: (storeId: string, goodsIds: string[]) =>
+    http.get<StoreDishProfile[]>(`/dishes/stores/${storeId}/goods`, {
+      params: { goodsIds: goodsIds.join(",") },
+    }),
+  saveStoreProfile: (storeId: string, goodsId: string, input: UpsertStoreDishProfileInput) =>
+    http.put<StoreDishProfile>(`/dishes/stores/${storeId}/goods/${goodsId}/profile`, input),
+  /** 品牌层已发布事实（只读；未发布返回 null） */
+  brandFacts: (goodsId: string, audience: "CONSUMER" | "STAFF" = "STAFF") =>
+    http.get<DishFactsView | null>(`/dishes/goods/${goodsId}/facts`, { params: { audience } }),
+};

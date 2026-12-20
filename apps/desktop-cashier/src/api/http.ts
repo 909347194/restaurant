@@ -197,6 +197,9 @@ export const http = {
   patch<T>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return client.patch<T>(url, body, config).then((r) => r.data);
   },
+  put<T>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+    return client.put<T>(url, body, config).then((r) => r.data);
+  },
   delete<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
     return client.delete<T>(url, config).then((r) => r.data);
   },

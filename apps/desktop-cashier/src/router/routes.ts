@@ -4,7 +4,7 @@
  * 保留 meta.roles 仅用于无对应权限码的纯职能线可见性，不在这里写角色数组。
  */
 import type { RouteRecordRaw } from "vue-router";
-import { POS_ACCESS_PERMISSION } from "@restaurant/shared";
+import { PERMISSIONS, POS_ACCESS_PERMISSION, ROLE_CODES } from "@restaurant/shared";
 
 /** 收银台主布局下的业务路由（同时也是侧边导航来源） */
 export const posChildrenRoutes: RouteRecordRaw[] = [
@@ -37,6 +37,17 @@ export const posChildrenRoutes: RouteRecordRaw[] = [
     name: "shift",
     component: () => import("@/modules/shift/views/ShiftView.vue"),
     meta: { title: "交班", permissions: POS_ACCESS_PERMISSION.cashier },
+  },
+  {
+    path: "manager/dishes",
+    name: "manager-dishes",
+    component: () => import("@/modules/store/views/ManagerDishView.vue"),
+    // 店长工作台能力：仅店长账号可见；数据范围锁本店由后端 dish service 强制
+    meta: {
+      title: "本店菜品经营",
+      roles: [ROLE_CODES.STORE_MANAGER],
+      permissions: PERMISSIONS.MENU_STORE_WRITE,
+    },
   },
   {
     path: "settings",
