@@ -4,6 +4,7 @@ import {
   buildEnginePongPacket,
   buildSocketIoConnectPacket,
   parseConsumerSocketFrame,
+  parseConsumerSocketFrames,
 } from "../src/socketio.js";
 
 describe("Socket.IO 直连地址", () => {
@@ -91,12 +92,18 @@ describe("服务端帧解析", () => {
     expect(parseConsumerSocketFrame("41")).toEqual({ kind: "disconnect" });
   });
 
-  it("多包帧取首包，非法/未知帧安全忽略", () => {
+  it("多包帧逐包解析（兼容取首包），非法/未知帧安全忽略", () => {
     expect(parseConsumerSocketFrame('42["a",1]\x1e42["b",2]')).toEqual({
       kind: "event",
       event: "a",
       payload: 1,
     });
+    expect(parseConsumerSocketFrames('42["a",1]\x1e2\x1e42["b",2]')).toEqual([
+      { kind: "event", event: "a", payload: 1 },
+      { kind: "ping", payload: "" },
+      { kind: "event", event: "b", payload: 2 },
+    ]);
+    expect(parseConsumerSocketFrames("")).toEqual([]);
     expect(parseConsumerSocketFrame("")).toEqual({ kind: "ignored" });
     expect(parseConsumerSocketFrame("9unknown")).toEqual({ kind: "ignored" });
     expect(parseConsumerSocketFrame("42not-json")).toEqual({ kind: "ignored" });

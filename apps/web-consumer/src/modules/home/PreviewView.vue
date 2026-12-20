@@ -8,14 +8,8 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import {
-  CONSUMER_TEMPLATE_LABELS,
-  CONSUMER_THEME_PRESETS,
-  CONSUMER_THEME_PRESET_LABELS,
-  type ConsumerStorePublic,
-  type ConsumerTemplateKey,
-  type ConsumerThemePreset,
-} from '@restaurant/shared'
+import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESETS, CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared/constants'
+import type { ConsumerStorePublic, ConsumerTemplateKey, ConsumerThemePreset } from '@restaurant/shared'
 import { consumerApi } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import { resolveTemplateKey } from '@/shared/templates'

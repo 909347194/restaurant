@@ -1,4 +1,9 @@
-import { CONSUMER_TEMPLATE_KEYS, type ConsumerTemplateKey } from "@restaurant/shared";
+import {
+  CONSUMER_TEMPLATE_KEYS,
+} from "@restaurant/shared/constants";
+import type {
+  ConsumerTemplateKey,
+} from "@restaurant/shared";
 
 /**
  * 业态布局模板注册表（H5 与小程序共用）：

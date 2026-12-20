@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client'
-import { SOCKET_EVENTS } from '@restaurant/shared'
+import { SOCKET_EVENTS } from '@restaurant/shared/constants'
 import type { RealtimeAdapter, RealtimeConnection, RealtimeStatus } from '@restaurant/consumer-core'
 
 const CONSUMER_EVENTS = [

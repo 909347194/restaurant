@@ -1,4 +1,6 @@
-import { SOCKET_EVENTS } from "@restaurant/shared";
+import {
+  SOCKET_EVENTS,
+} from "@restaurant/shared/constants";
 import type { RealtimeAdapter, RealtimeConnection, RealtimeStatus } from "./adapters.js";
 
 export type ConsumerRealtimeScope = "session" | "cart" | "menu";

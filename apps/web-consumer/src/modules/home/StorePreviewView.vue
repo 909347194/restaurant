@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
+import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared/constants'
 import { consumerApi } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import AppIcon from '@/shared/ui/AppIcon.vue'

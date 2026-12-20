@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios'
-import { SUCCESS_CODE, type ApiResponse } from '@restaurant/shared'
+import { SUCCESS_CODE } from '@restaurant/shared/constants'
+import type { ApiResponse } from '@restaurant/shared'
 import { ConsumerApiError, consumerErrorMessage, type HttpAdapter } from '@restaurant/consumer-core'
 
 const client = axios.create({

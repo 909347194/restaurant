@@ -1,4 +1,6 @@
-import { ERROR_CODES } from "@restaurant/shared";
+import {
+  ERROR_CODES,
+} from "@restaurant/shared/constants";
 
 /** 类型化业务错误：code 为后端业务码（0 表示成功），status 为 HTTP 状态码 */
 export class ConsumerApiError extends Error {

@@ -16,6 +16,7 @@ import {
   orderStatusLabel,
   previewUnitPrice,
   qrResolveErrorCopy,
+  reconcileOptionSelection,
   sessionOrderBlockReason,
   sessionStatusLabel,
   toggleOptionId,
@@ -189,6 +190,44 @@ describe("菜品起售价与规格选项", () => {
     // 不存在的组/选项为 no-op
     expect(toggleOptionId(item, selected, "nope", "e")).toEqual(["b", "d", "f"]);
     expect(toggleOptionId(item, selected, "multi", "nope")).toEqual(["b", "d", "f"]);
+  });
+
+  it("菜单刷新后校准已选规格与选项：失效项回退/剔除，新必选组补默认，有效选择保留", () => {
+    const item = menuItem({
+      skus: [
+        { id: "s1", name: "大份", priceAdjust: 5 },
+        { id: "s2", name: "小份", priceAdjust: 0 },
+      ],
+      optionGroups: [
+        {
+          id: "req",
+          name: "辣度",
+          selectMode: "SINGLE",
+          required: true,
+          options: [{ id: "a", name: "微辣", priceAdjust: 0 }, { id: "b", name: "中辣", priceAdjust: 0 }],
+        },
+        {
+          id: "multi",
+          name: "加料",
+          selectMode: "MULTIPLE",
+          required: false,
+          options: [{ id: "e", name: "加蛋", priceAdjust: 2 }, { id: "f", name: "加面", priceAdjust: 3 }],
+        },
+      ],
+    });
+    // 已选仍有效：保持用户选择
+    expect(reconcileOptionSelection(item, "s2", ["b", "e", "f"])).toEqual({
+      skuId: "s2",
+      optionIds: ["b", "e", "f"],
+    });
+    // SKU 被下架 → 回退第一个；失效选项被剔除，必选单选缺失自动补默认
+    expect(reconcileOptionSelection(item, "gone", ["goneOption"])).toEqual({
+      skuId: "s1",
+      optionIds: ["a"],
+    });
+    // 无规格时 SKU 归 null
+    const noSku = menuItem({ optionGroups: [] });
+    expect(reconcileOptionSelection(noSku, "s1", [])).toEqual({ skuId: null, optionIds: [] });
   });
 
   it("必选组缺失检测返回具体组，满足后返回 null", () => {

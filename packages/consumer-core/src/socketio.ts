@@ -58,10 +58,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** 解析一帧服务端文本（Engine.IO 每个 WebSocket 帧是一个或多个用 \x1e 分隔的包，这里按帧取首包） */
-export function parseConsumerSocketFrame(raw: string): ConsumerSocketFrame {
-  if (!raw) return { kind: "ignored" };
-  const packet = raw.split("\x1e")[0] ?? "";
+function parseSocketPacket(packet: string): ConsumerSocketFrame {
   if (!packet) return { kind: "ignored" };
 
   switch (packet[0]) {
@@ -109,4 +106,21 @@ export function parseConsumerSocketFrame(raw: string): ConsumerSocketFrame {
     default:
       return { kind: "ignored" };
   }
+}
+
+/**
+ * 解析一整帧服务端文本：Engine.IO 允许一个 WebSocket 帧内用 `\x1e` 拼接多个包
+ * （例如批量事件或心跳 + 事件同帧），逐包解析避免丢失后续事件。
+ */
+export function parseConsumerSocketFrames(raw: string): ConsumerSocketFrame[] {
+  if (!raw) return [];
+  return raw
+    .split("\x1e")
+    .filter((packet) => packet.length > 0)
+    .map(parseSocketPacket);
+}
+
+/** 解析单包/取一帧中的首个包（兼容旧调用；完整处理请用 parseConsumerSocketFrames） */
+export function parseConsumerSocketFrame(raw: string): ConsumerSocketFrame {
+  return parseConsumerSocketFrames(raw)[0] ?? { kind: "ignored" };
 }

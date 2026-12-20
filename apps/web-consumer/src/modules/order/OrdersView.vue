@@ -10,13 +10,8 @@ import {
   orderStatusLabel,
   sessionStatusLabel,
 } from '@restaurant/consumer-core'
-import {
-  ORDER_ADJUSTMENT_TYPE_LABELS,
-  PAYMENT_METHOD_LABELS,
-  type ConsumerOrder,
-  type OrderAdjustmentType,
-  type PaymentMethod,
-} from '@restaurant/shared'
+import { ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
+import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaurant/shared'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import { useConsumerQueries } from '@/modules/session/useSession'
 

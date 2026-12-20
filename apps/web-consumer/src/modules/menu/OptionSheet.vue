@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import {
-  CONSUMER_CART_MAX_QUANTITY,
-  CONSUMER_CART_REMARK_MAX_LENGTH,
-  type ConsumerMenuItem,
-} from '@restaurant/shared'
+import { CONSUMER_CART_MAX_QUANTITY, CONSUMER_CART_REMARK_MAX_LENGTH } from '@restaurant/shared/constants'
+import type { ConsumerMenuItem } from '@restaurant/shared'
 import {
   defaultOptionIds,
   formatMoney,
   lineAmount,
   missingRequiredOptionGroup,
   previewUnitPrice,
+  reconcileOptionSelection,
   toggleOptionId,
 } from '@restaurant/consumer-core'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
@@ -37,6 +35,22 @@ watch(
     selectedOptions.value = defaultOptionIds(props.item)
   },
   { immediate: true },
+)
+
+// 同一菜品被菜单刷新（规格/选项下架、新增必选组）：校准失效选择，保留用户仍有效的选择
+watch(
+  () => props.item,
+  (item) => {
+    if (!item || !props.open) return
+    const next = reconcileOptionSelection(item, skuId.value, selectedOptions.value)
+    if (next.skuId !== skuId.value) skuId.value = next.skuId
+    if (
+      next.optionIds.length !== selectedOptions.value.length ||
+      next.optionIds.some((id, index) => id !== selectedOptions.value[index])
+    ) {
+      selectedOptions.value = next.optionIds
+    }
+  },
 )
 
 const unitPrice = computed(() =>

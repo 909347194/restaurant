@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  ERROR_CODES,
-  TABLE_SESSION_PARTY_SIZE_MAX,
-  type ConsumerQrResolveResult,
-  type ConsumerStorePublic,
-  type ConsumerTablePublic,
-} from '@restaurant/shared'
+import { ERROR_CODES, TABLE_SESSION_PARTY_SIZE_MAX } from '@restaurant/shared/constants'
+import type { ConsumerQrResolveResult, ConsumerStorePublic, ConsumerTablePublic } from '@restaurant/shared'
 import { ConsumerApiError, qrResolveErrorCopy } from '@restaurant/consumer-core'
 import { consumerApi } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'

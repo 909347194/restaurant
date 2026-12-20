@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
+import { CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared/constants'
 import { isCredentialExpired } from '@restaurant/consumer-core'
 import { consumerApi } from '@/shared/api'
 import { applyTheme, themeColor } from '@/shared/theme'

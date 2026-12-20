@@ -2,13 +2,15 @@ import {
   CONSUMER_ORDER_STATUS_LABELS,
   CONSUMER_SESSION_STATUS_LABELS,
   ERROR_CODES,
-  type ConsumerCart,
-  type ConsumerCartItem,
-  type ConsumerMenu,
-  type ConsumerMenuItem,
-  type ConsumerMenuOptionGroup,
-  type ConsumerOrder,
-  type ConsumerSession,
+} from "@restaurant/shared/constants";
+import type {
+  ConsumerCart,
+  ConsumerCartItem,
+  ConsumerMenu,
+  ConsumerMenuItem,
+  ConsumerMenuOptionGroup,
+  ConsumerOrder,
+  ConsumerSession,
 } from "@restaurant/shared";
 
 export function formatMoney(value: number): string {
@@ -103,6 +105,36 @@ export function toggleOptionId(
   return selectedIds.includes(optionId)
     ? selectedIds.filter((id) => id !== optionId)
     : [...selectedIds, optionId];
+}
+
+/**
+ * 菜单实时刷新后校准弹层内已选规格/选项（H5 与小程序共用）：
+ * - 已选 SKU 被下架/删除时回退到第一个可选规格（没有规格则 null）；
+ * - 移除已不存在的选项 ID，避免提交服务端已不认识的选项；
+ * - 新增的必选单选组若尚未选中任何项，自动补默认第一项；
+ * - 其余用户已做且仍有效的选择保持不变。
+ */
+export function reconcileOptionSelection(
+  item: Pick<ConsumerMenuItem, "skus" | "optionGroups">,
+  skuId: string | null,
+  selectedIds: readonly string[],
+): { skuId: string | null; optionIds: string[] } {
+  const nextSkuId = skuId && item.skus.some((sku) => sku.id === skuId) ? skuId : (item.skus[0]?.id ?? null);
+  const validOptionIds = new Set(
+    item.optionGroups.flatMap((group) => group.options.map((option) => option.id)),
+  );
+  let optionIds = selectedIds.filter((id) => validOptionIds.has(id));
+  for (const group of item.optionGroups) {
+    if (
+      group.selectMode === "SINGLE" &&
+      group.required &&
+      group.options[0] &&
+      !group.options.some((option) => optionIds.includes(option.id))
+    ) {
+      optionIds = [...optionIds, group.options[0].id];
+    }
+  }
+  return { skuId: nextSkuId, optionIds };
 }
 
 /** 返回第一个「必选但未选」的选项组，全部满足返回 null */
