@@ -164,4 +164,56 @@ export const adjustmentRepo = {
       )
       .groupBy(orderAdjustments.storeId);
   },
+
+  /**
+   * 当班资金预警：单店当日（北京时间自然日）售后汇总。
+   * 免单笔数直接取操作日志的 COMP 动作，口径与写入端「折扣覆盖整单即免单」完全一致，
+   * 避免按金额近似误判分次折扣凑成整单免单的情形。
+   */
+  async aggregateTodaySummary(
+    storeId: string,
+    start: Date,
+    endExclusive: Date,
+  ): Promise<{
+    refundAmount: number;
+    discountAmount: number;
+    totalAmount: number;
+    adjustmentCount: number;
+    refundCount: number;
+    compCount: number;
+  }> {
+    const result = (await db.execute(sql`
+      select
+        coalesce(sum(amount), 0)::text as "totalAmount",
+        coalesce(sum(case when type in ('REFUND','RETURN_ITEM') then amount else 0 end), 0)::text as "refundAmount",
+        coalesce(sum(case when type = 'DISCOUNT' then amount else 0 end), 0)::text as "discountAmount",
+        count(*)::int as "adjustmentCount",
+        coalesce(count(*) filter (where type in ('REFUND','RETURN_ITEM')), 0)::int as "refundCount",
+        (select count(*)::int from operation_logs
+          where action = 'COMP' and store_id = ${storeId}
+            and created_at >= ${start} and created_at < ${endExclusive}) as "compCount"
+      from order_adjustments
+      where store_id = ${storeId}
+        and created_at >= ${start}
+        and created_at < ${endExclusive}
+    `)) as unknown as {
+      rows: Array<{
+        totalAmount: string;
+        refundAmount: string;
+        discountAmount: string;
+        adjustmentCount: number;
+        refundCount: number;
+        compCount: number;
+      }>;
+    };
+    const row = result.rows[0];
+    return {
+      totalAmount: Number(row?.totalAmount ?? 0),
+      refundAmount: Number(row?.refundAmount ?? 0),
+      discountAmount: Number(row?.discountAmount ?? 0),
+      adjustmentCount: Number(row?.adjustmentCount ?? 0),
+      refundCount: Number(row?.refundCount ?? 0),
+      compCount: Number(row?.compCount ?? 0),
+    };
+  },
 };

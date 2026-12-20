@@ -316,6 +316,57 @@ describe("操作日志写入点：权限配置变更", () => {
   });
 });
 
+describe("操作日志写入点：切换门店（切店确认后由服务端留痕）", () => {
+  it("店长不能留痕越店切换：目标店不在 scope 直接 403", async () => {
+    const res = await request(app)
+      .post("/api/v1/operation-logs/store-switch")
+      .set(auth(managerAToken))
+      .send({ fromStoreId: storeAId, toStoreId: storeBId });
+    expect(res.status).toBe(403);
+  });
+
+  it("同店切换不产生噪音日志", async () => {
+    const before = await request(app)
+      .get("/api/v1/operation-logs")
+      .query({ action: "STORE_SWITCH", pageSize: 100 })
+      .set(auth(superToken));
+    const beforeCount = before.body.data.total as number;
+    const res = await request(app)
+      .post("/api/v1/operation-logs/store-switch")
+      .set(auth(superToken))
+      .send({ fromStoreId: storeAId, toStoreId: storeAId });
+    expect(res.status).toBe(200);
+    const after = await request(app)
+      .get("/api/v1/operation-logs")
+      .query({ action: "STORE_SWITCH", pageSize: 100 })
+      .set(auth(superToken));
+    expect(after.body.data.total).toBe(beforeCount);
+  });
+
+  it("超管跨店切店写入 STORE_SWITCH，before/after 与操作人正确", async () => {
+    const res = await request(app)
+      .post("/api/v1/operation-logs/store-switch")
+      .set(auth(superToken))
+      .send({ fromStoreId: storeAId, toStoreId: storeBId });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.recorded).toBe(true);
+
+    const logs = await request(app)
+      .get("/api/v1/operation-logs")
+      .query({ action: "STORE_SWITCH", targetId: storeBId, pageSize: 100 })
+      .set(auth(superToken));
+    expect(logs.status).toBe(200);
+    const row = logs.body.data.list.find(
+      (l: { action: string }) => l.action === "STORE_SWITCH",
+    );
+    expect(row).toBeDefined();
+    expect(row.targetType).toBe("STORE");
+    expect(row.operatorName).toBe("超级管理员");
+    expect(JSON.parse(row.before).storeId).toBe(storeAId);
+    expect(JSON.parse(row.after).storeId).toBe(storeBId);
+  });
+});
+
 describe("操作日志查询：数据范围与筛选", () => {
   it("A 店店长只看本店日志，看不到 B 店", async () => {
     const res = await request(app)

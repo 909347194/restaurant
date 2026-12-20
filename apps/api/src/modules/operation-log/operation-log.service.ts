@@ -2,15 +2,22 @@
  * operation-log 业务逻辑：操作日志查询（店外管理端审计视角）。
  * 数据范围：复用 resolveStoreScope()（超管/财务跨店，门店职能线仅本店）。
  */
-import type {
-  ListOperationLogsQuery,
-  OperationLog,
-  OperationLogActionType,
-  OperationLogTargetType,
+import {
+  ERROR_CODES,
+  type ListOperationLogsQuery,
+  type OperationLog,
+  type OperationLogActionType,
+  type OperationLogTargetType,
 } from "@restaurant/shared";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { getContext } from "../../core/context/als.js";
+import { employeeRepo } from "../employee/employee.repo.js";
+import { storeRepo } from "../store/store.repo.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
+import { recordOperationLog } from "./operation-log.recorder.js";
 import { operationLogRepo } from "./operation-log.repo.js";
 import type { OperationLogRow } from "./operation-log.table.js";
+import type { RecordStoreSwitchInput } from "./operation-log.schema.js";
 
 function toOperationLog(row: OperationLogRow, storeName?: string | null): OperationLog {
   return {
@@ -26,6 +33,8 @@ function toOperationLog(row: OperationLogRow, storeName?: string | null): Operat
     reason: row.reason,
     operatorId: row.operatorId,
     operatorName: row.operatorName,
+    approverId: row.approverId ?? null,
+    approverName: row.approverName ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -41,4 +50,36 @@ export async function listOperationLogs(
   if (storeIds.length === 0 && !scope.crossStore) return { list: [], total: 0 };
   const { rows, total } = await operationLogRepo.list(storeIds, scope.crossStore, query);
   return { list: rows.map((r) => toOperationLog(r.log, r.storeName)), total };
+}
+
+/**
+ * 切店留痕：收银台切换当前操作门店属「对外可见的上下文切换」，记一条审计。
+ * 安全口径：操作人从 ALS 身份取（不信任客户端）；from/to 都在调用者 scope 内才允许记录，
+ * 越店切换在写日志阶段即被拒——与写入类接口同一道数据范围闸门。
+ */
+export async function recordStoreSwitch(input: RecordStoreSwitchInput): Promise<void> {
+  const ctx = getContext();
+  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+
+  const scope = await resolveStoreScope();
+  if (input.fromStoreId) assertStoreInScope(scope, input.fromStoreId);
+  assertStoreInScope(scope, input.toStoreId);
+  if (input.fromStoreId === input.toStoreId) return; // 同店切换不产生噪音
+
+  const operator = await employeeRepo.findById(ctx.userId);
+  if (!operator) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "操作人不存在", 401);
+  const toStore = await storeRepo.findById(input.toStoreId);
+
+  await recordOperationLog({
+    storeId: input.toStoreId,
+    action: "STORE_SWITCH",
+    targetType: "STORE",
+    targetId: input.toStoreId,
+    targetLabel: toStore?.name ?? input.toStoreId,
+    before: input.fromStoreId ? { storeId: input.fromStoreId } : null,
+    after: { storeId: input.toStoreId },
+    reason: "收银台切换当前操作门店",
+    operatorId: operator.id,
+    operatorName: operator.name,
+  });
 }

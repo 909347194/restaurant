@@ -1,7 +1,7 @@
 /**
  * 操作日志记录门面（供各业务模块写入点调用）：
  * - recordOperationLogTx(tx, entry)：业务写入点在自己的事务内调用，与业务写同生共死（不会漏记或记了但业务失败）；
- * - 只登记关键动作：改价 / 免单 / 取消订单 / 沽清售罄 / 权限配置变更。全接口流水不做（噪音大、查询无重点）；
+ * - 只登记关键动作：改价 / 免单 / 退款 / 退菜 / 取消订单 / 沽清售罄 / 权限配置变更。全接口流水不做（噪音大、查询无重点）；
  * - 审计是旁路：调用方接住异常只告警，绝不因日志失败回滚业务。
  */
 import type { OperationLogActionType, OperationLogTargetType } from "@restaurant/shared";
@@ -22,6 +22,9 @@ export interface OperationLogEntry {
   reason?: string | null;
   operatorId: string;
   operatorName: string;
+  /** 资金复核人（退款/免单必填，双人留痕）；其余动作不传 */
+  approverId?: string | null;
+  approverName?: string | null;
 }
 
 function toRow(entry: OperationLogEntry) {
@@ -36,6 +39,8 @@ function toRow(entry: OperationLogEntry) {
     reason: entry.reason?.trim() ? entry.reason.trim().slice(0, 300) : null,
     operatorId: entry.operatorId,
     operatorName: entry.operatorName,
+    approverId: entry.approverId ?? null,
+    approverName: entry.approverName ?? null,
   };
 }
 

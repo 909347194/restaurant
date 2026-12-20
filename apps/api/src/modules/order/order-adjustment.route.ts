@@ -8,7 +8,11 @@
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
-import { createOrderAdjustmentHandler, listOrderAdjustmentsHandler } from "./order-adjustment.controller.js";
+import {
+  createOrderAdjustmentHandler,
+  dailyAdjustmentSummaryHandler,
+  listOrderAdjustmentsHandler,
+} from "./order-adjustment.controller.js";
 
 export const orderAdjustmentRouter: Router = Router();
 orderAdjustmentRouter.use(authenticate, requirePasswordChanged);
@@ -22,4 +26,10 @@ orderAdjustmentRouter.get(
   "/",
   requirePermission(PERMISSIONS.ORDER_ADJUST_WRITE),
   listOrderAdjustmentsHandler,
+);
+/** 当班资金预警汇总：收银线（店长/经理）与财务/超管均可读，数据范围仍由 service 锁定。 */
+orderAdjustmentRouter.get(
+  "/daily-summary",
+  requirePermission(PERMISSIONS.POS_CASHIER_WRITE, PERMISSIONS.ORDER_ADJUST_WRITE),
+  dailyAdjustmentSummaryHandler,
 );

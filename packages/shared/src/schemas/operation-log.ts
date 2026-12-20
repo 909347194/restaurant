@@ -28,6 +28,9 @@ export const operationLogSchema = z.object({
   reason: z.string().nullable(),
   operatorId: z.string(),
   operatorName: z.string(),
+  /** 资金复核人（退款/免单双人留痕）；普通动作为空 */
+  approverId: z.string().nullable(),
+  approverName: z.string().nullable(),
   createdAt: z.string(),
 });
 export type OperationLog = z.infer<typeof operationLogSchema>;

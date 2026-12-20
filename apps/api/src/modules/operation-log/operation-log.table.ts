@@ -1,6 +1,5 @@
 /** operation-log 模块 Drizzle 表定义：通用操作日志（审计留痕，对应迁移 0023）。 */
-import { sql } from "drizzle-orm";
-import { check, index, jsonb, pgTable, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { index, jsonb, pgTable, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { employees } from "../employee/employee.table.js";
 import { stores } from "../store/store.table.js";
 
@@ -26,6 +25,9 @@ export const operationLogs = pgTable(
     operatorId: uuid("operator_id").notNull().references(() => employees.id),
     /** 操作人姓名快照：改名不影响历史审计 */
     operatorName: varchar("operator_name", { length: 32 }).notNull(),
+    /** 资金复核人（退款/免单双人留痕）；普通动作为空 */
+    approverId: uuid("approver_id").references(() => employees.id),
+    approverName: varchar("approver_name", { length: 32 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -33,10 +35,6 @@ export const operationLogs = pgTable(
     index("idx_operation_logs_action").on(t.action),
     index("idx_operation_logs_target").on(t.targetType, t.targetId),
     index("idx_operation_logs_created_at").on(t.createdAt),
-    check(
-      "chk_operation_logs_action",
-      sql`${t.action} in ('PRICE_CHANGE','COMP','ORDER_CANCEL','RBAC_CONFIG_CHANGE','ITEM_STATUS_CHANGE')`,
-    ),
   ],
 );
 

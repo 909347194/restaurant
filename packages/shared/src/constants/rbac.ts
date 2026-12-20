@@ -50,6 +50,10 @@ export const PERMISSIONS = {
   POS_CASHIER_WRITE: "pos:cashier:write",
   POS_DASHBOARD_READ: "pos:dashboard:read",
   POS_SHIFT_READ: "pos:shift:read",
+  // 资金敏感操作（比收银/开台更窄，退款与免单另需经理 PIN 复核）
+  POS_REFUND_WRITE: "pos:refund:write",
+  POS_VOID_WRITE: "pos:void:write",
+  POS_DAILY_WRITE: "pos:daily:write",
 } as const;
 
 /** 权限码联合类型（在 constants 定义，auth schema 复用）。 */
@@ -119,6 +123,26 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
   }
   // 总部配置写：仅超管（由原 18 处硬编码 ROLE_CODES.SUPER_ADMIN 收敛而来）
   grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.STORE_CONFIG_WRITE);
+
+  // 资金敏感操作（比收银/开台更窄）：
+  // - 退款/免单：超管 + 店长；POS 收银线原走 pos:cashier:write 的退款能力，现在按资金类型收口到本码，
+  //   店长经直接授权持有；普通经理（MANAGER）默认无，改由店长 PIN 复核授权（复核人持本码）。
+  // - 退菜：在退款线基础上加前厅管理层（原 pos:floor:write 可退菜），避免堵住前厅现场退菜。
+  // - 日结写：与 PAGE_ACCESS.dailySettlement 同口径（超管 + 店长），POS 端独立持有。
+  // 财务在管理端有 ORDER_ADJUST_WRITE，不依赖 POS 资金码；这里不做跨线默认授予。
+  for (const role of [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as RoleCode[]) {
+    grant(role, PERMISSIONS.POS_REFUND_WRITE);
+    grant(role, PERMISSIONS.POS_DAILY_WRITE);
+  }
+  for (const role of [
+    ROLE_CODES.SUPER_ADMIN,
+    ROLE_CODES.STORE_MANAGER,
+    ROLE_CODES.MANAGER,
+    ROLE_CODES.HEAD_CHEF,
+    ROLE_CODES.DEPUTY_HEAD_CHEF,
+  ] as RoleCode[]) {
+    grant(role, PERMISSIONS.POS_VOID_WRITE);
+  }
 
   const result = {} as Record<RoleCode, PermissionCode[]>;
   for (const role of ALL_ROLE_CODES) {
@@ -193,6 +217,9 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
   [PERMISSIONS.POS_CASHIER_WRITE]: "收款结账",
   [PERMISSIONS.POS_DASHBOARD_READ]: "经营概况",
   [PERMISSIONS.POS_SHIFT_READ]: "交班记录",
+  [PERMISSIONS.POS_REFUND_WRITE]: "退款·免单（需复核）",
+  [PERMISSIONS.POS_VOID_WRITE]: "退菜",
+  [PERMISSIONS.POS_DAILY_WRITE]: "日结锁定·反结",
 };
 
 /** 权限分组：按能力域归类（配置界面行分组的依据，顺序即展示顺序）。 */
@@ -202,4 +229,5 @@ export const PERMISSION_GROUPS = [
   { key: "stock", label: "库存与采购", permissions: [PERMISSIONS.STOCK_PURCHASE_READ, PERMISSIONS.STOCK_PURCHASE_WRITE, PERMISSIONS.STOCK_ADJUST_WRITE] },
   { key: "store", label: "门店经营", permissions: [PERMISSIONS.MENU_STORE_WRITE, PERMISSIONS.MENU_PRICE_WRITE, PERMISSIONS.TABLE_CONFIG_WRITE, PERMISSIONS.PRINT_MANAGE, PERMISSIONS.SETTLEMENT_LOCK, PERMISSIONS.SETTLEMENT_READ] },
   { key: "pos", label: "收银台操作", permissions: [PERMISSIONS.POS_FLOOR_WRITE, PERMISSIONS.POS_CASHIER_WRITE, PERMISSIONS.POS_DASHBOARD_READ, PERMISSIONS.POS_SHIFT_READ] },
+  { key: "fund", label: "资金敏感操作", permissions: [PERMISSIONS.POS_REFUND_WRITE, PERMISSIONS.POS_VOID_WRITE, PERMISSIONS.POS_DAILY_WRITE] },
 ] as const;

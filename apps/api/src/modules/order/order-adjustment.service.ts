@@ -4,10 +4,12 @@
  */
 import {
   ERROR_CODES,
+  PERMISSIONS,
   PRINT_BIZ_TYPE,
   beijingBizDate,
   beijingDateTime,
   type CreateOrderAdjustmentInput,
+  type DailyAdjustmentSummary,
   type ListOrderAdjustmentsQuery,
   type OrderAdjustment,
 } from "@restaurant/shared";
@@ -18,11 +20,12 @@ import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
+import { verifyFundReview } from "../employee/employee.service.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { safeEnqueueBizTaskTx } from "../print/print.index.js";
 import { restockForAdjustmentTx, type StockMutationLine, type StockTx } from "../stock/stock.index.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
-import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
+import { assertPermission, assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { stores } from "../store/store.table.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
@@ -33,6 +36,28 @@ const ADJUSTABLE_ORDER_STATUSES = new Set(["PAID", "PREPARING", "COMPLETED"]);
 
 function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * 按售后类型收口功能权限（route 层只做「能否进售后通道」的粗门槛，这里是资金级细门槛）。
+ * - 退款 / 免单：POS_REFUND_WRITE（门店资金线）或 ORDER_ADJUST_WRITE（管理端财务线）；
+ * - 退菜：POS_VOID_WRITE 或 ORDER_ADJUST_WRITE；
+ * 普通折扣不动，仍由 route 的收银/财务门槛控制。
+ */
+function assertAdjustmentPermission(type: "REFUND" | "RETURN_ITEM" | "DISCOUNT", isComp: boolean): void {
+  if (type === "REFUND" || isComp) {
+    assertPermission(
+      "无退款/免单权限，请用店长账号或申请经理复核",
+      PERMISSIONS.POS_REFUND_WRITE,
+      PERMISSIONS.ORDER_ADJUST_WRITE,
+    );
+  } else if (type === "RETURN_ITEM") {
+    assertPermission(
+      "无退菜权限",
+      PERMISSIONS.POS_VOID_WRITE,
+      PERMISSIONS.ORDER_ADJUST_WRITE,
+    );
+  }
 }
 
 /**
@@ -144,6 +169,32 @@ export async function createOrderAdjustment(
       );
     }
 
+    // 免单 = 折扣覆盖整单实收（与下方操作日志口径一致）。
+    const isComp = input.type === "DISCOUNT" && money(existing + amount) === money(Number(order.totalAmount));
+    const fundOperation = input.type === "REFUND" || isComp;
+
+    // 资金级细门槛：退款/免单要 POS_REFUND_WRITE，退菜要 POS_VOID_WRITE（管理端 ORDER_ADJUST_WRITE 通用放行）
+    assertAdjustmentPermission(input.type, isComp);
+
+    // 复核范围：POS 收银线（持 POS_CASHIER_WRITE、无 ORDER_ADJUST_WRITE 的门店角色）做退款/免单时强制双人 PIN。
+    // 管理端财务/超管走 ORDER_ADJUST_WRITE 账务通道——职责本就分离，自设自核是形式主义，不强制 PIN，
+    // 但仍写操作日志（超管单人）留痕。
+    const isManagementChannel = Boolean(getContext().permissions?.has(PERMISSIONS.ORDER_ADJUST_WRITE));
+    const needsReview = fundOperation && !isManagementChannel;
+
+    // 双人复核：退款/免单必须提供复核人工号 + 本人 PIN，校验资格与双人原则
+    let approver: { approverId: string; approverName: string } | null = null;
+    if (needsReview) {
+      if (!input.approver) {
+        throw new BusinessError(
+          ERROR_CODES.FORBIDDEN,
+          "退款与免单须由经理输入复核 PIN 后方可提交",
+          403,
+        );
+      }
+      approver = await verifyFundReview(input.approver.employeeNo, input.approver.pin, operator.id);
+    }
+
     const row = await adjustmentRepo.insertInTx(tx, {
       orderId: order.id,
       storeId: order.storeId,
@@ -152,22 +203,27 @@ export async function createOrderAdjustment(
       reason: input.reason,
       operatorId: operator.id,
       operatorName: operator.name,
+      approverId: approver?.approverId ?? null,
+      approverName: approver?.approverName ?? null,
     });
 
-    // 操作日志：折扣覆盖整单金额即「免单」——对外可见、直接冲减实收的动作，必须留痕；
-    // 退款/退菜/部分折扣已有 order_adjustments 自身登记（可查），不重复写入操作日志。
-    if (input.type === "DISCOUNT" && money(existing + amount) === money(Number(order.totalAmount))) {
+    // 操作日志：免单 / 退款 / 退菜均留痕；退款与免单记双人（操作人 + 复核人），退菜单人即可。
+    // 部分折扣不写操作日志（已由 order_adjustments 自身登记，避免噪音）。
+    const logAction = isComp ? "COMP" : input.type === "REFUND" ? "REFUND" : input.type === "RETURN_ITEM" ? "RETURN_ITEM" : null;
+    if (logAction) {
       await recordOperationLogTx(tx, {
         storeId: order.storeId,
-        action: "COMP",
+        action: logAction,
         targetType: "ORDER",
         targetId: order.id,
         targetLabel: order.orderNo,
         before: { totalAmount: money(Number(order.totalAmount)) },
-        after: { discountAmount: amount, netAmount: money(Number(order.totalAmount) - (existing + amount)) },
+        after: { adjustmentType: input.type, amount, netAmount: money(Number(order.totalAmount) - (existing + amount)) },
         reason: input.reason,
         operatorId: operator.id,
         operatorName: operator.name,
+        approverId: approver?.approverId ?? null,
+        approverName: approver?.approverName ?? null,
       });
     }
     const persistedItems = await adjustmentRepo.insertItemsInTx(
@@ -213,6 +269,7 @@ export async function createOrderAdjustment(
         refundAmount: amount,
         reason: input.reason,
         operatorName: operator.name,
+        approverName: approver?.approverName ?? null,
         refundedAt: beijingDateTime(new Date()),
       },
       operatorId: operator.id,
@@ -238,5 +295,28 @@ export async function listOrderAdjustments(
   return {
     list: rows.map((row) => toOrderAdjustment(row, itemMap.get(row.id))),
     total,
+  };
+}
+
+/**
+ * 当班资金汇总：指定门店当日（北京自然日）售后累计，供收银台预警。
+ * 受数据范围约束——门店线只能看自己 scope 内的门店，超管/财务可看全店。
+ */
+export async function getDailyAdjustmentSummary(storeId: string): Promise<DailyAdjustmentSummary> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, storeId);
+  const date = beijingBizDate();
+  const start = new Date(`${date}T00:00:00.000+08:00`);
+  const endExclusive = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const agg = await adjustmentRepo.aggregateTodaySummary(storeId, start, endExclusive);
+  return {
+    storeId,
+    date,
+    refundAmount: money(agg.refundAmount),
+    discountAmount: money(agg.discountAmount),
+    totalAmount: money(agg.totalAmount),
+    adjustmentCount: agg.adjustmentCount,
+    refundCount: agg.refundCount,
+    compCount: agg.compCount,
   };
 }

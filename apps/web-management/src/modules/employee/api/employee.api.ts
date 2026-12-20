@@ -20,4 +20,7 @@ export const employeeApi = {
   cancel: (id: string) => http.post<EmployeeProfile>(`/employees/${id}/cancel`),
   resetPassword: (id: string, newPassword: string) =>
     http.post<EmployeeProfile>(`/employees/${id}/reset-password`, { newPassword }),
+  /** 超管设置/重置资金复核 PIN（4-6 位数字；不回显） */
+  setFundPin: (id: string, pin: string) =>
+    http.post<{ employeeId: string; updated: boolean }>(`/employees/${id}/fund-pin`, { pin }),
 }

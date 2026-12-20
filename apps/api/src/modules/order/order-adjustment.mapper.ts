@@ -28,6 +28,8 @@ export function toOrderAdjustment(
     reason: row.reason,
     operatorId: row.operatorId,
     operatorName: row.operatorName,
+    approverId: row.approverId ?? null,
+    approverName: row.approverName ?? null,
     createdAt: row.createdAt.toISOString(),
     ...(items ? { items: items.map(toOrderAdjustmentItem) } : {}),
   };

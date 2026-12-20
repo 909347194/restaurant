@@ -18,12 +18,16 @@ export const orderAdjustments = pgTable(
     operatorId: uuid("operator_id").notNull().references(() => employees.id),
     /** 操作人姓名快照：后续员工改名不影响历史审计记录 */
     operatorName: varchar("operator_name", { length: 32 }).notNull(),
+    /** 资金复核人：退款/免单必填（与操作人不同的经理/财务/超管） */
+    approverId: uuid("approver_id").references(() => employees.id),
+    approverName: varchar("approver_name", { length: 32 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_order_adjustments_order").on(t.orderId),
     index("idx_order_adjustments_store").on(t.storeId),
     index("idx_order_adjustments_created_at").on(t.createdAt),
+    index("idx_order_adjustments_approver").on(t.approverId),
     check("chk_order_adjustment_type", sql`${t.type} in ('REFUND','RETURN_ITEM','DISCOUNT')`),
   ],
 );

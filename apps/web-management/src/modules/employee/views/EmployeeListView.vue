@@ -13,6 +13,7 @@ import {
 import { employeeApi } from '../api/employee.api'
 import EmployeeFormDialog from '../components/EmployeeFormDialog.vue'
 import ResetPasswordDialog from '../components/ResetPasswordDialog.vue'
+import FundPinDialog from '../components/FundPinDialog.vue'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 
 const STATUS_LABELS: Record<EmployeeStatus, string> = {
@@ -59,6 +60,8 @@ const formOpen = ref(false)
 const editing = ref<EmployeeProfile | null>(null)
 const passwordOpen = ref(false)
 const passwordTarget = ref<EmployeeProfile | null>(null)
+const fundPinOpen = ref(false)
+const fundPinTarget = ref<EmployeeProfile | null>(null)
 
 function openCreate() {
   editing.value = null
@@ -71,6 +74,10 @@ function openEdit(employee: EmployeeProfile) {
 function openResetPassword(employee: EmployeeProfile) {
   passwordTarget.value = employee
   passwordOpen.value = true
+}
+function openFundPin(employee: EmployeeProfile) {
+  fundPinTarget.value = employee
+  fundPinOpen.value = true
 }
 
 // 行内动作
@@ -267,6 +274,12 @@ function onSaved(employeeName?: string) {
                   @click="openResetPassword(e)"
                 >重置密码</button>
                 <button
+                  v-if="e.status === 'ACTIVE'"
+                  class="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                  :disabled="actingId === e.id"
+                  @click="openFundPin(e)"
+                >复核PIN</button>
+                <button
                   v-if="e.status !== 'CANCELLED'"
                   class="rounded border px-2 py-1 text-destructive hover:bg-muted disabled:opacity-50"
                   :disabled="actingId === e.id"
@@ -304,6 +317,11 @@ function onSaved(employeeName?: string) {
       :open="passwordOpen"
       :employee="passwordTarget"
       @close="passwordOpen = false; onSaved()"
+    />
+    <FundPinDialog
+      :open="fundPinOpen"
+      :employee="fundPinTarget"
+      @close="fundPinOpen = false; onSaved()"
     />
     <ConfirmDialog
       v-model:open="confirmOpen"

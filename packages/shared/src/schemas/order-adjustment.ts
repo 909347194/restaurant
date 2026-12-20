@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ORDER_ADJUSTMENT_TYPES } from "../constants/order-adjustment.js";
 import { pageQuerySchema } from "./api.js";
+import { employeeNoSchema, fundPinSchema } from "./employee.js";
 
 /**
  * 售后调整明细入参：退菜必须指定订单行与数量。
@@ -22,6 +23,17 @@ export const createOrderAdjustmentSchema = z
     /** 退菜必填；退款/折扣不传 */
     reason: z.string().trim().min(2, "调整原因至少 2 个字").max(200),
     items: z.array(createOrderAdjustmentItemSchema).min(1).optional(),
+    /**
+     * 资金复核（退款与免单必填）：复核人工号 + 本人 PIN。
+     * 退菜与普通折扣不传；「免单」在 service 按折扣金额覆盖整单判定，故此处不做必填分支。
+     * 复核人须为经理/店长/财务/超管且与操作人不同，PIN 经 scrypt 哈希校验（见 constants/order-adjustment FUND_REVIEW_ROLES）。
+     */
+    approver: z
+      .object({
+        employeeNo: employeeNoSchema,
+        pin: fundPinSchema,
+      })
+      .optional(),
   })
   .superRefine((value, ctx) => {
     if (value.type === "RETURN_ITEM") {
@@ -83,6 +95,9 @@ export const orderAdjustmentSchema = z.object({
   reason: z.string(),
   operatorId: z.string(),
   operatorName: z.string(),
+  /** 资金复核人（退款/免单）；普通退菜与折扣为空 */
+  approverId: z.string().nullable(),
+  approverName: z.string().nullable(),
   createdAt: z.string(),
   items: z.array(orderAdjustmentItemSchema).optional(),
 });
@@ -95,3 +110,20 @@ export const listOrderAdjustmentsQuerySchema = pageQuerySchema.extend({
   type: z.enum(ORDER_ADJUSTMENT_TYPES).optional(),
 });
 export type ListOrderAdjustmentsQuery = z.infer<typeof listOrderAdjustmentsQuerySchema>;
+
+/**
+ * 当班资金汇总：当前门店当日（北京时间自然日）退款/退菜/折扣累计，供收款页预警。
+ * 金额均为正数；compAmount 是免单（折扣覆盖整单）金额，已含在 discountAmount 内，单列便于提示。
+ */
+export const dailyAdjustmentSummarySchema = z.object({
+  storeId: z.string(),
+  /** 北京时间自然日 YYYY-MM-DD */
+  date: z.string(),
+  refundAmount: z.number(),
+  discountAmount: z.number(),
+  totalAmount: z.number(),
+  adjustmentCount: z.number().int(),
+  refundCount: z.number().int(),
+  compCount: z.number().int(),
+});
+export type DailyAdjustmentSummary = z.infer<typeof dailyAdjustmentSummarySchema>;
