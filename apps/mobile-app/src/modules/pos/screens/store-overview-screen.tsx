@@ -12,7 +12,6 @@ import { PendingFeature } from "@/src/core/ui/pending-feature";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
 import { useStoreName } from "@/src/modules/profile/api";
-import { formatMoney } from "@/src/shared/format/money";
 import { posApi, posKeys } from "../api";
 import { TableDetailSheet, type SelectedTable } from "../components/table-detail-sheet";
 import { formatDuration } from "../lib/format";
@@ -42,7 +41,8 @@ const OCCUPANCY_DOT: Record<Occupancy, string> = {
  *
  * 给谁用：店长/经理巡场、服务员找空桌/开台/收款、老板在外面看一眼店里现在怎么样。
  * 大盘只回答四个问题：**还有几张空桌 / 几桌在吃 / 几桌待清 / 还有多少钱没收**。
- * 数据来自桌台档案 + 桌会话两个接口，金额由服务端按订单快照汇总，App 只做求和与展示。
+ * 数据来自桌台档案 + 桌会话两个接口。**本页只展示桌态与客流，不展示营业金额**（用户 2026-12-21 要求）；
+ * 账单金额只在点开桌卡后的桌台详情浮层里出现（收款/结账必须看到应收金额）。
  *
  * 点桌卡打开「桌台详情浮层」（TableDetailSheet）：开台 / 看单 / 逐单收款 / 结账 / 清台 / 重新开台，
  * 全部走现有员工接口，权限按前厅（pos:floor:write）与收银（pos:cashier:write）门控；
@@ -97,9 +97,6 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
         .length,
       toClear: tables.filter((t) => byTable.get(t.id)?.status === "SETTLED").length,
       idle: tables.filter((t) => !byTable.has(t.id)).length,
-      totalAmount: sum((s) => s.totalAmount),
-      paidAmount: sum((s) => s.paidAmount),
-      unpaidAmount: sum((s) => s.unpaidAmount),
       guestCount: sum((s) => (s.status === "OPEN" ? s.partySize : 0)),
     };
   }, [tablesQuery.data, sessionsQuery.data]);
@@ -199,7 +196,8 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
             <View className="mt-1 flex-row items-center gap-1.5">
               <View className="bg-primary h-1.5 w-1.5 rounded-full" />
               <Text className="text-muted-foreground text-[12px]">
-                {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人
+                {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人 · 共{" "}
+                {totalTables} 张桌台
               </Text>
             </View>
           </View>
@@ -214,7 +212,7 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
           </Pressable>
         </View>
 
-        {/* 内容区：概览卡 + 营业数字 + 桌位 */}
+        {/* 内容区：概览卡 + 桌位（不展示营业金额） */}
         <View className="flex-1 px-4 pb-8 pt-1">
           {loadError ? <InlineError message={loadError.message} className="mb-3 mt-0" /> : null}
 
@@ -240,47 +238,6 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
                 <Text className="text-muted-foreground mt-1 text-[11px]">{item.label}</Text>
               </View>
             ))}
-          </View>
-
-          {/* 营业数字：只算"在用/待清"的桌，口径与前台收银台一致 */}
-          <View className="border-border/70 bg-card mt-3 rounded-3xl border p-4">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-foreground text-[14px] font-bold">营业金额</Text>
-              <Text className="text-muted-foreground text-[11px]">
-                共 {metrics.live.length} 桌 · {totalTables} 张在册桌台
-              </Text>
-            </View>
-
-            <View className="mt-3 flex-row items-end justify-between">
-              <View>
-                <Text className="text-muted-foreground text-[11px]">累计消费</Text>
-                <Text className="text-foreground mt-0.5 text-[22px] font-bold leading-7">
-                  {formatMoney(metrics.totalAmount)}
-                </Text>
-              </View>
-              <View className="items-end">
-                <Text className="text-muted-foreground text-[11px]">未收</Text>
-                <Text
-                  className={`mt-0.5 text-[22px] font-bold leading-7 ${
-                    metrics.unpaidAmount > 0 ? "text-destructive" : "text-foreground"
-                  }`}
-                >
-                  {formatMoney(metrics.unpaidAmount)}
-                </Text>
-              </View>
-            </View>
-
-            <View className="bg-muted mt-3 h-1.5 overflow-hidden rounded-full">
-              <View
-                className="bg-primary h-full rounded-full"
-                style={{
-                  width: `${metrics.totalAmount > 0 ? Math.round((metrics.paidAmount / metrics.totalAmount) * 100) : 0}%`,
-                }}
-              />
-            </View>
-            <Text className="text-muted-foreground mt-1.5 text-[11px]">
-              已收 {formatMoney(metrics.paidAmount)}
-            </Text>
           </View>
 
           {tablesQuery.isLoading ? <LoadingState label="正在读取桌台…" /> : null}
@@ -343,14 +300,12 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
                           ) : null}
                         </View>
 
-                        <View className="mt-2 flex-row items-end justify-between">
-                          <Text className="text-foreground text-[15px] font-semibold">
-                            {session ? formatMoney(session.totalAmount) : "—"}
+                        <View className="mt-2 flex-row items-center justify-between">
+                          <Text className="text-muted-foreground text-[11px]">
+                            {session ? `已点 ${session.orderCount} 单` : "—"}
                           </Text>
                           {session && session.unpaidAmount > 0 ? (
-                            <Text className="text-destructive text-[11px] font-medium">
-                              未收 {formatMoney(session.unpaidAmount)}
-                            </Text>
+                            <Text className="text-warning text-[11px] font-medium">待收款</Text>
                           ) : session ? (
                             <Text className="text-primary text-[11px] font-medium">已结清</Text>
                           ) : (
@@ -368,8 +323,9 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
           <View className="bg-muted/70 mt-5 rounded-2xl p-4">
             <Text className="text-muted-foreground text-[12px] leading-5">
               点桌卡进入现场作业：空闲桌可开台，用餐中可看单、逐单收款、结账，待清台可清台或重新开台。
-              桌态与金额与收银台是同一份数据（每 30 秒自动刷新）；代客点单 / 加菜走底部「点单」Tab。
-              正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。
+              桌态与收银台是同一份数据（每 30
+              秒自动刷新）；本页不显示营业金额，点开桌卡才看账单与收款。代客点单 /
+              加菜走底部「点单」Tab。 正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。
             </Text>
           </View>
         </View>
