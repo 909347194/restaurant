@@ -21,7 +21,11 @@ export const chatRepo = {
       .insert(storeChatMessages)
       .values(values)
       .onConflictDoNothing({
-        target: [storeChatMessages.storeId, storeChatMessages.senderId, storeChatMessages.clientMsgId],
+        target: [
+          storeChatMessages.storeId,
+          storeChatMessages.senderId,
+          storeChatMessages.clientMsgId,
+        ],
       })
       .returning();
     if (insertedRow) return { row: insertedRow, inserted: true };

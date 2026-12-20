@@ -54,7 +54,9 @@ export function createApp(): Express {
   );
 
   // 3. 健康检查——放鉴权之前，探针不被 401 挡；liveness 绝不查依赖
-  app.get("/health/live", (_req, res) => res.status(200).json({ code: 0, data: { alive: true }, message: "" }));
+  app.get("/health/live", (_req, res) =>
+    res.status(200).json({ code: 0, data: { alive: true }, message: "" }),
+  );
   app.get("/health/ready", (_req, res) => {
     // TODO: 依赖连通性检查（PostgreSQL / Redis），一期先轻量返回
     res.status(200).json({ code: 0, data: { ready: true }, message: "" });

@@ -1,10 +1,7 @@
 /** chat controller：校验入参、调 service、组织响应。 */
 import type { Request, Response } from "express";
 import { success } from "../../core/response/index.js";
-import {
-  listStoreChatMessagesQuerySchema,
-  sendStoreChatMessageSchema,
-} from "@restaurant/shared";
+import { listStoreChatMessagesQuerySchema, sendStoreChatMessageSchema } from "@restaurant/shared";
 import { getStoreGroup, listStoreChatMessages, sendStoreChatMessage } from "./chat.service.js";
 
 export async function getStoreGroupHandler(_req: Request, res: Response): Promise<void> {

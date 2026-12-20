@@ -60,7 +60,10 @@ let io: SocketServer | null = null;
  * 用于精确路由——任务只发给声明了目标 printerCode 的那台，避免同店多机重复出纸。
  * 断连时按 socket.id 反查清理，防止残留导致任务发给已离线客户端。
  */
-const printClients = new Map<string, { socketId: string; storeId: string; printerCodes: string[] }>();
+const printClients = new Map<
+  string,
+  { socketId: string; storeId: string; printerCodes: string[] }
+>();
 
 /** 取本店在线客户端声明过的打印机编码并集（去重） */
 function onlinePrinterCodes(storeId: string): string[] {
@@ -102,7 +105,10 @@ function extractToken(socket: Socket): string {
 /**
  * 在 ALS 上下文里执行门店范围解析（resolveStoreScope 依赖 getContext 读身份）。
  */
-async function withIdentity<T>(identity: Pick<SocketIdentity, "userId" | "storeId" | "roles">, fn: () => Promise<T>): Promise<T> {
+async function withIdentity<T>(
+  identity: Pick<SocketIdentity, "userId" | "storeId" | "roles">,
+  fn: () => Promise<T>,
+): Promise<T> {
   const ctx: RequestContext = {
     requestId: `socket-${identity.userId}`,
     userId: identity.userId,
@@ -242,7 +248,11 @@ export function initSocket(httpServer: HttpServer): SocketServer {
           await socket.join(storeRoom(storeId));
 
           // 登记该客户端可处理的打印机编码（重复注册以最近一次为准）
-          printClients.set(clientId, { socketId: socket.id, storeId, printerCodes: printerCodes ?? [] });
+          printClients.set(clientId, {
+            socketId: socket.id,
+            storeId,
+            printerCodes: printerCodes ?? [],
+          });
 
           // 重连补发：只取本客户端声明能处理的 PENDING 任务；dispatchPending 原子置 SENT 并返回 payload。
           // 未声明 printerCodes 的老客户端传 undefined → 不过滤（兼容），但只推给注册的这台。

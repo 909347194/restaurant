@@ -28,7 +28,8 @@ function auth(token: string) {
 
 async function login(employeeNo: string, password: string): Promise<string> {
   const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
-  if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
+  if (res.status !== 200)
+    throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
   return res.body.data.accessToken as string;
 }
 
@@ -119,7 +120,11 @@ describe("门店群：发消息与实时契约", () => {
     const res = await request(app)
       .post("/api/v1/chat/messages")
       .set(auth(staffAToken))
-      .send({ storeId: storeAId, content: "  前厅需要支援，谁来帮下忙  ", clientMsgId: "client-msg-0001" });
+      .send({
+        storeId: storeAId,
+        content: "  前厅需要支援，谁来帮下忙  ",
+        clientMsgId: "client-msg-0001",
+      });
     expect(res.status).toBe(201);
     expect(res.body.data.senderName).toBe("群聊员工A");
     expect(res.body.data.senderRoles).toEqual([ROLE_CODES.STAFF]);
