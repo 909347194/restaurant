@@ -7,9 +7,11 @@ import {
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
+  groupConsumerMenu,
   needsOptionSheet,
   newOpId,
   orderStatusLabel,
+  sessionOrderBlockReason,
 } from '@restaurant/consumer-core'
 import type { ConsumerCart, ConsumerMenuItem } from '@restaurant/shared'
 import { consumerApi } from '@/shared/api'
@@ -44,45 +46,13 @@ const template = computed(() => resolveTemplate(session.value?.store.templateKey
 const isGroupTemplate = computed(() => template.value.layout === 'group')
 const storeHeroTitle = computed(() => session.value?.store.heroTitle?.trim() || '')
 
-interface CategoryGroup {
-  id: string
-  name: string
-  items: ConsumerMenuItem[]
-}
-
-const groups = computed<CategoryGroup[]>(() => {
-  const m = menu.value
-  if (!m) return []
-  const categoryMap = new Map(m.categories.map((c) => [c.id, c]))
-  const usedIds: string[] = []
-  const itemsByCat = new Map<string, ConsumerMenuItem[]>()
-  for (const item of m.items) {
-    const key = item.categoryId && categoryMap.has(item.categoryId) ? item.categoryId : 'other'
-    if (!itemsByCat.has(key)) {
-      itemsByCat.set(key, [])
-      usedIds.push(key)
-    }
-    itemsByCat.get(key)!.push(item)
-  }
-  const ordered: CategoryGroup[] = []
-  for (const cat of m.categories) {
-    const list = itemsByCat.get(cat.id)
-    if (list?.length) ordered.push({ id: cat.id, name: cat.name, items: list })
-  }
-  const other = itemsByCat.get('other')
-  if (other?.length) ordered.push({ id: 'other', name: '其他', items: other })
-  return ordered
-})
+const groups = computed(() => (menu.value ? groupConsumerMenu(menu.value) : []))
 
 const displayCart = computed(() => cart.value ?? null)
 const canOrder = computed(() => orderable.value)
-const cartDisabledReason = computed(() => {
-  if (!session.value) return ''
-  if (session.value.status === 'SETTLED') return '已结账，待清台'
-  if (session.value.status !== 'OPEN') return '本次用餐已结束'
-  if (!session.value.settings.acceptingOrders) return '暂停接单中'
-  return ''
-})
+const cartDisabledReason = computed(() =>
+  session.value ? sessionOrderBlockReason(session.value, 'compact') : '',
+)
 
 function setSectionRef(id: string, el: Element | null): void {
   if (el instanceof HTMLElement) sectionRefs.set(id, el)
@@ -197,6 +167,7 @@ async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
   } catch (err) {
     toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
     void cartQuery.refetch()
+    void menuQuery.refetch()
   } finally {
     addingIds.value.delete(item.storeGoodsId)
   }

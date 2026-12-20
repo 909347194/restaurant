@@ -5,6 +5,7 @@ import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
   consumerQueryKeys,
+  countConsumerOrderStatuses,
   formatMoney,
   orderStatusLabel,
   sessionStatusLabel,
@@ -26,15 +27,7 @@ const sessionId = String(route.params.sessionId ?? '')
 const { session, sessionQuery } = useConsumerQueries(sessionId)
 
 const orders = computed<ConsumerOrder[]>(() => session.value?.orders ?? [])
-const statusCounts = computed(() => {
-  const counts = { active: 0, preparing: 0, done: 0 }
-  for (const o of orders.value) {
-    if (o.status === 'CREATED' || o.status === 'PAID') counts.active += 1
-    else if (o.status === 'PREPARING') counts.preparing += 1
-    else if (o.status === 'COMPLETED') counts.done += 1
-  }
-  return counts
-})
+const statusCounts = computed(() => countConsumerOrderStatuses(orders.value))
 
 const isSubmitted = computed(() => route.query.submitted === '1')
 const refreshing = ref(false)

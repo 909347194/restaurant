@@ -8,7 +8,7 @@ import {
   type ConsumerStorePublic,
   type ConsumerTablePublic,
 } from '@restaurant/shared'
-import { ConsumerApiError } from '@restaurant/consumer-core'
+import { ConsumerApiError, qrResolveErrorCopy } from '@restaurant/consumer-core'
 import { consumerApi } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import { useGuestStore } from '@/stores/guest'
@@ -107,20 +107,23 @@ function goHome(): void {
 }
 
 const errorTone = computed(() => {
+  const copy = qrResolveErrorCopy(errorCode.value)
+  let icon = 'warning'
   switch (errorCode.value) {
     case ERROR_CODES.SELF_OPEN_DISABLED:
-      return { icon: 'users', title: '请先让服务员开台', hint: '开台后重新扫描同一张桌码即可点单' }
+      icon = 'users'
+      break
     case ERROR_CODES.CONSUMER_ORDERING_DISABLED:
-      return { icon: 'store', title: '本店暂未开放扫码点单', hint: '请直接联系服务员为您点单' }
+      icon = 'store'
+      break
     case ERROR_CODES.CONSUMER_ORDERING_PAUSED:
-      return { icon: 'clock', title: '本店暂时停止接单', hint: '请稍后再试，或联系服务员' }
     case ERROR_CODES.TABLE_PENDING_CLEAN:
-      return { icon: 'clock', title: '该桌正在结账清台', hint: '请稍候片刻后重新扫码，或联系服务员' }
-    case ERROR_CODES.FORBIDDEN:
-      return { icon: 'warning', title: '桌码无效或已失效', hint: '请扫描桌台上最新的二维码' }
+      icon = 'clock'
+      break
     default:
-      return { icon: 'warning', title: '暂时无法进入点单', hint: '请检查网络或重新扫描桌台二维码' }
+      break
   }
+  return { ...copy, icon }
 })
 
 onMounted(() => {

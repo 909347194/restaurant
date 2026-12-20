@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { isCredentialExpired } from '@restaurant/consumer-core'
 import { storageAdapter } from '@/shared/adapters/storage'
 
 export interface GuestCredential {
@@ -32,7 +33,12 @@ export const useGuestStore = defineStore('guest', () => {
   }
 
   function hydrate(id: string): boolean {
-    if (sessionId.value === id && token.value) return true
+    if (sessionId.value === id && token.value) {
+      if (!isCredentialExpired(expiresAt.value)) return true
+      storageAdapter.removeItem(key(id))
+      resetRuntime()
+      return false
+    }
     const raw = storageAdapter.getItem(key(id))
     if (!raw) {
       // 切换到无凭证的桌会话时，清掉上一桌的内存令牌，避免串桌请求
@@ -46,7 +52,7 @@ export const useGuestStore = defineStore('guest', () => {
         if (sessionId.value === id) resetRuntime()
         return false
       }
-      if (new Date(parsed.expiresAt).getTime() <= Date.now() + 10_000) {
+      if (isCredentialExpired(parsed.expiresAt)) {
         storageAdapter.removeItem(key(id))
         resetRuntime()
         return false

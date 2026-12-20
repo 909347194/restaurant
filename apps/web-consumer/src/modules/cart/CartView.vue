@@ -10,6 +10,7 @@ import {
   consumerQueryKeys,
   formatMoney,
   newOpId,
+  sessionOrderBlockReason,
 } from '@restaurant/consumer-core'
 import {
   CONSUMER_CART_MAX_QUANTITY,
@@ -43,13 +44,9 @@ const cart = computed(() => cartQuery.data.value ?? null)
 const items = computed(() => [...(cart.value?.items ?? [])].sort((a, b) => a.id.localeCompare(b.id)))
 const unavailableItems = computed(() => items.value.filter((i) => !i.available))
 const canOrder = computed(() => orderable.value)
-const blockReason = computed(() => {
-  if (!session.value) return ''
-  if (session.value.status === 'SETTLED') return '本桌已结账，暂不能继续下单；如需加菜请联系服务员'
-  if (session.value.status !== 'OPEN') return '本次用餐已结束，请重新扫码'
-  if (!session.value.settings.acceptingOrders) return '本店暂时停止接单，请稍后再试'
-  return ''
-})
+const blockReason = computed(() =>
+  session.value ? sessionOrderBlockReason(session.value, 'detail') : '',
+)
 
 function setCart(next: ConsumerCart): void {
   queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next)
@@ -105,6 +102,7 @@ async function clearCart(): Promise<void> {
     toast('已清空购物车')
   } catch (err) {
     toast(err instanceof Error ? err.message : '清空失败', 'error')
+    void cartQuery.refetch()
   } finally {
     clearing.value = false
   }
@@ -136,10 +134,10 @@ async function submit(): Promise<void> {
   } catch (err) {
     const message = consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined)
     toast(message, 'error')
-    if (message.includes('已结账') || message.includes('暂停接单') || message.includes('已结束')) {
-      void sessionQuery.refetch()
-    }
-    void cartQuery.refetch()
+    // 失败原因可能是菜品售罄/改价/下架或桌会话状态变化：购物车、菜单、会话都立即对齐服务端最新状态
+    void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) })
+    void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId) })
+    void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId) })
   } finally {
     submitting.value = false
   }

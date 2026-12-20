@@ -3,11 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
+import { isCredentialExpired } from '@restaurant/consumer-core'
 import { consumerApi } from '@/shared/api'
 import { applyTheme, themeColor } from '@/shared/theme'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import { useGuestStore } from '@/stores/guest'
 
 const router = useRouter()
+const guest = useGuestStore()
 const route = useRoute()
 
 const keyword = ref('')
@@ -29,6 +32,9 @@ const filtered = computed(() => {
 })
 
 const expired = computed(() => route.query.expired === '1')
+const hasActiveSession = computed(() =>
+  Boolean(guest.sessionId && guest.token && !isCredentialExpired(guest.expiresAt)),
+)
 
 function locate(): void {
   if (!('geolocation' in navigator)) {
@@ -126,6 +132,22 @@ onMounted(() => {
       <span>页面已过期或会话已结束，请重新扫描桌台二维码。</span>
     </div>
 
+    <!-- 当前桌会话入口（与小程序首页一致：有会话可快速回到本桌菜单） -->
+    <div v-if="hasActiveSession" class="mx-4 mt-4">
+      <button
+        class="card press flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+        @click="router.push(`/s/${guest.sessionId}/menu`)"
+      >
+        <div class="min-w-0">
+          <p class="text-[14px] font-semibold">当前桌台 · 继续点单</p>
+          <p class="mt-0.5 text-[12px] text-[var(--c-muted)]">
+            已连接本桌会话，可直接查看菜单与购物车
+          </p>
+        </div>
+        <AppIcon name="chevron-right" :size="17" class="shrink-0 text-[var(--c-muted)]" />
+      </button>
+    </div>
+
     <!-- 门店列表 -->
     <section class="mt-6 px-4">
       <div class="mb-3 flex items-end justify-between px-1">
@@ -190,7 +212,7 @@ onMounted(() => {
           <div
             v-else
             class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-[20px] font-bold text-white shadow-sm"
-            :style="{ background: themeColor(store.themePreset) }"
+            :style="{ background: store.accentColor ?? themeColor(store.themePreset) }"
           >
             {{ store.name.slice(0, 1) }}
           </div>
