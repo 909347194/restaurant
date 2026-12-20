@@ -10,7 +10,7 @@ apps/
   web-management/   管理后台 + KDS（Vue3 + Vite + Pinia + TanStack Query + Axios，按业务域分模块）
   desktop/          收银端（Electron + Vue3：前厅操作台 + 门店打印桥）
   miniapp/          顾客端小程序（Taro，占位）
-  mobile/           门店 App（RN，占位）
+  mobile/           员工移动端（React Native + Expo SDK 56，expo-router + NativeWind + RN Reusables，EAS 分发）
 packages/
   shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单）
   api-client/       前端 API 客户端（占位）
@@ -43,6 +43,8 @@ docs/
 | `pnpm run test` | 全仓测试 |
 | `pnpm run lint` / `format` | ESLint / Prettier |
 | `pnpm run dev` | 本地开发 |
+
+移动端单独的命令（`cd apps/mobile`，不经 turbo）：`pnpm start`（Expo dev server）、`pnpm typecheck`、`pnpm build`（`expo export` 双端验证 bundle）、`pnpm eas:dev|preview|prod`（EAS 出包）。
 
 ## 关键约定
 
