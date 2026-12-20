@@ -4,38 +4,40 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
  * Expo 应用配置（托管工作流）。
  *
  * 三套变体共用一份代码，靠 APP_VARIANT 区分：development / preview / production。
- * 变体只影响「包名后缀、应用名、渠道、默认接口地址」，不影响业务代码分支——
+ * 变体只影响「包名后缀、应用名、渠道、接口地址」，不影响业务代码分支——
  * 业务代码永远不读 APP_VARIANT 做逻辑判断，只在 env.ts 里作为元信息暴露。
  *
- * 接口地址优先级：EAS 环境变量 EXPO_PUBLIC_API_URL > 本文件按变体的默认值。
- * 之所以同时写进 extra，是为了让 env.ts 在启动时用 Zod 校验一次（失败即白屏报错，
+ * 接口地址：只有 development 内置本机默认值；preview / production **必须**由
+ * EXPO_PUBLIC_API_URL 显式提供（EAS 环境变量或 .env.local），本文件不内置任何
+ * 占位域名——缺配置就让构建当场失败，而不是打出一个指向死域名的包。
+ * 地址同时写进 extra，是为了让 env.ts 在启动时用 Zod 再校验一次（失败即抛错，
  * 而不是发出一个 404 请求还静默重试）。
  */
-const APP_VARIANT = (process.env.APP_VARIANT ?? "development") as
-  | "development"
-  | "preview"
-  | "production";
 
-const VARIANT_META = {
-  development: {
-    bundleSuffix: ".dev",
-    displayName: "门店宝(开发)",
-    apiBaseUrl: "http://127.0.0.1:3000/api/v1",
-    socketUrl: "http://127.0.0.1:3000",
-  },
-  preview: {
-    bundleSuffix: ".preview",
-    displayName: "门店宝(预发)",
-    apiBaseUrl: "https://api-preview.example.com/api/v1",
-    socketUrl: "https://api-preview.example.com",
-  },
-  production: {
-    bundleSuffix: "",
-    displayName: "门店宝",
-    apiBaseUrl: "https://api.example.com/api/v1",
-    socketUrl: "https://api.example.com",
-  },
+/**
+ * 应用身份（唯一口径：改包名 / slug 只改这里）。
+ *
+ * - bundleId 用反向域名；当前没有自有域名，取与目录名、npm 包名一致的稳定命名空间。
+ *   一旦在 App Store Connect / Play Console 创建应用，**生产包名永不再改**（改了等于换一个 App）。
+ * - slug 在 EAS 创建项目后不可变更；scheme 用于深链（restaurant://...）。
+ */
+const APP_IDENTITY = {
+  bundleId: "com.restaurant.mobileapp",
+  slug: "restaurant-mobile-app",
+  scheme: "restaurant",
 } as const;
+
+type AppVariant = "development" | "preview" | "production";
+
+const APP_VARIANT = (process.env.APP_VARIANT ?? "development") as AppVariant;
+
+const VARIANT_META: Record<AppVariant, { bundleSuffix: string; displayName: string }> = {
+  development: { bundleSuffix: ".dev", displayName: "门店宝(开发)" },
+  preview: { bundleSuffix: ".preview", displayName: "门店宝(预发)" },
+  production: { bundleSuffix: "", displayName: "门店宝" },
+};
+
+const DEV_API_BASE_URL = "http://127.0.0.1:3000/api/v1";
 
 const meta = VARIANT_META[APP_VARIANT];
 
@@ -44,17 +46,57 @@ function stripApiPath(apiBaseUrl: string): string {
   return apiBaseUrl.replace(/\/api\/v1\/?$/, "");
 }
 
+/**
+ * 解析 API 地址。规则：
+ * 1. 显式提供的 EXPO_PUBLIC_API_URL 优先，且必须以 /api/v1 结尾
+ *    （http client 的 baseURL 已含前缀，业务路径不再重复带版本段）；
+ * 2. 未提供时只有 development 回落到本机默认值；
+ * 3. preview / production 缺失即抛错——构建失败好过发一个连不上的包。
+ */
+function resolveApiBaseUrl(): string {
+  const raw = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (raw) {
+    const normalized = raw.replace(/\/+$/, "");
+    if (!normalized.endsWith("/api/v1")) {
+      throw new Error(
+        `EXPO_PUBLIC_API_URL 必须以 /api/v1 结尾（当前值：${raw}）。` +
+          "例：https://api.<域名>/api/v1",
+      );
+    }
+    return normalized;
+  }
+  if (APP_VARIANT !== "development") {
+    throw new Error(
+      `APP_VARIANT=${APP_VARIANT} 缺少 EXPO_PUBLIC_API_URL：预发/生产不内置占位域名。` +
+        "请在 EAS 构建环境变量或本地 .env.local 中提供（例：https://api.<域名>/api/v1）。",
+    );
+  }
+  return DEV_API_BASE_URL;
+}
+
+/** Socket.IO 根地址：显式 EXPO_PUBLIC_SOCKET_URL 优先，否则从 API 地址去掉 /api/v1 */
+function resolveSocketUrl(apiBaseUrl: string): string {
+  const raw = process.env.EXPO_PUBLIC_SOCKET_URL?.trim();
+  return (raw || stripApiPath(apiBaseUrl)).replace(/\/+$/, "");
+}
+
+const apiBaseUrl = resolveApiBaseUrl();
+const socketUrl = resolveSocketUrl(apiBaseUrl);
+
+/** EAS 项目 ID 由 `eas init` 生成后经 EAS 环境变量注入，不进仓库；未配置时不写空字段 */
+const easProjectId = process.env.EAS_PROJECT_ID?.trim() || undefined;
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: meta.displayName,
-  slug: "restaurant-mobile",
+  slug: APP_IDENTITY.slug,
   version: "1.0.0",
   orientation: "portrait",
-  scheme: "restaurant",
+  scheme: APP_IDENTITY.scheme,
   userInterfaceStyle: "automatic",
   icon: "./assets/images/icon.png",
   ios: {
-    bundleIdentifier: `com.restaurant.mobile${meta.bundleSuffix}`,
+    bundleIdentifier: `${APP_IDENTITY.bundleId}${meta.bundleSuffix}`,
     buildNumber: "1",
     supportsTablet: true,
     infoPlist: {
@@ -66,7 +108,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
-    package: `com.restaurant.mobile${meta.bundleSuffix}`,
+    package: `${APP_IDENTITY.bundleId}${meta.bundleSuffix}`,
     versionCode: 1,
     adaptiveIcon: {
       foregroundImage: "./assets/images/adaptive-icon.png",
@@ -121,12 +163,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     typedRoutes: false,
   },
   extra: {
-    apiBaseUrl: process.env.EXPO_PUBLIC_API_URL ?? meta.apiBaseUrl,
-    socketUrl: process.env.EXPO_PUBLIC_SOCKET_URL ?? stripApiPath(process.env.EXPO_PUBLIC_API_URL ?? meta.apiBaseUrl),
+    apiBaseUrl,
+    socketUrl,
     appVariant: APP_VARIANT,
-    eas: {
-      // 由 `eas init` 回填
-      projectId: process.env.EAS_PROJECT_ID,
-    },
+    ...(easProjectId ? { eas: { projectId: easProjectId } } : {}),
   },
 });
