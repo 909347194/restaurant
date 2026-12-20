@@ -14,6 +14,7 @@ import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
+import { dishRouter } from "./modules/dish/dish.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { consumerRouter } from "./modules/consumer/consumer.index.js";
 import { financeRouter } from "./modules/finance/finance.index.js";
@@ -68,6 +69,7 @@ export function createApp(): Express {
   app.use(`${api}/consumer`, consumerRouter);
   app.use(`${api}/finance`, financeRouter);
   app.use(`${api}/store`, storeRouter);
+  app.use(`${api}/dishes`, dishRouter);
   app.use(`${api}/orders`, orderRouter);
   app.use(`${api}/order-adjustments`, orderAdjustmentRouter);
   app.use(`${api}/kds`, kdsRouter);
