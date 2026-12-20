@@ -6,13 +6,13 @@ import {
 
 /**
  * 班次视觉口径（日历格子 / 图例 / 详情卡共用一处，避免三个地方各写一套颜色）。
- * 三个休息粒度用不同色区分：休上午 = 蓝、休下午 = 橙、休一天 = 灰；正常上班全天 = 品牌绿。
+ * 上班 = 品牌绿；三个休息粒度用不同色区分：休上午 = 蓝、休下午 = 橙、休全天 = 灰。
  * 只用语义色（primary 绿 / info 蓝 / warning 橙 / muted 灰），跟随亮暗色自动切换。
  */
 export interface ShiftStyle {
   /** 详情卡/图例的胶囊底色 + 文字色 */
   chip: string;
-  /** 日历格子里短标（全 / 休上 / 休下 / 休）的文字色 */
+  /** 日历格子里短标（班 / 休上 / 休下 / 休）的文字色 */
   marker: string;
   /** 详情卡/日历的淡底 */
   tint: string;
@@ -47,7 +47,7 @@ export const SHIFT_STYLES: Record<ScheduleShiftCode, ShiftStyle> = {
   },
 };
 
-/** 所有可选班次（排班管理页段选顺序：全天 / 休上午 / 休下午 / 休一天） */
+/** 所有可选班次（排班管理页段选顺序：上班 / 休上午 / 休下午 / 休全天） */
 export const SHIFT_OPTIONS: readonly ScheduleShiftCode[] = [
   "FULL",
   "REST_AM",

@@ -2,11 +2,11 @@
  * 排班与休息安排口径（App / API / 考勤共用）。
  *
  * 业务规则（用户 2026-12-21 确认并修正）：
- * - 餐饮按「天」排班，正常上班都是 **全天**（FULL）；特殊的是休息，分 **休上午 / 休下午 / 休一天**：
- *   - 全天 FULL：默认上班日（上午 + 下午都在岗）；
- *   - 休上午 REST_AM：上午休息，下午到店（只上下午段）；
- *   - 休下午 REST_PM：下午休息，上午到店（只上上午段）；
- *   - 休一天 REST_FULL：全天休息，无需打卡（即管理者直接排休，无审批流）。
+ * - 排班只有 **上班 / 休息** 两种状态；正常上班就是上全天，特殊的是休息可以是半天或全天：
+ *   - 上班 FULL：默认上班日（上午 + 下午都在岗）；
+ *   - 休上午 REST_AM：上午休息，下午上班（只上下午段）；
+ *   - 休下午 REST_PM：下午休息，上午上班（只上上午段）；
+ *   - 休全天 REST_FULL：全天休息，无需打卡（即管理者直接排休，无审批流）。
  * - 每人每天最多一条；排班由店长与厨师长维护；普通员工只能看自己的排班；
  * - 班次起止时间随排班行快照落库（start_time / end_time），之后调整模板不影响历史考勤判定。
  */
@@ -22,15 +22,15 @@ export type ScheduleShiftCode = (typeof SCHEDULE_SHIFT_CODES)[number];
 
 /** 班次中文名（App / 管理端统一口径） */
 export const SCHEDULE_SHIFT_LABELS: Record<ScheduleShiftCode, string> = {
-  FULL: "全天",
+  FULL: "上班",
   REST_AM: "休上午",
   REST_PM: "休下午",
-  REST_FULL: "休一天",
+  REST_FULL: "休全天",
 };
 
 /** 日历格子里的短标（格子窄：全 / 休上 / 休下 / 休） */
 export const SCHEDULE_SHIFT_SHORT_LABELS: Record<ScheduleShiftCode, string> = {
-  FULL: "全",
+  FULL: "班",
   REST_AM: "休上",
   REST_PM: "休下",
   REST_FULL: "休",
@@ -39,8 +39,8 @@ export const SCHEDULE_SHIFT_SHORT_LABELS: Record<ScheduleShiftCode, string> = {
 /** 一句话说明（详情卡 / 表单提示用） */
 export const SCHEDULE_SHIFT_HINTS: Record<ScheduleShiftCode, string> = {
   FULL: "全天上班",
-  REST_AM: "上午休息，下午到店",
-  REST_PM: "下午休息，上午到店",
+  REST_AM: "上午休息，下午上班",
+  REST_PM: "下午休息，上午上班",
   REST_FULL: "全天休息，无需打卡",
 };
 
@@ -53,7 +53,7 @@ export interface ScheduleShiftTemplate {
 
 /**
  * 默认班次时间：排班写入时快照到 start_time / end_time；REST_FULL 无时间。
- * - FULL 全天 = 上午段开始 ~ 下午段结束（09:30–21:30，中间落场休息，不单独记打卡）；
+ * - FULL 上班 = 上午段开始 ~ 下午段结束（09:30–21:30，中间落场休息，不单独记打卡）；
  * - REST_AM 休上午 = 只上下午段（16:30–21:30）；
  * - REST_PM 休下午 = 只上上午段（09:30–14:00）。
  */

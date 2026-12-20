@@ -119,7 +119,7 @@ afterAll(async () => {
 });
 
 describe("排班：写入权限", () => {
-  it("店长可批量排班（全天 + 休一天），返回在岗区间快照与修改人", async () => {
+  it("店长可批量排班（上班 + 休全天 + 休下午），返回在岗区间快照与修改人", async () => {
     const res = await request(app)
       .put("/api/v1/schedules")
       .set(auth(storeManagerAToken))

@@ -319,7 +319,7 @@ export function ScheduleManageScreen() {
                         ) : null}
                       </View>
 
-                      {/* 班次段选：全天 / 休上午 / 休下午 / 休一天 / 未 */}
+                      {/* 班次段选：上班 / 休上午 / 休下午 / 休全天 / 未 */}
                       <View className="bg-muted mt-2.5 flex-row rounded-xl p-0.5">
                         {[
                           ...SHIFT_OPTIONS.map((code) => ({
@@ -378,7 +378,8 @@ export function ScheduleManageScreen() {
               <Text className="text-muted-foreground text-[11px]">未 = 不排班</Text>
             </View>
             <Text className="text-muted-foreground mt-2 px-1 text-[11px] leading-4">
-              正常上班选「全天」；休息按半天或一天选「休上午 / 休下午 / 休一天」。
+              只有「上班」和「休息」两种状态：正常上班选「上班」；休息按半天或全天选「休上午 /
+              休下午 / 休全天」。
             </Text>
           </>
         ) : null}
