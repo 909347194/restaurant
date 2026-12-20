@@ -42,7 +42,7 @@ apps/miniapp-consumer
 │   │   ├── storage(.weapp).ts  #   持久化（其余端兜底内存）
 │   │   ├── theme(.weapp).ts    #   导航栏/窗口主题
 │   │   ├── request.ts          #   Taro.request 封装，对齐 H5 的 ConsumerApiError / 401 语义
-│   │   ├── realtime.ts         #   实时通道（占位，待后端提供小程序 WebSocket 端点）
+│   │   ├── realtime.ts         #   实时通道（Taro.connectSocket 直连 Socket.IO v4，握手/心跳/退避重连）
 │   │   └── index.ts            #   统一出口
 │   ├── shared/                 # 壳层共享（与业务模块解耦）
 │   │   ├── api/                # consumer-core API 单例（createConsumerApi）
@@ -55,7 +55,7 @@ apps/miniapp-consumer
 │   │   ├── lib/                # cn() / toast / format / scan（二维码解析）
 │   │   └── hooks/              # 业务无关 hooks（预留）
 │   ├── styles/                 # index.css（Tailwind/weapp-tailwindcss 入口）、theme.css（设计令牌）
-│   ├── assets/tabbar/          # Tab 图标资源（待补）
+│   ├── assets/                 # avatar-default.png 默认头像、tabbar/ 三组 Tab 图标（未选/选中）
 │   └── modules/                # 业务模块（每个模块自带页面/组件/查询）
 │       ├── home/               # 首页 Tab：门店列表 + 扫一扫 + 当前桌会话 + 登录态 + 最近订单
 │       ├── order/              # 点单 Tab：当前桌会话入口
@@ -67,7 +67,7 @@ apps/miniapp-consumer
 │       ├── orders/             # 当前桌订单
 │       ├── history/            # 我的订单（会员跨桌历史，分页加载）
 │       ├── member/             # 会员登录/登出动作钩子（首页与「我的」共用）
-│       └── session/            # 会话查询基座（use-session-queries：query options/轮询/onShow 失效）
+│       └── session/            # 会话查询基座与实时 Hook（use-session-queries / use-session-realtime）
 ```
 
 每个模块目录内按需扩展 `components/`、`queries.ts` 等，不在本包内复制 `consumer-core` 的 API、类型或金额计算。
@@ -110,4 +110,6 @@ apps/miniapp-consumer
 - ✅ M2 游客点单闭环页面：首页 / 门店预览 / 扫码开台 / 点单 Tab / 菜单（两模板 + 规格弹层）/ 购物车 / 当前桌订单 / 我的 / 我的订单空态；`typecheck`/`lint`/`build:weapp` 通过，待连本地后端走通
 - ✅ M3 微信登录与会员历史订单：`Taro.login` → 登录/登出、会话内绑定与解绑（共享购物车不丢）、首页与「我的」真实登录态、最近订单、历史订单分页、会员 401 只清会员态；后端接口与迁移见 `apps/api/migrations/0035_consumer_members.sql`，微信后台需配置 `WECHAT_MINI_APPID` / `WECHAT_MINI_SECRET` 与 request 合法域名
 - ✅ M1：`@restaurant/ui-react` 基座建立并接入弹层/步进器/状态视图；本机 PostgreSQL 14 + Redis 6 已配置，`consumer-auth` / `consumer-ordering` / `qr-open-session` 集成测试 34 项通过
-- ⏳ 待下一阶段：realtime 方案落地、Tab 图标与视觉打磨、M5 全量组件替换；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与合法域名
+- ✅ M4 实时通道：`consumer-core/socketio.ts` 编解码 + `platform/realtime.ts` 直连 Socket.IO v4；事件失效（菜单变更同时失效 menu+cart）、每次 connected 全量失效、断线轮询兜底、切后台暂停轮询、菜单页实时状态指示
+- ✅ M5 组件与视觉资源：全部交互组件迁移 `@restaurant/ui-react`；Tab 图标与默认头像资源就绪
+- ⏳ 待下一阶段：6 套主题视觉走查、隐私合规/合法域名配置、真机与开发者工具联调验收；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与 request/socket 合法域名

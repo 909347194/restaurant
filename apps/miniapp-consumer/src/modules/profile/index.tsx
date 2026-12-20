@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@restaurant/ui-react";
 
+import defaultAvatar from "@/assets/avatar-default.png";
+
 import { useGuestStore } from "@/shared/stores/guest";
 import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { toast } from "@/shared/lib/toast";
@@ -81,9 +83,11 @@ export default function ProfilePage() {
               className="h-16 w-16 shrink-0 rounded-full bg-[var(--c-surface-2)]"
             />
           ) : (
-            <View className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[24px] font-bold text-[var(--c-primary)]">
-              <Text>微</Text>
-            </View>
+            <Image
+              src={defaultAvatar}
+              mode="aspectFill"
+              className="h-16 w-16 shrink-0 rounded-full bg-[var(--c-primary-weak)]"
+            />
           )}
           <View className="min-w-0 flex-1">
             <Text className="block truncate text-[19px] font-bold">

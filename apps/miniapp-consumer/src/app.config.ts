@@ -29,14 +29,20 @@ export default defineAppConfig({
       {
         pagePath: "modules/home/index",
         text: "首页",
+        iconPath: "assets/tabbar/home.png",
+        selectedIconPath: "assets/tabbar/home-active.png",
       },
       {
         pagePath: "modules/order/index",
         text: "点单",
+        iconPath: "assets/tabbar/order.png",
+        selectedIconPath: "assets/tabbar/order-active.png",
       },
       {
         pagePath: "modules/profile/index",
         text: "我的",
+        iconPath: "assets/tabbar/profile.png",
+        selectedIconPath: "assets/tabbar/profile-active.png",
       },
     ],
   },

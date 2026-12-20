@@ -16,6 +16,8 @@ import {
 
 import { Badge, Button, Input } from "@restaurant/ui-react";
 
+import defaultAvatar from "@/assets/avatar-default.png";
+
 import { scanAdapter } from "@/platform/scan";
 
 import { consumerApi } from "@/shared/api";
@@ -94,9 +96,11 @@ export default function HomePage() {
       {/* 顶部：登录状态条（游客默认头像 + 微信用户占位，不做强制登录） */}
       <View className="flex items-center justify-between px-4 pb-3 pt-4">
         <View className="flex items-center gap-2.5">
-          <View className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[14px] font-semibold text-[var(--c-primary)]">
-            <Text>微</Text>
-          </View>
+          <Image
+            src={defaultAvatar}
+            mode="aspectFill"
+            className="h-9 w-9 shrink-0 rounded-full bg-[var(--c-primary-weak)]"
+          />
           <View>
             <Text className="block text-[14px] font-semibold">
               {validMember?.nickname || "微信用户"}
