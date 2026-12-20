@@ -2,6 +2,9 @@
 /**
  * 员工管理（仅超级管理员可见，路由 meta.roles 控制）。
  * 服务端数据统一走 TanStack Query；写操作成功后失效 ['employees'] 缓存。
+ *
+ * 隐私：列表接口只回脱敏摘要（phoneMasked 等），不含明文隐私字段；
+ * 「编辑」打开前先 employeeApi.get(id) 拉完整档案（明文），再交给表单弹窗。
  */
 import { computed, ref } from "vue";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
@@ -9,6 +12,7 @@ import {
   ROLE_CODES,
   ROLE_LABELS,
   isHqRole,
+  type EmployeeListItem,
   type EmployeeProfile,
   type EmployeeStatus,
 } from "@restaurant/shared";
@@ -55,7 +59,7 @@ const storeNameById = computed(() => new Map((storesData.value ?? []).map((s) =>
 const orgNameById = computed(() => new Map((orgUnitsData.value ?? []).map((u) => [u.id, u.name])));
 
 /** 员工归属口径：总部职能不绑定门店；门店职能展示具体门店或组织授权范围 */
-function affiliationText(e: EmployeeProfile): string {
+function affiliationText(e: EmployeeListItem): string {
   const roles = e.roles ?? [];
   if (roles.some((r) => isHqRole(r))) {
     if (roles.includes(ROLE_CODES.SUPER_ADMIN)) return "总部 · 全局全店";
@@ -84,7 +88,7 @@ function resetFilters() {
 }
 
 /** 权限来源：按角色 or 自定义例外（额外授予 / 收回的条数） */
-function permissionSummary(e: EmployeeProfile): string {
+function permissionSummary(e: EmployeeListItem): string {
   const grants = e.permissionGrants?.length ?? 0;
   const revokes = e.permissionRevokes?.length ?? 0;
   if (grants === 0 && revokes === 0) return "按角色";
@@ -93,7 +97,7 @@ function permissionSummary(e: EmployeeProfile): string {
   if (revokes > 0) parts.push(`−${revokes}`);
   return `自定义 ${parts.join(" / ")}`;
 }
-function hasPermissionOverride(e: EmployeeProfile): boolean {
+function hasPermissionOverride(e: EmployeeListItem): boolean {
   return (e.permissionGrants?.length ?? 0) > 0 || (e.permissionRevokes?.length ?? 0) > 0;
 }
 
@@ -101,29 +105,44 @@ function hasPermissionOverride(e: EmployeeProfile): boolean {
 const formOpen = ref(false);
 const editing = ref<EmployeeProfile | null>(null);
 const passwordOpen = ref(false);
-const passwordTarget = ref<EmployeeProfile | null>(null);
+const passwordTarget = ref<EmployeeListItem | null>(null);
 const fundPinOpen = ref(false);
-const fundPinTarget = ref<EmployeeProfile | null>(null);
+const fundPinTarget = ref<EmployeeListItem | null>(null);
 const permissionOpen = ref(false);
-const permissionTarget = ref<EmployeeProfile | null>(null);
+const permissionTarget = ref<EmployeeListItem | null>(null);
 
 function openCreate() {
   editing.value = null;
   formOpen.value = true;
 }
-function openEdit(employee: EmployeeProfile) {
-  editing.value = employee;
-  formOpen.value = true;
+/**
+ * 编辑前先拉详情：列表行只有脱敏值（138****5678），直接回填会把掩码写回库里。
+ * 拉取失败只提示、不打开弹窗，避免用户对着空表单误以为档案未填写。
+ */
+const loadingEditId = ref<string | null>(null);
+async function openEdit(employee: EmployeeListItem) {
+  notice.value = "";
+  loadingEditId.value = employee.id;
+  try {
+    const full = await employeeApi.get(employee.id);
+    editing.value = full;
+    formOpen.value = true;
+  } catch (err) {
+    noticeIsError.value = true;
+    notice.value = err instanceof Error ? err.message : "加载员工档案失败，请稍后重试";
+  } finally {
+    loadingEditId.value = null;
+  }
 }
-function openResetPassword(employee: EmployeeProfile) {
+function openResetPassword(employee: EmployeeListItem) {
   passwordTarget.value = employee;
   passwordOpen.value = true;
 }
-function openFundPin(employee: EmployeeProfile) {
+function openFundPin(employee: EmployeeListItem) {
   fundPinTarget.value = employee;
   fundPinOpen.value = true;
 }
-function openPermissions(employee: EmployeeProfile) {
+function openPermissions(employee: EmployeeListItem) {
   permissionTarget.value = employee;
   permissionOpen.value = true;
 }
@@ -135,7 +154,7 @@ const actingId = ref<string | null>(null);
 const queryClient = useQueryClient();
 
 async function runAction(
-  employee: EmployeeProfile,
+  employee: EmployeeListItem,
   action: () => Promise<EmployeeProfile>,
   okText: string,
 ) {
@@ -190,7 +209,7 @@ function onConfirmAction() {
     });
 }
 
-function onDisable(employee: EmployeeProfile) {
+function onDisable(employee: EmployeeListItem) {
   askAction({
     run: () => employeeApi.disable(employee.id),
     title: "停用员工账户",
@@ -200,11 +219,11 @@ function onDisable(employee: EmployeeProfile) {
   });
 }
 
-function onEnable(employee: EmployeeProfile) {
+function onEnable(employee: EmployeeListItem) {
   void runAction(employee, () => employeeApi.enable(employee.id), `已启用 ${employee.name}`);
 }
 
-function onCancelEmployee(employee: EmployeeProfile) {
+function onCancelEmployee(employee: EmployeeListItem) {
   askAction({
     run: () => employeeApi.cancel(employee.id),
     title: "注销员工账户",
@@ -228,6 +247,10 @@ function onSaved(employeeName?: string) {
         <h2 class="text-lg font-semibold">员工管理</h2>
         <p class="text-xs text-muted-foreground">
           入职建档由超级管理员办理：系统自动生成 11 位工号，分配角色与初始密码。
+        </p>
+        <p class="mt-0.5 text-xs text-muted-foreground">
+          列表中的手机号已脱敏；微信、银行卡号、身份证号、住址等隐私信息仅在详情 /
+          编辑中可见（仅本人、超管、财务可看）。
         </p>
       </div>
       <button
@@ -316,7 +339,9 @@ function onSaved(employeeName?: string) {
           <tr v-for="e in rows" v-else :key="e.id" class="border-b last:border-b-0">
             <td class="px-3 py-2 font-mono text-xs">{{ e.employeeNo }}</td>
             <td class="px-3 py-2">{{ e.name }}</td>
-            <td class="px-3 py-2">{{ e.phone }}</td>
+            <td class="px-3 py-2 font-mono text-xs" title="已脱敏，完整号码见详情">
+              {{ e.phoneMasked }}
+            </td>
             <td class="px-3 py-2">
               <span class="flex flex-wrap gap-1">
                 <span
@@ -350,8 +375,12 @@ function onSaved(employeeName?: string) {
             <td class="px-3 py-2 text-xs">{{ STATUS_LABELS[e.status] }}</td>
             <td class="px-3 py-2">
               <div class="flex flex-wrap gap-1 text-xs">
-                <button class="rounded border px-2 py-1 hover:bg-muted" @click="openEdit(e)">
-                  编辑
+                <button
+                  class="rounded border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                  :disabled="loadingEditId === e.id"
+                  @click="openEdit(e)"
+                >
+                  {{ loadingEditId === e.id ? "加载中…" : "编辑" }}
                 </button>
                 <button class="rounded border px-2 py-1 hover:bg-muted" @click="openPermissions(e)">
                   权限

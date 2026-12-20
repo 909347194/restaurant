@@ -1,6 +1,13 @@
 /**
  * employee 业务逻辑：员工档案 + 账户生命周期（创建 / 停用 / 启用 / 注销 / 重置密码 / 本人改密）。
  * 规则：工号由系统生成 11 位唯一；手机号唯一；注销为终态；停用/注销/重置密码后令牌立即失效。
+ *
+ * 隐私字段访问控制（三重视图，见 docs/design/2026-12-20-员工隐私字段与访问控制.md）：
+ * - 超管列表 listEmployees → EmployeeListItem：只回脱敏摘要（*Masked），无任何明文隐私键；
+ * - 超管详情 getEmployee → EmployeeProfile：明文（经 employee:manage 路由守卫）；
+ * - 本人 getMyProfile → MyProfile：零参数只看自己（不含 remark / 权限例外 / 改密状态）；
+ * - 财务/超管 getPayrollRoster → PayrollRosterItem[]：按 resolveStoreScope 门店范围只读明文。
+ * 所有写操作留审计日志（EMPLOYEE_CHANGE），且只记字段名，绝不把隐私值写进日志。
  */
 import {
   ALL_PERMISSIONS,
@@ -10,26 +17,49 @@ import {
   ROLE_CODES,
   isHqRole,
   isStoreRole,
+  maskBankCardNo,
+  maskIdCardNo,
+  maskNullable,
+  maskPhone,
+  maskWechat,
   type AuthUser,
   type ChangePasswordInput,
   type CreateEmployeeInput,
+  type EmployeeListItem,
   type EmployeePermissions,
   type EmployeeProfile,
   type EmployeeStatus,
   type Gender,
   type ListEmployeesQuery,
+  type MyProfile,
+  type PayrollRosterItem,
+  type PayrollRosterQuery,
   type PermissionCode,
   type RoleCode,
   type SetEmployeePermissionsInput,
   type UpdateEmployeeInput,
 } from "@restaurant/shared";
 import { hashPassword, verifyPassword } from "../../core/auth/password.js";
+import { getContext } from "../../core/context/als.js";
 import { decryptField, encryptField } from "../../core/crypto/field-encryption.js";
 import { BusinessError } from "../../core/errors/business.error.js";
+import { pinoLogger } from "../../core/middleware/logger.js";
+import { recordOperationLog } from "../operation-log/operation-log.recorder.js";
 import { loadPermissions } from "../rbac/rbac.service.js";
+import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { orgUnitRepo, storeRepo } from "../store/store.repo.js";
-import { employeeRepo, type EmployeePatch } from "./employee.repo.js";
+import { employeeRepo, type EmployeePatch, type PayrollRosterRow } from "./employee.repo.js";
 import type { EmployeeRow } from "./employee.table.js";
+
+/** 无门店归属（总部）员工的分组名，与 /finance/payroll 报表口径一致 */
+const UNASSIGNED_STORE_NAME = "总部 / 未分配";
+
+/** 空串归一为 null：把「清空某个可选隐私字段」和「从未填写」落成同一个值 */
+function normalizeOptional(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
 
 /**
  * 校验员工角色线与归属合法性——这是总部/门店分层的写入口防线：
@@ -141,6 +171,12 @@ function toProfile(row: EmployeeRow): EmployeeProfile {
     employeeNo: row.employeeNo,
     name: row.name,
     phone: row.phone,
+    wechat: row.wechat ?? null,
+    email: row.email ?? null,
+    idCardNo: decryptField(row.idCardNo),
+    address: row.address ?? null,
+    emergencyContactName: row.emergencyContactName ?? null,
+    emergencyContactPhone: row.emergencyContactPhone ?? null,
     gender: row.gender as Gender,
     roles: row.roles as RoleCode[],
     storeId: row.storeId,
@@ -158,6 +194,121 @@ function toProfile(row: EmployeeRow): EmployeeProfile {
     permissionGrants: (row.permissionGrants ?? []) as PermissionCode[],
     permissionRevokes: (row.permissionRevokes ?? []) as PermissionCode[],
   };
+}
+
+/**
+ * 列表项：从完整档案「白名单挑字段 + 脱敏」，而不是从行里删字段——
+ * 新增隐私列时默认不出现，漏删的风险落在「少给」而不是「多给」。
+ * 断言型测试（employee-privacy.test.ts）会检查响应里没有任何明文隐私值。
+ */
+function toListItem(row: EmployeeRow): EmployeeListItem {
+  const p = toProfile(row);
+  return {
+    id: p.id,
+    employeeNo: p.employeeNo,
+    name: p.name,
+    phoneMasked: maskPhone(p.phone),
+    wechatMasked: maskNullable(p.wechat, maskWechat),
+    bankCardMasked: maskNullable(p.bankCardNo, maskBankCardNo),
+    idCardMasked: maskNullable(p.idCardNo, maskIdCardNo),
+    gender: p.gender,
+    roles: p.roles,
+    storeId: p.storeId,
+    orgUnitId: p.orgUnitId,
+    scopeStoreIds: p.scopeStoreIds,
+    hireDate: p.hireDate,
+    monthlySalary: p.monthlySalary,
+    status: p.status,
+    mustChangePassword: p.mustChangePassword,
+    leftDate: p.leftDate,
+    createdAt: p.createdAt,
+    permissionGrants: p.permissionGrants,
+    permissionRevokes: p.permissionRevokes,
+  };
+}
+
+/** 我的档案：本人可见的完整明文；有意不含 remark（超管内部备注）、权限例外、改密状态 */
+function toMyProfile(row: EmployeeRow): MyProfile {
+  const p = toProfile(row);
+  return {
+    id: p.id,
+    employeeNo: p.employeeNo,
+    name: p.name,
+    gender: p.gender,
+    phone: p.phone,
+    wechat: p.wechat,
+    email: p.email,
+    idCardNo: p.idCardNo,
+    address: p.address,
+    emergencyContactName: p.emergencyContactName,
+    emergencyContactPhone: p.emergencyContactPhone,
+    roles: p.roles,
+    storeId: p.storeId,
+    orgUnitId: p.orgUnitId,
+    hireDate: p.hireDate,
+    monthlySalary: p.monthlySalary,
+    bankCardNo: p.bankCardNo,
+    bankName: p.bankName,
+    status: p.status,
+    leftDate: p.leftDate,
+    createdAt: p.createdAt,
+  };
+}
+
+/** 发薪名册行：财务/超管只读明文（含发薪必需的银行卡/开户行/证件/联系方式） */
+function toRosterItem(row: PayrollRosterRow): PayrollRosterItem {
+  return {
+    id: row.id,
+    employeeNo: row.employeeNo,
+    name: row.name,
+    gender: row.gender as Gender,
+    roles: row.roles as RoleCode[],
+    storeId: row.storeId,
+    storeName: row.storeName ?? UNASSIGNED_STORE_NAME,
+    hireDate: row.hireDate,
+    monthlySalary: Number(row.monthlySalary),
+    bankName: row.bankName ?? null,
+    bankCardNo: decryptField(row.bankCardNo),
+    idCardNo: decryptField(row.idCardNo),
+    phone: row.phone,
+    wechat: row.wechat ?? null,
+    email: row.email ?? null,
+    address: row.address ?? null,
+    emergencyContactName: row.emergencyContactName ?? null,
+    emergencyContactPhone: row.emergencyContactPhone ?? null,
+  };
+}
+
+/**
+ * 员工档案变更审计（旁路：失败只告警，绝不影响业务写入）。
+ * 约定：detail 只允许放字段名 / 角色 / 权限码 / 变更类型等元信息，
+ * **严禁放手机号、微信号、邮箱、身份证号、住址、银行卡号、开户行、薪资等隐私值**——
+ * 操作日志对超管（甚至更多角色）可读，把明文抄进 after 等于换个地方泄露。
+ */
+async function logEmployeeChange(
+  target: Pick<EmployeeRow, "id" | "name" | "storeId">,
+  detail: { change: string } & Record<string, unknown>,
+): Promise<void> {
+  try {
+    const operatorId = getContext().userId;
+    if (!operatorId) return;
+    const operator = await employeeRepo.findById(operatorId);
+    if (!operator) return;
+    const { change, ...rest } = detail;
+    await recordOperationLog({
+      storeId: target.storeId ?? null,
+      action: "EMPLOYEE_CHANGE",
+      targetType: "EMPLOYEE",
+      targetId: target.id,
+      targetLabel: target.name,
+      after: { change, ...rest },
+      reason: null,
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+  } catch (err) {
+    pinoLogger.warn({ err }, "employee change audit log failed; change kept");
+  }
 }
 
 function toAuthUser(row: EmployeeRow): AuthUser {
@@ -284,6 +435,12 @@ export async function createEmployee(
       employeeNo,
       name: input.name,
       phone: input.phone,
+      wechat: normalizeOptional(input.wechat),
+      email: normalizeOptional(input.email),
+      idCardNo: encryptField(normalizeOptional(input.idCardNo)),
+      address: normalizeOptional(input.address),
+      emergencyContactName: normalizeOptional(input.emergencyContactName),
+      emergencyContactPhone: normalizeOptional(input.emergencyContactPhone),
       passwordHash,
       gender: input.gender,
       roles: input.roles,
@@ -294,12 +451,17 @@ export async function createEmployee(
       permissionRevokes: overrides.revokes,
       hireDate: input.hireDate,
       monthlySalary: String(input.monthlySalary),
-      bankCardNo: encryptField(input.bankCardNo ?? null),
-      bankName: input.bankName ?? null,
+      bankCardNo: encryptField(normalizeOptional(input.bankCardNo)),
+      bankName: normalizeOptional(input.bankName),
       remark: input.remark ?? null,
       status: "ACTIVE",
       mustChangePassword: true,
       createdBy: operatorId,
+    });
+    await logEmployeeChange(row, {
+      change: "CREATE",
+      employeeNo: row.employeeNo,
+      roles: row.roles,
     });
     return toProfile(row);
   } catch (err) {
@@ -310,15 +472,127 @@ export async function createEmployee(
   }
 }
 
+/** 员工列表（仅超管）：只回脱敏摘要，完整隐私信息走 getEmployee 详情 */
 export async function listEmployees(
   query: ListEmployeesQuery,
-): Promise<{ list: EmployeeProfile[]; total: number }> {
+): Promise<{ list: EmployeeListItem[]; total: number }> {
   const { rows, total } = await employeeRepo.list(query);
-  return { list: rows.map(toProfile), total };
+  return { list: rows.map(toListItem), total };
 }
 
 export async function getEmployee(id: string): Promise<EmployeeProfile> {
   return toProfile(await getRowOrThrow(id));
+}
+
+/** 我的档案：员工 id 只能由 controller 从登录上下文取，绝不接受入参（防越权看他人档案） */
+export async function getMyProfile(employeeId: string): Promise<MyProfile> {
+  return toMyProfile(await getRowOrThrow(employeeId));
+}
+
+/**
+ * 发薪名册（财务只读权限 payroll:read + 门店数据范围）：
+ * - 指定 storeId：须在数据范围内（越界 403），且只返回该店员工（不含总部未分配）；
+ * - 未指定：返回数据范围内全部门店的在职员工 + 总部未分配员工（与 /finance/payroll 报表同口径）；
+ * - 数据范围为空：返回空列表，不退化成查全店。
+ */
+export async function getPayrollRoster(query: PayrollRosterQuery): Promise<PayrollRosterItem[]> {
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  if (storeIds.length === 0) return [];
+  const rows = await employeeRepo.listPayrollRoster({
+    storeIds,
+    includeUnassigned: !query.storeId,
+    keyword: query.keyword?.trim() || undefined,
+  });
+  return rows.map(toRosterItem);
+}
+
+/**
+ * 比对「入参 vs 库内现值」，返回真正发生变化的字段名（审计日志的 UPDATE 明细）。
+ * 只返回字段名——值可能是手机号/银行卡号/身份证号，绝不能落进操作日志。
+ * 加密字段先解密再比对明文（密文带随机 IV，直接比密文恒不相等）。
+ */
+function changedFieldNames(row: EmployeeRow, input: UpdateEmployeeInput): string[] {
+  const changed: string[] = [];
+  const diff = (field: string, next: unknown, prev: unknown): void => {
+    if (next !== undefined && next !== prev) changed.push(field);
+  };
+  const diffSet = (
+    field: string,
+    next: readonly string[] | undefined,
+    prev: readonly string[],
+  ): void => {
+    if (next !== undefined && !sameCodeSet([...new Set(next)].sort(), [...new Set(prev)].sort())) {
+      changed.push(field);
+    }
+  };
+
+  diff("name", input.name, row.name);
+  diff("phone", input.phone, row.phone);
+  diff("gender", input.gender, row.gender);
+  diff(
+    "wechat",
+    input.wechat === undefined ? undefined : normalizeOptional(input.wechat),
+    row.wechat ?? null,
+  );
+  diff(
+    "email",
+    input.email === undefined ? undefined : normalizeOptional(input.email),
+    row.email ?? null,
+  );
+  diff(
+    "idCardNo",
+    input.idCardNo === undefined ? undefined : normalizeOptional(input.idCardNo),
+    decryptField(row.idCardNo),
+  );
+  diff(
+    "address",
+    input.address === undefined ? undefined : normalizeOptional(input.address),
+    row.address ?? null,
+  );
+  diff(
+    "emergencyContactName",
+    input.emergencyContactName === undefined
+      ? undefined
+      : normalizeOptional(input.emergencyContactName),
+    row.emergencyContactName ?? null,
+  );
+  diff(
+    "emergencyContactPhone",
+    input.emergencyContactPhone === undefined
+      ? undefined
+      : normalizeOptional(input.emergencyContactPhone),
+    row.emergencyContactPhone ?? null,
+  );
+  diffSet("roles", input.roles, row.roles);
+  diff("storeId", input.storeId === undefined ? undefined : (input.storeId ?? null), row.storeId);
+  diff(
+    "orgUnitId",
+    input.orgUnitId === undefined ? undefined : (input.orgUnitId ?? null),
+    row.orgUnitId ?? null,
+  );
+  diffSet("scopeStoreIds", input.scopeStoreIds, row.scopeStoreIds ?? []);
+  diff("hireDate", input.hireDate, row.hireDate);
+  diff(
+    "monthlySalary",
+    input.monthlySalary === undefined ? undefined : input.monthlySalary,
+    Number(row.monthlySalary),
+  );
+  diff(
+    "bankCardNo",
+    input.bankCardNo === undefined ? undefined : normalizeOptional(input.bankCardNo),
+    decryptField(row.bankCardNo),
+  );
+  diff(
+    "bankName",
+    input.bankName === undefined ? undefined : normalizeOptional(input.bankName),
+    row.bankName ?? null,
+  );
+  diff("remark", input.remark === undefined ? undefined : (input.remark ?? null), row.remark);
+  diffSet("permissionGrants", input.permissionGrants, row.permissionGrants ?? []);
+  diffSet("permissionRevokes", input.permissionRevokes, row.permissionRevokes ?? []);
+  return changed;
 }
 
 /**
@@ -348,6 +622,37 @@ export async function updateEmployee(
   if (input.bankCardNo !== undefined) patch.bankCardNo = encryptField(input.bankCardNo);
   if (input.bankName !== undefined) patch.bankName = input.bankName;
   if (input.remark !== undefined) patch.remark = input.remark;
+  if (input.wechat !== undefined) patch.wechat = normalizeOptional(input.wechat);
+  if (input.email !== undefined) patch.email = normalizeOptional(input.email);
+  if (input.idCardNo !== undefined) {
+    patch.idCardNo = encryptField(normalizeOptional(input.idCardNo));
+  }
+  if (input.address !== undefined) patch.address = normalizeOptional(input.address);
+  if (input.emergencyContactName !== undefined) {
+    patch.emergencyContactName = normalizeOptional(input.emergencyContactName);
+  }
+  if (input.emergencyContactPhone !== undefined) {
+    patch.emergencyContactPhone = normalizeOptional(input.emergencyContactPhone);
+  }
+
+  // 紧急联系人按「改后最终态」校验成对：允许分两次只传姓名/只传电话，但不允许最终只留一半
+  if (input.emergencyContactName !== undefined || input.emergencyContactPhone !== undefined) {
+    const nextName =
+      input.emergencyContactName !== undefined
+        ? normalizeOptional(input.emergencyContactName)
+        : row.emergencyContactName;
+    const nextPhone =
+      input.emergencyContactPhone !== undefined
+        ? normalizeOptional(input.emergencyContactPhone)
+        : row.emergencyContactPhone;
+    if (Boolean(nextName) !== Boolean(nextPhone)) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "紧急联系人的姓名与电话须同时填写（或同时清空）",
+        400,
+      );
+    }
+  }
 
   if (
     row.status === "CANCELLED" &&
@@ -439,6 +744,22 @@ export async function updateEmployee(
   try {
     const updated = await employeeRepo.updateById(id, patch);
     if (!updated) throw new BusinessError(ERROR_CODES.NOT_FOUND, "员工不存在", 404);
+    // 审计：只记变更字段名；权限例外单独记一条（只含权限码）
+    const changed = changedFieldNames(row, input);
+    const permFields = changed.filter((f) => f === "permissionGrants" || f === "permissionRevokes");
+    const profileFields = changed.filter(
+      (f) => f !== "permissionGrants" && f !== "permissionRevokes",
+    );
+    if (profileFields.length > 0) {
+      await logEmployeeChange(updated, { change: "UPDATE", fields: profileFields });
+    }
+    if (permFields.length > 0) {
+      await logEmployeeChange(updated, {
+        change: "PERMISSIONS",
+        grants: (updated.permissionGrants ?? []) as string[],
+        revokes: (updated.permissionRevokes ?? []) as string[],
+      });
+    }
     return toProfile(updated);
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -499,6 +820,11 @@ export async function setEmployeePermissions(
     permissionGrants: overrides.grants,
     permissionRevokes: overrides.revokes,
   });
+  await logEmployeeChange(row, {
+    change: "PERMISSIONS",
+    grants: overrides.grants,
+    revokes: overrides.revokes,
+  });
   return getEmployeePermissions(id);
 }
 
@@ -516,6 +842,7 @@ export async function disableEmployee(id: string, operatorId: string): Promise<E
     status: "DISABLED",
     tokenVersion: row.tokenVersion + 1,
   });
+  await logEmployeeChange(updated ?? row, { change: "DISABLE" });
   return toProfile(updated ?? row);
 }
 
@@ -527,6 +854,7 @@ export async function enableEmployee(id: string): Promise<EmployeeProfile> {
   }
   if (row.status === "ACTIVE") return toProfile(row);
   const updated = await employeeRepo.updateById(id, { status: "ACTIVE" });
+  await logEmployeeChange(updated ?? row, { change: "ENABLE" });
   return toProfile(updated ?? row);
 }
 
@@ -541,6 +869,10 @@ export async function cancelEmployee(id: string, operatorId: string): Promise<Em
     status: "CANCELLED",
     leftDate: todayDateString(),
     tokenVersion: row.tokenVersion + 1,
+  });
+  await logEmployeeChange(updated ?? row, {
+    change: "CANCEL",
+    leftDate: updated?.leftDate ?? null,
   });
   return toProfile(updated ?? row);
 }
@@ -557,6 +889,7 @@ export async function resetEmployeePassword(
     mustChangePassword: true,
     tokenVersion: row.tokenVersion + 1,
   });
+  await logEmployeeChange(row, { change: "RESET_PASSWORD" });
   return toProfile(updated ?? row);
 }
 
@@ -582,6 +915,7 @@ export async function setFundPin(employeeId: string, pin: string): Promise<void>
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可设置复核 PIN", 400);
   }
   await employeeRepo.updateById(employeeId, { fundPinHash: await hashPassword(pin) });
+  await logEmployeeChange(row, { change: "SET_FUND_PIN" });
 }
 
 export interface FundReviewResult {

@@ -113,6 +113,13 @@ function normalizeRaw(raw: Record<string, unknown>): Record<string, unknown> {
     bankName: blankToNull(raw.bankName),
     remark: blankToNull(raw.remark),
     monthlySalary: numeric(raw.monthlySalary),
+    // 可选隐私字段：留空 = 清空（null），与「从未填写」同义
+    wechat: blankToNull(raw.wechat),
+    email: blankToNull(raw.email),
+    idCardNo: blankToNull(raw.idCardNo),
+    address: blankToNull(raw.address),
+    emergencyContactName: blankToNull(raw.emergencyContactName),
+    emergencyContactPhone: blankToNull(raw.emergencyContactPhone),
   };
 }
 
@@ -128,6 +135,12 @@ const formSchema = computed(() =>
 interface FormValues {
   name: string;
   phone: string;
+  wechat: string;
+  email: string;
+  idCardNo: string;
+  address: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
   gender: Gender;
   roles: RoleCode[];
   storeId: string;
@@ -145,6 +158,12 @@ const { handleSubmit, defineField, errors, resetForm, setValues } = useForm<Form
 
 const [name, nameAttrs] = defineField("name");
 const [phone, phoneAttrs] = defineField("phone");
+const [wechat, wechatAttrs] = defineField("wechat");
+const [email, emailAttrs] = defineField("email");
+const [idCardNo, idCardAttrs] = defineField("idCardNo");
+const [address, addressAttrs] = defineField("address");
+const [emergencyContactName, emergencyNameAttrs] = defineField("emergencyContactName");
+const [emergencyContactPhone, emergencyPhoneAttrs] = defineField("emergencyContactPhone");
 const [gender] = defineField("gender");
 const [roles] = defineField("roles");
 const [storeId, storeIdAttrs] = defineField("storeId");
@@ -160,6 +179,12 @@ function fillForm() {
   setValues({
     name: e?.name ?? "",
     phone: e?.phone ?? "",
+    wechat: e?.wechat ?? "",
+    email: e?.email ?? "",
+    idCardNo: e?.idCardNo ?? "",
+    address: e?.address ?? "",
+    emergencyContactName: e?.emergencyContactName ?? "",
+    emergencyContactPhone: e?.emergencyContactPhone ?? "",
     gender: e?.gender ?? "UNKNOWN",
     roles: e?.roles ?? [ROLE_CODES.STAFF],
     storeId: e?.storeId ?? "",
@@ -380,6 +405,93 @@ function onCancel() {
         <label class="flex flex-col gap-1">
           <span>开户行</span>
           <input v-model="bankName" v-bind="bankNameAttrs" class="h-9 rounded-md border px-3" />
+        </label>
+
+        <!-- 隐私字段分组：与薪资/银行卡同级，仅本人、超级管理员、财务可见 -->
+        <div class="col-span-2 mt-1 flex items-center gap-2 border-t pt-3">
+          <span class="text-xs font-medium text-muted-foreground">
+            联系方式与证件信息（隐私：仅本人、超级管理员、财务可见；列表已脱敏）
+          </span>
+        </div>
+
+        <label class="flex flex-col gap-1">
+          <span>微信号</span>
+          <input
+            v-model="wechat"
+            v-bind="wechatAttrs"
+            class="h-9 rounded-md border px-3"
+            placeholder="6-20 位，字母开头；或填绑定手机号"
+          />
+          <span v-if="attempted && errors.wechat" class="text-xs text-destructive">{{
+            errors.wechat
+          }}</span>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span>电子邮箱</span>
+          <input
+            v-model="email"
+            v-bind="emailAttrs"
+            type="email"
+            class="h-9 rounded-md border px-3"
+            placeholder="name@example.com"
+          />
+          <span v-if="attempted && errors.email" class="text-xs text-destructive">{{
+            errors.email
+          }}</span>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span>身份证号</span>
+          <input
+            v-model="idCardNo"
+            v-bind="idCardAttrs"
+            class="h-9 rounded-md border px-3 font-mono"
+            placeholder="18 位，末位可为 X（加密存储）"
+            maxlength="18"
+          />
+          <span v-if="attempted && errors.idCardNo" class="text-xs text-destructive">{{
+            errors.idCardNo
+          }}</span>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span>现居住址</span>
+          <input
+            v-model="address"
+            v-bind="addressAttrs"
+            class="h-9 rounded-md border px-3"
+            placeholder="省 / 市 / 区 / 街道门牌"
+          />
+          <span v-if="attempted && errors.address" class="text-xs text-destructive">{{
+            errors.address
+          }}</span>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span>紧急联系人</span>
+          <input
+            v-model="emergencyContactName"
+            v-bind="emergencyNameAttrs"
+            class="h-9 rounded-md border px-3"
+            placeholder="姓名（与电话成对填写）"
+          />
+          <span v-if="attempted && errors.emergencyContactName" class="text-xs text-destructive">{{
+            errors.emergencyContactName
+          }}</span>
+        </label>
+
+        <label class="flex flex-col gap-1">
+          <span>紧急联系人电话</span>
+          <input
+            v-model="emergencyContactPhone"
+            v-bind="emergencyPhoneAttrs"
+            class="h-9 rounded-md border px-3"
+            placeholder="11 位手机号（与姓名成对填写）"
+          />
+          <span v-if="attempted && errors.emergencyContactPhone" class="text-xs text-destructive">{{
+            errors.emergencyContactPhone
+          }}</span>
         </label>
 
         <div class="col-span-2 flex flex-col gap-2">

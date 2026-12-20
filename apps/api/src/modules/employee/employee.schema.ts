@@ -7,6 +7,7 @@ export {
   changePasswordSchema,
   setFundPinSchema,
   setEmployeePermissionsSchema,
+  payrollRosterQuerySchema,
   type CreateEmployeeInput,
   type UpdateEmployeeInput,
   type ListEmployeesQuery,
@@ -14,4 +15,5 @@ export {
   type ChangePasswordInput,
   type SetFundPinInput,
   type SetEmployeePermissionsInput,
+  type PayrollRosterQuery,
 } from "@restaurant/shared";

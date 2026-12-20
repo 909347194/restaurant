@@ -43,8 +43,17 @@ export const employees = pgTable(
     permissionRevokes: text("permission_revokes").array(),
     hireDate: date("hire_date").notNull(),
     monthlySalary: numeric("monthly_salary", { precision: 10, scale: 2 }).notNull(),
-    bankCardNo: varchar("bank_card_no", { length: 32 }),
+    /** 工资卡号：AES-256-GCM 密文（v1:...），接口层解密；迁移 0011 已扩到 128 */
+    bankCardNo: varchar("bank_card_no", { length: 128 }),
     bankName: varchar("bank_name", { length: 64 }),
+    /** 以下为隐私字段（PII）：仅本人/超管/财务可见，脱敏与访问控制见 employee.service.ts */
+    wechat: varchar("wechat", { length: 64 }),
+    email: varchar("email", { length: 128 }),
+    /** 身份证号：AES-256-GCM 密文（v1:...），同 bankCardNo，接口层解密 */
+    idCardNo: varchar("id_card_no", { length: 128 }),
+    address: varchar("address", { length: 200 }),
+    emergencyContactName: varchar("emergency_contact_name", { length: 32 }),
+    emergencyContactPhone: varchar("emergency_contact_phone", { length: 20 }),
     remark: text("remark"),
     status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
     mustChangePassword: boolean("must_change_password").notNull().default(true),

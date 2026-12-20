@@ -5,6 +5,7 @@ import { page, success } from "../../core/response/index.js";
 import {
   createEmployeeSchema,
   listEmployeesQuerySchema,
+  payrollRosterQuerySchema,
   resetPasswordSchema,
   setEmployeePermissionsSchema,
   setFundPinSchema,
@@ -17,6 +18,8 @@ import {
   enableEmployee,
   getEmployee,
   getEmployeePermissions,
+  getMyProfile,
+  getPayrollRoster,
   listEmployees,
   resetEmployeePassword,
   setEmployeePermissions,
@@ -45,6 +48,20 @@ export async function listEmployeesHandler(req: Request, res: Response): Promise
 export async function getEmployeeHandler(req: Request, res: Response): Promise<void> {
   const profile = await getEmployee(String(req.params.id));
   success(res, profile);
+}
+
+/**
+ * 我的档案：员工 id 只取登录上下文，不接受任何入参——
+ * 路由形如 GET /employees/me，无法通过改参数看别人的档案。
+ */
+export async function getMyProfileHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await getMyProfile(currentEmployeeId()));
+}
+
+/** 发薪名册（财务/超管只读）：门店范围在 service 里按 resolveStoreScope 收口 */
+export async function getPayrollRosterHandler(req: Request, res: Response): Promise<void> {
+  const query = payrollRosterQuerySchema.parse(req.query);
+  success(res, await getPayrollRoster(query));
 }
 
 export async function updateEmployeeHandler(req: Request, res: Response): Promise<void> {

@@ -24,6 +24,48 @@ export const dateOnlySchema = z
 /** 工资卡号：12-19 位数字 */
 export const bankCardNoSchema = z.string().regex(/^\d{12,19}$/, "工资卡号应为 12-19 位数字");
 
+/** 微信号：6-20 位、字母开头（字母/数字/下划线/连字符），或直接填绑定的 11 位手机号 */
+export const wechatSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^([a-zA-Z][-_a-zA-Z0-9]{5,19}|1\d{10})$/,
+    "微信号应为 6-20 位、字母开头（字母/数字/_/-），或填写绑定的手机号",
+  );
+
+/** 电子邮箱：≤128 字符的邮箱格式 */
+export const emailSchema = z
+  .string()
+  .trim()
+  .max(128, "邮箱最多 128 个字符")
+  .email("邮箱格式不正确");
+
+/** 现居住址：2-200 字 */
+export const addressSchema = z
+  .string()
+  .trim()
+  .min(2, "住址至少 2 个字")
+  .max(200, "住址最多 200 字");
+
+const ID_CARD_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const ID_CARD_CHECK_CODES = "10X98765432";
+
+/**
+ * 身份证号：18 位并校验 GB 11643 校验位（第 18 位可为 X/x）。
+ * 校验位能拦住绝大多数手误/伪造号；不校验出生日期真实性（避免拒绝港澳台/历史档案等合法特例）。
+ */
+export function isValidIdCardNo(value: string): boolean {
+  if (!/^\d{17}[\dXx]$/.test(value)) return false;
+  const sum = ID_CARD_WEIGHTS.reduce((acc, weight, i) => acc + weight * Number(value[i]), 0);
+  return ID_CARD_CHECK_CODES[sum % 11] === value[17]!.toUpperCase();
+}
+
+export const idCardNoSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine(isValidIdCardNo, "身份证号应为 18 位且校验位正确");
+
 /** 月薪（元），最多两位小数 */
 export const monthlySalarySchema = z
   .number({ required_error: "请输入月薪", invalid_type_error: "请输入月薪" })
@@ -39,12 +81,24 @@ export const passwordPolicySchema = z
   .max(64, "密码最多 64 位")
   .regex(/^(?=.*[A-Za-z])(?=.*\d)[\x21-\x7e]+$/, "密码需包含字母和数字，仅限可见字符");
 
-/** 员工档案（管理端视图：含薪资、工资卡等敏感信息，仅超管可见） */
+/** 员工档案（管理端详情视图：含隐私字段明文，仅超管 employee:manage 可见；列表用 EmployeeListItem 脱敏） */
 export const employeeProfileSchema = z.object({
   id: z.string(),
   employeeNo: employeeNoSchema,
   name: z.string(),
   phone: z.string(),
+  /** 微信号 */
+  wechat: z.string().nullable(),
+  /** 电子邮箱 */
+  email: z.string().nullable(),
+  /** 身份证号（落库 AES-256-GCM 密文，接口透明明文） */
+  idCardNo: z.string().nullable(),
+  /** 现居住址 */
+  address: z.string().nullable(),
+  /** 紧急联系人姓名 */
+  emergencyContactName: z.string().nullable(),
+  /** 紧急联系人电话 */
+  emergencyContactPhone: z.string().nullable(),
   gender: z.enum(GENDERS),
   roles: z.array(roleCodeSchema),
   /** 所属门店；总部角色（超管/财务）为空。优先于 orgUnitId */
@@ -60,7 +114,7 @@ export const employeeProfileSchema = z.object({
   hireDate: z.string(),
   /** 月薪（元） */
   monthlySalary: z.number(),
-  /** 工资卡号 */
+  /** 工资卡号（落库密文，接口透明明文） */
   bankCardNo: z.string().nullable(),
   /** 开户行 */
   bankName: z.string().nullable(),
@@ -80,6 +134,101 @@ export const employeeProfileSchema = z.object({
   permissionRevokes: z.array(permissionCodeSchema).default([]),
 });
 export type EmployeeProfile = z.infer<typeof employeeProfileSchema>;
+
+/**
+ * 员工列表项（管理端 GET /employees）：**不含任何标识类隐私字段明文**。
+ * 手机号/微信/银行卡号/身份证号只给脱敏摘要（maskPhone 等同套规则），
+ * 列表是全页高频、易截屏的界面——要看完整信息点开详情（GET /employees/:id）。
+ * 该接口仅超管（employee:manage）可调，属于已授权主体，故工号/姓名/角色/归属/入职日期/月薪/状态照常返回。
+ */
+export const employeeListItemSchema = employeeProfileSchema
+  .omit({
+    phone: true,
+    wechat: true,
+    email: true,
+    idCardNo: true,
+    address: true,
+    emergencyContactName: true,
+    emergencyContactPhone: true,
+    bankCardNo: true,
+    bankName: true,
+    remark: true,
+  })
+  .extend({
+    /** 手机号脱敏摘要：138****5678 */
+    phoneMasked: z.string(),
+    /** 微信号脱敏摘要；未填为 null */
+    wechatMasked: z.string().nullable(),
+    /** 工资卡号脱敏摘要；未录为 null */
+    bankCardMasked: z.string().nullable(),
+    /** 身份证号脱敏摘要；未录为 null */
+    idCardMasked: z.string().nullable(),
+  });
+export type EmployeeListItem = z.infer<typeof employeeListItemSchema>;
+
+/**
+ * 我的档案（本人视图 GET /employees/me）：本人可见的完整明文（含隐私字段）。
+ * 不含超管内部备注 remark、权限例外、密码/改密状态——那些不是「我的信息」，
+ * 放进来只会让本人视图和员工管理视图互相污染。
+ */
+export const myProfileSchema = z.object({
+  id: z.string(),
+  employeeNo: employeeNoSchema,
+  name: z.string(),
+  gender: z.enum(GENDERS),
+  phone: z.string(),
+  wechat: z.string().nullable(),
+  email: z.string().nullable(),
+  idCardNo: z.string().nullable(),
+  address: z.string().nullable(),
+  emergencyContactName: z.string().nullable(),
+  emergencyContactPhone: z.string().nullable(),
+  roles: z.array(roleCodeSchema),
+  storeId: z.string().nullable(),
+  orgUnitId: z.string().uuid().nullable(),
+  hireDate: z.string(),
+  monthlySalary: z.number(),
+  bankCardNo: z.string().nullable(),
+  bankName: z.string().nullable(),
+  status: z.enum(EMPLOYEE_STATUSES),
+  leftDate: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type MyProfile = z.infer<typeof myProfileSchema>;
+
+/**
+ * 发薪名册行（财务/超管只读 GET /employees/payroll-roster）：
+ * 在职员工 + 联系方式 + 发薪信息明文；数据范围由 resolveStoreScope 限制（财务白名单生效）。
+ * 财务只读视图——不返回权限例外、备注、改密状态等管理字段。
+ */
+export const payrollRosterItemSchema = z.object({
+  id: z.string(),
+  employeeNo: employeeNoSchema,
+  name: z.string(),
+  gender: z.enum(GENDERS),
+  roles: z.array(roleCodeSchema),
+  storeId: z.string().nullable(),
+  storeName: z.string(),
+  hireDate: z.string(),
+  monthlySalary: z.number(),
+  bankName: z.string().nullable(),
+  bankCardNo: z.string().nullable(),
+  idCardNo: z.string().nullable(),
+  phone: z.string(),
+  wechat: z.string().nullable(),
+  email: z.string().nullable(),
+  address: z.string().nullable(),
+  emergencyContactName: z.string().nullable(),
+  emergencyContactPhone: z.string().nullable(),
+});
+export type PayrollRosterItem = z.infer<typeof payrollRosterItemSchema>;
+
+/** 发薪名册查询：门店（可选，须在数据范围内）+ 关键字（工号/姓名/手机号） */
+export const payrollRosterQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
+  keyword: z.string().trim().max(64).optional(),
+});
+export type PayrollRosterQuery = z.infer<typeof payrollRosterQuerySchema>;
 
 /**
  * 员工权限明细（员工管理「权限」弹窗 / 建档预览用）：
@@ -113,29 +262,50 @@ export const employeePermissionExceptionSchema = z.object({
 export type EmployeePermissionException = z.infer<typeof employeePermissionExceptionSchema>;
 
 /** 创建员工账户（仅超级管理员）：工号由系统生成，不由入参传入 */
-export const createEmployeeSchema = z.object({
-  name: z.string().trim().min(1, "请输入姓名").max(32, "姓名最多 32 字"),
-  phone: phoneSchema,
-  gender: z.enum(GENDERS).default("UNKNOWN"),
-  roles: z.array(roleCodeSchema).min(1, "至少分配一个角色"),
-  /** 所属门店 ID（老归属，优先）；总部角色不填或传 null */
-  storeId: z.string().min(1).nullable().optional(),
-  /** 所属组织节点 ID（新归属：业态/区域/门店）；与 storeId 至少填其一，两者都填时须指向同一门店子树 */
-  orgUnitId: z.string().uuid().nullable().optional(),
-  /** 财务专属：限定可见门店（只读）；空/不填表示全店。传值时须含 FINANCE 角色且 storeId/orgUnitId 为空，门店须存在 */
-  scopeStoreIds: z.array(z.string().min(1)).optional(),
-  hireDate: dateOnlySchema,
-  monthlySalary: monthlySalarySchema,
-  bankCardNo: bankCardNoSchema.nullable().optional(),
-  bankName: z.string().trim().max(64).nullable().optional(),
-  remark: z.string().trim().max(500).nullable().optional(),
-  /** 账号级权限例外（可选）：额外授予，须在 PERMISSIONS 内且不能是 employee:manage */
-  permissionGrants: z.array(permissionCodeSchema).max(64).optional(),
-  /** 账号级权限例外（可选）：从角色基线收回 */
-  permissionRevokes: z.array(permissionCodeSchema).max(64).optional(),
-  /** 初始密码，首次登录后强制修改 */
-  initialPassword: passwordPolicySchema,
-});
+export const createEmployeeSchema = z
+  .object({
+    name: z.string().trim().min(1, "请输入姓名").max(32, "姓名最多 32 字"),
+    phone: phoneSchema,
+    /** 微信号（可选） */
+    wechat: wechatSchema.nullable().optional(),
+    /** 电子邮箱（可选） */
+    email: emailSchema.nullable().optional(),
+    /** 身份证号（可选；落库加密） */
+    idCardNo: idCardNoSchema.nullable().optional(),
+    /** 现居住址（可选） */
+    address: addressSchema.nullable().optional(),
+    /** 紧急联系人（可选，须与电话成对填写） */
+    emergencyContactName: z.string().trim().max(32, "联系人姓名最多 32 字").nullable().optional(),
+    emergencyContactPhone: phoneSchema.nullable().optional(),
+    gender: z.enum(GENDERS).default("UNKNOWN"),
+    roles: z.array(roleCodeSchema).min(1, "至少分配一个角色"),
+    /** 所属门店 ID（老归属，优先）；总部角色不填或传 null */
+    storeId: z.string().min(1).nullable().optional(),
+    /** 所属组织节点 ID（新归属：业态/区域/门店）；与 storeId 至少填其一，两者都填时须指向同一门店子树 */
+    orgUnitId: z.string().uuid().nullable().optional(),
+    /** 财务专属：限定可见门店（只读）；空/不填表示全店。传值时须含 FINANCE 角色且 storeId/orgUnitId 为空，门店须存在 */
+    scopeStoreIds: z.array(z.string().min(1)).optional(),
+    hireDate: dateOnlySchema,
+    monthlySalary: monthlySalarySchema,
+    bankCardNo: bankCardNoSchema.nullable().optional(),
+    bankName: z.string().trim().max(64).nullable().optional(),
+    remark: z.string().trim().max(500).nullable().optional(),
+    /** 账号级权限例外（可选）：额外授予，须在 PERMISSIONS 内且不能是 employee:manage */
+    permissionGrants: z.array(permissionCodeSchema).max(64).optional(),
+    /** 账号级权限例外（可选）：从角色基线收回 */
+    permissionRevokes: z.array(permissionCodeSchema).max(64).optional(),
+    /** 初始密码，首次登录后强制修改 */
+    initialPassword: passwordPolicySchema,
+  })
+  .superRefine((v, ctx) => {
+    if (Boolean(v.emergencyContactName) !== Boolean(v.emergencyContactPhone)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["emergencyContactPhone"],
+        message: "紧急联系人的姓名与电话须同时填写（或同时留空）",
+      });
+    }
+  });
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 
 /** 修改员工档案（工号/密码/状态不在其中；状态走停用/启用/注销动作） */
@@ -143,6 +313,12 @@ export const updateEmployeeSchema = z
   .object({
     name: z.string().trim().min(1).max(32).optional(),
     phone: phoneSchema.optional(),
+    wechat: wechatSchema.nullable().optional(),
+    email: emailSchema.nullable().optional(),
+    idCardNo: idCardNoSchema.nullable().optional(),
+    address: addressSchema.nullable().optional(),
+    emergencyContactName: z.string().trim().max(32, "联系人姓名最多 32 字").nullable().optional(),
+    emergencyContactPhone: phoneSchema.nullable().optional(),
     gender: z.enum(GENDERS).optional(),
     roles: z.array(roleCodeSchema).min(1).optional(),
     storeId: z.string().min(1).nullable().optional(),

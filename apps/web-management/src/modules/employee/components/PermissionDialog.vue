@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import {
   ROLE_CODES,
   ROLE_LABELS,
-  type EmployeeProfile,
+  type EmployeeListItem,
   type PermissionCode,
 } from "@restaurant/shared";
 import { employeeApi } from "../api/employee.api";
@@ -19,7 +19,7 @@ import PermissionEditor from "./PermissionEditor.vue";
 
 const props = defineProps<{
   open: boolean;
-  employee: EmployeeProfile | null;
+  employee: EmployeeListItem | null;
 }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 
