@@ -12,7 +12,7 @@ React Native 0.85 + Expo SDK 56（托管工作流）+ expo-router + NativeWind v
 pnpm install
 
 cd apps/mobile-app
-cp .env.example .env.local     # 按需改 EXPO_PUBLIC_API_URL / EXPO_PUBLIC_SOCKET_URL
+cp .env.example .env.local     # 按需改 EXPO_PUBLIC_API_URL / EXPO_PUBLIC_SOCKET_URL / EXPO_PUBLIC_CONSUMER_APP_URL
 pnpm start                     # Expo dev server（扫码进 Expo Go 或 dev client）
 
 pnpm ios / pnpm android        # 本机模拟器（需 macOS + Xcode / Android Studio）
@@ -69,6 +69,7 @@ npx @react-native-reusables/cli@latest doctor            # 体检：Root Layout 
 
 - **应用标识**集中在 `app.config.ts` 顶部的 `APP_IDENTITY`（`bundleId: com.restaurant.mobileapp` / `slug` / `scheme`）。生产包名一经建应用永不再改。
 - **API 地址**：development 默认 `http://127.0.0.1:3000/api/v1`；**preview / production 必须提供 `EXPO_PUBLIC_API_URL`**（且以 `/api/v1` 结尾），否则构建当场失败——配置里不内置占位域名。EAS 上通过 `eas env:create` 按环境注入；`EXPO_PUBLIC_SOCKET_URL` 可省略，会从 API 地址推导。
+- **点单页地址**：`EXPO_PUBLIC_CONSUMER_APP_URL` 指向 web-consumer 根地址（dev 默认 `http://127.0.0.1:5175`）；preview / production 缺失同样抛错。顾客点单模式是 web-consumer 的 WebView 壳（原生扫码 → 同源校验 → 加载点单页），App 内不复制第二套点单 UI，详见设计文档 §9。
 - **`EAS_PROJECT_ID`**：`eas init` 后经环境变量注入，不进仓库。
 - 运行时配置统一从 `Constants.expoConfig.extra` 读，由 `src/core/config/env.ts` 用 Zod 校验；`process.env` 在 RN 里只有 `EXPO_PUBLIC_*` 静态字面量会被内联，别用它做动态判断。
 
