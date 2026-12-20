@@ -28,7 +28,8 @@ const { token, menuQuery, cartQuery, session, orderable } = useConsumerQueries(s
 
 const activeCategory = ref('all')
 const sectionRefs = new Map<string, HTMLElement>()
-let spyLockUntil = 0
+let manualScrollActive = false
+let manualScrollTimer: number | undefined
 let scrollTicking = false
 const sheetItem = ref<ConsumerMenuItem | null>(null)
 const addingIds = ref<Set<string>>(new Set())
@@ -90,7 +91,13 @@ function setSectionRef(id: string, el: Element | null): void {
 
 function scrollToCategory(id: string): void {
   activeCategory.value = id
-  spyLockUntil = Date.now() + 700
+  manualScrollActive = true
+  if (manualScrollTimer) window.clearTimeout(manualScrollTimer)
+  // 滚动结束（无新滚动事件 140ms）后恢复滚动联动；另设兜底超时防止未触发滚动
+  manualScrollTimer = window.setTimeout(() => {
+    manualScrollActive = false
+    updateActiveCategoryFromScroll()
+  }, id === 'all' ? 600 : 1000)
   if (id === 'all') {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
@@ -104,7 +111,7 @@ function scrollToCategory(id: string): void {
 
 /** 滚动时同步高亮当前分类：用户手滑菜单也能知道所在分类 */
 function updateActiveCategoryFromScroll(): void {
-  if (Date.now() < spyLockUntil || groups.value.length === 0) return
+  if (groups.value.length === 0) return
   const topAnchor = document.querySelector('[data-menu-top]')
   if (topAnchor && topAnchor.getBoundingClientRect().top > -12) {
     if (activeCategory.value !== 'all') activeCategory.value = 'all'
@@ -123,6 +130,14 @@ function updateActiveCategoryFromScroll(): void {
 }
 
 function onMenuScroll(): void {
+  if (manualScrollActive) {
+    if (manualScrollTimer) window.clearTimeout(manualScrollTimer)
+    manualScrollTimer = window.setTimeout(() => {
+      manualScrollActive = false
+      updateActiveCategoryFromScroll()
+    }, 140)
+    return
+  }
   if (scrollTicking) return
   scrollTicking = true
   window.requestAnimationFrame(() => {
@@ -132,7 +147,10 @@ function onMenuScroll(): void {
 }
 
 onMounted(() => window.addEventListener('scroll', onMenuScroll, { passive: true }))
-onBeforeUnmount(() => window.removeEventListener('scroll', onMenuScroll))
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onMenuScroll)
+  if (manualScrollTimer) window.clearTimeout(manualScrollTimer)
+})
 
 /** 菜单实时刷新后，同步弹层里的菜品（沽清/改名/改价能即时反映） */
 watch(menu, (next) => {

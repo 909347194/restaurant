@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue'
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const props = defineProps<{ open: boolean; title?: string; ariaLabel?: string }>()
 const emit = defineEmits<{ close: [] }>()
 
 let previousOverflow: string | null = null
+const dragY = ref(0)
+const dragging = ref(false)
 
 function lockBody(): void {
   if (previousOverflow !== null) return
@@ -29,8 +31,12 @@ function onKeydown(event: KeyboardEvent): void {
 watch(
   () => props.open,
   (open) => {
-    if (open) lockBody()
-    else unlockBody()
+    if (open) {
+      dragY.value = 0
+      lockBody()
+    } else {
+      unlockBody()
+    }
   },
   { immediate: true },
 )
@@ -44,6 +50,62 @@ onBeforeUnmount(() => {
 function close(): void {
   emit('close')
 }
+
+// ---- 顶部把手下滑关闭（移动端原生手感） ----
+let dragStartY = 0
+let dragStartAt = 0
+let lastY = 0
+let lastMoveAt = 0
+let lastVelocity = 0
+let activePointerId: number | null = null
+
+function onDragStart(event: PointerEvent): void {
+  if (!props.open || event.button !== 0) return
+  activePointerId = event.pointerId
+  dragStartY = event.clientY
+  lastY = event.clientY
+  dragStartAt = performance.now()
+  lastMoveAt = dragStartAt
+  lastVelocity = 0
+  dragY.value = 0
+  dragging.value = true
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+}
+
+function onDragMove(event: PointerEvent): void {
+  if (!dragging.value || event.pointerId !== activePointerId) return
+  const now = performance.now()
+  const y = event.clientY
+  const dy = Math.max(0, y - dragStartY)
+  dragY.value = dy
+  const dt = now - lastMoveAt
+  if (dt > 0) lastVelocity = (y - lastY) / dt
+  lastY = y
+  lastMoveAt = now
+  if (dy > 0) event.preventDefault()
+}
+
+function onDragEnd(event: PointerEvent): void {
+  if (!dragging.value || event.pointerId !== activePointerId) return
+  dragging.value = false
+  activePointerId = null
+  const elapsed = performance.now() - dragStartAt
+  const fast = elapsed < 400 && lastVelocity > 0.45
+  const far = dragY.value >= 84
+  if (fast || far) {
+    dragY.value = 0
+    close()
+  } else {
+    // 未达阈值回弹
+    dragY.value = 0
+  }
+}
+
+function onDragCancel(): void {
+  dragging.value = false
+  activePointerId = null
+  dragY.value = 0
+}
 </script>
 
 <template>
@@ -51,13 +113,29 @@ function close(): void {
     <Transition name="sheet">
       <div v-if="open" class="fixed inset-0 z-50 flex justify-center bg-black/45" @click.self="close">
         <div
-          class="absolute bottom-0 w-full max-w-[480px] rounded-t-[28px] bg-[var(--c-surface)] shadow-2xl safe-bottom"
+          class="sheet-panel absolute bottom-0 w-full max-w-[480px] rounded-t-[28px] bg-[var(--c-surface)] shadow-2xl safe-bottom"
+          :class="{ 'is-dragging': dragging }"
+          :style="dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined"
           role="dialog"
           aria-modal="true"
           :aria-label="ariaLabel || title || '弹窗内容'"
         >
-          <div class="mx-auto mt-2.5 h-1 w-10 rounded-full bg-black/15" />
-          <div v-if="title" class="flex items-center justify-between px-5 pt-3">
+          <!-- 拖动把手：可下滑关闭，也可点击关闭 -->
+          <div
+            class="sheet-grab flex shrink-0 cursor-grab touch-none items-center justify-center pb-1 pt-3 active:cursor-grabbing"
+            role="button"
+            tabindex="0"
+            aria-label="下滑关闭弹窗"
+            @pointerdown="onDragStart"
+            @pointermove="onDragMove"
+            @pointerup="onDragEnd"
+            @pointercancel="onDragCancel"
+            @keydown.enter.prevent="close"
+            @keydown.space.prevent="close"
+          >
+            <div class="h-1.5 w-11 rounded-full bg-black/20" />
+          </div>
+          <div v-if="title" class="flex items-center justify-between px-5 pt-1">
             <h3 class="text-[17px] font-semibold">{{ title }}</h3>
             <button class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface-2)]" aria-label="关闭" @click="close">
               <AppIcon name="close" :size="18" />
@@ -72,22 +150,26 @@ function close(): void {
   </Teleport>
 </template>
 
-
 <style scoped>
 .sheet-enter-active,
 .sheet-leave-active {
   transition: opacity 0.2s ease;
 }
-.sheet-enter-active > div,
-.sheet-leave-active > div {
+.sheet-panel {
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sheet-panel.is-dragging {
+  transition: none;
+}
+.sheet-enter-from .sheet-panel,
+.sheet-leave-to .sheet-panel {
+  transform: translateY(100%);
+}
+.sheet-leave-active .sheet-panel {
+  transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1);
 }
 .sheet-enter-from,
 .sheet-leave-to {
   opacity: 0;
-}
-.sheet-enter-from > div,
-.sheet-leave-to > div {
-  transform: translateY(100%);
 }
 </style>

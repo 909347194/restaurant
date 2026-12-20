@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
   consumerQueryKeys,
@@ -61,7 +62,7 @@ function paymentLabel(method: string | null): string {
 }
 
 function goMenu(): void {
-  void router.push(`/s/${sessionId}/menu`)
+  backToMenu(router, sessionId)
 }
 
 function goInfo(): void {

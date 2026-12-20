@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { backToMenu } from '@/shared/navigation'
 import { sessionStatusLabel } from '@restaurant/consumer-core'
 import { CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
 import { useGuestStore } from '@/stores/guest'
@@ -23,7 +24,7 @@ const openedAtText = computed(() => {
 })
 
 function goMenu(): void {
-  void router.push(`/s/${sessionId}/menu`)
+  backToMenu(router, sessionId)
 }
 
 function rescan(): void {
@@ -39,7 +40,7 @@ function rescan(): void {
       <button
         class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
         aria-label="返回"
-        @click="router.back()"
+        @click="backToMenu(router, sessionId)"
       >
         <AppIcon name="arrow-left" :size="19" />
       </button>

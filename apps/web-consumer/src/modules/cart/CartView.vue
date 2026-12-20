@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
   canSubmitCart,
@@ -145,7 +146,7 @@ async function submit(): Promise<void> {
 }
 
 function goMenu(): void {
-  void router.push(`/s/${sessionId}/menu`)
+  backToMenu(router, sessionId)
 }
 </script>
 

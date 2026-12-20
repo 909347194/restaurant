@@ -7,6 +7,9 @@ import { setUnauthorizedHandler } from '@/shared/adapters/http'
 import { useGuestStore } from '@/stores/guest'
 import './styles/main.css'
 
+// 让 iOS Safari 对按钮 :active 按压反馈生效（空监听即可，不阻塞滚动）
+document.addEventListener('touchstart', () => {}, { passive: true })
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

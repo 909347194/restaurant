@@ -57,7 +57,7 @@ const describe = computed(() => {
       </div>
       <button
         v-if="item.orderable"
-        class="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md disabled:opacity-60"
+        class="press hit-area flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md disabled:opacity-60"
         :disabled="adding || disabled"
         :aria-label="`添加${item.name}`"
         @click="emit('add')"
@@ -113,7 +113,7 @@ const describe = computed(() => {
         </div>
         <button
           v-if="item.orderable"
-          class="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md disabled:opacity-60"
+          class="press hit-area flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md disabled:opacity-60"
           :disabled="adding || disabled"
           :aria-label="`添加${item.name}`"
           @click="emit('add')"
