@@ -19,9 +19,11 @@ import {
 import type { Api, Message, Model, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
   AGENT_ROLE_LABELS,
+  AGENT_UI_ACTIONS,
   type AgentChatResult,
   type AgentRole,
   type AgentUiAction,
+  type AgentUiActionType,
 } from "@restaurant/shared";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
@@ -81,8 +83,9 @@ function captureUiActions(event: AgentEvent): AgentUiAction[] {
     if (msg.role !== "toolResult") continue;
     const details = (msg as unknown as { details?: Record<string, unknown> }).details;
     const raw = details?._uiAction as { type?: string; payload?: Record<string, unknown> } | undefined;
-    if (raw?.type && raw.payload) {
-      actions.push({ type: raw.type as AgentUiAction["type"], payload: raw.payload });
+    // 服务端白名单校验：只放行契约枚举内的 type，不信任工具/模型自报的 type。
+    if (raw?.type && raw.payload && (AGENT_UI_ACTIONS as readonly string[]).includes(raw.type)) {
+      actions.push({ type: raw.type as AgentUiActionType, payload: raw.payload });
     }
   }
   return actions;
@@ -157,14 +160,18 @@ export class AgentService {
       }
       const existing = await repo.findConversationById(sessionId, ctx.guestId);
       if (existing) return { ownerKey, conversationId: existing.id, role };
-      await repo.createConversation({
+      // 幂等创建：并发同 sessionId 只有一个 insert 成功，其余拿到 null 后重新读取。
+      const created = await repo.createConversationIfAbsent({
         id: sessionId,
         guestId: ctx.guestId,
         storeId: ctx.storeId,
         agentRole: role,
         title: null,
       });
-      return { ownerKey, conversationId: sessionId, role };
+      if (created) return { ownerKey, conversationId: created.id, role };
+      const raced = await repo.findConversationById(sessionId, ctx.guestId);
+      if (raced) return { ownerKey, conversationId: raced.id, role };
+      throw new BusinessError(ERROR_CODES.INTERNAL_ERROR, "会话创建失败", 500);
     }
     // 内部人员不落库：会话仅以内存 Agent 实例存在
     return { ownerKey, conversationId: sessionId, role };

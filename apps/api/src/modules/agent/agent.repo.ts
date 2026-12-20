@@ -28,8 +28,11 @@ export interface AppendMessagesInput {
   messages: Array<{ role: string; content: unknown; toolName?: string | null }>;
 }
 
-/** 创建顾客会话 */
-export async function createConversation(input: CreateConversationInput): Promise<AgentConversationRow> {
+/**
+ * 创建顾客会话（幂等）：并发同 sessionId 时 ON CONFLICT DO NOTHING，
+ * 由调用方重新读取。避免两个并发请求同时 find 未命中再 insert 触发主键冲突 500。
+ */
+export async function createConversationIfAbsent(input: CreateConversationInput): Promise<AgentConversationRow | null> {
   const [row] = await db
     .insert(agentConversations)
     .values({
@@ -41,8 +44,9 @@ export async function createConversation(input: CreateConversationInput): Promis
       title: input.title,
       status: "ACTIVE",
     })
+    .onConflictDoNothing({ target: agentConversations.id })
     .returning();
-  return row!;
+  return row ?? null;
 }
 
 /** 按 ID + guestId 读取（顾客只能读自己 guestId 的会话） */

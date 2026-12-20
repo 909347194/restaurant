@@ -76,7 +76,10 @@ interface FactorySpy {
  * - 触发 message_update(text_delta) → onDelta，触发 agent_end → UI Action 捕获；
  * - 支持注入「上一轮历史」以验证窗口裁剪与落库。
  */
-function makeFakeFactory(spy: FactorySpy, opts: { uiAction?: boolean; reply?: string } = {}): AgentFactory {
+function makeFakeFactory(
+  spy: FactorySpy,
+  opts: { uiAction?: boolean; uiActionType?: string; reply?: string } = {},
+): AgentFactory {
   return (input) => {
     spy.calls.push(input);
     const messages: AgentMessage[] = [...input.history];
@@ -115,7 +118,7 @@ function makeFakeFactory(spy: FactorySpy, opts: { uiAction?: boolean; reply?: st
             isError: false,
             details: {
               _uiAction: {
-                type: AGENT_UI_ACTIONS[0],
+                type: opts.uiActionType ?? AGENT_UI_ACTIONS[0],
                 payload: { items: [{ name: "测试菜" }] },
               },
               secret: "should-be-stripped",
@@ -265,6 +268,30 @@ describe("chat 落库与上下文策略", () => {
     const msgs = await pool.query("SELECT * FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
     expect(msgs.rows.length).toBeGreaterThanOrEqual(4);
   });
+
+  it("并发同 sessionId 建会话幂等：不触发主键冲突，只有一条会话", async () => {
+    seq += 1;
+    const guestId = `g-race-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy));
+
+    // 同一 guestId + 同一 sessionId 并发两请求
+    const ctx = customerCtx(guestId);
+    const results = await Promise.all([
+      als.run(ctx, () => service.chat({ sessionId: sid, message: "并发A" })),
+      als.run(ctx, () => service.chat({ sessionId: sid, message: "并发B" })),
+    ]);
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.sessionId === sid)).toBe(true);
+
+    const conv = await pool.query("SELECT * FROM agent_conversations WHERE id = $1", [sid]);
+    expect(conv.rows).toHaveLength(1);
+    // 两条消息轮次串行落库，seq 连续无冲突
+    const msgs = await pool.query("SELECT seq FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
+    const seqs = msgs.rows.map((r) => r.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+  });
 });
 
 describe("越权与隔离", () => {
@@ -407,5 +434,18 @@ describe("UI Action 与持久化细节", () => {
     // 对外 content 应是正文（字符串或内容块数组），不是 { role, content, ... } 完整对象
     expect(userMsg!.content).not.toHaveProperty("role");
     expect(JSON.stringify(userMsg!.content)).toContain("看历史");
+  });
+
+  it("UI Action 白名单：非契约 type 被服务端过滤，不下发", async () => {
+    seq += 1;
+    const guestId = `g-whitelist-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    // 工具/模型自报了一个不在白名单的 type，服务端必须拒绝
+    const service = newService(makeFakeFactory(spy, { uiAction: true, uiActionType: "dangerouslyRenderHtml" }));
+    const result = await als.run(customerCtx(guestId), () =>
+      service.chat({ sessionId: sid, message: "展示非法卡片" }),
+    );
+    expect(result.uiActions).toBeUndefined();
   });
 });
