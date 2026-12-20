@@ -62,15 +62,26 @@ export async function cacheSet(key: string, value: string, ttlSeconds: number): 
   }
 }
 
-/** 递增全局版本号；返回新值。失败返回 null（降级时各进程用本地版本号）。 */
+/**
+ * 递增全局版本号；返回新值。失败返回 null（降级时各进程用本地版本号）。
+ *
+ * 为什么要重试：客户端是懒连接 + `enableOfflineQueue: false`，进程刚起来就立刻
+ * INCR（典型场景就是 globalSetup 里的 seedRbacConfig）时，连接往往还没建立，
+ * 第一次命令会被直接拒掉。这一下失败看起来无害（返回 null 走本地版本号），
+ * 实际后果很严重：远端版本号停在旧值，而 Redis 里旧版本的权限集可能缺新加的
+ * 权限码 —— 于是「数据库授了权、接口还是 403」。重试几次的成本远低于排这种问题。
+ */
 export async function cacheIncr(key: string): Promise<number | null> {
   const redis = getRedis();
   if (!redis) return null;
-  try {
-    return await redis.incr(key);
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await redis.incr(key);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
+  return null;
 }
 
 /** 进程退出时断开连接。 */

@@ -210,7 +210,12 @@ export async function seedRbacConfig(): Promise<{ permissions: number; inherits:
       inherits += inserted.length;
     }
   }
-  if (permissions + inherits > 0) await invalidateRbac();
+  // 无条件失效缓存：种子只做「缺什么补什么」，但权限码是会随版本新增的。
+  // 只在「本次插入行数 > 0」时 bump 版本号会出现这个坑：某次运行把权限行补进去了，
+  // 但版本号因为各种原因没前进（或前进后被同一个数字复用），Redis 里旧版本的权限集
+  // （不含新权限码）就会一直命中，表现为「数据库里明明授了权、接口还是 403」。
+  // 启动时多一次 INCR 的代价可以忽略，换来的是永不出现这种查半天的权限漂移。
+  await invalidateRbac();
   return { permissions, inherits };
 }
 
