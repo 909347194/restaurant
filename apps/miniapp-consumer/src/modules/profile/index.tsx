@@ -2,6 +2,8 @@ import { Image, Text, View } from "@tarojs/components";
 import Taro, { useDidShow } from "@tarojs/taro";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { Button } from "@restaurant/ui-react";
+
 import { useGuestStore } from "@/shared/stores/guest";
 import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { toast } from "@/shared/lib/toast";
@@ -92,23 +94,24 @@ export default function ProfilePage() {
             </Text>
           </View>
           {validMember ? (
-            <View
-              className="c-press shrink-0 rounded-full bg-[var(--c-surface-2)] px-3.5 py-2"
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-auto shrink-0 px-3.5 py-2 text-[12px] font-medium text-muted-foreground"
+              loading={busy === "logout"}
               onClick={handleLogout}
             >
-              <Text className="text-[12px] font-medium text-[var(--c-muted)]">
-                {busy === "logout" ? "退出中…" : "退出登录"}
-              </Text>
-            </View>
+              {busy === "logout" ? "退出中…" : "退出登录"}
+            </Button>
           ) : (
-            <View
-              className="c-press shrink-0 rounded-full bg-[var(--c-primary)] px-4 py-2"
+            <Button
+              size="sm"
+              className="h-auto shrink-0 px-4 py-2 text-[12.5px]"
+              loading={busy === "login"}
               onClick={handleLogin}
             >
-              <Text className="text-[12.5px] font-semibold text-[var(--c-on-primary)]">
-                {busy === "login" ? "登录中…" : "微信登录"}
-              </Text>
-            </View>
+              {busy === "login" ? "登录中…" : "微信登录"}
+            </Button>
           )}
         </View>
       </View>
@@ -129,40 +132,44 @@ export default function ProfilePage() {
                     : "可继续点单或查看本桌订单"}
                 </Text>
               </View>
-              <View
-                className="c-press shrink-0 rounded-full bg-[var(--c-primary-weak)] px-3 py-1.5"
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-auto shrink-0 border-0 bg-[var(--c-primary-weak)] px-3 py-1.5 text-[12px] text-[var(--c-primary)]"
                 onClick={() =>
                   void Taro.navigateTo({
                     url: `/modules/menu/index?sessionId=${currentSessionId}`,
                   })
                 }
               >
-                <Text className="text-[12px] font-semibold text-[var(--c-primary)]">
-                  进入菜单
-                </Text>
-              </View>
+                进入菜单
+              </Button>
             </View>
             <View className="mt-3 flex gap-2.5">
-              <View
-                className="c-press flex flex-1 items-center justify-center rounded-full bg-[var(--c-surface-2)] py-2.5"
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-auto flex-1 py-2.5 text-[13px] font-medium"
                 onClick={() =>
                   void Taro.navigateTo({
                     url: `/modules/cart/index?sessionId=${currentSessionId}`,
                   })
                 }
               >
-                <Text className="text-[13px] font-medium">购物车</Text>
-              </View>
-              <View
-                className="c-press flex flex-1 items-center justify-center rounded-full bg-[var(--c-surface-2)] py-2.5"
+                购物车
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-auto flex-1 py-2.5 text-[13px] font-medium"
                 onClick={() =>
                   void Taro.navigateTo({
                     url: `/modules/orders/index?sessionId=${currentSessionId}`,
                   })
                 }
               >
-                <Text className="text-[13px] font-medium">本桌订单</Text>
-              </View>
+                本桌订单
+              </Button>
             </View>
           </View>
         ) : (
@@ -173,12 +180,13 @@ export default function ProfilePage() {
                 到店后扫描桌上二维码即可开始点单
               </Text>
             </View>
-            <View
-              className="c-press shrink-0 rounded-full bg-[var(--c-primary)] px-4 py-2"
+            <Button
+              size="sm"
+              className="h-auto shrink-0 px-4 py-2 text-[12.5px]"
               onClick={() => void Taro.navigateTo({ url: "/modules/scan/index" })}
             >
-              <Text className="text-[12.5px] font-semibold text-[var(--c-on-primary)]">去扫码</Text>
-            </View>
+              去扫码
+            </Button>
           </View>
         )}
       </View>

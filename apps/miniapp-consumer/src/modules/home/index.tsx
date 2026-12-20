@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import { Image, Input, Text, View } from "@tarojs/components";
+import { Image, Text, View } from "@tarojs/components";
 import Taro, { useDidShow, usePullDownRefresh, stopPullDownRefresh } from "@tarojs/taro";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -13,6 +13,8 @@ import {
   CONSUMER_ORDER_STATUS_LABELS,
   CONSUMER_THEME_PRESET_LABELS,
 } from "@restaurant/shared";
+
+import { Badge, Button, Input } from "@restaurant/ui-react";
 
 import { scanAdapter } from "@/platform/scan";
 
@@ -105,14 +107,14 @@ export default function HomePage() {
           </View>
         </View>
         {validMember ? null : (
-          <View
-            className="c-press rounded-full bg-[var(--c-primary)] px-3.5 py-1.5 shadow-sm"
+          <Button
+            size="sm"
+            className="h-auto px-3.5 py-1.5 text-[12px] shadow-sm"
+            loading={authBusy === "login"}
             onClick={() => void loginMember()}
           >
-            <Text className="text-[12px] font-semibold text-[var(--c-on-primary)]">
-              {authBusy === "login" ? "登录中…" : "微信登录"}
-            </Text>
-          </View>
+            {authBusy === "login" ? "登录中…" : "微信登录"}
+          </Button>
         )}
       </View>
 
@@ -132,14 +134,9 @@ export default function HomePage() {
             <Text className="mt-2 block max-w-[250px] text-[13px] leading-relaxed text-[var(--c-text)] opacity-70">
               选择您所在的门店，或直接扫描桌台上的二维码，开始自助点餐
             </Text>
-            <View
-              className="c-press mt-5 inline-flex items-center gap-2 rounded-full bg-[var(--c-primary)] px-5 py-2.5 shadow-lg"
-              onClick={() => void handleScan()}
-            >
-              <Text className="text-[14px] font-semibold text-[var(--c-on-primary)]">
-                扫桌台二维码
-              </Text>
-            </View>
+            <Button className="mt-5 h-auto px-5 py-2.5 text-[14px] shadow-lg" onClick={() => void handleScan()}>
+              扫桌台二维码
+            </Button>
           </View>
         </View>
       </View>
@@ -211,9 +208,9 @@ export default function HomePage() {
                         <Text className="truncate text-[14px] font-semibold">
                           {order.storeName}
                         </Text>
-                        <Text className="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2 py-0.5 text-[10px] text-[var(--c-muted)]">
+                        <Badge variant="secondary" className="shrink-0 px-2 py-0.5 text-[10px] text-muted-foreground">
                           {CONSUMER_ORDER_STATUS_LABELS[order.status]}
-                        </Text>
+                        </Badge>
                       </View>
                       <Text className="mt-1 block truncate text-[12px] text-[var(--c-muted)]">
                         {order.tableNo ? `${order.tableNo} · ` : ""}
@@ -243,7 +240,7 @@ export default function HomePage() {
             onInput={(event) => setKeyword(event.detail.value)}
             placeholder="搜索门店名称或地址"
             confirmType="search"
-            className="w-full bg-transparent text-[14px] text-[var(--c-text)]"
+            className="h-auto w-full border-0 bg-transparent px-0 text-[14px] text-foreground"
           />
         </View>
       </View>
@@ -307,12 +304,13 @@ export default function HomePage() {
                   <View className="min-w-0 flex-1">
                     <View className="flex items-center gap-2">
                       <Text className="truncate text-[15px] font-semibold">{store.name}</Text>
-                      <Text
-                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                      <Badge
+                        variant="secondary"
+                        className="shrink-0 px-2 py-0.5 text-[10px]"
                         style={{ color, background: `${color}18` }}
                       >
                         {CONSUMER_THEME_PRESET_LABELS[store.themePreset]}
-                      </Text>
+                      </Badge>
                     </View>
                     <Text className="mt-1 block truncate text-[12px] text-[var(--c-muted)]">
                       {store.address || "地址待完善"}
