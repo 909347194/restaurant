@@ -36,6 +36,12 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "字段加密密钥须为 32 字节 hex")
     .default(DEV_FIELD_KEY),
+  /** Agent 模型供应商（pi provider 名称） */
+  AI_MODEL_PROVIDER: z.string().default("deepseek"),
+  /** Agent 模型 ID */
+  AI_MODEL_NAME: z.string().default("deepseek-v4-flash"),
+  /** Agent 模型 API Key；生产必填，测试环境可空（注入 fake） */
+  AI_MODEL_API_KEY: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -59,6 +65,11 @@ if (parsed.data.NODE_ENV === "production" && parsed.data.GUEST_JWT_SECRET === "d
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {
   console.error("生产环境必须显式配置 FIELD_ENCRYPTION_KEY，禁止使用默认开发密钥");
+  process.exit(1);
+}
+// 生产环境 Agent 必须配置模型 Key，否则运行时才会失败——提前拦截
+if (parsed.data.NODE_ENV === "production" && !parsed.data.AI_MODEL_API_KEY) {
+  console.error("生产环境必须配置 AI_MODEL_API_KEY，否则 Agent 无法调用模型");
   process.exit(1);
 }
 

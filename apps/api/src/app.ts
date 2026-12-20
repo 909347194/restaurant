@@ -12,6 +12,7 @@ import { corsOrigins, env } from "./core/config/env.js";
 import { errorHandler } from "./core/errors/error.middleware.js";
 import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
+import { agentRouter, guestAgentRouter } from "./modules/agent/agent.index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
@@ -63,6 +64,9 @@ export function createApp(): Express {
   app.use(cookieParser());
   app.use(express.json({ limit: "1mb" }));
   const api = `/api/${API_VERSION}`;
+  // Agent：顾客路由必须先注册，否则 /agent/guest/* 会被员工路由的 authenticate 拦截
+  app.use(`${api}/agent/guest`, guestAgentRouter);
+  app.use(`${api}/agent`, agentRouter);
   app.use(`${api}/auth`, authRouter);
   app.use(`${api}/employees`, employeeRouter);
   app.use(`${api}/consumer`, consumerRouter);

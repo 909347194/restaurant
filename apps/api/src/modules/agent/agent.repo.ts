@@ -1,0 +1,139 @@
+/**
+ * Agent 会话仓储：只服务顾客落库会话（anonymous-first）。
+ * 内部人员会话不落库，见 agent.session.ts。
+ */
+import { and, desc, eq, sql } from "drizzle-orm";
+import { db } from "../../infra/db/client.js";
+import {
+  agentConversations,
+  agentMessages,
+  type AgentConversationRow,
+  type AgentMessageRow,
+  type NewAgentMessageRow,
+} from "./agent.table.js";
+import type { AgentConversationStatus, AgentRole } from "@restaurant/shared";
+
+export interface CreateConversationInput {
+  id: string;
+  guestId: string;
+  storeId: string;
+  agentRole: AgentRole;
+  title: string | null;
+}
+
+export interface AppendMessagesInput {
+  conversationId: string;
+  /** 从该 seq 之后开始写 */
+  startSeq: number;
+  messages: Array<{ role: string; content: unknown; toolName?: string | null }>;
+}
+
+/** 创建顾客会话 */
+export async function createConversation(input: CreateConversationInput): Promise<AgentConversationRow> {
+  const [row] = await db
+    .insert(agentConversations)
+    .values({
+      id: input.id,
+      actorType: "CUSTOMER",
+      guestId: input.guestId,
+      storeId: input.storeId,
+      agentRole: input.agentRole,
+      title: input.title,
+      status: "ACTIVE",
+    })
+    .returning();
+  return row!;
+}
+
+/** 按 ID + guestId 读取（顾客只能读自己 guestId 的会话） */
+export async function findConversationById(
+  id: string,
+  guestId: string,
+): Promise<AgentConversationRow | null> {
+  const [row] = await db
+    .select()
+    .from(agentConversations)
+    .where(and(eq(agentConversations.id, id), eq(agentConversations.guestId, guestId)))
+    .limit(1);
+  return row ?? null;
+}
+
+/** 列出顾客会话（强制 guestId 过滤 + 分页） */
+export async function listConversationsByGuest(
+  guestId: string,
+  limit: number,
+  offset: number,
+): Promise<AgentConversationRow[]> {
+  return db
+    .select()
+    .from(agentConversations)
+    .where(eq(agentConversations.guestId, guestId))
+    .orderBy(desc(agentConversations.updatedAt))
+    .limit(limit)
+    .offset(offset);
+}
+
+/** 顾客会话总数（分页 total，与列表同 guestId 过滤条件） */
+export async function countConversationsByGuest(guestId: string): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(agentConversations)
+    .where(eq(agentConversations.guestId, guestId));
+  return row?.count ?? 0;
+}
+
+/** 读取会话消息（按 seq 升序，可选上限=最近 N 条） */
+export async function listMessages(
+  conversationId: string,
+  lastN?: number,
+): Promise<AgentMessageRow[]> {
+  const base = db
+    .select()
+    .from(agentMessages)
+    .where(eq(agentMessages.conversationId, conversationId))
+    .orderBy(desc(agentMessages.seq));
+  const rows = lastN ? await base.limit(lastN) : await base;
+  return rows.reverse();
+}
+
+/** 追加消息并更新会话计数/时间（事务化，保证 seq 与计数一致） */
+export async function appendMessages(input: AppendMessagesInput): Promise<number> {
+  const values: NewAgentMessageRow[] = input.messages.map((m, i) => ({
+    conversationId: input.conversationId,
+    seq: input.startSeq + i + 1,
+    role: m.role,
+    content: m.content as NewAgentMessageRow["content"],
+    toolName: m.toolName ?? null,
+  }));
+  if (values.length === 0) return input.startSeq;
+  await db.transaction(async (tx) => {
+    await tx.insert(agentMessages).values(values);
+    await tx
+      .update(agentConversations)
+      .set({
+        messageCount: input.startSeq + values.length,
+        lastMessageAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(agentConversations.id, input.conversationId));
+  });
+  return input.startSeq + values.length;
+}
+
+/** 更新会话标题（首条消息截断） */
+export async function updateTitle(id: string, title: string): Promise<void> {
+  await db
+    .update(agentConversations)
+    .set({ title, updatedAt: new Date() })
+    .where(eq(agentConversations.id, id));
+}
+
+/** 归档会话（软删，保留历史） */
+export async function archiveConversation(id: string, guestId: string): Promise<boolean> {
+  const rows = await db
+    .update(agentConversations)
+    .set({ status: "ARCHIVED" as AgentConversationStatus, updatedAt: new Date() })
+    .where(and(eq(agentConversations.id, id), eq(agentConversations.guestId, guestId)))
+    .returning({ id: agentConversations.id });
+  return rows.length > 0;
+}

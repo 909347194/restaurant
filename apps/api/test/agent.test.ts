@@ -1,0 +1,373 @@
+/**
+ * 集成测试：Agent 后端——角色驱动的上下文与工具、顾客落库、内部不落库、越权隔离。
+ *
+ * 策略：注入 fake AgentFactory，跳过真实 LLM 调用；身份通过 ALS 注入；
+ * 顾客会话落库走真实 PostgreSQL 测试库（restaurant_test）。
+ * 重点不是「能对话」，而是证明安全边界：角色/门店/归属由服务端推导，客户端无法越权。
+ */
+import { randomUUID } from "node:crypto";
+import request from "supertest";
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  AGENT_CONTEXT_DEFAULTS,
+  AGENT_UI_ACTIONS,
+  ERROR_CODES,
+  ROLE_CODES,
+  type AgentRole,
+} from "@restaurant/shared";
+import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import { createApp } from "../src/app.js";
+import { als } from "../src/core/context/als.js";
+import { BusinessError } from "../src/core/errors/business.error.js";
+import { pool } from "../src/infra/db/client.js";
+import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
+import { createToolsForRole } from "../src/modules/agent/agent.tools.js";
+import { resolveAgentRole } from "../src/modules/agent/agent.role-config.js";
+import { createAgentService } from "../src/modules/agent/agent.instance.js";
+import type { AgentFactory, AgentFactoryInput, AgentLike } from "../src/modules/agent/agent.types.js";
+
+const app = createApp();
+const SUPER_PASSWORD = "Admin@123456";
+let storeId = "";
+let superToken = "";
+let superEmployeeNo = "";
+let seq = 0;
+
+function auth(token: string) {
+  return { Authorization: `Bearer ${token}` };
+}
+
+async function login(employeeNo: string, password: string): Promise<string> {
+  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+  if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
+  return res.body.data.accessToken as string;
+}
+
+function employeeCtx(roles: string[], userId = "u-test", extra: Record<string, unknown> = {}) {
+  return {
+    requestId: "test",
+    identityType: "employee" as const,
+    userId,
+    roles: roles as never,
+    ...extra,
+  };
+}
+
+function customerCtx(guestId: string, sid = "guest-session") {
+  return {
+    requestId: "test",
+    identityType: "customer" as const,
+    guestId,
+    guestSessionId: sid,
+    storeId,
+  };
+}
+
+/** 记录每次工厂调用，便于断言工具裁剪与 windowSize */
+interface FactorySpy {
+  calls: AgentFactoryInput[];
+  lastAgent: AgentLike | undefined;
+}
+
+/**
+ * 构造 fake AgentFactory：
+ * - prompt() 追加 user + assistant 消息到 state.messages；
+ * - 触发 message_update(text_delta) → onDelta，触发 agent_end → UI Action 捕获；
+ * - 支持注入「上一轮历史」以验证窗口裁剪与落库。
+ */
+function makeFakeFactory(spy: FactorySpy, opts: { uiAction?: boolean; reply?: string } = {}): AgentFactory {
+  return (input) => {
+    spy.calls.push(input);
+    const messages: AgentMessage[] = [...input.history];
+    const subs: Array<(e: AgentEvent) => void> = [];
+    const agent: AgentLike = {
+      state: { messages },
+      subscribe(fn) {
+        subs.push(fn);
+        return () => {
+          const i = subs.indexOf(fn);
+          if (i >= 0) subs.splice(i, 1);
+        };
+      },
+      async prompt(text) {
+        const userMsg = { role: "user" as const, content: text };
+        const reply = opts.reply ?? "测试回复";
+        const assistantMsg = {
+          role: "assistant" as const,
+          content: [{ type: "text" as const, text: reply }],
+        };
+        messages.push(userMsg, assistantMsg);
+        for (const sub of subs) {
+          sub({
+            type: "message_update",
+            message: assistantMsg,
+            assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: reply, partial: assistantMsg },
+          } as AgentEvent);
+        }
+        if (opts.uiAction) {
+          // 真实 pi 会把 toolResult 加入 state.messages，fake 同样模拟
+          const toolResult = {
+            role: "toolResult" as const,
+            toolCallId: "tc-1",
+            toolName: "search_store_menu",
+            content: [{ type: "text" as const, text: "ok" }],
+            isError: false,
+            details: {
+              _uiAction: {
+                type: AGENT_UI_ACTIONS[0],
+                payload: { items: [{ name: "测试菜" }] },
+              },
+              secret: "should-be-stripped",
+            },
+          } as AgentMessage;
+          messages.push(toolResult);
+        }
+        for (const sub of subs) sub({ type: "agent_end", messages: [...messages] } as AgentEvent);
+      },
+    };
+    spy.lastAgent = agent;
+    return agent;
+  };
+}
+
+function newService(factory: AgentFactory) {
+  return createAgentService({
+    modelConfig: { provider: "deepseek", modelName: "deepseek-v4-flash", apiKey: "test" },
+    model: { id: "fake-model" } as never,
+    agentFactory: factory,
+  });
+}
+
+beforeAll(async () => {
+  await pool.query(
+    "TRUNCATE TABLE agent_messages, agent_conversations, order_adjustment_items, order_adjustments, order_items, orders, store_goods, goods_scope, goods, categories, stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE",
+  );
+  const hq = await seedHq();
+  const seeded = await seedSuperAdmin();
+  superEmployeeNo = seeded.employeeNo;
+  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [superEmployeeNo]);
+  superToken = await login(superEmployeeNo, SUPER_PASSWORD);
+
+  const unit = await request(app)
+    .post("/api/v1/store/org-units")
+    .set(auth(superToken))
+    .send({ code: "AGENT_TEST_STORE", name: "Agent测试店", type: "STORE", parentId: hq.id });
+  expect(unit.status).toBe(201);
+  const store = await request(app)
+    .post("/api/v1/store/stores")
+    .set(auth(superToken))
+    .send({ orgUnitId: unit.body.data.id });
+  expect(store.status).toBe(201);
+  storeId = store.body.data.id as string;
+});
+
+describe("resolveAgentRole 角色推导", () => {
+  it("顾客恒为 customer", async () => {
+    const role = await als.run(customerCtx("g-role"), () => resolveAgentRole());
+    expect(role).toBe("customer");
+  });
+
+  it("超管 > 财务 > 门店职能线优先级固定", async () => {
+    expect(
+      await als.run(employeeCtx([ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE]), () => resolveAgentRole()),
+    ).toBe("super_admin");
+    expect(await als.run(employeeCtx([ROLE_CODES.FINANCE]), () => resolveAgentRole())).toBe("finance");
+    expect(await als.run(employeeCtx([ROLE_CODES.STAFF]), () => resolveAgentRole())).toBe("staff");
+  });
+
+  it("无角色身份 fail-close 拒绝", () => {
+    expect(() => als.run(employeeCtx([]), () => resolveAgentRole())).toThrowError(
+      expect.objectContaining({ bizCode: ERROR_CODES.FORBIDDEN, httpStatus: 403 }),
+    );
+  });
+});
+
+describe("createToolsForRole 能力裁剪", () => {
+  it("每类角色只拿到自己的工具集，未知角色为空", () => {
+    const names = (role: AgentRole) => createToolsForRole(role).map((t: AgentTool) => t.name);
+    expect(names("customer")).toEqual(["search_store_menu"]);
+    expect(names("staff")).toEqual(expect.arrayContaining(["list_store_dishes", "get_store_sales"]));
+    expect(names("staff")).not.toContain("get_store_comparison");
+    expect(names("finance")).toEqual(expect.arrayContaining(["get_store_comparison", "get_sales_trend"]));
+    expect(names("finance")).not.toContain("list_store_dishes");
+    expect(names("super_admin")).toContain("get_store_sales");
+    expect(names("unknown_role" as AgentRole)).toEqual([]);
+  });
+});
+
+describe("chat 落库与上下文策略", () => {
+  it("顾客会话落库：会话头 + 消息写入，窗口策略为 persist", async () => {
+    seq += 1;
+    const guestId = `g-persist-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy, { uiAction: true }));
+
+    const result = await als.run(customerCtx(guestId), () =>
+      service.chat({ sessionId: sid, message: "有什么菜" }),
+    );
+
+    expect(result.agentRole).toBe("customer");
+    expect(result.messages.length).toBeGreaterThan(0);
+    expect(result.uiActions?.[0]?.type).toBe(AGENT_UI_ACTIONS[0]);
+    expect(spy.calls[0]?.windowSize).toBe(AGENT_CONTEXT_DEFAULTS.WINDOW_SIZE);
+
+    const conv = await pool.query("SELECT * FROM agent_conversations WHERE id = $1", [sid]);
+    expect(conv.rows).toHaveLength(1);
+    expect(conv.rows[0].guest_id).toBe(guestId);
+    expect(conv.rows[0].store_id).toBe(storeId);
+    expect(conv.rows[0].actor_type).toBe("CUSTOMER");
+    const msgs = await pool.query("SELECT * FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
+    expect(msgs.rows.length).toBeGreaterThanOrEqual(2);
+    expect(msgs.rows[0].role).toBe("user");
+  });
+
+  it("内部人员对话不落库，且窗口策略 persist=false", async () => {
+    seq += 1;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy));
+
+    const result = await als.run(employeeCtx([ROLE_CODES.FINANCE], `u-internal-${seq}`), () =>
+      service.chat({ sessionId: sid, message: "看下报表" }),
+    );
+
+    expect(result.agentRole).toBe("finance");
+    const conv = await pool.query("SELECT * FROM agent_conversations WHERE id = $1", [sid]);
+    expect(conv.rows).toHaveLength(0);
+    // 内部会话只进内存缓存
+    expect(spy.lastAgent).toBeDefined();
+  });
+
+  it("顾客下一轮从库加载历史（同一 sessionId 续接）", async () => {
+    seq += 1;
+    const guestId = `g-continue-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy));
+
+    await als.run(customerCtx(guestId), () => service.chat({ sessionId: sid, message: "第一轮" }));
+    await als.run(customerCtx(guestId), () => service.chat({ sessionId: sid, message: "第二轮" }));
+
+    // 第二次工厂调用收到的 history 应包含第一轮消息（来自库，非内存）
+    expect(spy.calls).toHaveLength(2);
+    expect(spy.calls[1]!.history.length).toBeGreaterThanOrEqual(2);
+    const msgs = await pool.query("SELECT * FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
+    expect(msgs.rows.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("越权与隔离", () => {
+  it("顾客只能读自己 guestId 的会话，他人会话返回 404", async () => {
+    seq += 1;
+    const ownerGuest = `g-owner-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy));
+    await als.run(customerCtx(ownerGuest), () => service.chat({ sessionId: sid, message: "建会话" }));
+
+    // 同门店、不同 guestId：不得读取
+    const otherCtx = { ...customerCtx(`g-other-${seq}`), storeId };
+    await expect(
+      als.run(otherCtx, () => service.getSession(sid)),
+    ).rejects.toMatchObject({ bizCode: ERROR_CODES.NOT_FOUND, httpStatus: 404 });
+  });
+
+  it("顾客会话强制绑定令牌门店，不可用客户端参数越店", async () => {
+    seq += 1;
+    const guestId = `g-store-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy));
+    const ctx = customerCtx(guestId);
+    // 即便注入了 scopeStoreIds 干扰，顾客 scope 也只认 storeId
+    await als.run({ ...ctx, scopeStoreIds: ["other-store"] }, () =>
+      service.chat({ sessionId: sid, message: "点菜" }),
+    );
+    const conv = await pool.query("SELECT store_id FROM agent_conversations WHERE id = $1", [sid]);
+    expect(conv.rows[0].store_id).toBe(storeId);
+  });
+
+  it("内部人员不允许查询落库会话历史", async () => {
+    seq += 1;
+    const service = newService(makeFakeFactory({ calls: [], lastAgent: undefined }));
+    await expect(
+      als.run(employeeCtx([ROLE_CODES.FINANCE], `u-hist-${seq}`), () => service.getSession("any")),
+    ).rejects.toMatchObject({ bizCode: ERROR_CODES.FORBIDDEN, httpStatus: 403 });
+  });
+});
+
+describe("SSE / 路由鉴权隔离", () => {
+  it("顾客令牌与员工令牌不可互用：员工令牌打顾客路由被拒", async () => {
+    const res = await request(app)
+      .post("/api/v1/agent/guest/chat")
+      .set(auth(superToken))
+      .send({ sessionId: "s-x", message: "hi" });
+    expect(res.status).toBe(401);
+  });
+
+  it("顾客路由缺少令牌被拒 401", async () => {
+    const res = await request(app)
+      .post("/api/v1/agent/guest/chat")
+      .send({ sessionId: "s-x", message: "hi" });
+    expect(res.status).toBe(401);
+  });
+
+  it("员工路由缺少令牌被拒 401", async () => {
+    const res = await request(app)
+      .post("/api/v1/agent/chat")
+      .send({ sessionId: "s-x", message: "hi" });
+    expect(res.status).toBe(401);
+  });
+
+  it("入参非法（空消息）被 schema 拦为 400", async () => {
+    const res = await request(app)
+      .post("/api/v1/agent/chat")
+      .set(auth(superToken))
+      .send({ sessionId: "s-x", message: "" });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(ERROR_CODES.VALIDATION_FAILED);
+  });
+
+  it("未改密员工访问 Agent 业务接口被硬拦 403", async () => {
+    const created = await request(app)
+      .post("/api/v1/employees")
+      .set(auth(superToken))
+      .send({
+        name: "未改密员工",
+        phone: `139${String(Date.now()).slice(-8)}`,
+        roles: [ROLE_CODES.STAFF],
+        storeId,
+        hireDate: "2026-01-01",
+        monthlySalary: 5000,
+        initialPassword: "Init@123456",
+      });
+    expect(created.status).toBe(201);
+    const firstToken = await login(created.body.data.employeeNo, "Init@123456");
+    const res = await request(app)
+      .post("/api/v1/agent/chat")
+      .set(auth(firstToken))
+      .send({ sessionId: "s-x", message: "hi" });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("UI Action 与持久化细节", () => {
+  it("toolResult 落库只保留 _uiAction、剥离其他 details", async () => {
+    seq += 1;
+    const guestId = `g-detail-${seq}`;
+    const sid = randomUUID();
+    const spy: FactorySpy = { calls: [], lastAgent: undefined };
+    const service = newService(makeFakeFactory(spy, { uiAction: true }));
+    await als.run(customerCtx(guestId), () => service.chat({ sessionId: sid, message: "展示" }));
+
+    const msgs = await pool.query(
+      "SELECT * FROM agent_messages WHERE conversation_id = $1 AND role = 'toolResult'",
+      [sid],
+    );
+    expect(msgs.rows).toHaveLength(1);
+    const details = msgs.rows[0].content;
+    // 内容里应只含精简后的结构，不含其它 details 字段
+    expect(JSON.stringify(details)).not.toContain("secret");
+  });
+});

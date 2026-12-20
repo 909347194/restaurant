@@ -14,3 +14,4 @@ export * from "./print.js";
 export * from "./settlement.js";
 export * from "./rbac.js";
 export * from "./operation-log.js";
+export * from "./agent.js";

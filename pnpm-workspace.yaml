@@ -10,3 +10,5 @@ allowBuilds:
   esbuild: true
   msgpackr-extract: true
   vue-demi: true
+  '@google/genai': true
+  protobufjs: true
