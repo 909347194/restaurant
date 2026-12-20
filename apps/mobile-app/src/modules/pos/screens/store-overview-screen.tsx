@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Armchair, RefreshCw, Users } from "lucide-react-native";
 
@@ -9,12 +9,13 @@ import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
 import { PendingFeature } from "@/src/core/ui/pending-feature";
-import { featureState } from "@/src/core/features/availability";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
 import { useStoreName } from "@/src/modules/profile/api";
 import { formatMoney } from "@/src/shared/format/money";
 import { posApi, posKeys } from "../api";
+import { TableDetailSheet, type SelectedTable } from "../components/table-detail-sheet";
+import { formatDuration } from "../lib/format";
 
 type Occupancy = "IDLE" | "OCCUPIED" | "TO_CLEAR";
 
@@ -36,22 +37,17 @@ const OCCUPANCY_DOT: Record<Occupancy, string> = {
   TO_CLEAR: "#C76005",
 };
 
-/** 开台时长：不足 1 小时只显示分钟，超过则 `1h20m`（前台喊"这桌坐了多久"时按这个口径） */
-function formatDuration(fromIso: string, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - new Date(fromIso).getTime()) / 60_000));
-  if (minutes < 60) return `${minutes} 分钟`;
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
-}
-
 /**
- * 门店（底部第 2 格）：本店现场大盘，参照前台收银台的"一眼看清"信息结构。
+ * 门店（底部第 2 格）：本店现场大盘 + 现场作业台，参照前台收银台的"一眼看清"信息结构。
  *
- * 给谁用：店长/经理巡场、服务员找空桌、老板在外面看一眼店里现在怎么样。
- * 只回答四个问题：**还有几张空桌 / 几桌在吃 / 几桌待清 / 还有多少钱没收**。
+ * 给谁用：店长/经理巡场、服务员找空桌/开台/收款、老板在外面看一眼店里现在怎么样。
+ * 大盘只回答四个问题：**还有几张空桌 / 几桌在吃 / 几桌待清 / 还有多少钱没收**。
+ * 数据来自桌台档案 + 桌会话两个接口，金额由服务端按订单快照汇总，App 只做求和与展示。
  *
- * 数据全部来自两个只读接口（桌台档案 + 桌会话），金额由服务端按订单快照汇总，
- * App 只做求和与展示；开台/代客点单/收款等写操作留给后续里程碑（页内如实标注）。
- * 桌面端（desktop-cashier）仍是正式收银台，这里是"移动巡场视图"，不是第二套收银系统。
+ * 点桌卡打开「桌台详情浮层」（TableDetailSheet）：开台 / 看单 / 逐单收款 / 结账 / 清台 / 重新开台，
+ * 全部走现有员工接口，权限按前厅（pos:floor:write）与收银（pos:cashier:write）门控；
+ * 代客点单与加菜不在这里做——走底部「点单」Tab 的员工入口（方案设计中）。
+ * 桌面端（desktop-cashier）仍是正式收银台，这里是"移动现场台"，用的同一份数据与同一套接口。
  */
 export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const user = useSessionStore((state) => state.user);
@@ -60,6 +56,7 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
   const allowed = Boolean(storeId) && canUsePos(user, "floor");
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
 
   const tablesQuery = useQuery({
     queryKey: posKeys.tables(storeId ?? "none"),
@@ -130,6 +127,17 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
     }
     return [...grouped.entries()].map(([zone, items]) => ({ zone, items }));
   }, [metrics]);
+
+  // 浮层跟着列表数据走：开台/结账/清台后列表刷新，浮层自动切到对应状态（清台后由浮层自己关闭）
+  const selectedTable: SelectedTable | null = useMemo(() => {
+    if (!selectedTableId) return null;
+    const table = metrics.tables.find((t) => t.id === selectedTableId);
+    if (!table) return null;
+    return { id: table.id, name: table.name, zone: table.zone, capacity: table.capacity };
+  }, [metrics.tables, selectedTableId]);
+  const selectedSessionId = selectedTableId
+    ? (metrics.byTable.get(selectedTableId)?.id ?? null)
+    : null;
 
   const occupancyOf = (session: { status: string } | undefined): Occupancy => {
     if (!session) return "IDLE";
@@ -307,14 +315,7 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
                         key={item.id}
                         accessibilityRole="button"
                         accessibilityLabel={`${item.name} ${OCCUPANCY_TEXT[occupancy]}`}
-                        onPress={() =>
-                          Alert.alert(
-                            `${item.name} · ${OCCUPANCY_TEXT[occupancy]}`,
-                            session
-                              ? `${session.partySize} 人 · 开台 ${formatDuration(session.openedAt, now)}\n累计 ${formatMoney(session.totalAmount)}，未收 ${formatMoney(session.unpaidAmount)}\n\n代客加菜/移动结账在下一里程碑接入（接口已就绪），正式收银仍在桌面端。`
-                              : `空闲 · ${item.capacity} 座\n\n开台与代客点单在下一里程碑接入（接口已就绪：POST /table-sessions、POST /orders）。`,
-                          )
-                        }
+                        onPress={() => setSelectedTableId(item.id)}
                         className={`w-[48.5%] rounded-2xl border p-3.5 active:opacity-85 ${OCCUPANCY_CARD[occupancy]}`}
                       >
                         <View className="flex-row items-center justify-between">
@@ -364,22 +365,24 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
             );
           })}
 
-          <View className="mt-5">
-            <PendingFeature
-              title="开台、代客加菜与移动结账"
-              state={featureState("posOrdering")}
-              className="mt-0"
-            />
-          </View>
-
-          <View className="bg-muted/70 mt-3 rounded-2xl p-4">
+          <View className="bg-muted/70 mt-5 rounded-2xl p-4">
             <Text className="text-muted-foreground text-[12px] leading-5">
-              这里是巡场视图：桌态与金额来自收银台同一份数据（每 30 秒自动刷新）。
+              点桌卡进入现场作业：空闲桌可开台，用餐中可看单、逐单收款、结账，待清台可清台或重新开台。
+              桌态与金额与收银台是同一份数据（每 30 秒自动刷新）；代客点单 / 加菜走底部「点单」Tab。
               正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。
             </Text>
           </View>
         </View>
       </ScrollView>
+
+      <TableDetailSheet
+        visible={selectedTable !== null}
+        table={selectedTable}
+        sessionId={selectedSessionId}
+        storeId={storeId}
+        now={now}
+        onClose={() => setSelectedTableId(null)}
+      />
     </Screen>
   );
 }

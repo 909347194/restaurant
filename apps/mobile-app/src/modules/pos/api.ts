@@ -1,5 +1,6 @@
 import type {
   CreateOrderInput,
+  CreateTableSessionInput,
   DiningTable,
   ListTableSessionsQuery,
   Order,
@@ -28,7 +29,12 @@ export const posApi = {
   sessions: (query: ListTableSessionsQuery) =>
     http.get<TableSession[]>("/table-sessions", { params: encodeQuery({ ...query }) }),
 
+  /** 会话详情：带 orders（含行快照与售后记录），收款/结账前展示"这桌点了什么"用 */
   sessionDetail: (id: string) => http.get<TableSession>(`/table-sessions/${id}`),
+
+  /** 开台：partySize 1–99，后端校验桌台启用且无占用会话（同桌已有会话返回 409） */
+  createSession: (input: CreateTableSessionInput) =>
+    http.post<TableSession>("/table-sessions", input),
 
   /** 门店在售菜品（点单用）：只读，价格与沽清状态由后端按门店下发 */
   storeGoods: (storeId: string, params: Record<string, unknown> = {}) =>
@@ -45,11 +51,15 @@ export const posApi = {
 
   /** 清台：SETTLED → CLOSED */
   closeSession: (id: string) => http.post<TableSession>(`/table-sessions/${id}/close`),
+
+  /** 结账后加菜：SETTLED → OPEN（需重新收款 + 结账；已清台不可重开） */
+  reopenSession: (id: string) => http.post<TableSession>(`/table-sessions/${id}/reopen`),
 };
 
 export const posKeys = {
   all: ["pos"] as const,
   tables: (storeId: string) => [...posKeys.all, "tables", storeId] as const,
   sessions: (storeId: string) => [...posKeys.all, "sessions", storeId] as const,
+  sessionDetail: (id: string) => [...posKeys.all, "session-detail", id] as const,
   storeGoods: (storeId: string) => [...posKeys.all, "goods", storeId] as const,
 };
