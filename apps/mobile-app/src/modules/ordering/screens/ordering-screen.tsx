@@ -22,7 +22,7 @@ type OrderingStage = { kind: "idle" } | { kind: "scanning" } | { kind: "ordering
  * 因此菜单、规格加价、共享购物车、本桌订单与顾客扫桌码看到的是同一份实现、同一份数据，
  * 样式与业务改版也不需要重新发版 App。App 内不复制第二套点单 UI。
  *
- * 注意：员工「代客点单 / 收银」不在这里，走工作台的「桌台」入口（员工令牌 + POS 接口）。
+ * 注意：员工「代客点单 / 收银」不在这里，走底部「门店」页的现场入口（员工令牌 + POS 接口）。
  */
 export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const [stage, setStage] = useState<OrderingStage>({ kind: "idle" });
@@ -101,7 +101,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
           <Icon as={ShieldCheck} size={14} className="text-muted-foreground mt-0.5" />
           <Text variant="muted" className="flex-1 text-xs leading-5">
             扫码后进入顾客点单页：游客身份只在该页面内有效，不会读取或影响你的员工登录状态。
-            员工代客点单 / 结账请走工作台的「桌台」入口。
+            员工代客点单 / 结账请走底部「门店」页的现场入口。
           </Text>
         </View>
 
