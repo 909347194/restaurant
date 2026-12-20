@@ -12,6 +12,7 @@ import {
   type DesktopApi,
   type TestPrintResult,
 } from "@ipc/ipc";
+import { appendLocalAudit, clearLocalAudit, listLocalAudit } from "./utils/local-audit";
 
 const offlineStatus: BridgeStatus = {
   configured: false,
@@ -65,6 +66,11 @@ const browserFallback: DesktopApi = {
     minimize: async () => undefined,
     toggleMaximize: async () => undefined,
     close: async () => undefined,
+  },
+  audit: {
+    list: () => listLocalAudit(),
+    append: (entry) => appendLocalAudit(entry),
+    clear: (operator) => clearLocalAudit(operator),
   },
 };
 

@@ -35,6 +35,7 @@ import { normalizeBridgeConfig } from "./print-bridge/config";
 import { PrintBridge } from "./print-bridge";
 import { AuthSession } from "./services/auth-session";
 import { BridgeConfigStore } from "./services/config-store";
+import { LocalAuditStore } from "./services/local-audit-store";
 import { checkForUpdatesNow, installUpdateNow, setupUpdater } from "./services/updater";
 
 declare const __API_BASE_URL__: string;
@@ -48,6 +49,7 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let bridge: PrintBridge | null = null;
 let authSession: AuthSession | null = null;
+let localAudit: LocalAuditStore | null = null;
 let isQuitting = false;
 let displaySleepBlockerId: number | null = null;
 let rendererUrl = APP_ORIGIN;
@@ -394,6 +396,23 @@ function sanitizeBridgeInput(raw: unknown): BridgeConfigInput {
   return normalized;
 }
 
+/** 本机留痕入参清洗：只接受字符串字段，长度截断（存储层还会再 clamp 一次） */
+function sanitizeAuditInput(raw: unknown): {
+  action: string;
+  detail: string;
+  operator: string;
+  storeId?: string;
+} {
+  if (!raw || typeof raw !== "object") throw new Error("留痕入参不合法");
+  const input = raw as Record<string, unknown>;
+  return {
+    action: typeof input.action === "string" ? input.action : "",
+    detail: typeof input.detail === "string" ? input.detail : "",
+    operator: typeof input.operator === "string" ? input.operator : "",
+    ...(typeof input.storeId === "string" ? { storeId: input.storeId } : {}),
+  };
+}
+
 function getAutoLaunch(): boolean {
   return app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin;
 }
@@ -418,6 +437,10 @@ function registerIpcHandlers(): void {
   const requireAuth = (): AuthSession => {
     if (!authSession) throw new Error("会话服务尚未启动");
     return authSession;
+  };
+  const requireAudit = (): LocalAuditStore => {
+    if (!localAudit) throw new Error("本机留痕服务尚未启动");
+    return localAudit;
   };
 
   /** 白名单 IPC 再加一层来源校验：只接受本应用渲染层调用 */
@@ -469,6 +492,13 @@ function registerIpcHandlers(): void {
 
   handle(IPC_CHANNELS.updaterCheck, () => checkForUpdatesNow());
   handle(IPC_CHANNELS.updaterInstall, () => installUpdateNow());
+
+  // 本机操作留痕：主进程落盘（userData/local-audit.json），渲染层只能追加/清空，不能改文件
+  handle(IPC_CHANNELS.auditList, () => requireAudit().list());
+  handle(IPC_CHANNELS.auditAppend, (_e, input) => requireAudit().append(sanitizeAuditInput(input)));
+  handle(IPC_CHANNELS.auditClear, (_e, operator) =>
+    requireAudit().clear(typeof operator === "string" ? operator : ""),
+  );
 }
 
 // ---------- 会话加固（CSP + refresh cookie 捕获） ----------
@@ -523,6 +553,7 @@ app.whenReady().then(async () => {
     getServerUrl: () => serverUrl,
     warn: (message) => log.warn(message),
   });
+  localAudit = new LocalAuditStore();
   hardenSession();
 
   bridge = new PrintBridge({

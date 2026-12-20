@@ -1,30 +1,25 @@
 /**
  * 本机操作留痕（仅用于「本机硬件」类配置，不改变服务端数据）：
- * - 落 localStorage（Electron 下即 userData 持久化），存储不可用时降级到内存；
- * - 环形上限 MAX_ENTRIES，避免长期装机把本地存储撑爆；
- * - 与服务端 operation_logs 分工：服务端只记会影响钱/库存/对外状态的关键动作，
- *   本机硬件（打印机绑定、测试打印、清空本机历史、开机自启…）记在这里，页面可查。
- * 注意：本机清缓存/重装会丢失记录，不用于资金审计；资金操作一律走服务端双人日志。
+ * - 桌面端（Electron）走主进程 IPC，落 userData/local-audit.json：清渲染层缓存/重装不丢，
+ *   渲染层无法直接改写文件；时间由主进程生成，不信任渲染层时钟；
+ * - 纯浏览器调试（vite dev）无主进程：降级 localStorage（存储不可用再降级内存）；
+ * - 环形上限 MAX_ENTRIES，避免长期装机撑爆存储；
+ * - 与服务端 operation_logs 分工：影响钱/库存/对外状态的关键动作走服务端双人日志，
+ *   本机硬件（打印机绑定、测试打印、清空本机历史、开机自启…）记在这里，设置页可查。
  */
+import type { LocalAuditAppendInput, LocalAuditEntry } from "@ipc/ipc";
 
-export interface LocalAuditEntry {
-  /** ISO 时间戳 */
-  at: string;
-  /** 动作名，如「保存打印桥配置」 */
-  action: string;
-  /** 动作详情（脱敏：不留打印机地址等敏感字段） */
-  detail: string;
-  /** 操作人身份快照（工号或姓名） */
-  operator: string;
-  /** 操作所处门店（可选） */
-  storeId?: string;
-}
+export type { LocalAuditEntry, LocalAuditAppendInput } from "@ipc/ipc";
 
 const STORAGE_KEY = "pos_local_audit";
 const MAX_ENTRIES = 100;
 
 /** localStorage 不可用时的内存兜底（浏览器隐私模式 / 主进程禁存储） */
 let memoryFallback: LocalAuditEntry[] | null = null;
+
+function desktopAudit(): NonNullable<Window["posDesktop"]>["audit"] | null {
+  return typeof window !== "undefined" && window.posDesktop ? window.posDesktop.audit : null;
+}
 
 function read(): LocalAuditEntry[] {
   let raw: string | null;
@@ -67,10 +62,7 @@ function isEntry(value: unknown): value is LocalAuditEntry {
   );
 }
 
-/** 追加一条本机操作记录，返回当前完整列表（新→旧） */
-export function appendLocalAudit(
-  entry: Omit<LocalAuditEntry, "at"> & { at?: string },
-): LocalAuditEntry[] {
+function appendLocal(entry: LocalAuditAppendInput): LocalAuditEntry[] {
   const record: LocalAuditEntry = {
     at: entry.at ?? new Date().toISOString(),
     action: entry.action,
@@ -83,13 +75,24 @@ export function appendLocalAudit(
   return [...next].reverse();
 }
 
+/** 追加一条本机操作记录，返回当前完整列表（新→旧） */
+export async function appendLocalAudit(entry: LocalAuditAppendInput): Promise<LocalAuditEntry[]> {
+  const api = desktopAudit();
+  if (api) return api.append(entry);
+  return appendLocal(entry);
+}
+
 /** 读取本机操作记录（新→旧） */
-export function listLocalAudit(): LocalAuditEntry[] {
+export async function listLocalAudit(): Promise<LocalAuditEntry[]> {
+  const api = desktopAudit();
+  if (api) return api.list();
   return [...read()].reverse();
 }
 
 /** 清空本机操作记录；清空动作本身留一条系统记录，避免掩盖痕迹 */
-export function clearLocalAudit(operator: string): LocalAuditEntry[] {
+export async function clearLocalAudit(operator: string): Promise<LocalAuditEntry[]> {
+  const api = desktopAudit();
+  if (api) return api.clear(operator);
   write([]);
-  return appendLocalAudit({ action: "清空本机操作留痕", detail: "此前记录已删除", operator });
+  return appendLocal({ action: "清空本机操作留痕", detail: "此前记录已删除", operator });
 }

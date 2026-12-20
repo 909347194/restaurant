@@ -29,7 +29,31 @@ export const IPC_CHANNELS = {
   updaterCheck: "updater:check",
   updaterInstall: "updater:install",
   updaterDownloaded: "updater:downloaded",
+  auditList: "audit:list",
+  auditAppend: "audit:append",
+  auditClear: "audit:clear",
 } as const;
+
+/**
+ * 本机操作留痕条目（仅「本机硬件」类配置，不改变服务端数据）：
+ * 主进程落盘（userData/local-audit.json），清缓存/重装不丢、渲染层无法直接改写文件；
+ * 资金操作仍走服务端双人日志（operation_logs），不在此列。
+ */
+export interface LocalAuditEntry {
+  /** ISO 时间戳 */
+  at: string;
+  /** 动作名，如「保存打印桥配置」 */
+  action: string;
+  /** 动作详情（脱敏：不留打印机地址等敏感字段） */
+  detail: string;
+  /** 操作人身份快照（姓名/工号） */
+  operator: string;
+  /** 操作所处门店（可选） */
+  storeId?: string;
+}
+
+/** 追加留痕入参：时间由主进程补齐（客户端时间不可信） */
+export type LocalAuditAppendInput = Omit<LocalAuditEntry, "at"> & { at?: string };
 
 /** 打印桥本机配置（凭证不入配置：由主进程会话服务持有 refresh token） */
 export interface BridgeConfig {
@@ -147,6 +171,12 @@ export interface DesktopApi {
     check: () => Promise<{ available: boolean; version?: string }>;
     install: () => Promise<void>;
     onUpdate: (listener: (info: UpdateInfo) => void) => () => void;
+  };
+  /** 本机操作留痕（主进程落盘，清缓存/重装不丢；返回均为新→旧） */
+  audit: {
+    list: () => Promise<LocalAuditEntry[]>;
+    append: (entry: LocalAuditAppendInput) => Promise<LocalAuditEntry[]>;
+    clear: (operator: string) => Promise<LocalAuditEntry[]>;
   };
   window: {
     minimize: () => Promise<void>;

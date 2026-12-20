@@ -41,7 +41,8 @@ import {
 } from "@ipc/print-contract";
 import { desktop, isDesktop } from "@/shared/bridge";
 import { formatDateTime } from "@/shared/utils/date";
-import { appendLocalAudit, clearLocalAudit, listLocalAudit, type LocalAuditEntry } from "@/shared/utils/local-audit";
+import { appendLocalAudit, clearLocalAudit, listLocalAudit } from "@/shared/utils/local-audit";
+import type { LocalAuditEntry } from "@ipc/ipc";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
@@ -94,15 +95,34 @@ function confirmHardwareEntry(): void {
   logLocal("进入本机硬件设置", "已确认本机配置仅影响当前设备");
 }
 
-/** 本机操作留痕：不在主进程日志之外再建后端接口，纯本机配置走本地审计 */
-const auditList = ref<LocalAuditEntry[]>(listLocalAudit());
+/**
+ * 本机操作留痕：不在主进程日志之外再建后端接口，纯本机配置走本机审计。
+ * Electron 下落主进程 userData/local-audit.json（清缓存/重装不丢），浏览器调试降级 localStorage。
+ */
+const auditList = ref<LocalAuditEntry[]>([]);
+let auditChain: Promise<void> = Promise.resolve();
 function logLocal(action: string, detail: string): void {
-  auditList.value = appendLocalAudit({
+  const entry = {
     action,
     detail,
     operator: authStore.user ? `${authStore.user.name}（${authStore.user.employeeNo}）` : "未登录",
     storeId: posStore.storeId || undefined,
+  };
+  // 串行链：连续操作时保证顺序，且留痕失败不阻断主流程（如保存配置）
+  auditChain = auditChain.then(async () => {
+    try {
+      auditList.value = await appendLocalAudit(entry);
+    } catch {
+      // 本机留痕失败不阻断业务操作
+    }
   });
+}
+async function refreshAudit(): Promise<void> {
+  try {
+    auditList.value = await listLocalAudit();
+  } catch {
+    auditList.value = [];
+  }
 }
 
 const loading = ref(true);
@@ -144,6 +164,7 @@ async function loadAll() {
 
 onMounted(async () => {
   await loadAll();
+  await refreshAudit();
   unsubscribeStatus = desktop.bridge.onStatus((status) => {
     bridgeStatus.value = status;
   });
@@ -368,12 +389,16 @@ async function clearHistory() {
   }
 }
 
-function clearAudit() {
-  auditList.value = clearLocalAudit(
-    authStore.user ? `${authStore.user.name}（${authStore.user.employeeNo}）` : "未登录",
-  );
-  clearAuditOpen.value = false;
-  toast.success("本机操作留痕已清空（保留一条清空记录）");
+async function clearAudit() {
+  try {
+    auditList.value = await clearLocalAudit(
+      authStore.user ? `${authStore.user.name}（${authStore.user.employeeNo}）` : "未登录",
+    );
+    clearAuditOpen.value = false;
+    toast.success("本机操作留痕已清空（保留一条清空记录）");
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : "清空失败");
+  }
 }
 
 async function toggleAutoLaunch() {

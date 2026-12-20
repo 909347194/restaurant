@@ -10,6 +10,8 @@ import type {
   BridgeConfigInput,
   BridgeStatus,
   DesktopApi,
+  LocalAuditAppendInput,
+  LocalAuditEntry,
   TestPrintResult,
   UpdateInfo,
 } from "@ipc/ipc";
@@ -65,6 +67,13 @@ const api: DesktopApi = {
     minimize: () => ipcRenderer.invoke(IPC_CHANNELS.windowMinimize) as Promise<void>,
     toggleMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.windowToggleMaximize) as Promise<void>,
     close: () => ipcRenderer.invoke(IPC_CHANNELS.windowClose) as Promise<void>,
+  },
+  audit: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.auditList) as Promise<LocalAuditEntry[]>,
+    append: (entry: LocalAuditAppendInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.auditAppend, entry) as Promise<LocalAuditEntry[]>,
+    clear: (operator: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.auditClear, operator) as Promise<LocalAuditEntry[]>,
   },
 };
 
