@@ -11,9 +11,6 @@ export const kdsHttpAdapter: HttpAdapter = {
   get<T>(path: string, query?: Record<string, string | string[]>) {
     return http.get<T>(path, { params: query });
   },
-  patch<T>(path: string, body?: unknown) {
-    return http.patch<T>(path, body);
-  },
 };
 
 export function createWebKdsRealtimeAdapter(): RealtimeAdapter {

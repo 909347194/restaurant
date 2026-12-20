@@ -64,11 +64,6 @@ const { data: tickets, isPending, isError } = useQuery({
     <p v-else-if="isError" class="py-24 text-center text-lg text-red-400">
       加载失败，请检查网络或关闭后重新打开第二屏
     </p>
-    <KdsBoard
-      v-else
-      :tickets="tickets ?? []"
-      :connected="connected"
-      :show-actions="false"
-    />
+    <KdsBoard v-else :tickets="tickets ?? []" :connected="connected" />
   </div>
 </template>

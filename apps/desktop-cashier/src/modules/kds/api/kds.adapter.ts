@@ -75,9 +75,6 @@ export const kdsHttpAdapter: HttpAdapter = {
   get<T>(path: string, query?: Record<string, string | string[]>) {
     return client.get<T>(path, { params: query }).then((r) => r.data);
   },
-  patch<T>(path: string, body?: unknown) {
-    return client.patch<T>(path, body).then((r) => r.data);
-  },
 };
 
 /** 建立第二屏实时通道；连接生命周期由本适配器负责，事件翻译交给共享层 connectKdsRealtime */

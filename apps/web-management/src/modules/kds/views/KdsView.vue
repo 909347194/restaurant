@@ -113,7 +113,6 @@ onUnmounted(() => realtime?.disconnect());
       :tickets="tickets ?? []"
       :store-name="currentStore?.name ?? ''"
       :connected="connected"
-      :show-actions="false"
     />
   </div>
 </template>

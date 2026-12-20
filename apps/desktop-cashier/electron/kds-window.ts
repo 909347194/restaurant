@@ -24,7 +24,7 @@ export interface KdsWindowPlacement {
 
 /**
  * 选择第二屏位置：
- * - >=2 块屏：取第一块外接屏（internal=false；旧版按 primary=false），用其 workArea 全尺寸；
+ * - >=2 块屏：取第一块外接屏（internal=false；旧版按 primary=false），用其 bounds 全尺寸；
  * - 仅 1 块屏：退回该屏全尺寸（同一台电脑临时看）。
  * 入参用 DisplayLike（只依赖 bounds/internal/primary），便于测试注入假显示器。
  */

@@ -3,16 +3,11 @@
  * KDS 工单看板（共享展示组件）：把顾客订单讲清楚——菜名/规格/口味/数量/备注/桌号/等待时长。
  * 一份展示逻辑，两个部署点（web-management 只读查看、desktop-cashier 第二屏后厨看板）。
  *
- * 纯展示：数据获取、身份、门店来源由宿主注入；接单/出餐通过可选 emit 暴露，
- * 宿主不传 showActions 就不显示按钮——当前两个部署点均为只读展示，操作权在门店前台终端。
+ * 纯展示：数据获取、身份、门店来源由宿主注入。组件本身不提供任何状态流转能力——
+ * KDS 的核心是把顾客订单讲清楚；制作进度变更在门店前台终端完成，两个部署点均只读。
  */
 import { computed, onUnmounted, ref } from "vue";
-import {
-  ORDER_DINE_TYPE_LABELS,
-  ORDER_STATUS_LABELS,
-  type KdsTicketStatus,
-  type Order,
-} from "@restaurant/shared";
+import { ORDER_DINE_TYPE_LABELS, ORDER_STATUS_LABELS, type Order } from "@restaurant/shared";
 import { ticketTone, waitMinutes } from "../domain.js";
 
 const props = withDefaults(
@@ -20,17 +15,10 @@ const props = withDefaults(
     tickets: readonly Order[];
     storeName?: string;
     connected?: boolean;
-    /** 是否显示接单/出餐按钮：默认只读不显示；两端均不传，操作在门店前台终端完成 */
-    showActions?: boolean;
     emptyText?: string;
   }>(),
-  { storeName: "", connected: false, showActions: false, emptyText: "暂无待制作工单" },
+  { storeName: "", connected: false, emptyText: "暂无待制作工单" },
 );
-
-const emit = defineEmits<{
-  /** 接单/出餐流转：宿主自行调 API 并处理反馈 */
-  operate: [orderId: string, status: KdsTicketStatus | "COMPLETED", orderNo: string];
-}>();
 
 const now = ref(Date.now());
 const timer = setInterval(() => {
@@ -111,19 +99,6 @@ const total = computed(() => props.tickets.length);
               备注：{{ item.remark }}
             </div>
           </div>
-        </div>
-
-        <div v-if="showActions" class="border-t border-zinc-800 p-3">
-          <button
-            v-if="order.status === 'PAID'"
-            class="h-11 w-full rounded-md bg-sky-600 text-sm font-semibold text-white hover:bg-sky-500"
-            @click="emit('operate', order.id, 'PREPARING', order.orderNo)"
-          >接单 · 开始制作</button>
-          <button
-            v-else-if="order.status === 'PREPARING'"
-            class="h-11 w-full rounded-md bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-500"
-            @click="emit('operate', order.id, 'COMPLETED', order.orderNo)"
-          >出餐完成</button>
         </div>
       </article>
     </div>

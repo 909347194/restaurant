@@ -5,7 +5,7 @@
  */
 import { SOCKET_EVENTS, type KdsTicketEventPayload } from "@restaurant/shared";
 import type { RealtimeAdapter, RealtimeConnection, RealtimeStatus } from "./adapters.js";
-import { mapKdsEvent } from "./domain.js";
+import { eventMatchesStore, mapKdsEvent } from "./domain.js";
 
 export interface KdsRealtimeCallbacks {
   /** 收到属于本店的 KDS 事件（已过滤门店） */
@@ -29,7 +29,7 @@ export function connectKdsRealtime(
     onEvent(event, payload) {
       if (!mapKdsEvent(event) || !isTicketEvent(event)) return;
       const ticket = payload as KdsTicketEventPayload;
-      if (ticket.storeId !== storeId) return;
+      if (!eventMatchesStore(ticket, storeId)) return;
       callbacks.onTicketEvent(event, ticket);
     },
     onStatus: callbacks.onStatus,

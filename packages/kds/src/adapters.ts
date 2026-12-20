@@ -6,9 +6,9 @@
  * - desktop-cashier 第二屏：主进程签发的设备身份 + 锁定本店 + 后厨免登录。
  * 两端注入各自的 HttpAdapter / RealtimeAdapter，展示与实时翻译逻辑只在 kds 包维护一份。
  */
+/** KDS 只读：适配器只需 GET，不提供任何写方法 */
 export interface HttpAdapter {
   get<T>(path: string, query?: Record<string, string | string[]>): Promise<T>;
-  patch<T>(path: string, body?: unknown): Promise<T>;
 }
 
 export type RealtimeStatus = "connected" | "disconnected" | "reconnecting";
