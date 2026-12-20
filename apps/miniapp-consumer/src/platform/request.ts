@@ -6,7 +6,12 @@ import {
   type ConsumerAuthKind,
   type HttpAdapter,
 } from "@restaurant/consumer-core";
-import { SUCCESS_CODE, type ApiResponse } from "@restaurant/shared";
+import {
+  SUCCESS_CODE,
+} from "@restaurant/shared/constants";
+import type {
+  ApiResponse,
+} from "@restaurant/shared";
 
 import { API_BASE_URL } from "@/shared/config/env";
 

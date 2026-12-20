@@ -10,7 +10,7 @@ export {
   setMemberUnauthorizedHandler,
   setUnauthorizedHandler,
 } from "./request";
-export { scanAdapter, type ScanAdapter } from "./scan";
+export { isScanCancelError, scanAdapter, type ScanAdapter } from "./scan";
 export { storageAdapter } from "./storage";
 export { realtimeAdapter } from "./realtime";
 export { themeAdapter, type PlatformTheme, type ThemeAdapter } from "./theme";

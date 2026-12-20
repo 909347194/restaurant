@@ -5,14 +5,16 @@ import Taro, { useRouter } from "@tarojs/taro";
 import { ConsumerApiError, qrResolveErrorCopy, readableOn, themeColor } from "@restaurant/consumer-core";
 import {
   TABLE_SESSION_PARTY_SIZE_MAX,
-  type ConsumerQrResolveResult,
-  type ConsumerStorePublic,
-  type ConsumerTablePublic,
+} from "@restaurant/shared/constants";
+import type {
+  ConsumerQrResolveResult,
+  ConsumerStorePublic,
+  ConsumerTablePublic,
 } from "@restaurant/shared";
 
 import { Button, Input } from "@restaurant/ui-react";
 
-import { scanAdapter } from "@/platform/scan";
+import { isScanCancelError, scanAdapter } from "@/platform/scan";
 import { themeAdapter } from "@/platform/theme";
 
 import { consumerApi } from "@/shared/api";
@@ -142,8 +144,8 @@ export default function ScanPage() {
       }
       startedRef.current = true;
       await resolve(parsed, lastPartySizeRef.current);
-    } catch {
-      toast("已取消扫码");
+    } catch (error) {
+      toast(isScanCancelError(error) ? "已取消扫码" : "扫码失败，请重试");
     }
   }
 

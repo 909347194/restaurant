@@ -104,7 +104,7 @@ apps/miniapp-consumer
 `@restaurant/shared` / `@restaurant/consumer-core` 以 TS 源码直出，且源码内用 NodeNext 的 `./x.js` 说明符：
 - `mini.webpackChain` 的 `resolve.extensionAlias` 负责把 `.js` 解析到 `.ts`；
 - 还需在 `mini.compile.include` 纳入 `packages/shared/src` 与 `packages/consumer-core/src`，否则 webpack 会把共享包的 `.ts` 当普通 JS 解析报 `ModuleParseError`。
-- 目前 `@restaurant/shared` 入口同时导出 zod schema，打包体积会包含 zod（vendors.js 约 100KB），后续可拆纯常量/类型子入口或改为按需导出。
+- `@restaurant/shared` 已提供 `/constants` 纯常量子入口；小程序与 `consumer-core`/H5 运行时只从 `@restaurant/shared/constants` 导入，schema/zod 仅用于类型推导（编译后擦除），小程序 `vendors.js` 由 133KB 降至 76KB、`common.js` 由 104KB 降至 54KB，产物中不再包含 zod。
 
 ## 当前状态
 

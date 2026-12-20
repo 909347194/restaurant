@@ -7,18 +7,19 @@ import {
   CONSUMER_MEMBER_QUERY_TIMING,
   consumerMemberQueryKeys,
   formatMoney,
+  isCredentialExpired,
   themeColor,
 } from "@restaurant/consumer-core";
 import {
   CONSUMER_ORDER_STATUS_LABELS,
   CONSUMER_THEME_PRESET_LABELS,
-} from "@restaurant/shared";
+} from "@restaurant/shared/constants";
 
 import { Badge, Button, Input } from "@restaurant/ui-react";
 
 import defaultAvatar from "@/assets/avatar-default.png";
 
-import { scanAdapter } from "@/platform/scan";
+import { isScanCancelError, scanAdapter } from "@/platform/scan";
 import { PLATFORM_TEXT } from "@/shared/config/env";
 
 import { consumerApi } from "@/shared/api";
@@ -40,6 +41,11 @@ export default function HomePage() {
   const currentSessionId = useGuestStore((state) => state.currentSessionId);
   const currentCredential = useGuestStore((state) =>
     state.currentSessionId ? state.credentials[state.currentSessionId] : undefined,
+  );
+  const hasCurrentSession = Boolean(
+    currentSessionId &&
+      currentCredential &&
+      !isCredentialExpired(currentCredential.expiresAt),
   );
 
   const storesQuery = useQuery({
@@ -87,8 +93,8 @@ export default function HomePage() {
         return;
       }
       void Taro.navigateTo({ url: `/modules/scan/index?q=${encodeURIComponent(result)}` });
-    } catch {
-      toast("已取消扫码");
+    } catch (error) {
+      toast(isScanCancelError(error) ? "已取消扫码" : "扫码失败，请重试");
     }
   }
 
@@ -147,7 +153,7 @@ export default function HomePage() {
       </View>
 
       {/* 当前桌会话入口 */}
-      {currentSessionId && currentCredential ? (
+      {hasCurrentSession ? (
         <View className="px-4 pt-4">
           <View
             className="c-card c-press flex items-center justify-between px-4 py-3.5"

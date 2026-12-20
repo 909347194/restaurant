@@ -1,4 +1,10 @@
-import { AUTH_PROVIDER_LABELS, type AuthProvider, type ConsumerClientPlatform } from "@restaurant/shared";
+import {
+  AUTH_PROVIDER_LABELS,
+} from "@restaurant/shared/constants";
+import type {
+  AuthProvider,
+  ConsumerClientPlatform,
+} from "@restaurant/shared";
 
 /** 顾客端 API 基础地址（Taro 仅注入 TARO_APP_ 前缀的环境变量，见 .env.example） */
 export const API_BASE_URL: string = process.env.TARO_APP_API_BASE_URL ?? "";

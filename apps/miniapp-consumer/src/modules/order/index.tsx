@@ -5,7 +5,7 @@ import { formatMoney, sessionOrderBlockReason, sessionStatusLabel } from "@resta
 
 import { Button } from "@restaurant/ui-react";
 
-import { scanAdapter } from "@/platform/scan";
+import { isScanCancelError, scanAdapter } from "@/platform/scan";
 
 import { PLATFORM_TEXT } from "@/shared/config/env";
 import { parseQrContent } from "@/shared/lib/scan";
@@ -39,8 +39,8 @@ export default function OrderPage() {
         return;
       }
       void Taro.navigateTo({ url: `/modules/scan/index?q=${encodeURIComponent(raw)}` });
-    } catch {
-      toast("已取消扫码");
+    } catch (error) {
+      toast(isScanCancelError(error) ? "已取消扫码" : "扫码失败，请重试");
     }
   }
 

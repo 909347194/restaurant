@@ -4,7 +4,10 @@ import { Image, Text, View } from "@tarojs/components";
 import Taro, { useRouter } from "@tarojs/taro";
 import { useQuery } from "@tanstack/react-query";
 import { readableOn, themeColor } from "@restaurant/consumer-core";
-import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESET_LABELS } from "@restaurant/shared";
+import {
+  CONSUMER_TEMPLATE_LABELS,
+  CONSUMER_THEME_PRESET_LABELS,
+} from "@restaurant/shared/constants";
 
 import { Badge, Button } from "@restaurant/ui-react";
 

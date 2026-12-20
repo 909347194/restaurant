@@ -18,3 +18,15 @@ export const scanAdapter: ScanAdapter = {
     return res.result;
   },
 };
+
+/** 区分用户主动取消与真实扫码失败（各端错误文案不同，统一归一化） */
+export function isScanCancelError(error: unknown): boolean {
+  if (!error) return false;
+  const raw =
+    typeof error === "string"
+      ? error
+      : (error as { errMsg?: unknown; message?: unknown }).errMsg ??
+        (error as { message?: unknown }).message ??
+        "";
+  return /cancel|取消/i.test(String(raw));
+}

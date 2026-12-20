@@ -17,7 +17,9 @@ import {
   CONSUMER_CART_MAX_QUANTITY,
   CONSUMER_CART_REMARK_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
-  type ConsumerCart,
+} from "@restaurant/shared/constants";
+import type {
+  ConsumerCart,
 } from "@restaurant/shared";
 
 import { consumerApi } from "@/shared/api";

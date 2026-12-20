@@ -8,7 +8,9 @@ import {
   consumerMemberQueryKeys,
   formatMoney,
 } from "@restaurant/consumer-core";
-import { CONSUMER_ORDER_STATUS_LABELS } from "@restaurant/shared";
+import {
+  CONSUMER_ORDER_STATUS_LABELS,
+} from "@restaurant/shared/constants";
 import { Badge, Button } from "@restaurant/ui-react";
 
 import { consumerApi } from "@/shared/api";

@@ -4,12 +4,14 @@ import {
   buildConsumerSocketUrl,
   buildEnginePongPacket,
   buildSocketIoConnectPacket,
-  parseConsumerSocketFrame,
+  parseConsumerSocketFrames,
   type RealtimeAdapter,
   type RealtimeConnection,
   type RealtimeStatus,
 } from "@restaurant/consumer-core";
-import { SOCKET_EVENTS } from "@restaurant/shared";
+import {
+  SOCKET_EVENTS,
+} from "@restaurant/shared/constants";
 
 import { API_BASE_URL, SOCKET_URL } from "@/shared/config/env";
 
@@ -151,37 +153,37 @@ export const realtimeAdapter: RealtimeAdapter = {
         task.onMessage((res) => {
           if (disposed || seq !== connectionSeq) return;
           if (typeof res.data !== "string") return;
-          const frame = parseConsumerSocketFrame(res.data);
-
-          switch (frame.kind) {
-            case "open":
-              heartbeatWindowMs = frame.pingInterval + frame.pingTimeout;
-              armHeartbeat();
-              sendSafely(task, buildSocketIoConnectPacket(token));
-              break;
-            case "ping":
-              armHeartbeat();
-              sendSafely(task, buildEnginePongPacket(frame.payload));
-              break;
-            case "connect":
-              clearConnectTimer();
-              reconnectAttempt = 0;
-              armHeartbeat();
-              report("connected");
-              break;
-            case "event":
-              if (CONSUMER_EVENT_NAMES.has(frame.event)) {
-                handlers.onEvent(frame.event, frame.payload);
-              }
-              break;
-            case "connect_error":
-            case "disconnect":
-              dropSocket();
-              report("disconnected");
-              scheduleReconnect();
-              break;
-            default:
-              break;
+          for (const frame of parseConsumerSocketFrames(res.data)) {
+            switch (frame.kind) {
+              case "open":
+                heartbeatWindowMs = frame.pingInterval + frame.pingTimeout;
+                armHeartbeat();
+                sendSafely(task, buildSocketIoConnectPacket(token));
+                break;
+              case "ping":
+                armHeartbeat();
+                sendSafely(task, buildEnginePongPacket(frame.payload));
+                break;
+              case "connect":
+                clearConnectTimer();
+                reconnectAttempt = 0;
+                armHeartbeat();
+                report("connected");
+                break;
+              case "event":
+                if (CONSUMER_EVENT_NAMES.has(frame.event)) {
+                  handlers.onEvent(frame.event, frame.payload);
+                }
+                break;
+              case "connect_error":
+              case "disconnect":
+                dropSocket();
+                report("disconnected");
+                scheduleReconnect();
+                break;
+              default:
+                break;
+            }
           }
         });
         task.onClose(() => handleClosed(seq));

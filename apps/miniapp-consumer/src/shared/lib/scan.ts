@@ -1,4 +1,6 @@
-import { parseTableQrScanPath } from "@restaurant/shared";
+import {
+  parseTableQrScanPath,
+} from "@restaurant/shared/constants";
 
 import { decodeOnce } from "@/shared/lib/format";
 

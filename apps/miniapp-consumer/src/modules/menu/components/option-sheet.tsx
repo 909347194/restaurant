@@ -8,12 +8,15 @@ import {
   lineAmount,
   missingRequiredOptionGroup,
   previewUnitPrice,
+  reconcileOptionSelection,
   toggleOptionId,
 } from "@restaurant/consumer-core";
 import {
   CONSUMER_CART_MAX_QUANTITY,
   CONSUMER_CART_REMARK_MAX_LENGTH,
-  type ConsumerMenuItem,
+} from "@restaurant/shared/constants";
+import type {
+  ConsumerMenuItem,
 } from "@restaurant/shared";
 
 import { Button, QuantityStepper, Sheet } from "@restaurant/ui-react";
@@ -50,6 +53,21 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
     setSkuId(item.skus[0]?.id ?? null);
     setSelectedOptions(defaultOptionIds(item));
   }, [open, itemKey]);
+
+  // 同一菜品被菜单刷新（规格/选项下架、新增必选组）：校准失效选择，保留用户仍有效的选择
+  useEffect(() => {
+    if (!open || !item) return;
+    setSkuId((current) => {
+      const next = reconcileOptionSelection(item, current, []).skuId;
+      return next === current ? current : next;
+    });
+    setSelectedOptions((current) => {
+      const next = reconcileOptionSelection(item, null, current).optionIds;
+      return next.length === current.length && next.every((id, index) => id === current[index])
+        ? current
+        : next;
+    });
+  }, [open, item]);
 
   const unitPrice = item ? previewUnitPrice(item, skuId, selectedOptions) : 0;
   const subtotal = lineAmount(unitPrice, quantity);

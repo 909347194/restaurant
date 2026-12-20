@@ -14,9 +14,11 @@ import {
 import {
   ORDER_ADJUSTMENT_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
-  type ConsumerOrder,
-  type OrderAdjustmentType,
-  type PaymentMethod,
+} from "@restaurant/shared/constants";
+import type {
+  ConsumerOrder,
+  OrderAdjustmentType,
+  PaymentMethod,
 } from "@restaurant/shared";
 
 import { Button } from "@restaurant/ui-react";
