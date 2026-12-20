@@ -77,9 +77,9 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   posTables: {
     label: "桌台与桌态",
-    app: "pending",
+    app: "ready",
     backend: "ready",
-    note: "接口已就绪（/store/stores/:id/tables、/table-sessions），App 端桌图待实现。",
+    note: "只读桌台与桌态已上线（GET /store/stores/:id/tables + GET /table-sessions）；开台/代客点单/收款等写操作留给后续里程碑，页内已标明。",
   },
   posOrdering: {
     label: "代客点单",
