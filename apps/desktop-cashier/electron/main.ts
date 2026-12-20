@@ -35,7 +35,7 @@ import {
 import { normalizeBridgeConfig } from "./print-bridge/config";
 import { PrintBridge } from "./print-bridge";
 import { pickKdsPlacement } from "./kds-window";
-import { checkManagerWindowAccess } from "./manager-window";
+import { checkManagerWindowAccess } from "@ipc/manager-gate";
 import { AuthSession } from "./services/auth-session";
 import { BridgeConfigStore } from "./services/config-store";
 import { LocalAuditStore } from "./services/local-audit-store";
@@ -660,6 +660,7 @@ function registerIpcHandlers(): void {
 
   handle(IPC_CHANNELS.windowOpenKds, () => openKdsWindow());
   handle(IPC_CHANNELS.windowOpenManager, () => openManagerWindow());
+  handle(IPC_CHANNELS.windowCloseManager, () => closeManagerWindow());
 
   handle(IPC_CHANNELS.bridgeStatus, () => requireBridge().getStatus());
   handle(IPC_CHANNELS.bridgeGetConfig, () => requireBridge().getConfig());

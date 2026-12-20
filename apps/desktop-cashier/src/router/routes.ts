@@ -4,7 +4,7 @@
  * 保留 meta.roles 仅用于无对应权限码的纯职能线可见性，不在这里写角色数组。
  */
 import type { RouteRecordRaw } from "vue-router";
-import { PERMISSIONS, POS_ACCESS_PERMISSION, ROLE_CODES } from "@restaurant/shared";
+import { POS_ACCESS_PERMISSION } from "@restaurant/shared";
 
 /** 收银台主布局下的业务路由（同时也是侧边导航来源） */
 export const posChildrenRoutes: RouteRecordRaw[] = [
@@ -39,17 +39,6 @@ export const posChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: "交班", permissions: POS_ACCESS_PERMISSION.cashier },
   },
   {
-    path: "manager/dishes",
-    name: "manager-dishes",
-    component: () => import("@/modules/store/views/ManagerDishView.vue"),
-    // 店长工作台能力：仅店长账号可见；数据范围锁本店由后端 dish service 强制
-    meta: {
-      title: "本店菜品经营",
-      roles: [ROLE_CODES.STORE_MANAGER],
-      permissions: PERMISSIONS.MENU_STORE_WRITE,
-    },
-  },
-  {
     path: "settings",
     name: "settings",
     component: () => import("@/modules/settings/views/SettingsView.vue"),
@@ -82,6 +71,14 @@ export const routes: RouteRecordRaw[] = [
     name: "kds",
     component: () => import("@/modules/kds/views/KdsView.vue"),
     meta: { title: "后厨大屏", requiresAuth: false },
+  },
+  {
+    // 店长工作台：独立窗口，不进 PosLayout；身份由 auth:bootstrap 短期凭证注入，
+    // 门店/角色/权限门禁在渲染层自检 + 后端 dish service 数据范围强校验，双重保障
+    path: "/manager-workbench",
+    name: "manager-workbench",
+    component: () => import("@/modules/store/views/ManagerWorkbenchView.vue"),
+    meta: { title: "店长工作台", requiresAuth: false },
   },
   {
     path: "/",

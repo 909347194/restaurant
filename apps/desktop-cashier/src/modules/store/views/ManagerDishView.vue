@@ -16,13 +16,24 @@ import {
   type StoreGoods,
   type UpsertStoreDishProfileInput,
 } from '@restaurant/shared'
-import { storeApi } from '@/modules/store/api/store.api'
-import { dishApi } from '@/modules/store/api/dish.api'
-import { usePosStore } from '@/stores/pos.store'
+import { http, type HttpClient } from '@/api/http'
+import { createStoreApi } from '@/modules/store/api/store.api'
+import { createDishApi } from '@/modules/store/api/dish.api'
 
-const posStore = usePosStore()
+/**
+ * 由宿主注入门店与请求 client：
+ * - 独立窗口注入 auth:bootstrap 设备凭证 client，门店锁为设备身份门店；
+ * - 不读收银台 Pinia 会话，避免两个窗口共享身份造成越店。
+ */
+const props = defineProps<{
+  storeId: string
+  apiClient?: HttpClient
+}>()
+const storeApi = createStoreApi(props.apiClient ?? http)
+const dishApi = createDishApi(props.apiClient ?? http)
+
 const queryClient = useQueryClient()
-const storeId = computed(() => posStore.storeId)
+const storeId = computed(() => props.storeId)
 const keyword = ref('')
 const page = ref(1)
 const params = computed(() => ({ page: page.value, pageSize: 50, keyword: keyword.value || undefined }))

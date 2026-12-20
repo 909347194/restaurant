@@ -25,6 +25,8 @@ export const IPC_CHANNELS = {
   windowOpenKds: "window:open-kds",
   /** 打开/聚焦店长工作台独立窗口 */
   windowOpenManager: "window:open-manager",
+  /** 关闭店长工作台独立窗口（只关自己，不影响收银主窗口） */
+  windowCloseManager: "window:close-manager",
   bridgeStatus: "bridge:status",
   bridgeGetConfig: "bridge:config:get",
   bridgeSaveConfig: "bridge:config:save",
@@ -215,6 +217,8 @@ export interface DesktopApi {
     openKds: () => Promise<void>;
     /** 打开/聚焦店长工作台独立窗口：要求店长角色 + 门店菜品维护权限 */
     openManager: () => Promise<void>;
+    /** 关闭店长工作台独立窗口（只关自己） */
+    closeManager: () => Promise<void>;
   };
 }
 

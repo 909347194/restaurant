@@ -70,6 +70,7 @@ const browserFallback: DesktopApi = {
     close: async () => undefined,
     openKds: async () => undefined,
     openManager: async () => undefined,
+    closeManager: async () => undefined,
   },
   audit: {
     list: () => listLocalAudit(),

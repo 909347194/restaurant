@@ -204,3 +204,6 @@ export const http = {
     return client.delete<T>(url, config).then((r) => r.data);
   },
 };
+
+/** 可被独立窗口注入的 client 形状（设备凭证走 auth:bootstrap，复用同一拆包语义） */
+export type HttpClient = Pick<typeof http, "get" | "post" | "patch" | "put" | "delete">;

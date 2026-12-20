@@ -3,7 +3,7 @@
  * 真正的数据范围仍由后端 dish service 强制，这里只验证"尽早失败、给出可读原因"。
  */
 import { describe, expect, it } from "vitest";
-import { checkManagerWindowAccess, type ManagerWindowIdentity } from "../electron/manager-window.js";
+import { checkManagerWindowAccess, type ManagerWindowIdentity } from "../shared/manager-gate.js";
 
 const managerIdentity: ManagerWindowIdentity = {
   storeId: "store-1",
