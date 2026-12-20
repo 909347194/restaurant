@@ -61,9 +61,9 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   payroll: {
     label: "工资",
-    app: "pending",
-    backend: "partial",
-    note: "后端只有 /finance/payroll（财务核算视角，含全员薪资），缺「本人工资条」接口；App 端不能直接复用财务接口，否则等于把全店工资暴露给个人。",
+    app: "ready",
+    backend: "ready",
+    note: "本人工资条已上线：GET /payroll/me?month=YYYY-MM 只按当前登录者查（不接受员工参数），返回应发/扣款/实发 + 明细项 + 近 12 个有工资单的月份；查不到返回 statement=null（App 显示空态而非假数据）。管理端全员薪资仍走 /finance/payroll（payroll:read），员工端不提供任何按人查的口子。",
   },
   announcement: {
     label: "公告",

@@ -6,6 +6,7 @@ import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { Screen } from "@/src/core/ui/screen";
 import { PendingFeature } from "@/src/core/ui/pending-feature";
+import { PayrollPanel } from "@/src/modules/payroll/components/payroll-panel";
 import { featureState } from "@/src/core/features/availability";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { roleLabels } from "@/src/core/permissions/access";
@@ -159,30 +160,8 @@ export function AttendanceScreen() {
             </>
           ) : (
             <>
-              <View className="border-border/70 bg-card mt-4 rounded-3xl border p-5">
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-foreground text-[14px] font-bold">本月工资</Text>
-                  <View className="bg-muted rounded-full px-2.5 py-1">
-                    <Text className="text-muted-foreground text-[10px]">待接入</Text>
-                  </View>
-                </View>
-                <Text className="text-muted-foreground mt-2 text-[12px] leading-5">
-                  工资条（应发、社保、个税、实发与发放状态）需要「本人视角」接口。
-                </Text>
-                <View className="bg-border/70 my-4 h-px" />
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-muted-foreground text-[12px]">所属门店</Text>
-                  <Text className="text-foreground text-[13px] font-semibold">{storeName}</Text>
-                </View>
-              </View>
-
-              <View className="mt-3">
-                <PendingFeature
-                  title="工资条与发放记录"
-                  state={featureState("payroll")}
-                  className="mt-0"
-                />
-              </View>
+              {/* 工资：直接复用工资模块的只读面板（与工作台「工资」二级页同一份 UI） */}
+              <PayrollPanel className="mt-4" />
             </>
           )}
         </View>

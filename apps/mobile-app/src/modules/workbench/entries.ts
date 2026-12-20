@@ -135,7 +135,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   {
     key: "payroll",
     title: "工资",
-    description: "本月工资条与发放记录",
+    description: "按月查看应发、扣款与实发（只读）",
     icon: Wallet,
     href: "/payroll",
     feature: "payroll",

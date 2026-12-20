@@ -15,3 +15,4 @@ export * from "../../modules/operation-log/operation-log.table.js";
 export * from "../../modules/dish/dish.table.js";
 export * from "../../modules/chat/chat.table.js";
 export * from "../../modules/schedule/schedule.table.js";
+export * from "../../modules/payroll/payroll.table.js";

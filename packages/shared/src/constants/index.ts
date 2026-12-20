@@ -19,3 +19,4 @@ export * from "./settlement.js";
 export * from "./operation-log.js";
 export * from "./dish.js";
 export * from "./schedule.js";
+export * from "./payroll.js";
