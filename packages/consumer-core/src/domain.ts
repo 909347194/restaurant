@@ -5,6 +5,7 @@ import {
   type ConsumerCartItem,
   type ConsumerOrder,
   type ConsumerMenuItem,
+  type ConsumerMenuOptionGroup,
   type ConsumerSession,
 } from "@restaurant/shared";
 
@@ -61,6 +62,57 @@ export function cartItemSummary(item: ConsumerCartItem): string {
 /** 购物车可提交判断 */
 export function canSubmitCart(cart: ConsumerCart | undefined): boolean {
   return !!cart && cart.itemCount > 0 && !cart.hasUnavailable;
+}
+
+/** 规格/选项弹层的初始选择：必选单选组默认选第一项，其余默认不选 */
+export function defaultOptionIds(item: Pick<ConsumerMenuItem, "optionGroups">): string[] {
+  const ids: string[] = [];
+  for (const group of item.optionGroups) {
+    if (group.selectMode === "SINGLE" && group.required && group.options[0]) {
+      ids.push(group.options[0].id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 切换单个选项：
+ * - 单选组：点其他项替换；必选单选不可取消，选填单选再次点击可取消；
+ * - 多选组：点击切换选中/取消。
+ */
+export function toggleOptionId(
+  item: Pick<ConsumerMenuItem, "optionGroups">,
+  selectedIds: string[],
+  groupId: string,
+  optionId: string,
+): string[] {
+  const group = item.optionGroups.find((g) => g.id === groupId);
+  if (!group || !group.options.some((o) => o.id === optionId)) return selectedIds;
+  if (group.selectMode === "SINGLE") {
+    const already = selectedIds.includes(optionId);
+    if (already) {
+      return group.required ? selectedIds : selectedIds.filter((id) => id !== optionId);
+    }
+    return [
+      ...selectedIds.filter((id) => !group.options.some((o) => o.id === id)),
+      optionId,
+    ];
+  }
+  return selectedIds.includes(optionId)
+    ? selectedIds.filter((id) => id !== optionId)
+    : [...selectedIds, optionId];
+}
+
+/** 返回第一个「必选但未选」的选项组，全部满足返回 null */
+export function missingRequiredOptionGroup(
+  item: Pick<ConsumerMenuItem, "optionGroups">,
+  selectedIds: string[],
+): ConsumerMenuOptionGroup | null {
+  return (
+    item.optionGroups.find(
+      (g) => g.required && !g.options.some((o) => selectedIds.includes(o.id)),
+    ) ?? null
+  );
 }
 
 /** 菜单项是否具备规格/选项弹层 */

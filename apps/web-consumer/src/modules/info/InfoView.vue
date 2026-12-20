@@ -59,7 +59,16 @@ function rescan(): void {
         >
           <div class="absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/35" />
           <div class="relative flex items-center gap-3.5">
-            <div class="flex h-14 w-14 items-center justify-center rounded-[20px] bg-[var(--c-primary)] text-[22px] font-bold text-[var(--c-on-primary)] shadow-md">
+            <img
+              v-if="session.store.logoUrl"
+              :src="session.store.logoUrl"
+              :alt="session.store.name"
+              class="h-14 w-14 shrink-0 rounded-[20px] object-cover shadow-md"
+            />
+            <div
+              v-else
+              class="flex h-14 w-14 shrink-0 items-center justify-center rounded-[20px] bg-[var(--c-primary)] text-[22px] font-bold text-[var(--c-on-primary)] shadow-md"
+            >
               {{ session.store.name.slice(0, 1) }}
             </div>
             <div class="min-w-0">

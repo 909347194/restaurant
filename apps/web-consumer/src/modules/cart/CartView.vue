@@ -12,6 +12,7 @@ import {
 } from '@restaurant/consumer-core'
 import {
   CONSUMER_CART_MAX_QUANTITY,
+  CONSUMER_CART_REMARK_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
   type ConsumerCart,
 } from '@restaurant/shared'
@@ -19,6 +20,7 @@ import { consumerApi } from '@/shared/api'
 import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import Stepper from '@/shared/ui/QuantityStepper.vue'
+import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
 const route = useRoute()
@@ -33,6 +35,7 @@ const editingId = ref<string | null>(null)
 const editingRemark = ref('')
 const submitting = ref(false)
 const clearing = ref(false)
+const clearConfirmOpen = ref(false)
 let pendingOrderOpId: string | null = null
 
 const cart = computed(() => cartQuery.data.value ?? null)
@@ -94,6 +97,7 @@ function saveRemark(itemId: string): void {
 
 async function clearCart(): Promise<void> {
   if (clearing.value || items.value.length === 0) return
+  clearConfirmOpen.value = false
   clearing.value = true
   try {
     setCart(await consumerApi.clearCart(token.value, newOpId()))
@@ -162,7 +166,7 @@ function goMenu(): void {
         v-if="items.length > 0"
         class="press rounded-full px-3 py-1.5 text-[12.5px] font-medium text-[var(--c-muted)] disabled:opacity-40"
         :disabled="clearing"
-        @click="clearCart"
+        @click="clearConfirmOpen = true"
       >
         清空
       </button>
@@ -263,7 +267,7 @@ function goMenu(): void {
               <input
                 v-model="editingRemark"
                 type="text"
-                maxlength="100"
+                :maxlength="CONSUMER_CART_REMARK_MAX_LENGTH"
                 placeholder="口味备注（选填）"
                 class="min-w-0 flex-1 rounded-xl bg-[var(--c-surface-2)] px-3 py-2 text-[13px] outline-none"
                 @keyup.enter="saveRemark(item.id)"
@@ -357,5 +361,29 @@ function goMenu(): void {
         }}
       </button>
     </div>
+
+    <!-- 清空确认：同桌共享购物车，误触会影响整桌 -->
+    <BottomSheet :open="clearConfirmOpen" title="清空购物车？" @close="clearConfirmOpen = false">
+      <div class="px-5 pb-5 pt-3">
+        <p class="text-[13.5px] leading-relaxed text-[var(--c-muted)]">
+          将移除同桌共享购物车里的全部 {{ items.length }} 种菜品（共 {{ cart?.itemCount ?? 0 }} 件），同行的伙伴也会同步看到清空结果。
+        </p>
+        <div class="mt-5 grid grid-cols-2 gap-2.5">
+          <button
+            class="press rounded-full bg-[var(--c-surface-2)] py-3 text-[14px] font-medium"
+            @click="clearConfirmOpen = false"
+          >
+            取消
+          </button>
+          <button
+            class="press rounded-full bg-red-600 py-3 text-[14px] font-semibold text-white shadow-md disabled:opacity-50"
+            :disabled="clearing"
+            @click="clearCart"
+          >
+            {{ clearing ? '清空中…' : '确认清空' }}
+          </button>
+        </div>
+      </div>
+    </BottomSheet>
   </div>
 </template>

@@ -32,7 +32,7 @@ export function consumerErrorMessage(
   code: number | undefined,
   serverMessage?: string | null,
 ): string {
-  if (serverMessage && serverMessage.trim()) return serverMessage;
+  if (serverMessage && serverMessage.trim()) return serverMessage.trim();
   if (code !== undefined && MESSAGES[code]) return MESSAGES[code]!;
   return "网络异常，请稍后重试";
 }

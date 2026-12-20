@@ -39,6 +39,8 @@ const partySize = ref(2)
 const customParty = ref('')
 const useCustomParty = ref(false)
 const submitting = ref(false)
+/** 记住用户已选人数，开台失败后重试无需重新点选 */
+const lastPartySize = ref<number | undefined>(undefined)
 
 const quickPartySizes = [1, 2, 3, 4, 5, 6, 8, 10, 12]
 const effectivePartySize = computed(() => {
@@ -63,7 +65,9 @@ async function resolve(party?: number): Promise<void> {
   if (!params.value) return
   if (stage.value !== 'party') stage.value = 'resolving'
   submitting.value = true
+  errorMessage.value = ''
   errorCode.value = null
+  if (party !== undefined) lastPartySize.value = party
   try {
     const result = await consumerApi.resolveQr({
       ...params.value,
@@ -91,6 +95,10 @@ function confirmParty(): void {
   const size = effectivePartySize.value
   if (!size) return
   void resolve(size)
+}
+
+function retry(): void {
+  void resolve(lastPartySize.value)
 }
 
 function goHome(): void {
@@ -266,7 +274,7 @@ onMounted(() => {
         <button
           class="press w-full rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg disabled:opacity-50"
           :disabled="submitting"
-          @click="resolve()"
+          @click="retry"
         >
           重试
         </button>

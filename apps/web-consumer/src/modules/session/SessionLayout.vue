@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
+  ConsumerApiError,
   connectConsumerRealtime,
   consumerQueryKeys,
   type ConsumerRealtimeScope,
@@ -19,7 +20,7 @@ const router = useRouter()
 const queryClient = useQueryClient()
 const guest = useGuestStore()
 const sessionId = computed(() => String(route.params.sessionId ?? ''))
-const { token, sessionQuery, session } = useConsumerQueries(sessionId.value)
+const { token, sessionQuery, session } = useConsumerQueries(sessionId)
 
 const realtimeStatus = ref<'connected' | 'disconnected' | 'reconnecting'>('disconnected')
 let connection: RealtimeConnection | null = null
@@ -28,7 +29,9 @@ let everDisconnected = false
 function startRealtime(): void {
   connection?.disconnect()
   connection = null
-  if (!token.value) return
+  realtimeStatus.value = 'disconnected'
+  everDisconnected = false
+  if (!token.value || !sessionId.value) return
   connection = connectConsumerRealtime(socketAdapter, token.value, {
     onInvalidate(scopes: ConsumerRealtimeScope[]) {
       for (const scope of scopes) {
@@ -66,7 +69,7 @@ watch(
   { immediate: true },
 )
 
-watch(token, () => startRealtime())
+watch([token, sessionId], () => startRealtime())
 
 onMounted(() => {
   startRealtime()
@@ -78,6 +81,16 @@ onBeforeUnmount(() => {
   connection = null
   document.removeEventListener('visibilitychange', onVisibilityChange)
   applyTheme('CLASSIC')
+})
+
+const loadErrorMessage = computed(() => {
+  const err = sessionQuery.error.value
+  if (err instanceof ConsumerApiError) {
+    if (err.status === 404 || err.status === 403) return '本桌会话不存在或已结束，请重新扫码'
+    if (err.status === 401) return '页面已过期，请重新扫描桌台二维码'
+    if (err.status === 0) return '网络异常，请检查网络后重试'
+  }
+  return '请检查网络后重试'
 })
 
 const isMenu = computed(() => route.name === 'menu')
@@ -124,7 +137,7 @@ function goInfo(): void {
         <AppIcon name="warning" :size="30" />
       </div>
       <p class="mt-4 text-[17px] font-semibold">暂时无法加载本桌信息</p>
-      <p class="mt-1 text-[13px] text-[var(--c-muted)]">请检查网络后重试</p>
+      <p class="mt-1 text-[13px] text-[var(--c-muted)]">{{ loadErrorMessage }}</p>
       <div class="mt-6 flex w-full max-w-[260px] flex-col gap-2.5">
         <button
           class="press rounded-full bg-[var(--c-primary)] py-3 text-[14px] font-semibold text-[var(--c-on-primary)]"
@@ -211,7 +224,7 @@ function goInfo(): void {
         </div>
       </header>
 
-      <RouterView />
+      <RouterView :key="sessionId" />
     </template>
   </div>
 </template>

@@ -3,7 +3,7 @@ import { toasts } from './toast'
 </script>
 
 <template>
-  <div class="pointer-events-none fixed left-0 right-0 top-0 z-[70] flex justify-center px-4 safe-top">
+  <div class="pointer-events-none fixed left-0 right-0 top-0 z-[70] flex justify-center px-4 safe-top" role="status" aria-live="polite">
     <div class="mt-3 flex w-full max-w-[440px] flex-col items-center gap-2">
       <TransitionGroup name="toast">
         <div

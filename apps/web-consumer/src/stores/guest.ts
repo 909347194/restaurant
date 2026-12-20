@@ -23,15 +23,32 @@ export const useGuestStore = defineStore('guest', () => {
   const storeId = ref<string | null>(null)
   const expiresAt = ref<string | null>(null)
 
+  function resetRuntime(): void {
+    sessionId.value = null
+    token.value = null
+    guestId.value = null
+    storeId.value = null
+    expiresAt.value = null
+  }
+
   function hydrate(id: string): boolean {
     if (sessionId.value === id && token.value) return true
     const raw = storageAdapter.getItem(key(id))
-    if (!raw) return false
+    if (!raw) {
+      // 切换到无凭证的桌会话时，清掉上一桌的内存令牌，避免串桌请求
+      if (sessionId.value && sessionId.value !== id) resetRuntime()
+      return false
+    }
     try {
       const parsed = JSON.parse(raw) as GuestCredential
-      if (!parsed.token || !parsed.expiresAt) return false
+      if (!parsed.token || !parsed.expiresAt || !parsed.storeId) {
+        storageAdapter.removeItem(key(id))
+        if (sessionId.value === id) resetRuntime()
+        return false
+      }
       if (new Date(parsed.expiresAt).getTime() <= Date.now() + 10_000) {
         storageAdapter.removeItem(key(id))
+        resetRuntime()
         return false
       }
       sessionId.value = id
@@ -42,6 +59,7 @@ export const useGuestStore = defineStore('guest', () => {
       return true
     } catch {
       storageAdapter.removeItem(key(id))
+      if (sessionId.value === id) resetRuntime()
       return false
     }
   }
@@ -57,11 +75,7 @@ export const useGuestStore = defineStore('guest', () => {
 
   function clearCurrent(): void {
     if (sessionId.value) storageAdapter.removeItem(key(sessionId.value))
-    sessionId.value = null
-    token.value = null
-    guestId.value = null
-    storeId.value = null
-    expiresAt.value = null
+    resetRuntime()
   }
 
   return { sessionId, token, guestId, storeId, expiresAt, hydrate, setCredential, clearCurrent }

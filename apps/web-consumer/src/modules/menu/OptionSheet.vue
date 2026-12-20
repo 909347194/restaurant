@@ -5,7 +5,14 @@ import {
   CONSUMER_CART_REMARK_MAX_LENGTH,
   type ConsumerMenuItem,
 } from '@restaurant/shared'
-import { formatMoney, lineAmount, previewUnitPrice } from '@restaurant/consumer-core'
+import {
+  defaultOptionIds,
+  formatMoney,
+  lineAmount,
+  missingRequiredOptionGroup,
+  previewUnitPrice,
+  toggleOptionId,
+} from '@restaurant/consumer-core'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import Stepper from '@/shared/ui/QuantityStepper.vue'
 
@@ -27,13 +34,7 @@ watch(
     quantity.value = 1
     remark.value = ''
     skuId.value = props.item.skus[0]?.id ?? null
-    const defaults: string[] = []
-    for (const group of props.item.optionGroups) {
-      if (group.selectMode === 'SINGLE' && group.required && group.options[0]) {
-        defaults.push(group.options[0].id)
-      }
-    }
-    selectedOptions.value = defaults
+    selectedOptions.value = defaultOptionIds(props.item)
   },
   { immediate: true },
 )
@@ -43,32 +44,22 @@ const unitPrice = computed(() =>
 )
 const subtotal = computed(() => lineAmount(unitPrice.value, quantity.value))
 
-function toggleOption(groupId: string, optionId: string, selectMode: 'SINGLE' | 'MULTIPLE'): void {
+function toggleOption(groupId: string, optionId: string): void {
   const item = props.item
   if (!item) return
-  const group = item.optionGroups.find((g) => g.id === groupId)
-  if (!group) return
-  if (selectMode === 'SINGLE') {
-    selectedOptions.value = [...selectedOptions.value.filter((id) => !group.options.some((o) => o.id === id)), optionId]
-    return
-  }
-  if (selectedOptions.value.includes(optionId)) {
-    selectedOptions.value = selectedOptions.value.filter((id) => id !== optionId)
-  } else {
-    selectedOptions.value = [...selectedOptions.value, optionId]
-  }
+  selectedOptions.value = toggleOptionId(item, selectedOptions.value, groupId, optionId)
 }
 
 const missingRequiredGroup = computed(() => {
   const item = props.item
   if (!item) return false
-  return item.optionGroups.some(
-    (g) => g.required && !g.options.some((o) => selectedOptions.value.includes(o.id)),
-  )
+  return missingRequiredOptionGroup(item, selectedOptions.value) !== null
 })
 
+const unavailable = computed(() => !!props.item && !props.item.orderable)
+
 function submit(): void {
-  if (!props.item || props.submitting || missingRequiredGroup.value) return
+  if (!props.item || props.submitting || missingRequiredGroup.value || !props.item.orderable) return
   emit('add', {
     skuId: skuId.value ?? undefined,
     optionIds: [...selectedOptions.value],
@@ -79,7 +70,7 @@ function submit(): void {
 </script>
 
 <template>
-  <BottomSheet :open="open && !!item" @close="emit('close')">
+  <BottomSheet :open="open && !!item" aria-label="选择规格与口味" @close="emit('close')">
     <div v-if="item" class="px-5 pb-5 pt-4">
       <div class="flex items-start gap-3.5">
         <div class="h-20 w-20 shrink-0 overflow-hidden rounded-2xl bg-[var(--c-primary-weak)]">
@@ -111,6 +102,7 @@ function submit(): void {
             <button
               v-for="sku in item.skus"
               :key="sku.id"
+              :aria-pressed="skuId === sku.id"
               class="press rounded-xl px-4 py-2 text-[13px] font-medium"
               :class="
                 skuId === sku.id
@@ -146,13 +138,14 @@ function submit(): void {
             <button
               v-for="opt in group.options"
               :key="opt.id"
+              :aria-pressed="selectedOptions.includes(opt.id)"
               class="press rounded-xl px-4 py-2 text-[13px] font-medium"
               :class="
                 selectedOptions.includes(opt.id)
                   ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]'
                   : 'bg-[var(--c-surface-2)]'
               "
-              @click="toggleOption(group.id, opt.id, group.selectMode)"
+              @click="toggleOption(group.id, opt.id)"
             >
               {{ opt.name }}
               <span v-if="opt.priceAdjust !== 0" class="ml-0.5 text-[11px] opacity-80">
@@ -190,14 +183,22 @@ function submit(): void {
 
       <button
         class="press mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg disabled:opacity-50"
-        :disabled="submitting || missingRequiredGroup"
+        :disabled="submitting || missingRequiredGroup || unavailable"
         @click="submit"
       >
         <span v-if="submitting" class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-        {{ missingRequiredGroup ? '请选择必选项' : submitting ? '加入中…' : `加入购物车 · ${formatMoney(subtotal)}` }}
+        {{
+          unavailable
+            ? item.orderableReason || '该菜品暂不可点'
+            : missingRequiredGroup
+              ? '请选择必选项'
+              : submitting
+                ? '加入中…'
+                : `加入购物车 · ${formatMoney(subtotal)}`
+        }}
       </button>
-      <p v-if="item.status === 'SOLD_OUT'" class="mt-2 text-center text-[12px] text-amber-700">
-        该菜品刚刚售罄，请刷新菜单后选择其他菜品
+      <p v-if="unavailable" class="mt-2 text-center text-[12px] text-amber-700">
+        {{ item.soldOut ? '该菜品刚刚售罄，请刷新菜单后选择其他菜品' : '该菜品暂不可自助下单，请联系服务员' }}
       </p>
     </div>
   </BottomSheet>

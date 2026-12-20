@@ -354,6 +354,7 @@ describe("门店级配置", () => {
         expect.objectContaining({
           id: storeAId,
           name: "扫码点单测试A店",
+          orderingEnabled: true,
           themePreset: "TEA",
           templateKey: "GROUP_DINING",
           logoUrl: "https://cdn.example.com/store/logo.png",
@@ -368,6 +369,7 @@ describe("门店级配置", () => {
     expect(detail.status).toBe(200);
     expect(detail.body.data).toMatchObject({
       id: storeAId,
+      orderingEnabled: true,
       themePreset: "TEA",
       templateKey: "GROUP_DINING",
       logoUrl: "https://cdn.example.com/store/logo.png",

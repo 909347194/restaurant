@@ -60,6 +60,7 @@ function toConsumerStorePublic(
     address: store.address,
     phone: store.phone,
     businessHours: store.businessHours,
+    orderingEnabled: settings.orderingEnabled,
     themePreset: settings.themePreset,
     templateKey: settings.templateKey,
     logoUrl: settings.logoUrl,

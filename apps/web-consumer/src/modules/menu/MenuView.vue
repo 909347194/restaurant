@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
@@ -28,6 +28,8 @@ const { token, menuQuery, cartQuery, session, orderable } = useConsumerQueries(s
 
 const activeCategory = ref('all')
 const sectionRefs = new Map<string, HTMLElement>()
+let spyLockUntil = 0
+let scrollTicking = false
 const sheetItem = ref<ConsumerMenuItem | null>(null)
 const addingIds = ref<Set<string>>(new Set())
 const sheetSubmitting = ref(false)
@@ -83,16 +85,62 @@ const cartDisabledReason = computed(() => {
 
 function setSectionRef(id: string, el: Element | null): void {
   if (el instanceof HTMLElement) sectionRefs.set(id, el)
+  else sectionRefs.delete(id)
 }
 
 function scrollToCategory(id: string): void {
   activeCategory.value = id
-  const target = id === 'all' ? document.querySelector('[data-menu-top]') : sectionRefs.get(id)
+  spyLockUntil = Date.now() + 700
+  if (id === 'all') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  const target = sectionRefs.get(id)
   if (target) {
-    const top = target.getBoundingClientRect().top + window.scrollY - 118
+    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - 128)
     window.scrollTo({ top, behavior: 'smooth' })
   }
 }
+
+/** 滚动时同步高亮当前分类：用户手滑菜单也能知道所在分类 */
+function updateActiveCategoryFromScroll(): void {
+  if (Date.now() < spyLockUntil || groups.value.length === 0) return
+  const topAnchor = document.querySelector('[data-menu-top]')
+  if (topAnchor && topAnchor.getBoundingClientRect().top > -12) {
+    if (activeCategory.value !== 'all') activeCategory.value = 'all'
+    return
+  }
+  const threshold = 138
+  let current = 'all'
+  for (const group of groups.value) {
+    const el = sectionRefs.get(group.id)
+    if (el && el.getBoundingClientRect().top <= threshold) current = group.id
+  }
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 8) {
+    current = groups.value[groups.value.length - 1]?.id ?? current
+  }
+  if (activeCategory.value !== current) activeCategory.value = current
+}
+
+function onMenuScroll(): void {
+  if (scrollTicking) return
+  scrollTicking = true
+  window.requestAnimationFrame(() => {
+    scrollTicking = false
+    updateActiveCategoryFromScroll()
+  })
+}
+
+onMounted(() => window.addEventListener('scroll', onMenuScroll, { passive: true }))
+onBeforeUnmount(() => window.removeEventListener('scroll', onMenuScroll))
+
+/** 菜单实时刷新后，同步弹层里的菜品（沽清/改名/改价能即时反映） */
+watch(menu, (next) => {
+  const opened = sheetItem.value
+  if (!opened || !next) return
+  const updated = next.items.find((item) => item.storeGoodsId === opened.storeGoodsId)
+  sheetItem.value = updated ?? null
+})
 
 function dismissAnnouncement(): void {
   announcementDismissed.value = true
@@ -275,6 +323,7 @@ function goOrders(): void {
         >
           <button
             class="press shrink-0 rounded-2xl px-2 py-2.5 text-[12px] font-medium leading-tight"
+            :aria-pressed="activeCategory === 'all'"
             :class="
               activeCategory === 'all'
                 ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
@@ -288,6 +337,7 @@ function goOrders(): void {
             v-for="group in groups"
             :key="group.id"
             class="press shrink-0 rounded-2xl px-2 py-2.5 text-[12px] font-medium leading-tight"
+            :aria-pressed="activeCategory === group.id"
             :class="
               activeCategory === group.id
                 ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
@@ -328,6 +378,7 @@ function goOrders(): void {
         <nav class="no-scrollbar glass-header sticky top-[calc(60px+env(safe-area-inset-top))] z-20 mt-2 flex gap-2 overflow-x-auto px-4 py-2.5">
           <button
             class="press shrink-0 rounded-full px-7 py-2 text-[13px] font-medium"
+            :aria-pressed="activeCategory === 'all'"
             :class="
               activeCategory === 'all'
                 ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
@@ -341,6 +392,7 @@ function goOrders(): void {
             v-for="group in groups"
             :key="group.id"
             class="press shrink-0 rounded-full px-4 py-2 text-[13px] font-medium"
+            :aria-pressed="activeCategory === group.id"
             :class="
               activeCategory === group.id
                 ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'

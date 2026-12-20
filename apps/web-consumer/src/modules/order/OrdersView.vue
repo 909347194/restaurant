@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
@@ -36,6 +36,7 @@ const statusCounts = computed(() => {
 })
 
 const isSubmitted = computed(() => route.query.submitted === '1')
+const refreshing = ref(false)
 
 const statusStyle: Record<string, string> = {
   CREATED: 'bg-amber-50 text-amber-700',
@@ -67,15 +68,24 @@ function goInfo(): void {
   void router.push(`/s/${sessionId}/info`)
 }
 
-function refresh(): void {
-  void sessionQuery.refetch()
-  void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) })
+async function refresh(): Promise<void> {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) })
+    await sessionQuery.refetch()
+  } finally {
+    refreshing.value = false
+  }
 }
 
 onMounted(() => {
-  if (isSubmitted.value) {
-    void sessionQuery.refetch()
-  }
+  if (!isSubmitted.value) return
+  void (async () => {
+    await sessionQuery.refetch()
+    // 下单成功参数只用于首次提醒，去掉后刷新页面不会重复进入该分支
+    if (route.query.submitted) await router.replace({ path: route.path })
+  })()
 })
 </script>
 
@@ -96,9 +106,10 @@ onMounted(() => {
         <button
           class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
           aria-label="刷新订单"
+          :disabled="refreshing"
           @click="refresh"
         >
-          <AppIcon name="refresh" :size="17" />
+          <AppIcon name="refresh" :size="17" :class="{ 'animate-spin': refreshing }" />
         </button>
         <button
           class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
@@ -240,17 +251,19 @@ onMounted(() => {
             </div>
 
             <div class="flex items-center justify-between border-t border-[var(--c-border)] bg-[var(--c-surface-2)]/50 px-4 py-2.5 text-[12px]">
-              <span class="text-[var(--c-muted)]">
-                <template v-if="order.remark">备注：{{ order.remark }}</template>
-                <template v-else>订单号 {{ order.orderNo.slice(-12) }}</template>
+              <span class="min-w-0 flex-1 pr-2 text-[var(--c-muted)]">
+                <span class="block truncate">订单号 {{ order.orderNo.slice(-12) }}</span>
+                <span v-if="order.remark" class="mt-0.5 block truncate">备注：{{ order.remark }}</span>
               </span>
-              <span class="text-right">
+              <span class="shrink-0 text-right">
                 <template v-if="order.status === 'CANCELLED'">
                   <span class="text-[var(--c-muted)]">已取消</span>
                 </template>
                 <template v-else-if="order.paidAmount > 0 && order.unpaidAmount <= 0">
                   <span class="font-semibold">{{ formatMoney(order.netAmount) }}</span>
-                  <span class="ml-1 text-[var(--c-muted)]">已付 · {{ paymentLabel(order.paymentMethod) }}</span>
+                  <span class="ml-1 text-[var(--c-muted)]">
+                    已付{{ order.paymentMethod ? ` · ${paymentLabel(order.paymentMethod)}` : '' }}
+                  </span>
                 </template>
                 <template v-else>
                   <span class="font-semibold">{{ formatMoney(order.netAmount) }}</span>
@@ -284,10 +297,11 @@ onMounted(() => {
       </template>
       <template v-else>
         <button
-          class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-surface-2)] py-3.5 text-[14px] font-semibold text-[var(--c-muted)]"
+          class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-surface-2)] py-3.5 text-[14px] font-semibold text-[var(--c-muted)] disabled:opacity-60"
+          :disabled="refreshing"
           @click="refresh"
         >
-          <AppIcon name="refresh" :size="17" />
+          <AppIcon name="refresh" :size="17" :class="{ 'animate-spin': refreshing }" />
           {{ session.status === 'SETTLED' ? '已结账待清台' : session.status === 'OPEN' ? '暂停接单中' : '本次用餐已结束' }}
         </button>
       </template>

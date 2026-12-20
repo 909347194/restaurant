@@ -106,6 +106,8 @@ export const consumerStorePublicSchema = z.object({
   address: z.string().nullable(),
   phone: z.string().nullable(),
   businessHours: z.string().nullable(),
+  /** 门店是否开放顾客扫码点单（关闭时仅展示门店信息，不引导点单） */
+  orderingEnabled: z.boolean(),
   themePreset: z.enum(CONSUMER_THEME_PRESETS),
   templateKey: z.enum(CONSUMER_TEMPLATE_KEYS),
   logoUrl: z.string().nullable(),

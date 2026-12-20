@@ -460,6 +460,14 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
   return toStore((await storeRepo.updateById(id, patch))!);
 }
 
+/** 品牌层菜单变更影响所有营业门店：逐店通知在线顾客刷新菜单（无 Socket 连接时静默忽略） */
+export async function notifyConsumerMenuChangedAllStores(): Promise<void> {
+  const rows = await storeRepo.listAll();
+  for (const row of rows) {
+    if (row.status === "ACTIVE") emitConsumerMenuChanged(row.id);
+  }
+}
+
 // ---------- 商品分类树（仅超管） ----------
 
 export async function listCategories(): Promise<Category[]> {
@@ -482,6 +490,7 @@ export async function createCategory(input: CreateCategoryInput): Promise<Catego
       sortOrder: input.sortOrder,
       status: "ACTIVE",
     });
+    await notifyConsumerMenuChangedAllStores();
     return toCategory(row);
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -499,7 +508,9 @@ export async function updateCategory(id: string, input: UpdateCategoryInput): Pr
   if (input.name !== undefined) patch.name = input.name;
   if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder;
   if (input.status !== undefined) patch.status = input.status;
-  return toCategory((await categoryRepo.updateById(id, patch)) ?? row);
+  const updated = toCategory((await categoryRepo.updateById(id, patch)) ?? row);
+  await notifyConsumerMenuChangedAllStores();
+  return updated;
 }
 
 /** 删除分类：须无子分类、无商品挂靠，避免结构/数据悬空 */
@@ -514,6 +525,7 @@ export async function deleteCategory(id: string): Promise<void> {
     throw new BusinessError(ERROR_CODES.CONFLICT, "该分类下还有商品，请先迁移商品", 409);
   }
   await categoryRepo.deleteById(id);
+  await notifyConsumerMenuChangedAllStores();
 }
 
 // ---------- 品牌商品库（仅超管） ----------
@@ -548,6 +560,7 @@ export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
       distributionScope: "ALL",
       status: "ENABLED",
     });
+    await notifyConsumerMenuChangedAllStores();
     return toGoods(row);
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -595,6 +608,7 @@ export async function updateGoods(id: string, input: UpdateGoodsInput): Promise<
   if (patch.status === "DISABLED") {
     await storeGoodsRepo.offSaleByGoods(id);
   }
+  await notifyConsumerMenuChangedAllStores();
   return toGoods(updated);
 }
 
@@ -654,6 +668,7 @@ export async function setGoodsScopes(goodsId: string, input: SetGoodsScopesInput
   // 失去资格的计算与联动下架都在 applyDistribution 事务内完成（新授权写入后重算），
   // 配合上架入口的 goods 行锁，彻底消除「撤销后仍能挂回在售」的并发窗口。
   await goodsScopeRepo.applyDistribution(goodsId, input.distributionScope, values);
+  await notifyConsumerMenuChangedAllStores();
   return getGoodsScopes(goodsId);
 }
 

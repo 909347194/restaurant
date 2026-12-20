@@ -16,6 +16,7 @@ import {
 } from "@restaurant/shared";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { goodsRepo } from "./store.repo.js";
+import { notifyConsumerMenuChangedAllStores } from "./store.service.js";
 import { goodsOptionRepo } from "./goods-option.repo.js";
 import type {
   GoodsSkuRow,
@@ -88,7 +89,7 @@ export async function createSku(goodsId: string, input: CreateGoodsSkuInput): Pr
   if ((await goodsOptionRepo.listSkus(goodsId)).some((s) => s.code === input.code)) {
     conflict(`规格编码「${input.code}」已存在`);
   }
-  return toSku(
+  const created = toSku(
     await goodsOptionRepo.insertSku({
       goodsId,
       code: input.code,
@@ -98,6 +99,8 @@ export async function createSku(goodsId: string, input: CreateGoodsSkuInput): Pr
       status: "ENABLED",
     }),
   );
+  await notifyConsumerMenuChangedAllStores();
+  return created;
 }
 
 export async function updateSku(id: string, input: UpdateGoodsSkuInput): Promise<GoodsSku> {
@@ -112,6 +115,7 @@ export async function updateSku(id: string, input: UpdateGoodsSkuInput): Promise
     ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
   });
+  await notifyConsumerMenuChangedAllStores();
   return toSku(updated!);
 }
 
@@ -120,6 +124,7 @@ export async function deleteSku(id: string): Promise<void> {
   if (!row) notFound("规格不存在");
   // 历史订单行只存快照，溯源 ID 无外键；删除不影响历史数据
   await goodsOptionRepo.deleteSku(id);
+  await notifyConsumerMenuChangedAllStores();
 }
 
 // ---- 选项组 ----
@@ -136,7 +141,7 @@ export async function createGroup(goodsId: string, input: CreateOptionGroupInput
   if ((await goodsOptionRepo.listGroups(goodsId)).some((g) => g.name === input.name)) {
     conflict(`选项组「${input.name}」已存在`);
   }
-  return toGroup(
+  const created = toGroup(
     await goodsOptionRepo.insertGroup({
       goodsId,
       name: input.name,
@@ -147,6 +152,8 @@ export async function createGroup(goodsId: string, input: CreateOptionGroupInput
     }),
     [],
   );
+  await notifyConsumerMenuChangedAllStores();
+  return created;
 }
 
 export async function updateGroup(id: string, input: UpdateOptionGroupInput): Promise<OptionGroup> {
@@ -162,6 +169,7 @@ export async function updateGroup(id: string, input: UpdateOptionGroupInput): Pr
     ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
   });
+  await notifyConsumerMenuChangedAllStores();
   return toGroup(updated!);
 }
 
@@ -170,6 +178,7 @@ export async function deleteGroup(id: string): Promise<void> {
   if (!row) notFound("选项组不存在");
   // 组内选项由 DB 外键 CASCADE 删除；历史订单快照不受影响
   await goodsOptionRepo.deleteGroup(id);
+  await notifyConsumerMenuChangedAllStores();
 }
 
 // ---- 选项 ----
@@ -180,7 +189,7 @@ export async function createOption(groupId: string, input: CreateOptionInput): P
   if ((await goodsOptionRepo.listOptionsByGroups([groupId])).some((o) => o.name === input.name)) {
     conflict(`选项「${input.name}」已存在`);
   }
-  return toOption(
+  const created = toOption(
     await goodsOptionRepo.insertOption({
       groupId,
       name: input.name,
@@ -189,6 +198,8 @@ export async function createOption(groupId: string, input: CreateOptionInput): P
       status: "ENABLED",
     }),
   );
+  await notifyConsumerMenuChangedAllStores();
+  return created;
 }
 
 export async function updateOption(id: string, input: UpdateOptionInput): Promise<Option> {
@@ -203,6 +214,7 @@ export async function updateOption(id: string, input: UpdateOptionInput): Promis
     ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
   });
+  await notifyConsumerMenuChangedAllStores();
   return toOption(updated!);
 }
 
@@ -210,4 +222,5 @@ export async function deleteOption(id: string): Promise<void> {
   const row = await goodsOptionRepo.findOptionById(id);
   if (!row) notFound("选项不存在");
   await goodsOptionRepo.deleteOption(id);
+  await notifyConsumerMenuChangedAllStores();
 }

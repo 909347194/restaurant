@@ -113,6 +113,13 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <section v-if="!store.orderingEnabled" class="mt-4 px-4">
+        <div class="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-amber-800">
+          <AppIcon name="warning" :size="16" class="mt-0.5 shrink-0" />
+          <p>本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。</p>
+        </div>
+      </section>
+
       <section v-if="store.announcement" class="mt-4 px-4">
         <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]">
           <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
@@ -156,7 +163,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
 
-        <div class="card flex items-start gap-3 p-4">
+        <div v-if="store.orderingEnabled" class="card flex items-start gap-3 p-4">
           <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
             <AppIcon name="scan" :size="16" />
           </span>
@@ -170,13 +177,25 @@ onBeforeUnmount(() => {
       </section>
     </template>
 
-    <div class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 glass-header px-4 pt-3 safe-bottom">
+    <div
+      v-if="store"
+      class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 glass-header px-4 pt-3 safe-bottom"
+    >
       <button
+        v-if="store.orderingEnabled"
         class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg"
         @click="router.push('/scan')"
       >
         <AppIcon name="scan" :size="18" />
         我已到店，扫桌台二维码
+      </button>
+      <button
+        v-else
+        class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-surface)] py-3.5 text-[14px] font-semibold text-[var(--c-text)] shadow-sm"
+        @click="router.replace('/')"
+      >
+        <AppIcon name="store" :size="18" />
+        返回选择其他门店
       </button>
     </div>
   </div>

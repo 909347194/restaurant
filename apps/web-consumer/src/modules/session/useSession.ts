@@ -1,16 +1,17 @@
-import { computed } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { consumerQueryKeys } from '@restaurant/consumer-core'
 import { consumerApi } from '@/shared/api'
 import { useGuestStore } from '@/stores/guest'
 
 /** 桌会话/菜单/购物车查询：三处共用同一 queryKey，实时事件与页面操作统一失效 */
-export function useConsumerQueries(sessionId: string) {
+export function useConsumerQueries(sessionIdSource: MaybeRefOrGetter<string>) {
   const guest = useGuestStore()
+  const sessionId = computed(() => toValue(sessionIdSource))
   const token = computed(() => guest.token ?? '')
 
   const sessionQuery = useQuery({
-    queryKey: computed(() => consumerQueryKeys.session(sessionId)),
+    queryKey: computed(() => consumerQueryKeys.session(sessionId.value)),
     queryFn: () => consumerApi.getSession(token.value),
     enabled: computed(() => !!token.value),
     staleTime: 5_000,
@@ -19,7 +20,7 @@ export function useConsumerQueries(sessionId: string) {
   })
 
   const menuQuery = useQuery({
-    queryKey: computed(() => consumerQueryKeys.menu(sessionId)),
+    queryKey: computed(() => consumerQueryKeys.menu(sessionId.value)),
     queryFn: () => consumerApi.getMenu(token.value),
     enabled: computed(() => !!token.value),
     staleTime: 30_000,
@@ -28,7 +29,7 @@ export function useConsumerQueries(sessionId: string) {
   })
 
   const cartQuery = useQuery({
-    queryKey: computed(() => consumerQueryKeys.cart(sessionId)),
+    queryKey: computed(() => consumerQueryKeys.cart(sessionId.value)),
     queryFn: () => consumerApi.getCart(token.value),
     enabled: computed(() => !!token.value),
     staleTime: 0,
