@@ -44,7 +44,7 @@ docs/
 | `pnpm run lint` / `format` | ESLint / Prettier |
 | `pnpm run dev` | 本地开发 |
 
-移动端单独的命令（`cd apps/mobile`，不经 turbo）：`pnpm start`（Expo dev server）、`pnpm typecheck`、`pnpm build`（`expo export` 双端验证 bundle）、`pnpm eas:dev|preview|prod`（EAS 出包）。
+移动端单独的命令（`cd apps/mobile-app`，不经 turbo）：`pnpm start`（Expo dev server）、`pnpm typecheck`、`pnpm build`（`expo export` 双端验证 bundle）、`pnpm eas:dev|preview|prod`（EAS 出包）。
 
 ## 关键约定
 

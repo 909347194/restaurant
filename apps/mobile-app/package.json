@@ -1,5 +1,5 @@
 {
-  "name": "@restaurant/mobile",
+  "name": "@restaurant/mobile-app",
   "version": "0.1.0",
   "private": true,
   "description": "员工移动端（Expo + React Native）：员工模式 + 顾客点单模式",

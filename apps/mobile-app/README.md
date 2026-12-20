@@ -1,4 +1,4 @@
-# apps/mobile · 门店宝（员工移动端）
+# apps/mobile-app · 门店宝（员工移动端）
 
 React Native 0.85 + Expo SDK 56（托管工作流）+ expo-router + NativeWind v4 + React Native Reusables。
 一套代码出 iOS / Android，EAS Build 云端出包。服务对象是**全体员工**：员工自助（签到、排班、工资、公告）+ 管理层动作（考勤、排班、沟通）+ 店内移动作业（代客点单、结账）。
@@ -11,7 +11,7 @@ React Native 0.85 + Expo SDK 56（托管工作流）+ expo-router + NativeWind v
 # 仓库根目录，首次
 pnpm install
 
-cd apps/mobile
+cd apps/mobile-app
 cp .env.example .env.local     # 按需改 EXPO_PUBLIC_API_URL / EXPO_PUBLIC_SOCKET_URL
 pnpm start                     # Expo dev server（扫码进 Expo Go 或 dev client）
 
@@ -46,7 +46,7 @@ lib/            cn() 与主题常量
 ## 新增一个 RN Reusables 组件
 
 ```bash
-cd apps/mobile
+cd apps/mobile-app
 npx @react-native-reusables/cli@latest add <component>   # 一次只加一个！
 npx @react-native-reusables/cli@latest doctor            # 体检：Root Layout / Theme 是否齐
 ```
