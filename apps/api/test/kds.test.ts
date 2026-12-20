@@ -155,4 +155,32 @@ describe("KDS：数据范围与鉴权", () => {
     const cross = await request(app).get(`/api/v1/kds/tickets?storeId=${storeBId}`).set(auth(chef));
     expect(cross.status).toBe(403);
   });
+
+  it("普通员工（STAFF）也能看本店 KDS：KDS 信息可公开，全员授予 KDS_ACCESS", async () => {
+    const phone = `136${String(Date.now()).slice(-8)}`;
+    const created = await request(app).post("/api/v1/employees").set(auth(superToken)).send({
+      name: "KDS服务员", phone, roles: [ROLE_CODES.STAFF], storeId: storeAId,
+      hireDate: "2026-01-01", monthlySalary: 5000, initialPassword: "Staff@123456",
+    });
+    expect(created.status).toBe(201);
+    const employeeNo = created.body.data.employeeNo as string;
+    const first = await login(employeeNo, "Staff@123456");
+    await request(app).post("/api/v1/auth/change-password").set(auth(first))
+      .send({ oldPassword: "Staff@123456", newPassword: "NewStaff@123" });
+    const staff = await login(employeeNo, "NewStaff@123");
+
+    // 本店可见（功能权限 KDS_ACCESS 全员授予 + 数据范围命中本店）
+    const own = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(staff));
+    expect(own.status).toBe(200);
+    // 越店仍被 403：数据范围兜底不因权限放开而失效
+    const cross = await request(app).get(`/api/v1/kds/tickets?storeId=${storeBId}`).set(auth(staff));
+    expect(cross.status).toBe(403);
+  });
+
+  it("超管可通过链接参数看任意门店 KDS（跨店数据范围）", async () => {
+    const resA = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+    const resB = await request(app).get(`/api/v1/kds/tickets?storeId=${storeBId}`).set(auth(superToken));
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+  });
 });

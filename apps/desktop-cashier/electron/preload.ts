@@ -5,6 +5,7 @@
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type {
+  AuthBootstrapResult,
   AuthRefreshResult,
   BridgeConfig,
   BridgeConfigInput,
@@ -36,6 +37,7 @@ const api: DesktopApi = {
     logout: () => ipcRenderer.invoke(IPC_CHANNELS.authLogout) as Promise<void>,
     markLogin: () => ipcRenderer.invoke(IPC_CHANNELS.authMarkLogin) as Promise<void>,
     getLoginAt: () => ipcRenderer.invoke(IPC_CHANNELS.authGetLoginAt) as Promise<number | null>,
+    bootstrap: () => ipcRenderer.invoke(IPC_CHANNELS.authBootstrap) as Promise<AuthBootstrapResult>,
   },
   bridge: {
     status: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeStatus) as Promise<BridgeStatus>,
@@ -67,6 +69,7 @@ const api: DesktopApi = {
     minimize: () => ipcRenderer.invoke(IPC_CHANNELS.windowMinimize) as Promise<void>,
     toggleMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.windowToggleMaximize) as Promise<void>,
     close: () => ipcRenderer.invoke(IPC_CHANNELS.windowClose) as Promise<void>,
+    openKds: () => ipcRenderer.invoke(IPC_CHANNELS.windowOpenKds) as Promise<void>,
   },
   audit: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.auditList) as Promise<LocalAuditEntry[]>,

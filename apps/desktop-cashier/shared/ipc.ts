@@ -18,6 +18,10 @@ export const IPC_CHANNELS = {
   authLogout: "auth:logout",
   authMarkLogin: "auth:mark-login",
   authGetLoginAt: "auth:get-login-at",
+  /** 第二屏 KDS 用：从主进程取设备身份令牌与门店归属（渲染层不登录、不持有 refresh token） */
+  authBootstrap: "auth:bootstrap",
+  /** 打开/聚焦后厨第二屏窗口 */
+  windowOpenKds: "window:open-kds",
   bridgeStatus: "bridge:status",
   bridgeGetConfig: "bridge:config:get",
   bridgeSaveConfig: "bridge:config:save",
@@ -136,6 +140,22 @@ export interface AuthRefreshResult {
   reason: AuthRefreshReason;
 }
 
+/**
+ * 设备身份（第二屏用）：主进程会话服务的身份快照。
+ * 与 electron/services/auth-session.ts 的 AuthIdentity 结构一致；这里独立声明避免渲染层依赖主进程模块。
+ */
+export interface DeviceIdentity {
+  /** 门店归属；总部账号为 null（KDS 第二屏要求本店身份，null 时不展示工单） */
+  storeId: string | null;
+  name: string;
+}
+
+/** KDS 第二屏引导结果：主进程签发的短期 access token + 门店归属 */
+export interface AuthBootstrapResult {
+  token: string | null;
+  identity: DeviceIdentity | null;
+}
+
 /** preload 暴露到 window.posDesktop 的 API（渲染层唯一可用的原生能力） */
 export interface DesktopApi {
   version: () => Promise<string>;
@@ -152,6 +172,8 @@ export interface DesktopApi {
     markLogin: () => Promise<void>;
     /** 读取最近一次登录时间（毫秒时间戳）；无记录返回 null */
     getLoginAt: () => Promise<number | null>;
+    /** 第二屏 KDS 引导：取主进程签发的 access token 与门店身份（不 exposing refresh token） */
+    bootstrap: () => Promise<AuthBootstrapResult>;
   };
   bridge: {
     status: () => Promise<BridgeStatus>;
@@ -182,6 +204,8 @@ export interface DesktopApi {
     minimize: () => Promise<void>;
     toggleMaximize: () => Promise<void>;
     close: () => Promise<void>;
+    /** 打开/聚焦后厨第二屏（KDS）：复用本机设备身份，后厨无需登录 */
+    openKds: () => Promise<void>;
   };
 }
 

@@ -33,6 +33,7 @@ import {
 } from "@ipc/ipc";
 import { normalizeBridgeConfig } from "./print-bridge/config";
 import { PrintBridge } from "./print-bridge";
+import { pickKdsPlacement } from "./kds-window";
 import { AuthSession } from "./services/auth-session";
 import { BridgeConfigStore } from "./services/config-store";
 import { LocalAuditStore } from "./services/local-audit-store";
@@ -46,6 +47,7 @@ const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 const isDev = !app.isPackaged;
 
 let mainWindow: BrowserWindow | null = null;
+let kdsWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let bridge: PrintBridge | null = null;
 let authSession: AuthSession | null = null;
@@ -326,6 +328,69 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
+// ---------- 后厨第二屏（KDS） ----------
+
+/**
+ * 打开/聚焦后厨第二屏：复用主进程设备身份（门店员工 access token + 门店归属），后厨无需登录。
+ * 选屏策略见 kds-window.ts：优先外接显示器，没接外接屏则退回主屏全屏。
+ * 第二屏不持有 refresh token：token 过期由渲染层经 auth:bootstrap 再取一次短期凭证。
+ */
+async function openKdsWindow(): Promise<void> {
+  if (kdsWindow && !kdsWindow.isDestroyed()) {
+    if (kdsWindow.isMinimized()) kdsWindow.restore();
+    kdsWindow.show();
+    kdsWindow.focus();
+    return;
+  }
+
+  const token = await authSession?.getAccessToken();
+  const identity = await authSession?.getIdentity();
+  if (!token || !identity?.storeId) {
+    throw new Error("请先在收银台用门店工号登录，再打开后厨第二屏");
+  }
+
+  const placement = pickKdsPlacement(screen.getAllDisplays());
+  const win = new BrowserWindow({
+    width: placement?.width ?? 1920,
+    height: placement?.height ?? 1080,
+    ...(placement ? { x: placement.x, y: placement.y } : {}),
+    fullscreen: placement?.fullscreen ?? true,
+    autoHideMenuBar: true,
+    show: false,
+    backgroundColor: "#09090b",
+    title: "后厨大屏",
+    icon: resolveAsset("icon.png"),
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      spellcheck: false,
+      // 后厨看板常驻显示，不允许后台节流打断实时刷新
+      backgroundThrottling: false,
+      devTools: isDev,
+    },
+  });
+  kdsWindow = win;
+
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+  win.on("closed", () => {
+    kdsWindow = null;
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isTrustedUrl(url)) event.preventDefault();
+  });
+  win.webContents.on("will-attach-webview", (event) => event.preventDefault());
+
+  // hash 路由：dev 走 Vite dev server，打包走 app://pos/index.html，两者同为 #/kds
+  await win.loadURL(`${rendererUrl}#/kds`);
+}
+
 // ---------- 托盘 ----------
 
 function bridgeTrayLabel(status: BridgeStatus | null): string {
@@ -348,6 +413,14 @@ function updateTrayMenu(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "打开收银台", click: showMainWindow },
+      {
+        label: "打开后厨大屏",
+        click: () => {
+          void openKdsWindow().catch((err: unknown) => {
+            log.warn("[main] 打开后厨第二屏失败", err);
+          });
+        },
+      },
       { label: bridgeTrayLabel(status), enabled: false },
       { type: "separator" },
       {
@@ -477,6 +550,17 @@ function registerIpcHandlers(): void {
     requireAuth().markLogin();
   });
   handle(IPC_CHANNELS.authGetLoginAt, () => requireAuth().getLoginAt());
+  // 第二屏引导：只把短期 access token 与门店身份交给渲染层，不暴露 refresh token
+  handle(IPC_CHANNELS.authBootstrap, async () => {
+    const token = await requireAuth().getAccessToken();
+    const identity = await requireAuth().getIdentity();
+    return {
+      token,
+      identity: identity ? { storeId: identity.storeId, name: identity.name } : null,
+    };
+  });
+
+  handle(IPC_CHANNELS.windowOpenKds, () => openKdsWindow());
 
   handle(IPC_CHANNELS.bridgeStatus, () => requireBridge().getStatus());
   handle(IPC_CHANNELS.bridgeGetConfig, () => requireBridge().getConfig());

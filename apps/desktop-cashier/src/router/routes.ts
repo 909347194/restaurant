@@ -66,6 +66,13 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: "登录", requiresAuth: false },
   },
   {
+    // 后厨第二屏：独立窗口，不登录、不进 PosLayout；身份由主进程设备身份注入
+    path: "/kds",
+    name: "kds",
+    component: () => import("@/modules/kds/views/KdsView.vue"),
+    meta: { title: "后厨大屏", requiresAuth: false },
+  },
+  {
     path: "/",
     component: () => import("@/layouts/PosLayout.vue"),
     meta: { requiresAuth: true },

@@ -17,7 +17,7 @@
  * 前端 routes.ts 的 meta.roles 与后端各路由的 requireRoles 均引用本矩阵，
  * 新增职能角色时改一处即可，杜绝两端白名单漂移。
  */
-import { ROLE_CODES, STORE_MANAGEMENT_ROLES, type RoleCode } from "./roles.js";
+import { ALL_ROLE_CODES, ROLE_CODES, STORE_MANAGEMENT_ROLES, type RoleCode } from "./roles.js";
 
 export const PAGE_ACCESS = {
   /** 员工管理：仅超管 */
@@ -140,15 +140,12 @@ export const PAGE_VISIBILITY = {
   diningTables: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
-  /** 后厨大屏：门店管理层中的后厨职能线 + 超管 */
-  kds: Object.freeze(
-    [
-      ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
-      ROLE_CODES.HEAD_CHEF,
-      ROLE_CODES.DEPUTY_HEAD_CHEF,
-    ] as readonly RoleCode[],
-  ),
+  /**
+   * 后厨大屏：任何登录工号可看（KDS 信息可公开，是顾客订单与后厨的桥梁）。
+   * 功能权限由 PERMISSIONS.KDS_ACCESS 在 route 层判定；这里仅作前端入口可见性，
+   * 全员可见；"看哪些门店"由 service 层 resolveStoreScope 数据范围兜底。
+   */
+  kds: Object.freeze([...ALL_ROLE_CODES] as readonly RoleCode[]),
   /** 权限配置：店外管理端可配置矩阵，超管可见（运行时有效权限集由后端两张配置表计算） */
   permissions: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 操作日志：审计留痕查询，超管/财务跨店、门店管理层本店（数据范围由后端控制） */

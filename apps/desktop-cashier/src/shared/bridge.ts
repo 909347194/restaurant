@@ -39,6 +39,8 @@ const browserFallback: DesktopApi = {
     logout: async () => undefined,
     markLogin: async () => undefined,
     getLoginAt: async () => null,
+    // 纯浏览器调试没有主进程会话：第二屏引导必然失败，页面据此提示需在桌面端使用
+    bootstrap: async () => ({ token: null, identity: null }),
   },
   bridge: {
     status: async () => offlineStatus,
@@ -66,6 +68,7 @@ const browserFallback: DesktopApi = {
     minimize: async () => undefined,
     toggleMaximize: async () => undefined,
     close: async () => undefined,
+    openKds: async () => undefined,
   },
   audit: {
     list: () => listLocalAudit(),

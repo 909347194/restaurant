@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@lucide/vue": "^1.94.0",
+    "@restaurant/kds": "workspace:*",
     "@restaurant/shared": "workspace:*",
     "@restaurant/ui": "workspace:*",
     "@tanstack/vue-query": "^5.108.8",

@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 /* 共享组件库源码在 workspace 包内，Tailwind v4 需显式声明扫描范围 */
 @source '../../../../packages/ui/src';
+@source '../../../../packages/kds/src';
 @import 'tw-animate-css';
 
 /*

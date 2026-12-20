@@ -42,6 +42,8 @@ export const PERMISSIONS = {
   TABLE_CONFIG_WRITE: "table:config:write",
   // 打印管理
   PRINT_MANAGE: "print:manage",
+  // 后厨大屏浏览（KDS 是"顾客订单与后厨的桥梁"，信息可公开：任何登录工号可看本店）
+  KDS_ACCESS: "kds:access",
   // 日结
   SETTLEMENT_LOCK: "settlement:lock",
   SETTLEMENT_READ: "settlement:read",
@@ -123,6 +125,11 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
   }
   // 总部配置写：仅超管（由原 18 处硬编码 ROLE_CODES.SUPER_ADMIN 收敛而来）
   grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.STORE_CONFIG_WRITE);
+
+  // 后厨大屏浏览：任何登录工号都可看——授予全部角色。
+  // 注意"看哪些门店"不靠本码，而由 service 层 resolveStoreScope 兜底：
+  // 门店员工看本店、超管/财务看全部（财务白名单则看白名单），满足"至少看自己门店、超管看全部"。
+  for (const role of ALL_ROLE_CODES) grant(role, PERMISSIONS.KDS_ACCESS);
 
   // 资金敏感操作（比收银/开台更窄）：
   // - 退款/免单：超管 + 店长；POS 收银线原走 pos:cashier:write 的退款能力，现在按资金类型收口到本码，
@@ -211,6 +218,7 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
   [PERMISSIONS.MENU_PRICE_WRITE]: "门店改价",
   [PERMISSIONS.TABLE_CONFIG_WRITE]: "桌台档案配置",
   [PERMISSIONS.PRINT_MANAGE]: "打印管理",
+  [PERMISSIONS.KDS_ACCESS]: "后厨大屏查看",
   [PERMISSIONS.SETTLEMENT_LOCK]: "日结锁定",
   [PERMISSIONS.SETTLEMENT_READ]: "日结单查看",
   [PERMISSIONS.POS_FLOOR_WRITE]: "开台点单",
@@ -227,7 +235,7 @@ export const PERMISSION_GROUPS = [
   { key: "hq", label: "总部配置", permissions: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.STORE_CONFIG_WRITE] },
   { key: "finance", label: "财务与报表", permissions: [PERMISSIONS.PAYROLL_READ, PERMISSIONS.ORDER_ADJUST_WRITE, PERMISSIONS.REPORT_SALES_READ, PERMISSIONS.REPORT_FUNDS_READ, PERMISSIONS.REPORT_COST_READ] },
   { key: "stock", label: "库存与采购", permissions: [PERMISSIONS.STOCK_PURCHASE_READ, PERMISSIONS.STOCK_PURCHASE_WRITE, PERMISSIONS.STOCK_ADJUST_WRITE] },
-  { key: "store", label: "门店经营", permissions: [PERMISSIONS.MENU_STORE_WRITE, PERMISSIONS.MENU_PRICE_WRITE, PERMISSIONS.TABLE_CONFIG_WRITE, PERMISSIONS.PRINT_MANAGE, PERMISSIONS.SETTLEMENT_LOCK, PERMISSIONS.SETTLEMENT_READ] },
+  { key: "store", label: "门店经营", permissions: [PERMISSIONS.MENU_STORE_WRITE, PERMISSIONS.MENU_PRICE_WRITE, PERMISSIONS.TABLE_CONFIG_WRITE, PERMISSIONS.PRINT_MANAGE, PERMISSIONS.SETTLEMENT_LOCK, PERMISSIONS.SETTLEMENT_READ, PERMISSIONS.KDS_ACCESS] },
   { key: "pos", label: "收银台操作", permissions: [PERMISSIONS.POS_FLOOR_WRITE, PERMISSIONS.POS_CASHIER_WRITE, PERMISSIONS.POS_DASHBOARD_READ, PERMISSIONS.POS_SHIFT_READ] },
   { key: "fund", label: "资金敏感操作", permissions: [PERMISSIONS.POS_REFUND_WRITE, PERMISSIONS.POS_VOID_WRITE, PERMISSIONS.POS_DAILY_WRITE] },
 ] as const;

@@ -303,6 +303,9 @@ importers:
 
   apps/desktop-cashier:
     dependencies:
+      '@restaurant/kds':
+        specifier: workspace:*
+        version: link:../../packages/kds
       '@restaurant/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -459,6 +462,9 @@ importers:
       '@lucide/vue':
         specifier: ^1.94.0
         version: 1.94.0(vue@3.5.47(typescript@6.0.3))
+      '@restaurant/kds':
+        specifier: workspace:*
+        version: link:../../packages/kds
       '@restaurant/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -581,6 +587,22 @@ importers:
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
+
+  packages/kds:
+    dependencies:
+      '@restaurant/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.47(typescript@5.9.3)
+      vue-tsc:
+        specifier: ^2.2.0
+        version: 2.2.12(typescript@5.9.3)
 
   packages/shared:
     dependencies:

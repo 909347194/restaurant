@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 /* 共享组件库源码在 workspace 包内，Tailwind v4 需显式声明扫描范围 */
 @source '../../../../packages/ui/src';
+@source '../../../../packages/kds/src';
 
 /*
  * 设计令牌（与 web-management 同源，shadcn-vue / Tailwind v4 约定，oklch）。

@@ -181,12 +181,8 @@ describe("权限对齐：矩阵内容", () => {
       ...STORE_MANAGEMENT_ROLES,
     ]);
     expect([...PAGE_VISIBILITY.reportCost]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
-    expect([...PAGE_VISIBILITY.kds]).toEqual([
-      ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
-      ROLE_CODES.HEAD_CHEF,
-      ROLE_CODES.DEPUTY_HEAD_CHEF,
-    ]);
+    // KDS 只读展示：任何登录工号可看（含财务/员工），门店范围由 service 层兜底
+    expect([...PAGE_VISIBILITY.kds]).toEqual([...ALL_ROLE_CODES]);
     expect([...PAGE_VISIBILITY.diningTables]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,

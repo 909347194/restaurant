@@ -99,6 +99,15 @@ function confirmHardwareEntry(): void {
   logLocal("进入本机硬件设置", "已确认本机配置仅影响当前设备");
 }
 
+/** 打开/聚焦后厨第二屏：复用当前门店工号身份，后厨无需另行登录 */
+async function openKds(): Promise<void> {
+  try {
+    await desktop.window.openKds();
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : "打开后厨大屏失败");
+  }
+}
+
 /**
  * 本机操作留痕：不在主进程日志之外再建后端接口，纯本机配置走本机审计。
  * Electron 下落主进程 userData/local-audit.json（清缓存/重装不丢），浏览器调试降级 localStorage。
@@ -614,6 +623,29 @@ function addressPlaceholder(transport: PrinterTransport): string {
           <p class="mt-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             以上为门店级配置，改动即时同步全店收银台。菜品、价格、桌台档案请到管理后台维护。
           </p>
+        </section>
+
+        <section class="rounded-xl border bg-card p-5">
+          <div class="mb-1 flex items-center justify-between">
+            <h2 class="text-base font-semibold">后厨第二屏</h2>
+            <span class="text-xs text-muted-foreground">本店订单看板</span>
+          </div>
+          <p class="mb-3 text-xs text-muted-foreground">
+            优先投到外接显示器，没有外接屏则在本屏全屏展示；后厨无需登录，复用当前门店工号身份，门店锁定不可跨店。
+          </p>
+          <div class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            KDS 只负责把顾客订单讲清楚（菜名、规格、口味、备注、桌号、等待时长）；接单/出餐仍在前台终端操作。
+          </div>
+          <div class="mt-3 flex items-center gap-3">
+            <button
+              class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+              :disabled="!isDesktop"
+              @click="openKds"
+            >
+              打开后厨大屏
+            </button>
+            <span v-if="!isDesktop" class="text-xs text-amber-600">需在桌面客户端内使用</span>
+          </div>
         </section>
       </div>
 
