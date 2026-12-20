@@ -1,0 +1,122 @@
+/**
+ * 门店群业务：一个门店一个全员群（群 ID 即门店 ID），无需建群/拉人/成员表。
+ * 规则：
+ * - 读：门店数据范围（resolveStoreScope）覆盖该门店即可；范围为空一律拒绝，不得退化成查全部；
+ * - 写：仅本店在职员工且数据范围可写（财务只读、跨店总部账号不在群内）；
+ * - 发送人姓名/角色取服务端身份并快照落库，不信任客户端传值；
+ * - 新消息落库后向门店 Room 广播 STORE_CHAT_MESSAGE，在线员工毫秒级收到（对讲机体验）。
+ */
+import {
+  ERROR_CODES,
+  SOCKET_EVENTS,
+  type ListStoreChatMessagesQuery,
+  type SendStoreChatMessageInput,
+  type StoreChatGroup,
+  type StoreChatMessage,
+  type StoreChatMessageList,
+} from "@restaurant/shared";
+import { getContext, type RequestContext } from "../../core/context/als.js";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { emitToStore } from "../../infra/socket/socket.gateway.js";
+import { getAuthState } from "../employee/employee.service.js";
+import { storeRepo } from "../store/store.repo.js";
+import { resolveStoreScope } from "../store/store.scope.js";
+import { chatRepo } from "./chat.repo.js";
+import type { StoreChatMessageRow } from "./chat.table.js";
+
+function toDto(row: StoreChatMessageRow): StoreChatMessage {
+  return {
+    id: row.id,
+    storeId: row.storeId,
+    senderId: row.senderId,
+    senderName: row.senderName,
+    senderRoles: row.senderRoles,
+    content: row.content,
+    clientMsgId: row.clientMsgId,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/** 该登录者是否属于这家门店（挂门店或挂该门店的组织节点） */
+function isMemberOfStore(ctx: RequestContext, store: { id: string; orgUnitId: string }): boolean {
+  if (ctx.storeId && ctx.storeId === store.id) return true;
+  if (ctx.orgUnitId && ctx.orgUnitId === store.orgUnitId) return true;
+  return false;
+}
+
+/** 当前登录者所在门店的全员群信息（群名 = 门店名，头像由门店名派生） */
+export async function getStoreGroup(): Promise<StoreChatGroup> {
+  const ctx = getContext();
+  const scope = await resolveStoreScope();
+  const storeId = ctx.storeId;
+  if (!storeId) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "总部账号未绑定门店，暂无门店群", 403);
+  }
+  if (!scope.storeIds.includes(storeId)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权访问该门店", 403);
+  }
+  const store = await storeRepo.findById(storeId);
+  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+  const memberCount = await chatRepo.countActiveMembers(storeId, store.orgUnitId);
+  return {
+    storeId,
+    storeName: store.name,
+    memberCount,
+    canSend: scope.dataScopeWritable && isMemberOfStore(ctx, store),
+  };
+}
+
+/** 拉取门店群最近消息（返回按时间正序，便于聊天界面直接渲染） */
+export async function listStoreChatMessages(
+  query: ListStoreChatMessagesQuery,
+): Promise<StoreChatMessageList> {
+  const scope = await resolveStoreScope();
+  if (!scope.storeIds.includes(query.storeId)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权访问该门店", 403);
+  }
+  const store = await storeRepo.findById(query.storeId);
+  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+
+  const before = query.before ? new Date(query.before) : undefined;
+  const rows = await chatRepo.listLatest(query.storeId, query.limit + 1, before);
+  const hasMore = rows.length > query.limit;
+  const page = hasMore ? rows.slice(0, query.limit) : rows;
+  return { messages: page.reverse().map(toDto), hasMore };
+}
+
+/** 向门店群发一条消息：幂等写入 + 广播给同店在线员工 */
+export async function sendStoreChatMessage(
+  input: SendStoreChatMessageInput,
+): Promise<StoreChatMessage> {
+  const ctx = getContext();
+  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+  const scope = await resolveStoreScope();
+  if (!scope.storeIds.includes(input.storeId)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权访问该门店", 403);
+  }
+  if (!scope.dataScopeWritable) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "当前账号为只读权限，不能在门店群发言", 403);
+  }
+  const store = await storeRepo.findById(input.storeId);
+  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+  if (!isMemberOfStore(ctx, store)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "只有本店在职员工可以在门店群发言", 403);
+  }
+  const state = await getAuthState(ctx.userId);
+  if (!state || state.status !== "ACTIVE") {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "仅在职员工可以在门店群发言", 403);
+  }
+
+  const { row, inserted } = await chatRepo.insertIdempotent({
+    storeId: input.storeId,
+    senderId: ctx.userId,
+    senderName: state.authUser.name,
+    senderRoles: [...state.authUser.roles],
+    content: input.content,
+    clientMsgId: input.clientMsgId,
+  });
+  const dto = toDto(row);
+  // 幂等重试（inserted=false）不再重复广播，避免在线成员看到重复气泡
+  if (inserted) emitToStore(input.storeId, SOCKET_EVENTS.STORE_CHAT_MESSAGE, dto);
+  return dto;
+}

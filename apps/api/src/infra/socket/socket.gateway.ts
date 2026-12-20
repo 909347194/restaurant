@@ -22,7 +22,6 @@ import {
   consumerStoreRoom,
   storeRoom,
   type ConsumerOrderCreatedEventPayload,
-  type KdsTicketEventPayload,
   type PrintAckPayload,
   type RoleCode,
 } from "@restaurant/shared";
@@ -300,7 +299,7 @@ export function initSocket(httpServer: HttpServer): SocketServer {
  * 向某门店 Room 推送事件。网关未初始化（如测试直接 createApp 不起 server）时静默忽略，
  * 保证 service 层无需感知传输层是否存在。
  */
-export function emitToStore(storeId: string, event: string, payload: KdsTicketEventPayload): void {
+export function emitToStore(storeId: string, event: string, payload: unknown): void {
   if (!io) return;
   io.to(storeRoom(storeId)).emit(event, payload);
 }

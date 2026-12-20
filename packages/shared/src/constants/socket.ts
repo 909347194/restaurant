@@ -23,6 +23,8 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_MENU_CHANGED: "consumer:menu:changed",
   /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
   CONSUMER_ORDER_CREATED: "consumer:order:created",
+  /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
+  STORE_CHAT_MESSAGE: "store:chat:message",
 } as const);
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
 
@@ -96,6 +98,18 @@ export interface ConsumerOrderEventPayload {
 export interface ConsumerMenuEventPayload {
   storeId: string;
   at: string;
+}
+
+/** 门店员工端：门店群新消息载荷（与 storeChatMessageSchema 同构） */
+export interface StoreChatMessageEventPayload {
+  id: string;
+  storeId: string;
+  senderId: string;
+  senderName: string;
+  senderRoles: string[];
+  content: string;
+  clientMsgId: string;
+  createdAt: string;
 }
 
 /** 门店员工端（desktop）：顾客自助新订单提醒载荷 */

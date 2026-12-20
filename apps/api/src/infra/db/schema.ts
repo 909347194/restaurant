@@ -13,3 +13,4 @@ export * from "../../modules/settlement/settlement.table.js";
 export * from "../../modules/rbac/rbac.table.js";
 export * from "../../modules/operation-log/operation-log.table.js";
 export * from "../../modules/dish/dish.table.js";
+export * from "../../modules/chat/chat.table.js";

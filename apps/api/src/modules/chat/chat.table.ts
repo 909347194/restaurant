@@ -1,0 +1,33 @@
+/**
+ * 门店群消息表：门店全员群 = 按 store_id 天然派生，不建群表/成员表。
+ * 发送人姓名与角色在写入时做快照：员工改名/调岗后历史消息仍按当时身份展示。
+ * (store_id, sender_id, client_msg_id) 唯一：弱网重试幂等，同一条消息不会落两遍。
+ */
+import { index, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { employees } from "../employee/employee.table.js";
+import { stores } from "../store/store.table.js";
+
+export const storeChatMessages = pgTable(
+  "store_chat_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    senderId: uuid("sender_id")
+      .notNull()
+      .references(() => employees.id),
+    senderName: varchar("sender_name", { length: 32 }).notNull(),
+    senderRoles: text("sender_roles").array().notNull(),
+    content: varchar("content", { length: 500 }).notNull(),
+    clientMsgId: varchar("client_msg_id", { length: 64 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_store_chat_messages_store_created").on(t.storeId, t.createdAt),
+    uniqueIndex("uq_store_chat_messages_client").on(t.storeId, t.senderId, t.clientMsgId),
+  ],
+);
+
+export type StoreChatMessageRow = typeof storeChatMessages.$inferSelect;
+export type NewStoreChatMessageRow = typeof storeChatMessages.$inferInsert;

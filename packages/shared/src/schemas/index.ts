@@ -15,3 +15,4 @@ export * from "./settlement.js";
 export * from "./rbac.js";
 export * from "./operation-log.js";
 export * from "./dish.js";
+export * from "./chat.js";

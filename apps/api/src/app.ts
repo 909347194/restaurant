@@ -14,6 +14,7 @@ import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
+import { chatRouter } from "./modules/chat/chat.index.js";
 import { dishRouter } from "./modules/dish/dish.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { consumerRouter } from "./modules/consumer/consumer.index.js";
@@ -81,6 +82,7 @@ export function createApp(): Express {
   app.use(`${api}/cash-shifts`, cashShiftRouter);
   app.use(`${api}/rbac`, rbacRouter);
   app.use(`${api}/operation-logs`, operationLogRouter);
+  app.use(`${api}/chat`, chatRouter);
 
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);
