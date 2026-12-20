@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
+  CONSUMER_TEMPLATE_LABELS,
   CONSUMER_THEME_PRESETS,
   CONSUMER_THEME_PRESET_LABELS,
   KITCHEN_PRINT_TIMINGS,
@@ -252,6 +253,10 @@ watch(
   },
   { immediate: true },
 );
+const consumerTemplateLabel = computed(() => {
+  const key = consumerQuery.data.value?.templateKey;
+  return key ? CONSUMER_TEMPLATE_LABELS[key] : "—";
+});
 const consumerSaving = ref(false);
 const consumerDirty = computed(() => {
   const saved = consumerQuery.data.value;
@@ -755,6 +760,7 @@ function addressPlaceholder(transport: PrinterTransport): string {
             </div>
             <p class="mb-3 text-xs text-muted-foreground">
               控制本店桌码（顾客 H5 扫码）是否开放点单、是否暂停接单与页面风格；仅影响顾客自助入口，不影响店内员工点单。
+              布局模板（当前：{{ consumerTemplateLabel }}）、Logo、封面、主标题等品牌素材由总部在管理后台统一配置。
             </p>
             <div v-if="consumerQuery.isPending.value" class="py-4 text-center text-xs text-muted-foreground">加载中…</div>
             <div v-else class="space-y-2.5 text-sm">

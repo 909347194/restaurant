@@ -190,6 +190,11 @@ describe("门店级配置", () => {
       acceptingOrders: true,
       allowSelfOpen: true,
       themePreset: "CLASSIC",
+      templateKey: "QUICK_ORDER",
+      logoUrl: null,
+      coverUrl: null,
+      heroTitle: null,
+      accentColor: null,
     });
     const res = await resolveQr({ partySize: 2 });
     expect(res.status).toBe(409);
@@ -207,7 +212,17 @@ describe("门店级配置", () => {
     const saved = await request(app)
       .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
       .set(auth(managerToken))
-      .send({ orderingEnabled: true, allowSelfOpen: true, announcement: "扫码点单更快捷", themePreset: "TEA" });
+      .send({
+        orderingEnabled: true,
+        allowSelfOpen: true,
+        announcement: "扫码点单更快捷",
+        themePreset: "TEA",
+        templateKey: "GROUP_DINING",
+        logoUrl: "https://cdn.example.com/store/logo.png",
+        coverUrl: "https://cdn.example.com/store/cover.jpg",
+        heroTitle: "炭火现烤 · 聚餐首选",
+        accentColor: "#9a3e1f",
+      });
     expect(saved.status).toBe(200);
     expect(saved.body.data).toMatchObject({
       orderingEnabled: true,
@@ -215,7 +230,30 @@ describe("门店级配置", () => {
       allowSelfOpen: true,
       announcement: "扫码点单更快捷",
       themePreset: "TEA",
+      templateKey: "GROUP_DINING",
+      logoUrl: "https://cdn.example.com/store/logo.png",
+      coverUrl: "https://cdn.example.com/store/cover.jpg",
+      heroTitle: "炭火现烤 · 聚餐首选",
+      accentColor: "#9A3E1F",
     });
+  });
+
+  it("非法强调色 / 模板 / 图片地址被校验拒绝 400", async () => {
+    const badAccent = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(managerToken))
+      .send({ accentColor: "red" });
+    expect(badAccent.status).toBe(400);
+    const badTemplate = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(managerToken))
+      .send({ templateKey: "UNKNOWN" });
+    expect(badTemplate.status).toBe(400);
+    const badLogo = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(managerToken))
+      .send({ logoUrl: "javascript:alert(1)" });
+    expect(badLogo.status).toBe(400);
   });
 
   it("公开门店目录仅返回已开启扫码点单的门店，并携带门店主题", async () => {
@@ -227,12 +265,26 @@ describe("门店级配置", () => {
           id: storeAId,
           name: "扫码点单测试A店",
           themePreset: "TEA",
+          templateKey: "GROUP_DINING",
+          logoUrl: "https://cdn.example.com/store/logo.png",
+          coverUrl: "https://cdn.example.com/store/cover.jpg",
+          heroTitle: "炭火现烤 · 聚餐首选",
+          accentColor: "#9A3E1F",
+          announcement: "扫码点单更快捷",
         }),
       ]),
     );
     const detail = await request(app).get(`/api/v1/consumer/stores/${storeAId}`);
     expect(detail.status).toBe(200);
-    expect(detail.body.data).toMatchObject({ id: storeAId, themePreset: "TEA" });
+    expect(detail.body.data).toMatchObject({
+      id: storeAId,
+      themePreset: "TEA",
+      templateKey: "GROUP_DINING",
+      logoUrl: "https://cdn.example.com/store/logo.png",
+      heroTitle: "炭火现烤 · 聚餐首选",
+      accentColor: "#9A3E1F",
+      announcement: "扫码点单更快捷",
+    });
   });
 });
 

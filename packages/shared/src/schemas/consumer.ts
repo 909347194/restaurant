@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
+  CONSUMER_BRAND_URL_MAX_LENGTH,
   CONSUMER_CART_MAX_QUANTITY,
   CONSUMER_CART_REMARK_MAX_LENGTH,
+  CONSUMER_HERO_TITLE_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
+  CONSUMER_TEMPLATE_KEYS,
   CONSUMER_THEME_PRESETS,
 } from "../constants/consumer.js";
 import { KITCHEN_PRINT_TIMINGS } from "../constants/print.js";
@@ -18,6 +21,13 @@ import {
 
 // ---------- 门店顾客点单配置（管理端 / desktop 读写） ----------
 
+const consumerBrandUrlSchema = z
+  .string()
+  .trim()
+  .max(CONSUMER_BRAND_URL_MAX_LENGTH, "图片地址过长")
+  .url("图片地址格式不正确")
+  .refine((v) => /^https?:\/\//i.test(v), "图片地址需使用 http(s) 链接");
+
 export const storeConsumerSettingsSchema = z.object({
   storeId: z.string(),
   orderingEnabled: z.boolean(),
@@ -25,6 +35,11 @@ export const storeConsumerSettingsSchema = z.object({
   allowSelfOpen: z.boolean(),
   announcement: z.string().nullable(),
   themePreset: z.enum(CONSUMER_THEME_PRESETS),
+  templateKey: z.enum(CONSUMER_TEMPLATE_KEYS),
+  logoUrl: z.string().nullable(),
+  coverUrl: z.string().nullable(),
+  heroTitle: z.string().nullable(),
+  accentColor: z.string().nullable(),
   updatedAt: z.string().nullable(),
 });
 export type StoreConsumerSettings = z.infer<typeof storeConsumerSettingsSchema>;
@@ -36,6 +51,20 @@ export const updateStoreConsumerSettingsSchema = z
     allowSelfOpen: z.boolean().optional(),
     announcement: z.string().trim().max(200, "公告最多 200 字").nullable().optional(),
     themePreset: z.enum(CONSUMER_THEME_PRESETS).optional(),
+    templateKey: z.enum(CONSUMER_TEMPLATE_KEYS).optional(),
+    logoUrl: consumerBrandUrlSchema.nullable().optional(),
+    coverUrl: consumerBrandUrlSchema.nullable().optional(),
+    heroTitle: z
+      .string()
+      .trim()
+      .max(CONSUMER_HERO_TITLE_MAX_LENGTH, `主标题最多 ${CONSUMER_HERO_TITLE_MAX_LENGTH} 字`)
+      .nullable()
+      .optional(),
+    accentColor: z
+      .string()
+      .regex(/^#[0-9A-Fa-f]{6}$/, "强调色需为 #RRGGBB 格式")
+      .nullable()
+      .optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateStoreConsumerSettingsInput = z.infer<typeof updateStoreConsumerSettingsSchema>;
@@ -49,6 +78,12 @@ export const consumerStorePublicSchema = z.object({
   phone: z.string().nullable(),
   businessHours: z.string().nullable(),
   themePreset: z.enum(CONSUMER_THEME_PRESETS),
+  templateKey: z.enum(CONSUMER_TEMPLATE_KEYS),
+  logoUrl: z.string().nullable(),
+  coverUrl: z.string().nullable(),
+  heroTitle: z.string().nullable(),
+  accentColor: z.string().nullable(),
+  announcement: z.string().nullable(),
 });
 export type ConsumerStorePublic = z.infer<typeof consumerStorePublicSchema>;
 

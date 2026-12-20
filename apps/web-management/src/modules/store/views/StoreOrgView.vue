@@ -3,16 +3,21 @@
  * 组织与门店管理（超管）：左侧组织树（总部→区域→门店），右侧门店列表。
  * 组织单元与门店均在此配置；总部为唯一根节点，不参与经营统计。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
+  CONSUMER_HERO_TITLE_MAX_LENGTH,
+  CONSUMER_TEMPLATE_HINTS,
+  CONSUMER_TEMPLATE_KEYS,
+  CONSUMER_TEMPLATE_LABELS,
   CONSUMER_THEME_PRESETS,
   CONSUMER_THEME_PRESET_LABELS,
   KITCHEN_PRINT_TIMINGS,
   KITCHEN_PRINT_TIMING_HINTS,
   KITCHEN_PRINT_TIMING_LABELS,
   ORG_UNIT_LABELS,
+  type ConsumerTemplateKey,
   type ConsumerThemePreset,
   type KitchenPrintTiming,
   type OrgUnit,
@@ -62,13 +67,58 @@ const consumerOpen = ref(false)
 const consumerStore = ref<Store | null>(null)
 const consumerLoading = ref(false)
 const consumerSaving = ref(false)
+const DEFAULT_ACCENT = '#C8452D'
 const consumerForm = ref({
   orderingEnabled: false,
   acceptingOrders: true,
   allowSelfOpen: true,
   announcement: '',
   themePreset: 'CLASSIC' as ConsumerThemePreset,
+  templateKey: 'QUICK_ORDER' as ConsumerTemplateKey,
+  logoUrl: '',
+  coverUrl: '',
+  heroTitle: '',
+  accentColor: DEFAULT_ACCENT,
 })
+const accentEnabled = ref(false)
+
+const consumerAppUrl = (
+  (import.meta.env.VITE_CONSUMER_APP_URL as string | undefined) ?? 'http://localhost:5175'
+).replace(/\/+$/, '')
+
+const consumerPreviewQuery = ref('')
+let consumerPreviewTimer: ReturnType<typeof setTimeout> | null = null
+
+function buildConsumerPreviewQuery(): string {
+  const f = consumerForm.value
+  const params = new URLSearchParams()
+  params.set('themePreset', f.themePreset)
+  params.set('templateKey', f.templateKey)
+  if (f.logoUrl.trim()) params.set('logoUrl', f.logoUrl.trim())
+  if (f.coverUrl.trim()) params.set('coverUrl', f.coverUrl.trim())
+  if (f.heroTitle.trim()) params.set('heroTitle', f.heroTitle.trim())
+  if (accentEnabled.value) params.set('accentColor', f.accentColor)
+  if (f.announcement.trim()) params.set('announcement', f.announcement.trim())
+  return params.toString()
+}
+
+const consumerPreviewUrl = computed(() => {
+  if (!consumerStore.value) return ''
+  const qs = consumerPreviewQuery.value
+  return `${consumerAppUrl}/preview/${consumerStore.value.id}${qs ? `?${qs}` : ''}`
+})
+
+watch(
+  [consumerForm, accentEnabled],
+  () => {
+    if (!consumerOpen.value) return
+    if (consumerPreviewTimer) clearTimeout(consumerPreviewTimer)
+    consumerPreviewTimer = setTimeout(() => {
+      consumerPreviewQuery.value = buildConsumerPreviewQuery()
+    }, 300)
+  },
+  { deep: true },
+)
 
 async function openConsumer(s: Store): Promise<void> {
   consumerStore.value = s
@@ -82,7 +132,14 @@ async function openConsumer(s: Store): Promise<void> {
       allowSelfOpen: settings.allowSelfOpen,
       announcement: settings.announcement ?? '',
       themePreset: settings.themePreset,
+      templateKey: settings.templateKey,
+      logoUrl: settings.logoUrl ?? '',
+      coverUrl: settings.coverUrl ?? '',
+      heroTitle: settings.heroTitle ?? '',
+      accentColor: settings.accentColor ?? DEFAULT_ACCENT,
     }
+    accentEnabled.value = Boolean(settings.accentColor)
+    consumerPreviewQuery.value = buildConsumerPreviewQuery()
   } catch {
     consumerOpen.value = false
   } finally {
@@ -101,6 +158,11 @@ async function saveConsumer(): Promise<void> {
       allowSelfOpen: consumerForm.value.allowSelfOpen,
       announcement: consumerForm.value.announcement.trim() || null,
       themePreset: consumerForm.value.themePreset,
+      templateKey: consumerForm.value.templateKey,
+      logoUrl: consumerForm.value.logoUrl.trim() || null,
+      coverUrl: consumerForm.value.coverUrl.trim() || null,
+      heroTitle: consumerForm.value.heroTitle.trim() || null,
+      accentColor: accentEnabled.value ? consumerForm.value.accentColor : null,
     })
     toast.success(`「${target.name}」顾客扫码点单配置已保存`)
     consumerOpen.value = false
@@ -308,62 +370,165 @@ async function updateTiming(store: Store, timing: KitchenPrintTiming) {
       </form>
     </div>
 
-    <!-- 顾客扫码点单配置 -->
+    <!-- 顾客扫码点单配置（总部统一配置 + 移动端实时预览） -->
     <div v-if="consumerOpen && consumerStore" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <form class="w-[460px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="saveConsumer">
-        <h3 class="text-base font-semibold">顾客扫码点单 · {{ consumerStore.name }}</h3>
-        <p class="mt-1 text-xs text-muted-foreground">控制本店桌码是否对外开放点单，以及页面公告与主题风格</p>
-        <div v-if="consumerLoading" class="py-8 text-center text-sm text-muted-foreground">加载中…</div>
-        <div v-else class="mt-4 flex flex-col gap-3.5 text-sm">
-          <label class="flex items-center justify-between gap-3">
-            <span>
-              <span class="font-medium">开启扫码点单</span>
-              <span class="mt-0.5 block text-xs text-muted-foreground">关闭后顾客扫码会提示暂未开放，不影响店内员工点单</span>
-            </span>
-            <input v-model="consumerForm.orderingEnabled" type="checkbox" class="h-4 w-4" />
-          </label>
-          <label class="flex items-center justify-between gap-3">
-            <span>
-              <span class="font-medium">正常接单</span>
-              <span class="mt-0.5 block text-xs text-muted-foreground">高峰/临时情况可暂停接单，顾客仍可查看已下单内容</span>
-            </span>
-            <input v-model="consumerForm.acceptingOrders" type="checkbox" class="h-4 w-4" />
-          </label>
-          <label class="flex items-center justify-between gap-3">
-            <span>
-              <span class="font-medium">允许顾客自助开台</span>
-              <span class="mt-0.5 block text-xs text-muted-foreground">关闭后需服务员先开台，顾客扫码才能加入点单</span>
-            </span>
-            <input v-model="consumerForm.allowSelfOpen" type="checkbox" class="h-4 w-4" />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span>页面主题风格</span>
-            <select v-model="consumerForm.themePreset" class="h-9 rounded-md border bg-background px-2">
-              <option v-for="preset in CONSUMER_THEME_PRESETS" :key="preset" :value="preset">
-                {{ CONSUMER_THEME_PRESET_LABELS[preset] }}
-              </option>
-            </select>
-          </label>
-          <label class="flex flex-col gap-1">
-            <span>门店公告（选填，最多 200 字）</span>
-            <textarea
-              v-model="consumerForm.announcement"
-              rows="3"
-              maxlength="200"
-              placeholder="如：本店招牌菜现点现做，请耐心等待～"
-              class="rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </label>
+      <form
+        class="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-card shadow-lg"
+        @submit.prevent="saveConsumer"
+      >
+        <div class="flex items-start justify-between gap-4 border-b px-6 py-4">
+          <div>
+            <h3 class="text-base font-semibold">顾客扫码点单 · {{ consumerStore.name }}</h3>
+            <p class="mt-1 text-xs text-muted-foreground">
+              总部统一配置门店的顾客端视觉、布局模板与品牌素材；保存后立即生效。左侧修改，右侧实时预览。
+            </p>
+          </div>
+          <button type="button" class="h-8 rounded-md border px-3 text-xs" @click="consumerOpen = false">关闭</button>
         </div>
-        <div class="mt-6 flex justify-end gap-2">
-          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="consumerOpen = false">取消</button>
-          <button
-            type="submit"
-            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
-            :disabled="consumerLoading || consumerSaving"
-          >
-            {{ consumerSaving ? '保存中…' : '保存' }}
-          </button>
+
+        <div v-if="consumerLoading" class="py-16 text-center text-sm text-muted-foreground">加载中…</div>
+        <div v-else class="grid min-h-0 flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+          <div class="flex flex-col gap-4 text-sm">
+            <section class="space-y-3 rounded-lg border p-4">
+              <h4 class="text-sm font-semibold">开放与接单</h4>
+              <label class="flex items-center justify-between gap-3">
+                <span>
+                  <span class="font-medium">开启扫码点单</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后顾客扫码会提示暂未开放，不影响店内员工点单</span>
+                </span>
+                <input v-model="consumerForm.orderingEnabled" type="checkbox" class="h-4 w-4" />
+              </label>
+              <label class="flex items-center justify-between gap-3">
+                <span>
+                  <span class="font-medium">正常接单</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">高峰/临时情况可暂停接单，顾客仍可查看已下单内容</span>
+                </span>
+                <input v-model="consumerForm.acceptingOrders" type="checkbox" class="h-4 w-4" />
+              </label>
+              <label class="flex items-center justify-between gap-3">
+                <span>
+                  <span class="font-medium">允许顾客自助开台</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后需服务员先开台，顾客扫码才能加入点单</span>
+                </span>
+                <input v-model="consumerForm.allowSelfOpen" type="checkbox" class="h-4 w-4" />
+              </label>
+            </section>
+
+            <section class="space-y-3 rounded-lg border p-4">
+              <h4 class="text-sm font-semibold">主题与布局模板</h4>
+              <label class="flex flex-col gap-1">
+                <span>页面主题风格</span>
+                <select v-model="consumerForm.themePreset" class="h-9 rounded-md border bg-background px-2">
+                  <option v-for="preset in CONSUMER_THEME_PRESETS" :key="preset" :value="preset">
+                    {{ CONSUMER_THEME_PRESET_LABELS[preset] }}
+                  </option>
+                </select>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span>业态布局模板</span>
+                <select v-model="consumerForm.templateKey" class="h-9 rounded-md border bg-background px-2">
+                  <option v-for="key in CONSUMER_TEMPLATE_KEYS" :key="key" :value="key">
+                    {{ CONSUMER_TEMPLATE_LABELS[key] }}
+                  </option>
+                </select>
+                <span class="text-xs text-muted-foreground">{{ CONSUMER_TEMPLATE_HINTS[consumerForm.templateKey] }}</span>
+              </label>
+              <label class="flex items-center justify-between gap-3">
+                <span>
+                  <span class="font-medium">自定义强调色</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">可选，覆盖主题主色；会自动匹配按钮文字对比色</span>
+                </span>
+                <input v-model="accentEnabled" type="checkbox" class="h-4 w-4" />
+              </label>
+              <div v-if="accentEnabled" class="flex items-center gap-2">
+                <input v-model="consumerForm.accentColor" type="color" class="h-9 w-12 rounded border bg-background p-0.5" />
+                <input
+                  v-model="consumerForm.accentColor"
+                  type="text"
+                  maxlength="7"
+                  pattern="^#[0-9A-Fa-f]{6}$"
+                  class="h-9 w-28 rounded-md border bg-background px-2 font-mono text-xs"
+                />
+                <span class="text-xs text-muted-foreground">格式 #RRGGBB</span>
+              </div>
+            </section>
+
+            <section class="space-y-3 rounded-lg border p-4">
+              <h4 class="text-sm font-semibold">门店品牌素材</h4>
+              <label class="flex flex-col gap-1">
+                <span>品牌 Logo 图片地址（选填）</span>
+                <input
+                  v-model="consumerForm.logoUrl"
+                  type="url"
+                  placeholder="https://cdn.example.com/store/logo.png"
+                  class="h-9 rounded-md border bg-background px-3"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span>门店封面图地址（选填）</span>
+                <input
+                  v-model="consumerForm.coverUrl"
+                  type="url"
+                  placeholder="https://cdn.example.com/store/cover.jpg"
+                  class="h-9 rounded-md border bg-background px-3"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span>门店主标题（选填，最多 {{ CONSUMER_HERO_TITLE_MAX_LENGTH }} 字）</span>
+                <input
+                  v-model="consumerForm.heroTitle"
+                  type="text"
+                  :maxlength="CONSUMER_HERO_TITLE_MAX_LENGTH"
+                  placeholder="如：炭火现烤 · 聚餐首选"
+                  class="h-9 rounded-md border bg-background px-3"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span>门店公告（选填，最多 200 字）</span>
+                <textarea
+                  v-model="consumerForm.announcement"
+                  rows="3"
+                  maxlength="200"
+                  placeholder="如：本店招牌菜现点现做，请耐心等待～"
+                  class="rounded-md border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <p class="text-xs text-muted-foreground">
+                图片请使用 https 公网地址；暂不支持后台上传文件，可先上传至对象存储 / 图床后粘贴链接。
+              </p>
+            </section>
+          </div>
+
+          <div class="hidden flex-col items-center lg:flex">
+            <div class="mb-2 flex w-[390px] items-center justify-between text-xs text-muted-foreground">
+              <span>顾客端实时预览（390 × 680）</span>
+              <a :href="consumerPreviewUrl" target="_blank" rel="noreferrer" class="text-primary hover:underline">新窗口打开</a>
+            </div>
+            <iframe
+              v-if="consumerPreviewUrl"
+              :key="consumerPreviewUrl"
+              :src="consumerPreviewUrl"
+              title="顾客端风格预览"
+              class="h-[680px] w-[390px] rounded-[28px] border bg-background shadow-xl"
+            />
+            <p class="mt-3 w-[390px] text-xs leading-relaxed text-muted-foreground">
+              预览中的菜品为示例占位；实际营业菜单、库存与价格以门店上架商品为准。未保存的修改仅影响预览，不会写入门店。
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 border-t px-6 py-4">
+          <span class="text-xs text-muted-foreground">配置变更会写入操作日志；模板需当前 web-consumer 版本已支持。</span>
+          <div class="flex gap-2">
+            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="consumerOpen = false">取消</button>
+            <button
+              type="submit"
+              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
+              :disabled="consumerLoading || consumerSaving"
+            >
+              {{ consumerSaving ? '保存中…' : '保存' }}
+            </button>
+          </div>
         </div>
       </form>
     </div>

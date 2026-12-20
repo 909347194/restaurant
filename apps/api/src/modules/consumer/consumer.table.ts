@@ -25,6 +25,11 @@ export const storeConsumerSettings = pgTable("store_consumer_settings", {
   allowSelfOpen: boolean("allow_self_open").notNull().default(true),
   announcement: varchar("announcement", { length: 200 }),
   themePreset: varchar("theme_preset", { length: 20 }).notNull().default("CLASSIC"),
+  templateKey: varchar("template_key", { length: 20 }).notNull().default("QUICK_ORDER"),
+  logoUrl: varchar("logo_url", { length: 500 }),
+  coverUrl: varchar("cover_url", { length: 500 }),
+  heroTitle: varchar("hero_title", { length: 40 }),
+  accentColor: varchar("accent_color", { length: 7 }),
   updatedBy: uuid("updated_by").references(() => employees.id, { onDelete: "set null" }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

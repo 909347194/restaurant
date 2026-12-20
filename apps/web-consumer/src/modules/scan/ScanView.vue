@@ -7,7 +7,6 @@ import {
   type ConsumerQrResolveResult,
   type ConsumerStorePublic,
   type ConsumerTablePublic,
-  type ConsumerThemePreset,
 } from '@restaurant/shared'
 import { ConsumerApiError } from '@restaurant/consumer-core'
 import { consumerApi } from '@/shared/api'
@@ -50,7 +49,7 @@ const effectivePartySize = computed(() => {
 })
 
 function applyResolved(result: Extract<ConsumerQrResolveResult, { needPartySize: false }>): void {
-  applyTheme(result.session.store.themePreset)
+  applyTheme(result.session.store)
   guest.setCredential(result.session.id, {
     token: result.guestToken,
     guestId: result.guestId,
@@ -73,7 +72,7 @@ async function resolve(party?: number): Promise<void> {
     if (result.needPartySize) {
       previewStore.value = result.store
       previewTable.value = result.table
-      applyTheme(result.store.themePreset as ConsumerThemePreset)
+      applyTheme(result.store)
       stage.value = 'party'
     } else {
       applyResolved(result)

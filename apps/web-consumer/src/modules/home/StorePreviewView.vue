@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
+import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
 import { consumerApi } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import AppIcon from '@/shared/ui/AppIcon.vue'
@@ -21,14 +21,15 @@ const storeQuery = useQuery({
 const store = computed(() => storeQuery.data.value ?? null)
 
 watch(
-  () => store.value?.themePreset,
-  (preset) => {
-    if (preset) applyTheme(preset)
+  store,
+  (value) => {
+    applyTheme(value ?? 'CLASSIC')
   },
+  { immediate: true },
 )
 
-onMounted(() => {
-  document.documentElement.dataset.theme = 'CLASSIC'
+onBeforeUnmount(() => {
+  applyTheme('CLASSIC')
 })
 </script>
 
@@ -67,21 +68,55 @@ onMounted(() => {
     <template v-else>
       <section class="px-4 pt-4">
         <div
-          class="relative overflow-hidden rounded-[28px] p-6"
+          class="relative min-h-[188px] overflow-hidden rounded-[28px] p-6"
           style="background: linear-gradient(150deg, var(--c-hero-from), var(--c-hero-to))"
         >
+          <img
+            v-if="store.coverUrl"
+            :src="store.coverUrl"
+            :alt="store.name"
+            class="absolute inset-0 h-full w-full object-cover"
+          />
+          <div
+            v-if="store.coverUrl"
+            class="absolute inset-0 bg-gradient-to-r from-[var(--c-bg)]/90 via-[var(--c-bg)]/60 to-[var(--c-bg)]/10"
+          />
           <div class="absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/35" />
           <div class="relative flex items-center gap-4">
-            <div class="flex h-16 w-16 items-center justify-center rounded-[22px] bg-[var(--c-primary)] text-[26px] font-bold text-[var(--c-on-primary)] shadow-lg">
+            <img
+              v-if="store.logoUrl"
+              :src="store.logoUrl"
+              :alt="store.name"
+              class="h-16 w-16 shrink-0 rounded-[22px] object-cover shadow-lg"
+            />
+            <div
+              v-else
+              class="flex h-16 w-16 shrink-0 items-center justify-center rounded-[22px] bg-[var(--c-primary)] text-[26px] font-bold text-[var(--c-on-primary)] shadow-lg"
+            >
               {{ store.name.slice(0, 1) }}
             </div>
             <div class="min-w-0">
               <h2 class="text-[22px] font-bold leading-snug">{{ store.name }}</h2>
-              <span class="mt-1.5 inline-block rounded-full bg-white/55 px-2.5 py-0.5 text-[11px] font-medium">
-                {{ CONSUMER_THEME_PRESET_LABELS[store.themePreset] }}风格
-              </span>
+              <p v-if="store.heroTitle" class="mt-1 text-[13px] font-medium text-[var(--c-text)]/80">
+                {{ store.heroTitle }}
+              </p>
+              <div class="mt-1.5 flex flex-wrap gap-1.5">
+                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
+                  {{ CONSUMER_THEME_PRESET_LABELS[store.themePreset] }}风格
+                </span>
+                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
+                  {{ CONSUMER_TEMPLATE_LABELS[store.templateKey] }}
+                </span>
+              </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section v-if="store.announcement" class="mt-4 px-4">
+        <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]">
+          <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
+          <p>{{ store.announcement }}</p>
         </div>
       </section>
 

@@ -20,6 +20,12 @@ const router = createRouter({
       meta: { title: '门店信息' },
     },
     {
+      path: '/preview/:storeId',
+      name: 'store-style-preview',
+      component: () => import('@/modules/home/PreviewView.vue'),
+      meta: { title: '风格预览' },
+    },
+    {
       path: '/scan',
       name: 'scan',
       component: () => import('@/modules/scan/ScanView.vue'),

@@ -59,9 +59,9 @@ function onVisibilityChange(): void {
 }
 
 watch(
-  () => session.value?.store.themePreset,
-  (preset) => {
-    if (preset) applyTheme(preset)
+  () => session.value?.store,
+  (store) => {
+    applyTheme(store ?? 'CLASSIC')
   },
   { immediate: true },
 )
@@ -154,6 +154,12 @@ function goInfo(): void {
           </button>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
+              <img
+                v-if="session.store.logoUrl"
+                :src="session.store.logoUrl"
+                :alt="session.store.name"
+                class="h-5 w-5 shrink-0 rounded-md object-cover"
+              />
               <h1 class="truncate text-[15px] font-bold">{{ session.store.name }}</h1>
               <span class="shrink-0 rounded-full bg-[var(--c-primary)] px-2 py-0.5 text-[11px] font-semibold text-[var(--c-on-primary)]">
                 {{ session.tableName }}

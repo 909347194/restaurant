@@ -18,6 +18,7 @@ import {
   type ConsumerSession,
   type ConsumerStorePublic,
   type ModifierSnapshot,
+  type StoreConsumerSettings,
 } from "@restaurant/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { signGuestToken } from "../../core/auth/guest-jwt.js";
@@ -30,7 +31,7 @@ import { storeRepo } from "../store/store.repo.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { verifyTableQrSignature } from "../session/table-qr.service.js";
-import { loadStoreConsumerSettings } from "./consumer.config.service.js";
+import { loadStoreConsumerSettings, mapStoreConsumerSettingsRow } from "./consumer.config.service.js";
 import { storeConsumerSettings } from "./consumer.table.js";
 
 function money(value: number): number {
@@ -51,7 +52,7 @@ async function getPublicStore(storeId: string) {
 
 function toConsumerStorePublic(
   store: Awaited<ReturnType<typeof getPublicStore>>,
-  themePreset: ConsumerStorePublic["themePreset"],
+  settings: StoreConsumerSettings,
 ): ConsumerStorePublic {
   return {
     id: store.id,
@@ -59,21 +60,25 @@ function toConsumerStorePublic(
     address: store.address,
     phone: store.phone,
     businessHours: store.businessHours,
-    themePreset,
+    themePreset: settings.themePreset,
+    templateKey: settings.templateKey,
+    logoUrl: settings.logoUrl,
+    coverUrl: settings.coverUrl,
+    heroTitle: settings.heroTitle,
+    accentColor: settings.accentColor,
+    announcement: settings.announcement,
   };
 }
 
 /** 公开门店目录：仅返回营业中且已开启扫码点单的门店（多门店定位/手动选择入口） */
 export async function listConsumerPublicStores(): Promise<ConsumerStorePublic[]> {
   const rows = await db
-    .select({ store: stores, themePreset: storeConsumerSettings.themePreset })
+    .select({ store: stores, settings: storeConsumerSettings })
     .from(stores)
     .innerJoin(storeConsumerSettings, eq(storeConsumerSettings.storeId, stores.id))
     .where(and(eq(stores.status, "ACTIVE"), eq(storeConsumerSettings.orderingEnabled, true)))
     .orderBy(asc(stores.name));
-  return rows.map((r) =>
-    toConsumerStorePublic(r.store, (r.themePreset as ConsumerStorePublic["themePreset"]) ?? "CLASSIC"),
-  );
+  return rows.map((r) => toConsumerStorePublic(r.store, mapStoreConsumerSettingsRow(r.store.id, r.settings)));
 }
 
 /** 公开门店详情（预览页/切换门店用；未营业/未开启点单也返回基本信息，由前端提示） */
@@ -83,7 +88,7 @@ export async function getConsumerPublicStore(storeId: string): Promise<ConsumerS
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在或已停业", 404);
   }
   const settings = await loadStoreConsumerSettings(storeId);
-  return toConsumerStorePublic(store, settings.themePreset);
+  return toConsumerStorePublic(store, settings);
 }
 
 /** 本桌会话公开读模型：顾客端订单/进度页与汇总卡片的数据来源 */
@@ -177,7 +182,7 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     openedAt: session.openedAt.toISOString(),
     settledAt: session.settledAt ? session.settledAt.toISOString() : null,
     closedAt: session.closedAt ? session.closedAt.toISOString() : null,
-    store: toConsumerStorePublic(store, settings.themePreset),
+    store: toConsumerStorePublic(store, settings),
     settings: {
       // 总开关关闭时也视为暂停接单：顾客端不能再写入，但可查看已有订单
       acceptingOrders: settings.orderingEnabled && settings.acceptingOrders,
@@ -344,7 +349,7 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
     throw new BusinessError(ERROR_CODES.CONFLICT, "该桌台已停用，请联系服务员", 409);
   }
 
-  const storePublic = toConsumerStorePublic(store, settings.themePreset);
+  const storePublic = toConsumerStorePublic(store, settings);
   const tablePublic = {
     id: table.id,
     name: table.name,

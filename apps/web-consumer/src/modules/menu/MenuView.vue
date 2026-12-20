@@ -7,7 +7,6 @@ import {
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
-  menuItemFromPrice,
   needsOptionSheet,
   newOpId,
   orderStatusLabel,
@@ -16,6 +15,8 @@ import type { ConsumerCart, ConsumerMenuItem } from '@restaurant/shared'
 import { consumerApi } from '@/shared/api'
 import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import { resolveTemplate } from '@/shared/templates'
+import MenuItemCard from './MenuItemCard.vue'
 import OptionSheet from './OptionSheet.vue'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
@@ -36,6 +37,9 @@ const announcementDismissed = ref(
 
 const menu = computed(() => menuQuery.data.value ?? null)
 const cart = computed(() => cartQuery.data.value ?? null)
+const template = computed(() => resolveTemplate(session.value?.store.templateKey))
+const isGroupTemplate = computed(() => template.value.layout === 'group')
+const storeHeroTitle = computed(() => session.value?.store.heroTitle?.trim() || '')
 
 interface CategoryGroup {
   id: string
@@ -97,13 +101,6 @@ function dismissAnnouncement(): void {
 
 function setCartCache(next: ConsumerCart): void {
   queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next)
-}
-
-function describeItem(item: ConsumerMenuItem): string {
-  const parts: string[] = []
-  if (item.skus.length > 1) parts.push(`${item.skus.length} 种规格`)
-  if (item.optionGroups.length > 0) parts.push('可选口味')
-  return parts.join(' · ')
 }
 
 async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
@@ -257,110 +254,128 @@ function goOrders(): void {
     </div>
 
     <template v-else-if="menu">
-      <!-- 分类锚点（横向滑动，贴合移动端单手操作） -->
-      <nav class="no-scrollbar glass-header sticky top-[calc(60px+env(safe-area-inset-top))] z-20 mt-2 flex gap-2 overflow-x-auto px-4 py-2.5">
-        <button
-          class="press shrink-0 rounded-full px-7 py-2 text-[13px] font-medium"
-          :class="
-            activeCategory === 'all'
-              ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
-              : 'bg-[var(--c-surface)] shadow-sm'
-          "
-          @click="scrollToCategory('all')"
-        >
-          全部
-        </button>
-        <button
-          v-for="group in groups"
-          :key="group.id"
-          class="press shrink-0 rounded-full px-4 py-2 text-[13px] font-medium"
-          :class="
-            activeCategory === group.id
-              ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
-              : 'bg-[var(--c-surface)] shadow-sm'
-          "
-          @click="scrollToCategory(group.id)"
-        >
-          {{ group.name }}
-        </button>
-      </nav>
-
-      <div class="space-y-6 px-4 pt-4">
-        <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
-          <div class="mb-2.5 flex items-center gap-2 px-1">
-            <h2 class="text-[16px] font-bold">{{ group.name }}</h2>
-            <span class="text-[11.5px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
-          </div>
-
-          <div class="space-y-2.5">
-            <article
-              v-for="item in group.items"
-              :key="item.storeGoodsId"
-              class="card flex gap-3 p-3"
-              :class="{ 'opacity-70': !item.orderable }"
-            >
-              <div class="relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl bg-[var(--c-primary-weak)]">
-                <img v-if="item.imageUrl" :src="item.imageUrl" :alt="item.name" class="h-full w-full object-cover" loading="lazy" />
-                <div v-else class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--c-primary-weak)] to-[var(--c-surface-2)] text-[30px] font-bold text-[var(--c-primary)]/70">
-                  {{ item.name.slice(0, 1) }}
-                </div>
-                <div
-                  v-if="item.soldOut"
-                  class="absolute inset-0 flex items-center justify-center bg-black/45 text-[12px] font-semibold text-white"
-                >
-                  已售罄
-                </div>
-              </div>
-
-              <div class="flex min-w-0 flex-1 flex-col">
-                <h3 class="truncate text-[15px] font-semibold leading-snug">{{ item.name }}</h3>
-                <p
-                  v-if="item.description"
-                  class="mt-1 text-[12px] leading-relaxed text-[var(--c-muted)]"
-                  style="display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"
-                >
-                  {{ item.description }}
-                </p>
-                <div class="mt-auto flex items-end justify-between gap-2 pt-2">
-                  <div class="min-w-0">
-                    <p class="text-[16px] font-bold text-[var(--c-primary)]">
-                      {{ formatMoney(menuItemFromPrice(item)) }}
-                      <span v-if="item.skus.length > 1" class="text-[11px] font-normal text-[var(--c-muted)]">起</span>
-                    </p>
-                    <p v-if="describeItem(item)" class="mt-0.5 truncate text-[10.5px] text-[var(--c-muted)]">
-                      {{ describeItem(item) }}
-                    </p>
-                  </div>
-                  <button
-                    v-if="item.orderable"
-                    class="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md disabled:opacity-60"
-                    :disabled="addingIds.has(item.storeGoodsId) || !canOrder"
-                    :aria-label="`添加${item.name}`"
-                    @click="handleItemClick(item)"
-                  >
-                    <span
-                      v-if="addingIds.has(item.storeGoodsId)"
-                      class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white"
-                    />
-                    <AppIcon v-else-if="needsOptionSheet(item)" name="plus" :size="18" />
-                    <AppIcon v-else name="plus" :size="18" />
-                  </button>
-                  <span
-                    v-else
-                    class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--c-muted)]"
-                  >
-                    {{ item.soldOut ? '已售罄' : item.orderableReason || '暂不可点' }}
-                  </span>
-                </div>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <p class="pb-4 text-center text-[11.5px] text-[var(--c-muted)]/70">
-          菜品价格以提交订单时为准 · 如有疑问请联系服务员
-        </p>
+      <!-- 聚餐模板：顶部提示条 -->
+      <div
+        v-if="isGroupTemplate"
+        class="mx-4 mt-3 flex items-center gap-3 rounded-3xl bg-[var(--c-primary)] px-4 py-3.5 text-[var(--c-on-primary)] shadow-md"
+      >
+        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15">
+          <AppIcon name="sparkle" :size="20" />
+        </span>
+        <div class="min-w-0">
+          <p class="truncate text-[15px] font-bold">{{ storeHeroTitle || template.bannerTitle }}</p>
+          <p class="mt-0.5 text-[11.5px] opacity-80">左侧选分类，右侧看菜品 · 同桌购物车实时同步</p>
+        </div>
       </div>
+
+      <!-- 聚餐模板：左侧分类栏 + 大图菜品卡 -->
+      <div v-if="isGroupTemplate" class="flex items-start gap-2.5 px-3 pt-3">
+        <nav
+          class="no-scrollbar sticky top-[calc(60px+env(safe-area-inset-top))] z-20 flex max-h-[calc(100dvh-150px)] w-[74px] shrink-0 flex-col gap-1.5 overflow-y-auto"
+        >
+          <button
+            class="press shrink-0 rounded-2xl px-2 py-2.5 text-[12px] font-medium leading-tight"
+            :class="
+              activeCategory === 'all'
+                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
+                : 'bg-[var(--c-surface)] shadow-sm'
+            "
+            @click="scrollToCategory('all')"
+          >
+            全部
+          </button>
+          <button
+            v-for="group in groups"
+            :key="group.id"
+            class="press shrink-0 rounded-2xl px-2 py-2.5 text-[12px] font-medium leading-tight"
+            :class="
+              activeCategory === group.id
+                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
+                : 'bg-[var(--c-surface)] shadow-sm'
+            "
+            @click="scrollToCategory(group.id)"
+          >
+            {{ group.name }}
+          </button>
+        </nav>
+
+        <div class="min-w-0 flex-1 space-y-5">
+          <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
+            <div class="mb-2 flex items-center gap-2 px-0.5">
+              <h2 class="text-[15px] font-bold">{{ group.name }}</h2>
+              <span class="text-[11px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
+            </div>
+            <div class="space-y-2.5">
+              <MenuItemCard
+                v-for="item in group.items"
+                :key="item.storeGoodsId"
+                :item="item"
+                variant="tile"
+                :adding="addingIds.has(item.storeGoodsId)"
+                :disabled="!canOrder"
+                @add="handleItemClick(item)"
+              />
+            </div>
+          </section>
+          <p class="pb-4 text-center text-[11px] text-[var(--c-muted)]/70">
+            菜品价格以提交订单时为准 · 如有疑问请联系服务员
+          </p>
+        </div>
+      </div>
+
+      <!-- 快捷点单：横向分类锚点 + 横向图文卡 -->
+      <template v-else>
+        <nav class="no-scrollbar glass-header sticky top-[calc(60px+env(safe-area-inset-top))] z-20 mt-2 flex gap-2 overflow-x-auto px-4 py-2.5">
+          <button
+            class="press shrink-0 rounded-full px-7 py-2 text-[13px] font-medium"
+            :class="
+              activeCategory === 'all'
+                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
+                : 'bg-[var(--c-surface)] shadow-sm'
+            "
+            @click="scrollToCategory('all')"
+          >
+            全部
+          </button>
+          <button
+            v-for="group in groups"
+            :key="group.id"
+            class="press shrink-0 rounded-full px-4 py-2 text-[13px] font-medium"
+            :class="
+              activeCategory === group.id
+                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
+                : 'bg-[var(--c-surface)] shadow-sm'
+            "
+            @click="scrollToCategory(group.id)"
+          >
+            {{ group.name }}
+          </button>
+        </nav>
+
+        <div class="space-y-6 px-4 pt-4">
+          <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
+            <div class="mb-2.5 flex items-center gap-2 px-1">
+              <h2 class="text-[16px] font-bold">{{ group.name }}</h2>
+              <span class="text-[11.5px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
+            </div>
+            <div class="space-y-2.5">
+              <MenuItemCard
+                v-for="item in group.items"
+                :key="item.storeGoodsId"
+                :item="item"
+                variant="row"
+                :adding="addingIds.has(item.storeGoodsId)"
+                :disabled="!canOrder"
+                @add="handleItemClick(item)"
+              />
+            </div>
+          </section>
+
+          <p class="pb-4 text-center text-[11.5px] text-[var(--c-muted)]/70">
+            菜品价格以提交订单时为准 · 如有疑问请联系服务员
+          </p>
+        </div>
+      </template>
     </template>
 
     <!-- 底部悬浮购物车栏 -->

@@ -21,7 +21,10 @@ import { assertPermission, assertStoreInScope, requireWritable, resolveStoreScop
 import { storeRepo } from "../store/store.repo.js";
 import { storeConsumerSettings, type StoreConsumerSettingsRow } from "./consumer.table.js";
 
-function toSettings(storeId: string, row: StoreConsumerSettingsRow | null): StoreConsumerSettings {
+export function mapStoreConsumerSettingsRow(
+  storeId: string,
+  row: StoreConsumerSettingsRow | null,
+): StoreConsumerSettings {
   if (!row) {
     return {
       storeId,
@@ -36,8 +39,19 @@ function toSettings(storeId: string, row: StoreConsumerSettingsRow | null): Stor
     allowSelfOpen: row.allowSelfOpen,
     announcement: row.announcement,
     themePreset: (row.themePreset as StoreConsumerSettings["themePreset"]) ?? "CLASSIC",
+    templateKey: (row.templateKey as StoreConsumerSettings["templateKey"]) ?? "QUICK_ORDER",
+    logoUrl: row.logoUrl ?? null,
+    coverUrl: row.coverUrl ?? null,
+    heroTitle: row.heroTitle ?? null,
+    accentColor: row.accentColor ?? null,
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+function normalizeText(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 /** 内部读取（不校验员工数据范围）：公开顾客接口与员工接口共用 */
@@ -47,7 +61,7 @@ export async function loadStoreConsumerSettings(storeId: string): Promise<StoreC
     .from(storeConsumerSettings)
     .where(eq(storeConsumerSettings.storeId, storeId))
     .limit(1);
-  return toSettings(storeId, row ?? null);
+  return mapStoreConsumerSettingsRow(storeId, row ?? null);
 }
 
 /** 员工读取：须在门店数据范围内 */
@@ -90,6 +104,16 @@ export async function updateStoreConsumerSettings(
           ? null
           : input.announcement.trim() || null,
     themePreset: input.themePreset ?? before.themePreset,
+    templateKey: input.templateKey ?? before.templateKey,
+    logoUrl: input.logoUrl === undefined ? before.logoUrl : normalizeText(input.logoUrl),
+    coverUrl: input.coverUrl === undefined ? before.coverUrl : normalizeText(input.coverUrl),
+    heroTitle: input.heroTitle === undefined ? before.heroTitle : normalizeText(input.heroTitle),
+    accentColor:
+      input.accentColor === undefined
+        ? before.accentColor
+        : input.accentColor === null
+          ? null
+          : input.accentColor.toUpperCase(),
   };
 
   const row = await db.transaction(async (tx) => {
@@ -120,6 +144,12 @@ export async function updateStoreConsumerSettings(
         acceptingOrders: before.acceptingOrders,
         allowSelfOpen: before.allowSelfOpen,
         announcement: before.announcement,
+        themePreset: before.themePreset,
+        templateKey: before.templateKey,
+        logoUrl: before.logoUrl,
+        coverUrl: before.coverUrl,
+        heroTitle: before.heroTitle,
+        accentColor: before.accentColor,
       },
       after: next,
       reason: null,
@@ -128,5 +158,5 @@ export async function updateStoreConsumerSettings(
     });
     return saved;
   });
-  return toSettings(storeId, row);
+  return mapStoreConsumerSettingsRow(storeId, row);
 }

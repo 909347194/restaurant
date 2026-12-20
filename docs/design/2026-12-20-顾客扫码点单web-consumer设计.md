@@ -943,3 +943,41 @@ CREATE TABLE payment_refunds (
 ### 15.4 仍属后续范围
 
 - 在线支付（P1）、服务请求/逐菜进度、自定义品牌配色/Logo/封面、精确距离排序（需门店经纬度）、点单小程序壳（复用 `packages/consumer-core` 与同一套 API）。
+
+---
+
+## 16. 多门店差异化落地（2026-12-20，P1：主题包 + 业态模板 + 品牌素材）
+
+在 P0 基础上按“共享业务核心 + 门店主题包 + 少量业态布局模板”的方案落地，不做按门店独立前端、不做任意 HTML/CSS/JS。
+
+### 16.1 分层与职责边界
+
+- **共享业务核心**（`packages/consumer-core` + consumer API）：扫码/开台/菜单/共享购物车/下单/轮次订单/实时通道/幂等与权限校验，所有门店与未来点单小程序共用。
+- **主题与模板渲染**（`apps/web-consumer`）：CSS 变量主题包、模板注册表与布局组件随前端版本发布；不识别的新 `templateKey` 前端降级为 `QUICK_ORDER`。
+- **总部治理**（`apps/web-management`）：在「组织与门店 → 扫码点单 → 配置」中统一编辑开关、主题、布局模板、自定义强调色、Logo/封面/主标题/公告，并提供 390×680 实时 iframe 预览（`/preview/:storeId` 支持 query 覆盖）。
+- **门店收银端**（`apps/desktop-cashier`）：设置页只保留顾客扫码开放/接单/自助开台与主题快捷选择；布局模板、Logo、封面、主标题等品牌素材只读提示由总部配置，避免门店各自为政。
+
+### 16.2 共享契约与数据
+
+- `CONSUMER_THEME_PRESETS` 扩展为 6 套：`CLASSIC` 经典暖红、`TEA` 茶韵墨绿、`COFFEE` 咖啡深绿、`BISTRO` 小馆炭橙、`BBQ` 炭火焦糖、`HOTPOT` 沸腾红汤。
+- `CONSUMER_TEMPLATE_KEYS`：`QUICK_ORDER` 快捷点单（横向分类胶囊 + 图文横卡，适合茶饮/咖啡/快餐）、`GROUP_DINING` 聚餐点单（左侧吸顶分类栏 + 右侧大图卡片 + 顶部聚餐提示条，适合火锅/烤肉/正餐）。
+- 迁移 `0031_store_consumer_brand.sql`：`store_consumer_settings` 新增 `template_key`（默认 `QUICK_ORDER`，CHECK 约束）、`logo_url`/`cover_url`（VARCHAR 500，仅接受 http(s) URL）、`hero_title`（VARCHAR 40）、`accent_color`（`#RRGGBB`，CHECK 校验）；重建主题 CHECK 纳入 `BBQ/HOTPOT`。
+- 公开门店目录/详情、`resolveQr` 与会话 `store` 对象统一输出 `templateKey/logoUrl/coverUrl/heroTitle/accentColor/announcement`。
+- `accentColor` 服务端统一转大写保存与回显；配置变更写审计日志（before/after 全量字段）。
+
+### 16.3 前端实现
+
+- `web-consumer`：
+  - `shared/theme.ts` 支持主题字符串或完整门店配置：有 `accentColor` 时内联覆盖 `--c-primary`、自动计算对比文字色 `--c-on-primary`、派生浅色 `--c-primary-weak`，并同步 `theme-color`；无自定义色时清理内联覆盖回落到主题预设。
+  - 新增 `shared/templates.ts` 模板注册表；新增可复用 `MenuItemCard.vue`（`row` / `tile` 两种形态，统一售罄蒙层、规格提示、加购按钮）。
+  - `MenuView.vue` 按模板切换布局；`SessionLayout`/`ScanView`/`HomeView`/`StorePreviewView` 统一应用完整主题配置并展示门店 Logo/主标题/公告。
+  - 新增只读预览页 `/preview/:storeId`（`PreviewView.vue`）：不创建会话、不写数据，支持管理端通过 query 预览未保存配置，展示品牌头图、公告、模板布局与示例菜品。
+- `web-management`：配置弹窗升级为左右两栏（左表单、右实时预览），表单支持 6 套主题、2 套模板、强调色开关/取色器/HEX 输入、Logo/封面 URL、主标题、公告；预览 URL 300ms 防抖，支持新窗口打开；保存 PATCH 全部字段（关闭自定义强调色传 `null`）。
+- `desktop-cashier`：设置页主题下拉自动包含 6 套预设，显示当前布局模板只读文案，并说明品牌素材由总部统一配置。
+
+### 16.4 验证记录（P1）
+
+- `apps/api/test/consumer-ordering.test.ts`：16 项通过（扩展默认值、店长 PATCH 模板/品牌字段与强调色大写回显、公开目录/详情携带新字段、非法 accent/template/logo 返回 400）。
+- Chromium（390×844）品牌冒烟：公开门店接口返回完整字段；`/preview` 应用 `HOTPOT` + `#123456` 强调色；门店页应用 `BBQ` + `#8a3b1f`、Logo、主标题、公告；扫码选 2 人进入 `GROUP_DINING` 菜单，强调色生效（修复：`SessionLayout` 监听完整 store 配置、`ScanView` 应用完整 store 对象），加购后出现「同桌共享购物车 · 1 件」。
+- Chromium（1440×900）管理端冒烟：超管登录 → 组织与门店 → 打开配置弹窗 → 表单切换 `HOTPOT` + `QUICK_ORDER` → iframe 实时刷新为新主题/模板，控制台无错误；未保存取消不产生数据变更。
+- 仍属后续边界：品牌图片仅支持 URL 输入（未做后台上传/图床托管）；模板目前为菜单页布局级差异（未做火锅锅底/烤肉部位等业态专属交互）；不做门店自定义 CSS/组件。

@@ -2,9 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { CONSUMER_THEME_PRESET_LABELS, type ConsumerThemePreset } from '@restaurant/shared'
+import { CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
 import { consumerApi } from '@/shared/api'
-import { applyTheme } from '@/shared/theme'
+import { applyTheme, themeColor } from '@/shared/theme'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 
 const router = useRouter()
@@ -61,16 +61,6 @@ const locationText = computed(() => {
       return '定位门店'
   }
 })
-
-function themeColor(preset: ConsumerThemePreset): string {
-  const map: Record<ConsumerThemePreset, string> = {
-    CLASSIC: '#C8452D',
-    TEA: '#1C564B',
-    COFFEE: '#0B6B4B',
-    BISTRO: '#2B2B2B',
-  }
-  return map[preset]
-}
 
 onMounted(() => {
   applyTheme('CLASSIC')
@@ -191,7 +181,14 @@ onMounted(() => {
           class="card press flex w-full items-center gap-3.5 p-4 text-left"
           @click="router.push(`/store/${store.id}`)"
         >
+          <img
+            v-if="store.logoUrl"
+            :src="store.logoUrl"
+            :alt="store.name"
+            class="h-14 w-14 shrink-0 rounded-2xl object-cover shadow-sm"
+          />
           <div
+            v-else
             class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-[20px] font-bold text-white shadow-sm"
             :style="{ background: themeColor(store.themePreset) }"
           >
