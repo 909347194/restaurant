@@ -1,0 +1,28 @@
+import { Redirect, Stack } from "expo-router";
+
+import { useSessionStore } from "@/src/core/auth/session.store";
+import { bootstrapSession } from "@/src/core/auth/session.actions";
+import { mustChangePassword } from "@/src/core/permissions/access";
+import { BootView, UnavailableView } from "@/src/core/ui/session-gate-views";
+
+/**
+ * 已登录区的唯一守卫。
+ *
+ * 四种状态对应四种出口（见 core/auth/session.store.ts 的注释）：
+ * booting → 启动图；unauthenticated → 登录页；unavailable → 重试页；authenticated → 业务栈。
+ * 强制改密在此拦截：此时后端对一切业务接口都返回 PASSWORD_CHANGE_REQUIRED，放进来只会满屏报错。
+ */
+export default function AppLayout() {
+  const status = useSessionStore((state) => state.status);
+  const user = useSessionStore((state) => state.user);
+  const error = useSessionStore((state) => state.error);
+
+  if (status === "booting") return <BootView />;
+  if (status === "unavailable") {
+    return <UnavailableView message={error} onRetry={() => void bootstrapSession()} />;
+  }
+  if (status !== "authenticated") return <Redirect href="/login" />;
+  if (mustChangePassword(user)) return <Redirect href="/change-password" />;
+
+  return <Stack screenOptions={{ headerShown: false }} />;
+}
