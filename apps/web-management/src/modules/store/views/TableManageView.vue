@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * 桌台管理（资源管理）：门店 → 区域 → 桌台档案（桌名 / 座位数 / 排序 / 启停用）。
- * 权限：可见 PAGE_VISIBILITY.diningTables（超管 + 门店管理层）；写门槛 PAGE_ACCESS.diningTables（超管 + 店长）。
+ * 权限：可见 PAGE_VISIBILITY.diningTables（超管 + 门店管理层）；写门槛按权限码 table:config:write
+ * （PAGE_ACCESS_PERMISSION.diningTables，与后端 requirePermission 同源，账号例外生效）。
  * 桌面收银台桌图与扫码点餐只读消费同一份档案，这里不维护占用态（占用由会话派生）。
  */
 import { computed, ref, watch } from 'vue'
@@ -10,7 +11,7 @@ import { toast } from 'vue-sonner'
 import QRCode from 'qrcode'
 import {
   DINING_TABLE_STATUS_LABELS,
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   type CreateDiningTableInput,
   type DiningTable,
   type UpdateDiningTableInput,
@@ -20,7 +21,7 @@ import { storeApi } from '@/modules/store/api/store.api'
 
 const auth = useAuthStore()
 const queryClient = useQueryClient()
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.diningTables))
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.diningTables))
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])

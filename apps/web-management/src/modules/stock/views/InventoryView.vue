@@ -9,7 +9,7 @@ import { toast } from 'vue-sonner'
 import {
   INVENTORY_MOVEMENT_TYPE_LABELS,
   INVENTORY_SCOPE_NOTE,
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   type Inventory,
   type InventoryMovement,
 } from '@restaurant/shared'
@@ -21,7 +21,7 @@ import { exportExcel } from '@/shared/utils/export-excel'
 const queryClient = useQueryClient()
 const auth = useAuthStore()
 /** B1/B3：盘点调整为库存写入口，仅超管/店长可见（财务只读） */
-const canAdjust = computed(() => auth.hasAnyRole(PAGE_ACCESS.stockAdjust))
+const canAdjust = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockAdjust))
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])

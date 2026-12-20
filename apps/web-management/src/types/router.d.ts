@@ -7,8 +7,11 @@ declare module 'vue-router' {
     title?: string
     /** 可见角色（纯前端可见性门槛 PAGE_VISIBILITY；不填 = 任何已登录角色可见） */
     roles?: readonly RoleCode[]
-    /** 功能权限码（后端有静态门槛的菜单，与 requirePermission 同源；优先于 roles 判定） */
-    permissions?: PermissionCode
+    /**
+     * 功能权限码（后端有静态门槛的菜单，与 requirePermission 同源）。
+     * 单个或多个（任一命中）；声明后**只看权限码**，roles 不再参与判定（见 router/access.ts）。
+     */
+    permissions?: PermissionCode | readonly PermissionCode[]
     /** 不在侧边菜单显示（如 403、详情页） */
     hidden?: boolean
     /** 页面级缓存开关（配合 <KeepAlive>） */

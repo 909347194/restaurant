@@ -13,6 +13,7 @@ import { refreshSession } from '@/api/http'
 import { queryClient } from '@/api/query-client'
 import { session } from '@/api/session'
 import { disconnectSocket } from '@/api/socket'
+import { hasAnyPermission } from '@/router/access'
 import { authApi } from '../api/auth.api'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -53,10 +54,8 @@ export const useAuthStore = defineStore('auth', () => {
    * 路由 meta.permissions 用它判定，与后端 requirePermission 同源——
    * 配置改权限后，刷新菜单即与接口准入一致，杜绝"菜单看得见、接口 403"。
    */
-  function hasPermission(permission?: PermissionCode): boolean {
-    if (!permission) return true
-    const owned = user.value?.permissions ?? []
-    return owned.includes(permission)
+  function hasPermission(permission?: PermissionCode | readonly PermissionCode[]): boolean {
+    return hasAnyPermission(user.value?.permissions, permission)
   }
 
   /**

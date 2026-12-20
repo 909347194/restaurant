@@ -9,7 +9,6 @@ import {
   FUNDS_DAILY_SCOPE_NOTE,
   ORDER_ADJUSTMENT_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
-  ROLE_CODES,
   type FundsDailyDetail,
   type FundsDailyDetailsReport,
   type FundsDailyReport,
@@ -23,23 +22,19 @@ import { netTrendOption } from '@/shared/charts/options'
 import { exportExcel } from '@/shared/utils/export-excel'
 import { todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
-import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { reportApi } from '../api/report.api'
 
 const startDate = ref(todayISO())
 const endDate = ref(todayISO())
 const storeId = ref('')
 
-const authStore = useAuthStore()
-const isCrossStore = computed(() => authStore.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]))
-
+/**
+ * 可查门店由数据决定：GET /stores 按当前账号数据范围返回（超管/全量财务全部、白名单财务白名单、
+ * 门店线所辖门店、空范围空），不按角色重算，避免 orgUnitId 挂点的店长拿到空列表。
+ */
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => {
-  const all = stores.value ?? []
-  if (isCrossStore.value) return all
-  const ownId = authStore.user?.storeId
-  return ownId ? all.filter((s) => s.id === ownId) : []
-})
+const storeList = computed(() => stores.value ?? [])
+const isCrossStore = computed(() => storeList.value.length > 1)
 
 const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['funds-daily-report', startDate.value, endDate.value, storeId.value]),

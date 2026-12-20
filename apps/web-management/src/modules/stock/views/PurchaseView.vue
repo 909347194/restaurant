@@ -7,7 +7,7 @@ import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   PURCHASE_ORDER_STATUS_LABELS,
   WEIGHTED_AVERAGE_COST_NOTE,
   type CreatePurchaseInput,
@@ -23,7 +23,7 @@ import { stockApi } from '../api/stock.api'
 const queryClient = useQueryClient()
 const auth = useAuthStore()
 /** B1：财务只读采购单——前端隐藏建单/审核入口（后端仍有静态角色门槛兜底） */
-const canWrite = computed(() => auth.hasAnyRole(PAGE_ACCESS.stockPurchases))
+const canWrite = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockPurchases))
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])

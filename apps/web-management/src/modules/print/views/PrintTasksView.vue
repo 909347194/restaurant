@@ -8,7 +8,7 @@ import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   PRINT_BIZ_TYPE_LABELS,
   PRINT_SCOPE_NOTE,
   PRINT_TASK_STATUS,
@@ -23,8 +23,8 @@ import { printApi } from '../api/print.api'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-/** 打印管理为静态角色门槛（超管 + 店长），与后端 PAGE_ACCESS.printManagement 一致 */
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.printManagement))
+/** 打印管理按功能权限码判定（print:manage，与后端 requirePermission 同源，账号例外生效） */
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.printManagement))
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])

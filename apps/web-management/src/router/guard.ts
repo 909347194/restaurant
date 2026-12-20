@@ -1,13 +1,15 @@
 /**
- * 全局导航守卫：登录态 + 角色校验。
+ * 全局导航守卫：登录态 + 路由准入校验。
  * - 未登录 → /login?redirect=原目标页（登录后回跳）
- * - 已登录但无 meta.roles 所需角色 → /403
+ * - 已登录但不满足路由准入（router/access.ts 的 canAccessRoute：有权限码只看权限码，
+ *   否则退回 roles）→ /403
  */
 import type { Pinia } from 'pinia'
 import type { Router } from 'vue-router'
 import { isTransientError } from '@/api/http'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { reportApiError } from '@/shared/feedback/api-error'
+import { canAccessRoute } from './access'
 
 export function setupRouterGuard(router: Router, pinia: Pinia): void {
   router.beforeEach(async (to) => {
@@ -40,11 +42,9 @@ export function setupRouterGuard(router: Router, pinia: Pinia): void {
       return { name: 'change-password', query: { redirect: to.fullPath } }
     }
 
-    // 功能权限码优先（与后端 requirePermission 同源）；无权限码的页面退回角色判定（纯前端可见性）
-    if (to.meta.permissions && !auth.hasPermission(to.meta.permissions)) {
-      return { name: 'forbidden' }
-    }
-    if (to.meta.roles && !auth.hasAnyRole(to.meta.roles)) {
+    // 与后端 requirePermission 同源：声明了权限码就只看权限码（账号级例外才能生效）；
+    // 没有权限码的页面才退回 roles（纯前端可见性）。判定逻辑与菜单、快捷入口共用同一函数。
+    if (!canAccessRoute(to.meta, auth)) {
       return { name: 'forbidden' }
     }
 

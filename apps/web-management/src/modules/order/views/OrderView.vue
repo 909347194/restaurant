@@ -15,7 +15,7 @@ import {
   ORDER_DINE_TYPE_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   orderItemEffectiveAmount,
   orderItemEffectiveQuantity,
   type Order,
@@ -28,8 +28,8 @@ import { orderApi } from '../api/order.api'
 
 const router = useRouter()
 const authStore = useAuthStore()
-/** 售后登记属店外管理动作（财务/超管），与店内交易写入分开 */
-const canManageAdjustment = computed(() => authStore.hasAnyRole([...PAGE_ACCESS.orderAdjustments]))
+/** 售后登记按功能权限码判定（order:adjust:write，与后端 requirePermission 同源，账号例外生效） */
+const canManageAdjustment = computed(() => authStore.hasPermission(PAGE_ACCESS_PERMISSION.orderAdjustments))
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed<Store[]>(() => stores.value ?? [])

@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   PRINT_PRINTER_KIND_LABELS,
   PRINT_SCOPE_NOTE,
   type CreatePrinterInput,
@@ -20,7 +20,7 @@ import { printApi } from '../api/print.api'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.printManagement))
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.printManagement))
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])

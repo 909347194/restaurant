@@ -12,6 +12,7 @@ import { trendOption } from "@/shared/charts/options";
 import { lastNDaysISO, todayISO } from "@/shared/utils/date";
 import MetricCard from "../components/MetricCard.vue";
 import ShortcutGrid, { type Shortcut } from "../components/ShortcutGrid.vue";
+import { useCanVisit } from "@/router/useCanVisit";
 import { financeApi } from "@/modules/finance/api/finance.api";
 import { reportApi } from "@/modules/report/api/report.api";
 
@@ -49,6 +50,9 @@ const shortcuts: Shortcut[] = [
   { name: "report-cost", title: "成本分析", desc: "真实食材成本、毛利与成本率" },
   { name: "orders", title: "订单管理", desc: "已收款订单查询与收款审计（店外只读）" },
 ];
+/** 快捷入口按路由准入过滤（与守卫、菜单同一函数）：被收回/授予的页面同步增删 */
+const canVisit = useCanVisit();
+const visibleShortcuts = computed(() => shortcuts.filter((s) => canVisit(s.name)));
 </script>
 
 <template>
@@ -152,7 +156,7 @@ const shortcuts: Shortcut[] = [
 
     <div>
       <h3 class="mb-2 text-sm font-medium">常用入口</h3>
-      <ShortcutGrid :items="shortcuts" />
+      <ShortcutGrid :items="visibleShortcuts" />
     </div>
   </section>
 </template>

@@ -8,7 +8,7 @@ import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   SETTLEMENT_ACTION_LABELS,
   SETTLEMENT_SCOPE_NOTE,
   SETTLEMENT_STATUS,
@@ -23,8 +23,8 @@ import { settlementApi } from '../api/settlement.api'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-/** 写门槛（锁定/反结）：超管 + 店长，与后端 PAGE_ACCESS.dailySettlement 一致 */
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.dailySettlement))
+/** 写门槛（锁定/反结）按功能权限码判定（settlement:lock，与后端 requirePermission 同源，账号例外生效） */
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.dailySettlement))
 
 const money = (n: number) => `¥${n.toFixed(2)}`
 const fmt = (v: string | null) => (v ? new Date(v).toLocaleString('zh-CN') : '—')
