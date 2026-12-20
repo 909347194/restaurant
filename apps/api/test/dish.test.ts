@@ -139,6 +139,18 @@ describe("品牌层事实：分级维护 + 审核发布", () => {
     expect(res.body.code).toBe(ERROR_CODES.FORBIDDEN);
   });
 
+  it("店长不能读档案原文（含内部配方/AI 草稿越权 403），但可读事实出口", async () => {
+    const raw = await request(app)
+      .get(`/api/v1/dishes/goods/${goodsAId}/profile`)
+      .set(auth(managerAToken));
+    expect(raw.status).toBe(403);
+
+    const facts = await request(app)
+      .get(`/api/v1/dishes/goods/${goodsAId}/facts`)
+      .set(auth(managerAToken));
+    expect(facts.status).toBe(200);
+  });
+
   it("超管保存品牌层档案，初始回草稿；事实出口 data=null", async () => {
     const saved = await request(app)
       .put(`/api/v1/dishes/goods/${goodsAId}/profile`)

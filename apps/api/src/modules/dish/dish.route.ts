@@ -22,8 +22,8 @@ import {
 export const dishRouter: Router = Router();
 dishRouter.use(authenticate, requirePasswordChanged);
 
-// 品牌层事实：读开放给登录用户（管理端编辑用），写/审核仅超管。
-dishRouter.get("/goods/:goodsId/profile", getBrandProfileHandler);
+// 品牌层档案原文（含内部配方与 AI 草稿）：仅超管编辑用；只读消费者走 facts 出口。
+dishRouter.get("/goods/:goodsId/profile", requirePermission(PERMISSIONS.STORE_CONFIG_WRITE), getBrandProfileHandler);
 dishRouter.put("/goods/:goodsId/profile", requirePermission(PERMISSIONS.STORE_CONFIG_WRITE), upsertBrandProfileHandler);
 dishRouter.post("/goods/:goodsId/review", requirePermission(PERMISSIONS.STORE_CONFIG_WRITE), reviewBrandProfileHandler);
 // 事实出口：任何登录工号可读；未发布 data=null。
