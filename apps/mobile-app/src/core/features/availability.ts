@@ -43,9 +43,9 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   attendance: {
     label: "签到打卡",
-    app: "pending",
-    backend: "missing",
-    note: "后端无 attendance 模块：缺签到（定位/围栏校验）、签退、补卡、日/月汇总接口。App 端已备好「考勤」页（打卡/工资两列）与 expo-location 权限文案，接口就绪即可接；当前只展示真实身份与待接入说明，不造假打卡记录。",
+    app: "ready",
+    backend: "ready",
+    note: "打卡已上线（标准版）：**任意门店**100 米内都能签到/签退（借调、跨店支援照常记录，记录归属就近那家门店，今日卡会同时显示打卡门店与所属门店）；expo-location 高精度定位，权限被拒给「去系统设置」引导；时间只认服务端、员工不可改、不能自助补卡；迟到 = 上班卡晚于班次开始 + 5 分钟宽限，早退 = 下班卡早于班次结束 − 宽限，缺卡 = 有排班且班次已过仍无下班卡（读取时推导，不靠定时任务）。接口 GET /attendance/me/today、GET /attendance/me/records?from&to、POST /attendance/clock-in|clock-out。全公司都没有门店坐标时不做距离校验并在页面明说（不假装通过）。缺：管理端补卡/复核、两头班分段刷卡、工时统计（未做，不造假）。",
   },
   schedule: {
     label: "我的排班",
