@@ -23,6 +23,7 @@ import type {
   PageData,
   SetGoodsScopesInput,
   Store,
+  StoreConsumerSettings,
   StoreGoods,
   TableQr,
   UpdateGoodsInput,
@@ -32,6 +33,7 @@ import type {
   UpdateOptionGroupInput,
   UpdateOptionInput,
   UpdateOrgUnitInput,
+  UpdateStoreConsumerSettingsInput,
   UpdateStoreGoodsInput,
   UpdateStoreInput,
 } from '@restaurant/shared'
@@ -51,6 +53,12 @@ export const storeApi = {
   createStore: (input: CreateStoreInput) => http.post<Store>('/store/stores', input),
   updateStore: (id: string, input: UpdateStoreInput) =>
     http.patch<Store>(`/store/stores/${id}`, input),
+
+  // 顾客扫码点单配置（门店级）
+  consumerSettings: (storeId: string) =>
+    http.get<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings`),
+  updateConsumerSettings: (storeId: string, input: UpdateStoreConsumerSettingsInput) =>
+    http.patch<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings`, input),
 
   // 商品分类树
   categories: () => http.get<Category[]>('/store/categories'),

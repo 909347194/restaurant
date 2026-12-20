@@ -12,11 +12,14 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
+  CONSUMER_THEME_PRESETS,
+  CONSUMER_THEME_PRESET_LABELS,
   KITCHEN_PRINT_TIMINGS,
   KITCHEN_PRINT_TIMING_HINTS,
   KITCHEN_PRINT_TIMING_LABELS,
   PERMISSIONS,
   POS_ACCESS_PERMISSION,
+  type ConsumerThemePreset,
   type KitchenPrintTiming,
 } from "@restaurant/shared";
 import {
@@ -219,6 +222,68 @@ async function saveTiming() {
     // 请求层已提示（无权限 403 等）
   } finally {
     timingSaving.value = false;
+  }
+}
+
+// ---------- 顾客扫码点单配置（门店级：开关/接单/自助开台/主题/公告） ----------
+const consumerQuery = useQuery({
+  queryKey: computed(() => ["consumer-settings", posStore.storeId]),
+  queryFn: () => storeApi.consumerSettings(posStore.storeId),
+  enabled: computed(() => Boolean(posStore.storeId)),
+});
+const consumerDraft = ref({
+  orderingEnabled: false,
+  acceptingOrders: true,
+  allowSelfOpen: true,
+  announcement: "",
+  themePreset: "CLASSIC" as ConsumerThemePreset,
+});
+watch(
+  () => consumerQuery.data.value,
+  (settings) => {
+    if (!settings) return;
+    consumerDraft.value = {
+      orderingEnabled: settings.orderingEnabled,
+      acceptingOrders: settings.acceptingOrders,
+      allowSelfOpen: settings.allowSelfOpen,
+      announcement: settings.announcement ?? "",
+      themePreset: settings.themePreset,
+    };
+  },
+  { immediate: true },
+);
+const consumerSaving = ref(false);
+const consumerDirty = computed(() => {
+  const saved = consumerQuery.data.value;
+  if (!saved) return false;
+  const d = consumerDraft.value;
+  return (
+    d.orderingEnabled !== saved.orderingEnabled ||
+    d.acceptingOrders !== saved.acceptingOrders ||
+    d.allowSelfOpen !== saved.allowSelfOpen ||
+    (d.announcement.trim() || null) !== (saved.announcement ?? null) ||
+    d.themePreset !== saved.themePreset
+  );
+});
+async function saveConsumerSettings() {
+  const storeId = posStore.storeId;
+  if (!storeId || !canEditTiming.value || consumerSaving.value || !consumerDirty.value) return;
+  consumerSaving.value = true;
+  try {
+    const d = consumerDraft.value;
+    await storeApi.updateConsumerSettings(storeId, {
+      orderingEnabled: d.orderingEnabled,
+      acceptingOrders: d.acceptingOrders,
+      allowSelfOpen: d.allowSelfOpen,
+      announcement: d.announcement.trim() || null,
+      themePreset: d.themePreset,
+    });
+    toast.success("顾客扫码点单配置已保存，顾客刷新页面后生效");
+    await queryClient.invalidateQueries({ queryKey: ["consumer-settings", storeId] });
+  } catch {
+    // 请求层已提示
+  } finally {
+    consumerSaving.value = false;
   }
 }
 
@@ -683,6 +748,71 @@ function addressPlaceholder(transport: PrinterTransport): string {
 
         <!-- 右：打印桥状态与本机选项 -->
         <div class="space-y-5 xl:col-span-2">
+          <section class="rounded-xl border bg-card p-5">
+            <div class="mb-1 flex items-center justify-between">
+              <h2 class="text-base font-semibold">顾客扫码点单</h2>
+              <span class="text-xs text-muted-foreground">{{ currentStore?.name ?? "未选择门店" }}</span>
+            </div>
+            <p class="mb-3 text-xs text-muted-foreground">
+              控制本店桌码（顾客 H5 扫码）是否开放点单、是否暂停接单与页面风格；仅影响顾客自助入口，不影响店内员工点单。
+            </p>
+            <div v-if="consumerQuery.isPending.value" class="py-4 text-center text-xs text-muted-foreground">加载中…</div>
+            <div v-else class="space-y-2.5 text-sm">
+              <label class="flex items-center justify-between gap-3 rounded-lg border p-3">
+                <span class="min-w-0">
+                  <span class="block font-medium">开启扫码点单</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后顾客扫码提示暂未开放；开启前请确认菜单价格已配置</span>
+                </span>
+                <input v-model="consumerDraft.orderingEnabled" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
+              </label>
+              <label class="flex items-center justify-between gap-3 rounded-lg border p-3">
+                <span class="min-w-0">
+                  <span class="block font-medium">正常接单</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">高峰或临时情况可暂停接单，顾客仍可查看已下单内容</span>
+                </span>
+                <input v-model="consumerDraft.acceptingOrders" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
+              </label>
+              <label class="flex items-center justify-between gap-3 rounded-lg border p-3">
+                <span class="min-w-0">
+                  <span class="block font-medium">允许顾客自助开台</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后需服务员先开台，顾客扫码才能加入本桌点单</span>
+                </span>
+                <input v-model="consumerDraft.allowSelfOpen" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-xs font-medium text-muted-foreground">顾客端主题风格（按门店设置）</span>
+                <select v-model="consumerDraft.themePreset" class="h-9 rounded-md border bg-background px-2 text-sm" :disabled="!canEditTiming || !currentStore">
+                  <option v-for="preset in CONSUMER_THEME_PRESETS" :key="preset" :value="preset">
+                    {{ CONSUMER_THEME_PRESET_LABELS[preset] }}
+                  </option>
+                </select>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-xs font-medium text-muted-foreground">门店公告（选填，最多 200 字）</span>
+                <textarea
+                  v-model="consumerDraft.announcement"
+                  rows="2"
+                  maxlength="200"
+                  placeholder="如：本店招牌现点现做，请耐心等待～"
+                  class="resize-none rounded-md border bg-background px-3 py-2 text-sm"
+                  :disabled="!canEditTiming || !currentStore"
+                />
+              </label>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-2">
+              <span class="text-xs text-muted-foreground">
+                {{ canEditTiming ? "修改后对全店生效（含管理后台）" : "仅店长/经理或超管可修改" }}
+              </span>
+              <button
+                class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                :disabled="!canEditTiming || !consumerDirty || consumerSaving || !currentStore"
+                @click="saveConsumerSettings"
+              >
+                {{ consumerSaving ? "保存中…" : "保存点单配置" }}
+              </button>
+            </div>
+          </section>
+
           <section class="rounded-xl border bg-card p-5">
             <div class="mb-3 flex items-center justify-between">
               <h2 class="text-base font-semibold">运行状态</h2>

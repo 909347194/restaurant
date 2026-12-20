@@ -7,6 +7,7 @@ export * from "./goods-option.js";
 export * from "./report.js";
 export * from "./org.js";
 export * from "./table-session.js";
+export * from "./consumer.js";
 export * from "./cash-shift.js";
 export * from "./stock.js";
 export * from "./print.js";

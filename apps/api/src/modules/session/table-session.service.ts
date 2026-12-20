@@ -19,6 +19,8 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
+import { emitToConsumerSession } from "../../infra/socket/socket.gateway.js";
+import { SOCKET_EVENTS } from "@restaurant/shared";
 import { getAuthState } from "../employee/employee.index.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
@@ -48,6 +50,19 @@ async function currentOperator(): Promise<{ id: string; name: string }> {
   const state = await getAuthState(userId);
   if (!state) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "当前员工不存在或已注销", 401);
   return { id: state.authUser.id, name: state.authUser.name };
+}
+
+/** 顾客端会话状态变更推送（Best-Effort：结账/清台/reopen/并台后刷新顾客页面） */
+function notifyConsumerSession(sessionId: string, storeId: string, status: TableSessionStatus): void {
+  try {
+    emitToConsumerSession(sessionId, SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, {
+      storeId,
+      sessionId,
+      status,
+    });
+  } catch {
+    // 推送失败不影响已提交的业务；前端有兜底轮询
+  }
 }
 
 async function buildDetail(id: string): Promise<TableSession> {
@@ -188,7 +203,9 @@ export async function updateTableSession(
     }
   });
 
-  return buildDetail(id);
+  const detail = await buildDetail(id);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  return detail;
 }
 
 /**
@@ -250,7 +267,10 @@ export async function mergeTableSession(
     });
   });
 
-  return buildDetail(input.targetSessionId);
+  const targetDetail = await buildDetail(input.targetSessionId);
+  notifyConsumerSession(id, targetDetail.storeId, "CLOSED");
+  notifyConsumerSession(targetDetail.id, targetDetail.storeId, targetDetail.status);
+  return targetDetail;
 }
 
 /**
@@ -284,7 +304,9 @@ export async function settleTableSession(id: string): Promise<TableSession> {
     await sessionRepo.updateInTx(tx, id, { status: "SETTLED", settledAt: new Date() });
   });
 
-  return buildDetail(id);
+  const detail = await buildDetail(id);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  return detail;
 }
 
 /**
@@ -326,7 +348,9 @@ export async function reopenTableSession(id: string): Promise<TableSession> {
     });
   });
 
-  return buildDetail(id);
+  const detail = await buildDetail(id);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  return detail;
 }
 
 /**
@@ -352,7 +376,9 @@ export async function closeTableSession(id: string): Promise<TableSession> {
     await sessionRepo.updateInTx(tx, id, { status: "CLOSED", closedAt: new Date() });
   });
 
-  return buildDetail(id);
+  const detail = await buildDetail(id);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  return detail;
 }
 
 /**

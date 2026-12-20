@@ -8,6 +8,7 @@
 import { computed } from "vue";
 import {
   ORDER_ADJUSTMENT_TYPE_LABELS,
+  ORDER_SOURCE_LABELS,
   ORDER_STATUS_LABELS,
   orderAdjustmentTotal,
   orderItemEffectiveAmount,
@@ -87,6 +88,13 @@ function returnedQty(order: Order, item: OrderItem): number {
             <span class="text-sm font-semibold">{{ order.orderNo }}</span>
             <span class="rounded px-1.5 py-0.5 text-[11px] font-medium" :class="statusClass[order.status]">
               {{ ORDER_STATUS_LABELS[order.status] }}
+            </span>
+            <span
+              v-if="order.source && order.source !== 'STAFF'"
+              class="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-800"
+              title="顾客扫描桌码自助下单，员工端仅可查看/收款/操作退菜"
+            >
+              {{ ORDER_SOURCE_LABELS[order.source] }}
             </span>
           </div>
           <span class="text-xs text-muted-foreground">{{ formatTime(order.createdAt) }}</span>

@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useQuery } from "@tanstack/vue-query";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { BarChart3, Clock, LayoutGrid, Lock, LogOut, Minus, Printer, Settings, Square, X } from "lucide-vue-next";
 import { desktop } from "@/shared/bridge";
@@ -15,6 +15,9 @@ import { storeApi } from "@/modules/store/api/store.api";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
 import { posChildrenRoutes } from "@/router/routes";
+import { session } from "@/api/session";
+import { playNewOrderChime, subscribeConsumerOrders } from "@/api/realtime";
+import type { ConsumerOrderCreatedEventPayload } from "@restaurant/shared";
 import LockScreen from "@/modules/auth/components/LockScreen.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import type { BridgeStatus } from "@ipc/ipc";
@@ -23,6 +26,7 @@ const IDLE_LIMIT_MS = 10 * 60 * 1000;
 
 const authStore = useAuthStore();
 const posStore = usePosStore();
+const queryClient = useQueryClient();
 const router = useRouter();
 const route = useRoute();
 
@@ -153,6 +157,34 @@ function onUnlocked(): void {
   void refreshPermissions(true);
 }
 
+// ---------- 顾客扫码新单实时提醒 ----------
+let unsubscribeConsumerOrders: (() => void) | null = null;
+
+function onConsumerOrderCreated(payload: ConsumerOrderCreatedEventPayload): void {
+  if (payload.storeId !== posStore.storeId) return;
+  const table = payload.tableName ? `${payload.tableName} 桌` : "桌台";
+  const amount = Math.round(payload.totalAmount * 100) / 100;
+  toast.success("顾客扫码新单", {
+    description: `${table} · ${payload.itemCount} 件 · ¥${amount.toFixed(2)} · 请及时查看并收款`,
+    duration: 6000,
+  });
+  playNewOrderChime();
+  void queryClient.invalidateQueries({ queryKey: ["table-sessions"] });
+  void queryClient.invalidateQueries({ queryKey: ["table-session"] });
+  void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+}
+
+watch(
+  () => session.accessToken.value,
+  (token) => {
+    unsubscribeConsumerOrders?.();
+    unsubscribeConsumerOrders = null;
+    if (!token) return;
+    unsubscribeConsumerOrders = subscribeConsumerOrders(token, onConsumerOrderCreated);
+  },
+  { immediate: true },
+);
+
 const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 // ---------- 权限实时生效：2 分钟兜底轮询 + 窗口重新可见/解锁触发（30 秒节流） ----------
@@ -205,6 +237,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  unsubscribeConsumerOrders?.();
+  unsubscribeConsumerOrders = null;
   if (clockTimer) clearInterval(clockTimer);
   if (idleTimer) clearInterval(idleTimer);
   if (permissionTimer) clearInterval(permissionTimer);

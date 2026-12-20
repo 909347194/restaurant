@@ -15,6 +15,7 @@ export const OPERATION_LOG_ACTION_TYPES = [
   "RBAC_CONFIG_CHANGE",
   "ITEM_STATUS_CHANGE",
   "STORE_SWITCH",
+  "CONSUMER_CONFIG_CHANGE",
 ] as const;
 export type OperationLogActionType = (typeof OPERATION_LOG_ACTION_TYPES)[number];
 
@@ -29,6 +30,7 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
   RBAC_CONFIG_CHANGE: "权限配置变更",
   ITEM_STATUS_CHANGE: "沽清/售罄",
   STORE_SWITCH: "切换门店",
+  CONSUMER_CONFIG_CHANGE: "顾客点单配置变更",
 };
 
 /** 操作对象类型：统一由各业务模块登记，便于按「是什么被改」检索。 */

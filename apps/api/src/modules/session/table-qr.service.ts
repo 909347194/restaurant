@@ -37,7 +37,7 @@ function signTableQr(storeId: string, tableId: string): string {
   return createHmac("sha256", env.QR_TOKEN_SECRET).update(`${storeId}:${tableId}`).digest("hex");
 }
 
-function verifyTableQr(storeId: string, tableId: string, signature: string): void {
+export function verifyTableQrSignature(storeId: string, tableId: string, signature: string): void {
   const expected = Buffer.from(signTableQr(storeId, tableId), "hex");
   const actual = Buffer.from(signature, "hex");
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
@@ -54,6 +54,7 @@ export async function issueTableQr(storeId: string, tableId: string): Promise<{
   tableId: string;
   signature: string;
   scanPath: string;
+  scanUrl: string;
 }> {
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, storeId);
@@ -62,7 +63,9 @@ export async function issueTableQr(storeId: string, tableId: string): Promise<{
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在或不属于该门店", 404);
   }
   const signature = signTableQr(storeId, tableId);
-  return { storeId, tableId, signature, scanPath: buildTableQrScanPath(storeId, tableId, signature) };
+  const scanPath = buildTableQrScanPath(storeId, tableId, signature);
+  const base = env.CONSUMER_APP_BASE_URL.replace(/\/+$/, "");
+  return { storeId, tableId, signature, scanPath, scanUrl: `${base}${scanPath}` };
 }
 
 /** 当前操作人（收银台员工扫码开台）；无登录身份（顾客端预留）署名「顾客自助」 */
@@ -92,7 +95,7 @@ async function buildDetail(id: string): Promise<TableSession> {
 export async function openTableSessionByQr(
   input: QrOpenTableSessionInput,
 ): Promise<QrOpenTableSessionResult> {
-  verifyTableQr(input.storeId, input.tableId, input.signature);
+  verifyTableQrSignature(input.storeId, input.tableId, input.signature);
 
   const scope = await resolveStoreScope();
   requireWritable(scope);

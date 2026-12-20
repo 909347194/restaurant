@@ -1,0 +1,299 @@
+import { z } from "zod";
+import {
+  CONSUMER_CART_MAX_QUANTITY,
+  CONSUMER_CART_REMARK_MAX_LENGTH,
+  CONSUMER_ORDER_REMARK_MAX_LENGTH,
+  CONSUMER_THEME_PRESETS,
+} from "../constants/consumer.js";
+import { KITCHEN_PRINT_TIMINGS } from "../constants/print.js";
+import { ORDER_SOURCES, PAYMENT_METHODS } from "../constants/order.js";
+import { ORDER_ADJUSTMENT_TYPES } from "../constants/order-adjustment.js";
+import { OPTION_GROUP_SELECT_MODES } from "../constants/goods-option.js";
+import { GOODS_PRICING_TYPES, STORE_GOODS_STATUSES } from "../constants/org.js";
+import {
+  TABLE_SESSION_PARTY_SIZE_MAX,
+  TABLE_SESSION_PARTY_SIZE_MIN,
+  TABLE_SESSION_STATUSES,
+} from "../constants/table-session.js";
+
+// ---------- 门店顾客点单配置（管理端 / desktop 读写） ----------
+
+export const storeConsumerSettingsSchema = z.object({
+  storeId: z.string(),
+  orderingEnabled: z.boolean(),
+  acceptingOrders: z.boolean(),
+  allowSelfOpen: z.boolean(),
+  announcement: z.string().nullable(),
+  themePreset: z.enum(CONSUMER_THEME_PRESETS),
+  updatedAt: z.string().nullable(),
+});
+export type StoreConsumerSettings = z.infer<typeof storeConsumerSettingsSchema>;
+
+export const updateStoreConsumerSettingsSchema = z
+  .object({
+    orderingEnabled: z.boolean().optional(),
+    acceptingOrders: z.boolean().optional(),
+    allowSelfOpen: z.boolean().optional(),
+    announcement: z.string().trim().max(200, "公告最多 200 字").nullable().optional(),
+    themePreset: z.enum(CONSUMER_THEME_PRESETS).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
+export type UpdateStoreConsumerSettingsInput = z.infer<typeof updateStoreConsumerSettingsSchema>;
+
+// ---------- 公开门店 / 桌台 ----------
+
+export const consumerStorePublicSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  address: z.string().nullable(),
+  phone: z.string().nullable(),
+  businessHours: z.string().nullable(),
+  themePreset: z.enum(CONSUMER_THEME_PRESETS),
+});
+export type ConsumerStorePublic = z.infer<typeof consumerStorePublicSchema>;
+
+export const consumerTablePublicSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  zone: z.string().nullable(),
+  capacity: z.number().int(),
+});
+export type ConsumerTablePublic = z.infer<typeof consumerTablePublicSchema>;
+
+// ---------- 顾客端会话 / 订单读模型 ----------
+
+export const consumerSessionSettingsSchema = z.object({
+  acceptingOrders: z.boolean(),
+  announcement: z.string().nullable(),
+  orderTiming: z.enum(KITCHEN_PRINT_TIMINGS),
+});
+export type ConsumerSessionSettings = z.infer<typeof consumerSessionSettingsSchema>;
+
+export const consumerOrderItemSchema = z.object({
+  id: z.string(),
+  goodsName: z.string(),
+  skuName: z.string().nullable(),
+  optionNames: z.array(z.string()),
+  quantity: z.number().int(),
+  effectiveQuantity: z.number().int(),
+  voidedQuantity: z.number().int(),
+  unitPrice: z.number(),
+  lineAmount: z.number(),
+  effectiveAmount: z.number(),
+  remark: z.string().nullable(),
+});
+export type ConsumerOrderItem = z.infer<typeof consumerOrderItemSchema>;
+
+export const consumerOrderAdjustmentSchema = z.object({
+  type: z.enum(ORDER_ADJUSTMENT_TYPES),
+  amount: z.number(),
+});
+export type ConsumerOrderAdjustment = z.infer<typeof consumerOrderAdjustmentSchema>;
+
+export const consumerOrderSchema = z.object({
+  orderId: z.string(),
+  orderNo: z.string(),
+  roundNo: z.number().int(),
+  isAddOn: z.boolean(),
+  status: z.enum(["CREATED", "PAID", "PREPARING", "COMPLETED", "CANCELLED"]),
+  totalAmount: z.number(),
+  adjustmentAmount: z.number(),
+  netAmount: z.number(),
+  paidAmount: z.number(),
+  unpaidAmount: z.number(),
+  paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
+  source: z.enum(ORDER_SOURCES),
+  remark: z.string().nullable(),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+  items: z.array(consumerOrderItemSchema),
+  adjustments: z.array(consumerOrderAdjustmentSchema),
+});
+export type ConsumerOrder = z.infer<typeof consumerOrderSchema>;
+
+export const consumerSessionTotalsSchema = z.object({
+  orderCount: z.number().int(),
+  totalAmount: z.number(),
+  adjustmentAmount: z.number(),
+  netAmount: z.number(),
+  paidAmount: z.number(),
+  unpaidAmount: z.number(),
+});
+export type ConsumerSessionTotals = z.infer<typeof consumerSessionTotalsSchema>;
+
+export const consumerSessionSchema = z.object({
+  id: z.string(),
+  storeId: z.string(),
+  tableName: z.string(),
+  zone: z.string().nullable(),
+  status: z.enum(TABLE_SESSION_STATUSES),
+  partySize: z.number().int(),
+  openedAt: z.string(),
+  settledAt: z.string().nullable(),
+  closedAt: z.string().nullable(),
+  store: consumerStorePublicSchema,
+  settings: consumerSessionSettingsSchema,
+  totals: consumerSessionTotalsSchema,
+  orders: z.array(consumerOrderSchema),
+});
+export type ConsumerSession = z.infer<typeof consumerSessionSchema>;
+
+// ---------- 扫码解析（公开接口） ----------
+
+export const consumerQrResolveSchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  tableId: z.string().uuid("桌台 ID 须为 UUID"),
+  signature: z.string().min(1, "缺少桌码签名").max(128),
+  partySize: z
+    .number()
+    .int("人数须为整数")
+    .min(TABLE_SESSION_PARTY_SIZE_MIN, "人数至少 1 人")
+    .max(TABLE_SESSION_PARTY_SIZE_MAX, "人数超出上限")
+    .optional(),
+});
+export type ConsumerQrResolveInput = z.infer<typeof consumerQrResolveSchema>;
+
+export const consumerQrResolveResultSchema = z.discriminatedUnion("needPartySize", [
+  z.object({
+    needPartySize: z.literal(true),
+    store: consumerStorePublicSchema,
+    table: consumerTablePublicSchema,
+  }),
+  z.object({
+    needPartySize: z.literal(false),
+    guestToken: z.string(),
+    guestId: z.string(),
+    expiresAt: z.string(),
+    created: z.boolean(),
+    session: consumerSessionSchema,
+  }),
+]);
+export type ConsumerQrResolveResult = z.infer<typeof consumerQrResolveResultSchema>;
+
+// ---------- 菜单 ----------
+
+export const consumerMenuSkuSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  priceAdjust: z.number(),
+});
+export type ConsumerMenuSku = z.infer<typeof consumerMenuSkuSchema>;
+
+export const consumerMenuOptionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  priceAdjust: z.number(),
+});
+export type ConsumerMenuOption = z.infer<typeof consumerMenuOptionSchema>;
+
+export const consumerMenuOptionGroupSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  selectMode: z.enum(OPTION_GROUP_SELECT_MODES),
+  required: z.boolean(),
+  options: z.array(consumerMenuOptionSchema),
+});
+export type ConsumerMenuOptionGroup = z.infer<typeof consumerMenuOptionGroupSchema>;
+
+export const consumerMenuItemSchema = z.object({
+  storeGoodsId: z.string(),
+  goodsId: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+  categoryId: z.string().nullable(),
+  pricingType: z.enum(GOODS_PRICING_TYPES),
+  unit: z.string(),
+  price: z.number(),
+  status: z.enum(STORE_GOODS_STATUSES),
+  soldOut: z.boolean(),
+  /** 顾客端是否可自助加购：称重菜与售罄菜为 false */
+  orderable: z.boolean(),
+  orderableReason: z.string().nullable(),
+  skus: z.array(consumerMenuSkuSchema),
+  optionGroups: z.array(consumerMenuOptionGroupSchema),
+});
+export type ConsumerMenuItem = z.infer<typeof consumerMenuItemSchema>;
+
+export const consumerMenuCategorySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  parentId: z.string().nullable(),
+  sortOrder: z.number().int(),
+});
+export type ConsumerMenuCategory = z.infer<typeof consumerMenuCategorySchema>;
+
+export const consumerMenuSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  categories: z.array(consumerMenuCategorySchema),
+  items: z.array(consumerMenuItemSchema),
+  version: z.string(),
+});
+export type ConsumerMenu = z.infer<typeof consumerMenuSchema>;
+
+// ---------- 共享购物车 ----------
+
+export const consumerCartItemSchema = z.object({
+  id: z.string(),
+  storeGoodsId: z.string(),
+  goodsId: z.string().nullable(),
+  goodsName: z.string(),
+  skuId: z.string().nullable(),
+  skuName: z.string().nullable(),
+  optionIds: z.array(z.string()),
+  optionNames: z.array(z.string()),
+  quantity: z.number().int(),
+  remark: z.string().nullable(),
+  unitPrice: z.number(),
+  lineAmount: z.number(),
+  available: z.boolean(),
+  unavailableReason: z.string().nullable(),
+});
+export type ConsumerCartItem = z.infer<typeof consumerCartItemSchema>;
+
+export const consumerCartSchema = z.object({
+  sessionId: z.string(),
+  version: z.number().int(),
+  itemCount: z.number().int(),
+  totalAmount: z.number(),
+  hasUnavailable: z.boolean(),
+  items: z.array(consumerCartItemSchema),
+});
+export type ConsumerCart = z.infer<typeof consumerCartSchema>;
+
+const opIdSchema = z.string().trim().min(8, "操作标识无效").max(64, "操作标识过长");
+
+export const consumerCartAddSchema = z.object({
+  opId: opIdSchema,
+  storeGoodsId: z.string().uuid("门店商品 ID 须为 UUID"),
+  skuId: z.string().uuid("规格 ID 须为 UUID").optional(),
+  optionIds: z.array(z.string().uuid("选项 ID 须为 UUID")).max(30).optional(),
+  quantity: z.number().int().min(1).max(CONSUMER_CART_MAX_QUANTITY).default(1),
+  remark: z.string().trim().max(CONSUMER_CART_REMARK_MAX_LENGTH).optional(),
+});
+export type ConsumerCartAddInput = z.infer<typeof consumerCartAddSchema>;
+
+export const consumerCartUpdateSchema = z
+  .object({
+    opId: opIdSchema,
+    quantity: z.number().int().min(1).max(CONSUMER_CART_MAX_QUANTITY).optional(),
+    remark: z.string().trim().max(CONSUMER_CART_REMARK_MAX_LENGTH).nullable().optional(),
+  })
+  .refine((v) => v.quantity !== undefined || v.remark !== undefined, { message: "至少修改一项" });
+export type ConsumerCartUpdateInput = z.infer<typeof consumerCartUpdateSchema>;
+
+export const consumerOpIdQuerySchema = z.object({ opId: opIdSchema });
+
+export const consumerSubmitOrderSchema = z.object({
+  opId: opIdSchema,
+  remark: z.string().trim().max(CONSUMER_ORDER_REMARK_MAX_LENGTH).optional(),
+});
+export type ConsumerSubmitOrderInput = z.infer<typeof consumerSubmitOrderSchema>;
+
+/** 提交订单响应：返回最新一轮订单 + 更新后的会话（前端一次性更新账单） */
+export const consumerSubmitOrderResultSchema = z.object({
+  order: consumerOrderSchema,
+  session: consumerSessionSchema,
+});
+export type ConsumerSubmitOrderResult = z.infer<typeof consumerSubmitOrderResultSchema>;

@@ -1,0 +1,25 @@
+<script setup lang="ts">
+import ToastHost from '@/shared/ui/ToastHost.vue'
+</script>
+
+<template>
+  <div class="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-[var(--c-bg)] relative overflow-x-clip">
+    <RouterView v-slot="{ Component }">
+      <Transition name="page" mode="out-in">
+        <component :is="Component" />
+      </Transition>
+    </RouterView>
+    <ToastHost />
+  </div>
+</template>
+
+<style>
+.page-enter-active,
+.page-leave-active {
+  transition: opacity 0.16s ease;
+}
+.page-enter-from,
+.page-leave-to {
+  opacity: 0;
+}
+</style>

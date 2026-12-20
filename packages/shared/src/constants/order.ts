@@ -4,6 +4,16 @@
 export const ORDER_STATUSES = ["CREATED", "PAID", "PREPARING", "COMPLETED", "CANCELLED"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+/** 订单来源：员工点单 / 顾客扫码 H5 / 顾客小程序（未来壳） */
+export const ORDER_SOURCES = ["STAFF", "CUSTOMER_QR", "CUSTOMER_MINI"] as const;
+export type OrderSource = (typeof ORDER_SOURCES)[number];
+
+export const ORDER_SOURCE_LABELS: Record<OrderSource, string> = {
+  STAFF: "员工点单",
+  CUSTOMER_QR: "顾客扫码",
+  CUSTOMER_MINI: "顾客小程序",
+};
+
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   CREATED: "待收款",
   PAID: "已收款",

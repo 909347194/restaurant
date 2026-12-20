@@ -13,6 +13,16 @@ export const SOCKET_EVENTS = Object.freeze({
   READY: "socket:ready",
   /** 下发打印任务（云端 → 门店 Electron，按门店 Room 广播，客户端按 printerId/clientId 过滤） */
   PRINT_TASK_DISPATCH: "print:task:dispatch",
+  /** 顾客端：共享购物车变更（同桌全员） */
+  CONSUMER_CART_UPDATED: "consumer:cart:updated",
+  /** 顾客端：桌会话状态/汇总变更（开台/结账/清台/reopen/售后） */
+  CONSUMER_SESSION_UPDATED: "consumer:session:updated",
+  /** 顾客端：订单状态变更（收款/制作/完成/取消/划菜退款） */
+  CONSUMER_ORDER_UPDATED: "consumer:order:updated",
+  /** 顾客端：门店菜单变更（改价/沽清/上下架），前端失效重拉 */
+  CONSUMER_MENU_CHANGED: "consumer:menu:changed",
+  /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
+  CONSUMER_ORDER_CREATED: "consumer:order:created",
 } as const);
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
 
@@ -39,10 +49,64 @@ export function printClientRoom(clientId: string): string {
   return `${PRINT_CLIENT_ROOM_PREFIX}${clientId}`;
 }
 
+/** 顾客桌会话 Room：同一桌所有游客只订阅本会话实时事件 */
+export const CONSUMER_SESSION_ROOM_PREFIX = "consumer-session:";
+export function consumerSessionRoom(sessionId: string): string {
+  return `${CONSUMER_SESSION_ROOM_PREFIX}${sessionId}`;
+}
+
+/** 顾客门店 Room：只接收菜单变更等公开只读事件（不含任何员工/KDS 数据） */
+export const CONSUMER_STORE_ROOM_PREFIX = "consumer-store:";
+export function consumerStoreRoom(storeId: string): string {
+  return `${CONSUMER_STORE_ROOM_PREFIX}${storeId}`;
+}
+
 /** KDS 实时事件 payload 里携带的最小工单摘要（前端据此 invalidate 或直接更新） */
 export interface KdsTicketEventPayload {
   storeId: string;
   orderId: string;
   orderNo: string;
   status: "PAID" | "PREPARING" | "COMPLETED";
+}
+
+/** 顾客端：共享购物车变更事件载荷（前端收到后刷新购物车/会话） */
+export interface ConsumerCartEventPayload {
+  storeId: string;
+  sessionId: string;
+  version: number;
+}
+
+/** 顾客端：桌会话状态变更载荷 */
+export interface ConsumerSessionEventPayload {
+  storeId: string;
+  sessionId: string;
+  status: "OPEN" | "SETTLED" | "CLOSED" | "ABANDONED";
+}
+
+/** 顾客端：订单状态变更载荷 */
+export interface ConsumerOrderEventPayload {
+  storeId: string;
+  sessionId: string;
+  orderId: string;
+  orderNo: string;
+  status: "CREATED" | "PAID" | "PREPARING" | "COMPLETED" | "CANCELLED";
+}
+
+/** 顾客端：菜单变更载荷 */
+export interface ConsumerMenuEventPayload {
+  storeId: string;
+  at: string;
+}
+
+/** 门店员工端（desktop）：顾客自助新订单提醒载荷 */
+export interface ConsumerOrderCreatedEventPayload {
+  storeId: string;
+  sessionId: string;
+  tableId: string | null;
+  tableName: string | null;
+  orderId: string;
+  orderNo: string;
+  itemCount: number;
+  totalAmount: number;
+  source: "STAFF" | "CUSTOMER_QR" | "CUSTOMER_MINI";
 }

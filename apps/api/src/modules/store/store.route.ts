@@ -30,6 +30,7 @@ import {
   getGoodsScopesHandler,
   getOrgSubtreeHandler,
   getStoreHandler,
+  getStoreConsumerSettingsHandler,
   listAvailableGoodsHandler,
   listCategoriesHandler,
   listDiningTablesHandler,
@@ -44,6 +45,7 @@ import {
   updateOrgUnitHandler,
   updateStoreGoodsHandler,
   updateStoreHandler,
+  updateStoreConsumerSettingsHandler,
 } from "./store.controller.js";
 
 export const storeRouter: Router = Router();
@@ -60,6 +62,9 @@ storeRouter.get("/stores", listStoresHandler);
 storeRouter.get("/stores/:id", getStoreHandler);
 storeRouter.post("/stores", createStoreHandler);
 storeRouter.patch("/stores/:id", updateStoreHandler);
+// 门店级顾客扫码点单配置（读：数据范围内；写：店长/经理或超管，service 校验并留痕）
+storeRouter.get("/stores/:storeId/consumer-settings", getStoreConsumerSettingsHandler);
+storeRouter.patch("/stores/:storeId/consumer-settings", updateStoreConsumerSettingsHandler);
 
 // 商品分类树（配置态：仅超管写，读开放给登录用户）
 storeRouter.get("/categories", listCategoriesHandler);

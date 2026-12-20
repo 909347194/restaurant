@@ -5,6 +5,7 @@ export {
   aggregatePaidOrdersByChannel,
   countUnpaidOrdersInTx,
   createOrder,
+  createOrderInTx,
   emptySessionAggregate,
   getOrder,
   listOrders,
@@ -13,5 +14,6 @@ export {
   moveOrdersToSessionInTx,
   updateOrderStatus,
   voidOrderItem,
+  type CreateOrderActor,
   type SessionOrderAggregate,
 } from "./order.service.js";

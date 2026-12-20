@@ -7,7 +7,9 @@ import type {
   OptionGroup,
   PageData,
   Store,
+  StoreConsumerSettings,
   StoreGoods,
+  UpdateStoreConsumerSettingsInput,
   UpdateStoreGoodsInput,
   UpdateStoreInput,
 } from "@restaurant/shared";
@@ -22,6 +24,11 @@ export const storeApi = {
   /** 更新门店设置（目前收银台仅用做出单时机切换，需 pos:cashier:write 或超管） */
   updateStore: (storeId: string, input: UpdateStoreInput) =>
     http.patch<Store>(`/store/stores/${storeId}`, input),
+  /** 顾客扫码点单配置（门店级，店长/经理或超管可改） */
+  consumerSettings: (storeId: string) =>
+    http.get<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings`),
+  updateConsumerSettings: (storeId: string, input: UpdateStoreConsumerSettingsInput) =>
+    http.patch<StoreConsumerSettings>(`/store/stores/${storeId}/consumer-settings`, input),
   storeGoods: (storeId: string, params: Partial<ListStoreGoodsQuery>) =>
     http.get<PageData<StoreGoods>>(`/store/stores/${storeId}/goods`, { params }),
   availableGoods: (storeId: string, params: Partial<AvailableGoodsQuery>) =>

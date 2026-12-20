@@ -18,12 +18,16 @@ import {
   printAckPayloadSchema,
   printClientRoom,
   registerPrintClientSchema,
+  consumerSessionRoom,
+  consumerStoreRoom,
   storeRoom,
+  type ConsumerOrderCreatedEventPayload,
   type KdsTicketEventPayload,
   type PrintAckPayload,
   type RoleCode,
 } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
+import { verifyGuestToken } from "../../core/auth/guest-jwt.js";
 import { als, type RequestContext } from "../../core/context/als.js";
 import { getAuthState } from "../../modules/employee/employee.service.js";
 import {
@@ -32,6 +36,7 @@ import {
   handlePrintAck,
 } from "../../modules/print/print.service.js";
 import { resolveStoreScope } from "../../modules/store/store.scope.js";
+import { sessionRepo } from "../../modules/session/table-session.repo.js";
 import { corsOrigins } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 
@@ -40,6 +45,13 @@ interface SocketIdentity {
   storeId: string | null;
   roles: RoleCode[];
   storeIds: string[];
+}
+
+/** 顾客游客连接身份：只允许订阅本桌会话与门店菜单只读 Room */
+interface GuestSocketIdentity {
+  guestId: string;
+  storeId: string;
+  sessionId: string;
 }
 
 let io: SocketServer | null = null;
@@ -126,6 +138,27 @@ export function initSocket(httpServer: HttpServer): SocketServer {
         next(new Error("UNAUTHORIZED: 缺少凭证"));
         return;
       }
+
+      // 顾客游客令牌（独立密钥 + typ=guest）：只加入本桌会话 Room 与门店菜单只读 Room
+      const guestClaims = verifyGuestToken(token);
+      if (guestClaims) {
+        const session = await sessionRepo.findById(guestClaims.sessionId);
+        if (!session || session.storeId !== guestClaims.storeId) {
+          next(new Error("UNAUTHORIZED: 桌台会话不存在或已失效"));
+          return;
+        }
+        const guestIdentity: GuestSocketIdentity = {
+          guestId: guestClaims.sub,
+          storeId: guestClaims.storeId,
+          sessionId: guestClaims.sessionId,
+        };
+        socket.data.guestIdentity = guestIdentity;
+        await socket.join(consumerSessionRoom(guestIdentity.sessionId));
+        await socket.join(consumerStoreRoom(guestIdentity.storeId));
+        next();
+        return;
+      }
+
       const payload = verifyAccessToken(token);
       if (!payload) {
         next(new Error("UNAUTHORIZED: 凭证无效或过期"));
@@ -162,6 +195,17 @@ export function initSocket(httpServer: HttpServer): SocketServer {
   });
 
   io.on("connection", (socket) => {
+    const guestIdentity = socket.data.guestIdentity as GuestSocketIdentity | undefined;
+    if (guestIdentity) {
+      // 顾客端只收实时事件，不注册员工端 JOIN_STORE / 打印客户端事件
+      socket.emit(SOCKET_EVENTS.READY, {
+        guest: true,
+        storeId: guestIdentity.storeId,
+        sessionId: guestIdentity.sessionId,
+      });
+      return;
+    }
+
     const identity = socket.data.identity as SocketIdentity;
 
     // 跨店账号切换订阅门店：必须在数据范围内
@@ -259,6 +303,36 @@ export function initSocket(httpServer: HttpServer): SocketServer {
 export function emitToStore(storeId: string, event: string, payload: KdsTicketEventPayload): void {
   if (!io) return;
   io.to(storeRoom(storeId)).emit(event, payload);
+}
+
+/** 向某个桌会话的全体顾客推送事件（购物车/订单/会话状态） */
+export function emitToConsumerSession(sessionId: string, event: string, payload: unknown): void {
+  if (!io) return;
+  io.to(consumerSessionRoom(sessionId)).emit(event, payload);
+}
+
+/** 向某门店的顾客房间推送公开只读事件（菜单变更） */
+export function emitToConsumerStore(storeId: string, event: string, payload: unknown): void {
+  if (!io) return;
+  io.to(consumerStoreRoom(storeId)).emit(event, payload);
+}
+
+/** 向门店员工 Room 推送「顾客自助新下单」提醒（desktop 响铃/刷新） */
+export function emitConsumerOrderCreatedToStaff(
+  storeId: string,
+  payload: ConsumerOrderCreatedEventPayload,
+): void {
+  if (!io) return;
+  io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_ORDER_CREATED, payload);
+}
+
+/** 菜单变更通知（员工改价/沽清/上下架后调用；节流由调用方或前端失效兜底） */
+export function emitConsumerMenuChanged(storeId: string): void {
+  if (!io) return;
+  io.to(consumerStoreRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_MENU_CHANGED, {
+    storeId,
+    at: new Date().toISOString(),
+  });
 }
 
 /**

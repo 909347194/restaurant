@@ -133,11 +133,12 @@ export const qrOpenTableSessionResultSchema = z.object({
 });
 export type QrOpenTableSessionResult = z.infer<typeof qrOpenTableSessionResultSchema>;
 
-/** 桌码签发结果：signature 已写入 scanPath（D11 P3），前端把 scanPath 渲染成二维码 */
+/** 桌码签发结果：scanPath 为站内相对路径；scanUrl 为可直接渲染二维码的绝对地址（web-consumer 基地址 + scanPath） */
 export const tableQrSchema = z.object({
   storeId: z.string(),
   tableId: z.string(),
   signature: z.string(),
   scanPath: z.string(),
+  scanUrl: z.string(),
 });
 export type TableQr = z.infer<typeof tableQrSchema>;

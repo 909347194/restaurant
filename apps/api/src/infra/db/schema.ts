@@ -4,6 +4,7 @@ export * from "../../modules/auth/auth.table.js";
 export * from "../../modules/store/store.table.js";
 export * from "../../modules/store/goods-option.table.js";
 export * from "../../modules/order/order.table.js";
+export * from "../../modules/consumer/consumer.table.js";
 export * from "../../modules/session/table-session.table.js";
 export * from "../../modules/cash-shift/cash-shift.table.js";
 export * from "../../modules/stock/stock.table.js";

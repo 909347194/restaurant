@@ -141,19 +141,19 @@ const qrOpen = ref(false)
 const qrTable = ref<DiningTable | null>(null)
 const qrLoading = ref(false)
 const qrDataUrl = ref('')
-const qrScanPath = ref('')
+const qrScanUrl = ref('')
 
 async function openQr(row: DiningTable): Promise<void> {
   if (!storeId.value) return
   qrTable.value = row
   qrDataUrl.value = ''
-  qrScanPath.value = ''
+  qrScanUrl.value = ''
   qrOpen.value = true
   qrLoading.value = true
   try {
     const qr = await storeApi.tableQr(storeId.value, row.id)
-    qrDataUrl.value = await QRCode.toDataURL(qr.scanPath, { width: 280, margin: 2 })
-    qrScanPath.value = qr.scanPath
+    qrDataUrl.value = await QRCode.toDataURL(qr.scanUrl, { width: 280, margin: 2 })
+    qrScanUrl.value = qr.scanUrl
   } catch {
     // 请求层已统一提示
     qrOpen.value = false
@@ -163,9 +163,9 @@ async function openQr(row: DiningTable): Promise<void> {
 }
 
 function copyScanPath(): void {
-  if (!qrScanPath.value) return
-  void navigator.clipboard.writeText(qrScanPath.value)
-  toast.success('扫码路径已复制')
+  if (!qrScanUrl.value) return
+  void navigator.clipboard.writeText(qrScanUrl.value)
+  toast.success('桌码链接已复制')
 }
 </script>
 
@@ -263,10 +263,10 @@ function copyScanPath(): void {
         <div class="mt-4 flex flex-col items-center gap-3">
           <p v-if="qrLoading" class="py-8 text-sm text-muted-foreground">生成中…</p>
           <img v-else-if="qrDataUrl" :src="qrDataUrl" alt="桌台二维码" class="rounded-lg border p-2" />
-          <code v-if="qrScanPath" class="w-full truncate rounded bg-muted px-2 py-1.5 text-xs">{{ qrScanPath }}</code>
+          <code v-if="qrScanUrl" class="w-full truncate rounded bg-muted px-2 py-1.5 text-xs">{{ qrScanUrl }}</code>
         </div>
         <div class="mt-5 flex justify-end gap-2">
-          <button class="h-9 rounded-md border px-4 text-sm" @click="copyScanPath">复制路径</button>
+          <button class="h-9 rounded-md border px-4 text-sm" @click="copyScanPath">复制链接</button>
           <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="qrOpen = false">
             关闭
           </button>

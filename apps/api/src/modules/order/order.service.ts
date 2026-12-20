@@ -12,6 +12,7 @@ import {
   type ListOrdersQuery,
   type ModifierSnapshot,
   type Order,
+  type OrderSource,
   type OrderStatus,
   type PayOrderInput,
   type UpdateOrderStatusInput,
@@ -22,7 +23,7 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
-import { emitToStore, pushPendingToStore } from "../../infra/socket/socket.gateway.js";
+import { emitToConsumerSession, emitToStore, pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import { deductForOrderTx } from "../stock/stock.index.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
@@ -74,18 +75,31 @@ function buildOrderNo(now: Date, sequence: number): string {
  * - 单事务内锁 store_goods 行，读稳定售价与在售状态，写死快照
  * - 金额由后端算，不信任前端
  */
-export async function createOrder(input: CreateOrderInput): Promise<Order> {
-  const scope = await resolveStoreScope();
-  requireWritable(scope);
-  assertStoreInScope(scope, input.storeId);
+/** 下单操作人：员工入口带工号与姓名；顾客扫码入口无工号（署名「顾客自助」） */
+export interface CreateOrderActor {
+  employeeId: string | null;
+  operatorName: string;
+  source: OrderSource;
+  guestId?: string | null;
+  clientRequestId?: string | null;
+}
 
-  const createdBy = getContext().userId;
-  if (!createdBy) {
-    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别下单员工", 401);
-  }
+export interface CreateOrderTxResult {
+  orderRow: OrderRow;
+  kitchenTaskNo: string | null;
+}
 
+/**
+ * 下单事务核心：员工点单与顾客扫码提交共用（定价/规格/选项/沽清/称重/出单时机一套规则）。
+ * 调用方负责事务边界与权限/会话状态校验；本函数只做落单与打印任务入队，不推实时事件。
+ */
+export async function createOrderInTx(
+  tx: DbTx,
+  input: CreateOrderInput,
+  actor: CreateOrderActor,
+): Promise<CreateOrderTxResult> {
+  const createdBy = actor.employeeId;
   const now = new Date();
-  const result = await db.transaction(async (tx) => {
     // 堂食点单/加菜挂接桌台会话：锁会话行校验 OPEN 且同店，桌号快照跟随会话桌台
     let tableSessionId: string | null = null;
     let tableNo = input.tableNo ?? null;
@@ -273,6 +287,9 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       tableSessionId,
       totalAmount: String(total),
       createdBy,
+      source: actor.source,
+      guestId: actor.guestId ?? null,
+      clientRequestId: actor.clientRequestId ?? null,
       remark: input.remark ?? null,
     });
 
@@ -291,11 +308,6 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       .limit(1);
     let kitchenTaskNo: string | null = null;
     if (storeSetting?.kitchenPrintTiming === "ON_ORDER") {
-      const [operator] = await tx
-        .select({ name: employees.name })
-        .from(employees)
-        .where(eq(employees.id, createdBy))
-        .limit(1);
       kitchenTaskNo = await safeEnqueueBizTaskTx(tx, {
         storeId: input.storeId,
         bizType: PRINT_BIZ_TYPE.KITCHEN,
@@ -308,11 +320,26 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
           createdAt: orderRow.createdAt,
         }),
         operatorId: createdBy,
-        operatorName: operator?.name ?? "收银台",
+        operatorName: actor.operatorName,
       });
     }
-    return { orderRow, kitchenTaskNo };
-  });
+  return { orderRow, kitchenTaskNo };
+}
+
+/** 员工代客点单（POS/管理端）：数据范围校验 + 当前员工署名；复用下单事务核心。 */
+export async function createOrder(input: CreateOrderInput): Promise<Order> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  assertStoreInScope(scope, input.storeId);
+
+  const operator = await currentOperator();
+  const result = await db.transaction((tx) =>
+    createOrderInTx(tx, input, {
+      employeeId: operator.id,
+      operatorName: operator.name,
+      source: "STAFF",
+    }),
+  );
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已落单）
   if (result.kitchenTaskNo) await pushPendingToStore(input.storeId);
@@ -498,6 +525,7 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
 
   // 推送新单到本店 KDS Room。传输异常不影响已成功的收款。
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_NEW);
+  notifyConsumerOrder(order);
   return order;
 }
 
@@ -519,6 +547,22 @@ function pushKdsEvent(
     });
   } catch {
     // 传输层失败静默：客户端仍有首次拉取 + 定期兜底，不因推送抖动影响业务。
+  }
+}
+
+/** 顾客端订单状态/金额变更推送（Best-Effort：仅作用户体验，前端仍有轮询兜底） */
+function notifyConsumerOrder(order: Order): void {
+  if (!order.tableSessionId) return;
+  try {
+    emitToConsumerSession(order.tableSessionId, SOCKET_EVENTS.CONSUMER_ORDER_UPDATED, {
+      storeId: order.storeId,
+      sessionId: order.tableSessionId,
+      orderId: order.id,
+      orderNo: order.orderNo,
+      status: order.status,
+    });
+  } catch {
+    // 推送失败不影响已提交的业务
   }
 }
 
@@ -599,6 +643,7 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
 
   // 事务已提交 → 广播状态变更给同店所有 KDS 大屏（多屏同步接单/完成）。
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  notifyConsumerOrder(order);
   return order;
 }
 
@@ -742,7 +787,9 @@ export async function voidOrderItem(
   });
 
   const items = await orderRepo.listItems(orderId);
-  return toOrder(result.updatedOrder, items);
+  const order = toOrder(result.updatedOrder, items);
+  notifyConsumerOrder(order);
+  return order;
 }
 
 // ---------- 供 session 模块复用的会话订单视图（跨模块经 order.index 门面） ----------

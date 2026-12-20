@@ -15,6 +15,7 @@ import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
+import { consumerRouter } from "./modules/consumer/consumer.index.js";
 import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
 import { orderAdjustmentRouter } from "./modules/order/order-adjustment.route.js";
@@ -64,6 +65,7 @@ export function createApp(): Express {
   const api = `/api/${API_VERSION}`;
   app.use(`${api}/auth`, authRouter);
   app.use(`${api}/employees`, employeeRouter);
+  app.use(`${api}/consumer`, consumerRouter);
   app.use(`${api}/finance`, financeRouter);
   app.use(`${api}/store`, storeRouter);
   app.use(`${api}/orders`, orderRouter);

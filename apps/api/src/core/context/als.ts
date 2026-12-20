@@ -20,6 +20,9 @@ export interface RequestContext {
   permissions?: Set<string>;
   /** 是否仍在使用初始密码（后端硬拦业务接口用，防止绕过前端守卫） */
   mustChangePassword?: boolean;
+  /** 顾客游客身份（consumer 模块 authenticateGuest 注入；与员工 userId 互斥） */
+  guestId?: string;
+  guestSessionId?: string;
 }
 
 export const als = new AsyncLocalStorage<RequestContext>();

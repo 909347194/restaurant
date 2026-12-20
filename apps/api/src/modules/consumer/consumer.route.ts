@@ -1,0 +1,58 @@
+/**
+ * consumer route：顾客扫码点单公开入口（/api/v1/consumer）。
+ * - POST /qr/resolve：公开 + 按 IP 限流（桌码验签与门店配置在 service 校验）；
+ * - 其余全部挂 authenticateGuest（GUEST_JWT_SECRET + typ=guest，只操作令牌绑定的本桌会话）；
+ * - 员工接口不受影响；禁止在顾客路由复用员工鉴权/数据范围逻辑。
+ */
+import { Router } from "express";
+import rateLimit from "express-rate-limit";
+import { ERROR_CODES } from "@restaurant/shared";
+import { env } from "../../core/config/env.js";
+import { fail } from "../../core/response/index.js";
+import { authenticateGuest } from "./consumer.auth.js";
+import {
+  addConsumerCartItemHandler,
+  clearConsumerCartHandler,
+  getConsumerCartHandler,
+  getConsumerMenuHandler,
+  getConsumerSessionHandler,
+  getConsumerStoreHandler,
+  listConsumerStoresHandler,
+  removeConsumerCartItemHandler,
+  resolveConsumerQrHandler,
+  submitConsumerOrderHandler,
+  updateConsumerCartItemHandler,
+} from "./consumer.controller.js";
+
+export const consumerRouter: Router = Router();
+
+/** 公开扫码解析限流：防止刷接口探测桌码/门店；测试环境跳过 */
+const qrResolveRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => `consumer-qr:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
+  handler: (_req, res, _next, options) => {
+    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
+    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
+  },
+  skip: () => env.NODE_ENV === "test",
+});
+
+consumerRouter.post("/qr/resolve", qrResolveRateLimiter, resolveConsumerQrHandler);
+consumerRouter.get("/stores", qrResolveRateLimiter, listConsumerStoresHandler);
+consumerRouter.get("/stores/:storeId", qrResolveRateLimiter, getConsumerStoreHandler);
+
+consumerRouter.use(authenticateGuest);
+
+consumerRouter.get("/session", getConsumerSessionHandler);
+consumerRouter.get("/menu", getConsumerMenuHandler);
+
+consumerRouter.get("/cart", getConsumerCartHandler);
+consumerRouter.post("/cart/items", addConsumerCartItemHandler);
+consumerRouter.patch("/cart/items/:id", updateConsumerCartItemHandler);
+consumerRouter.delete("/cart/items/:id", removeConsumerCartItemHandler);
+consumerRouter.delete("/cart", clearConsumerCartHandler);
+
+consumerRouter.post("/orders", submitConsumerOrderHandler);

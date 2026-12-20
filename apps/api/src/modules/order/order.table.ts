@@ -9,6 +9,7 @@ import {
   pgTable,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -28,7 +29,14 @@ export const orders = pgTable(
     /** 挂接的桌台会话（外键由迁移 0020 保证同店；外带单/历史订单为空） */
     tableSessionId: uuid("table_session_id"),
     totalAmount: numeric("total_amount", { precision: 10, scale: 2 }).notNull(),
-    createdBy: uuid("created_by").notNull().references(() => employees.id),
+    /** 下单员工；顾客扫码/小程序自助下单为 null（迁移 0026） */
+    createdBy: uuid("created_by").references(() => employees.id),
+    /** 订单来源：STAFF / CUSTOMER_QR / CUSTOMER_MINI（迁移 0026） */
+    source: varchar("source", { length: 16 }).notNull().default("STAFF"),
+    /** 顾客匿名标识（仅顾客单有值，无个人身份含义） */
+    guestId: uuid("guest_id"),
+    /** 顾客提交幂等键（同一门店内唯一），员工单为空 */
+    clientRequestId: varchar("client_request_id", { length: 64 }),
     remark: varchar("remark", { length: 200 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     paidAt: timestamp("paid_at", { withTimezone: true }),
@@ -50,7 +58,11 @@ export const orders = pgTable(
     index("idx_orders_table_session").on(t.tableSessionId),
     index("idx_orders_status").on(t.status),
     index("idx_orders_created_at").on(t.createdAt),
+    uniqueIndex("uq_orders_client_request")
+      .on(t.storeId, t.clientRequestId)
+      .where(sql`${t.clientRequestId} is not null`),
     check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','PREPARING','COMPLETED','CANCELLED')`),
+    check("chk_orders_source", sql`${t.source} in ('STAFF','CUSTOMER_QR','CUSTOMER_MINI')`),
     check("chk_orders_dine_type", sql`${t.dineType} in ('DINE_IN','TAKEOUT')`),
     check(
       "chk_orders_payment_method",

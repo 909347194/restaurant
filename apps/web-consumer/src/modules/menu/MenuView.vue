@@ -1,0 +1,422 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useQueryClient } from '@tanstack/vue-query'
+import {
+  canSubmitCart,
+  consumerErrorMessage,
+  consumerQueryKeys,
+  formatMoney,
+  menuItemFromPrice,
+  needsOptionSheet,
+  newOpId,
+  orderStatusLabel,
+} from '@restaurant/consumer-core'
+import type { ConsumerCart, ConsumerMenuItem } from '@restaurant/shared'
+import { consumerApi } from '@/shared/api'
+import { toast } from '@/shared/ui/toast'
+import AppIcon from '@/shared/ui/AppIcon.vue'
+import OptionSheet from './OptionSheet.vue'
+import { useConsumerQueries } from '@/modules/session/useSession'
+
+const route = useRoute()
+const router = useRouter()
+const queryClient = useQueryClient()
+const sessionId = String(route.params.sessionId ?? '')
+const { token, menuQuery, cartQuery, session, orderable } = useConsumerQueries(sessionId)
+
+const activeCategory = ref('all')
+const sectionRefs = new Map<string, HTMLElement>()
+const sheetItem = ref<ConsumerMenuItem | null>(null)
+const addingIds = ref<Set<string>>(new Set())
+const sheetSubmitting = ref(false)
+const announcementDismissed = ref(
+  sessionStorage.getItem(`consumer_announcement:${sessionId}`) === '1',
+)
+
+const menu = computed(() => menuQuery.data.value ?? null)
+const cart = computed(() => cartQuery.data.value ?? null)
+
+interface CategoryGroup {
+  id: string
+  name: string
+  items: ConsumerMenuItem[]
+}
+
+const groups = computed<CategoryGroup[]>(() => {
+  const m = menu.value
+  if (!m) return []
+  const categoryMap = new Map(m.categories.map((c) => [c.id, c]))
+  const usedIds: string[] = []
+  const itemsByCat = new Map<string, ConsumerMenuItem[]>()
+  for (const item of m.items) {
+    const key = item.categoryId && categoryMap.has(item.categoryId) ? item.categoryId : 'other'
+    if (!itemsByCat.has(key)) {
+      itemsByCat.set(key, [])
+      usedIds.push(key)
+    }
+    itemsByCat.get(key)!.push(item)
+  }
+  const ordered: CategoryGroup[] = []
+  for (const cat of m.categories) {
+    const list = itemsByCat.get(cat.id)
+    if (list?.length) ordered.push({ id: cat.id, name: cat.name, items: list })
+  }
+  const other = itemsByCat.get('other')
+  if (other?.length) ordered.push({ id: 'other', name: '其他', items: other })
+  return ordered
+})
+
+const displayCart = computed(() => cart.value ?? null)
+const canOrder = computed(() => orderable.value)
+const cartDisabledReason = computed(() => {
+  if (!session.value) return ''
+  if (session.value.status === 'SETTLED') return '已结账，待清台'
+  if (session.value.status !== 'OPEN') return '本次用餐已结束'
+  if (!session.value.settings.acceptingOrders) return '暂停接单中'
+  return ''
+})
+
+function setSectionRef(id: string, el: Element | null): void {
+  if (el instanceof HTMLElement) sectionRefs.set(id, el)
+}
+
+function scrollToCategory(id: string): void {
+  activeCategory.value = id
+  const target = id === 'all' ? document.querySelector('[data-menu-top]') : sectionRefs.get(id)
+  if (target) {
+    const top = target.getBoundingClientRect().top + window.scrollY - 118
+    window.scrollTo({ top, behavior: 'smooth' })
+  }
+}
+
+function dismissAnnouncement(): void {
+  announcementDismissed.value = true
+  sessionStorage.setItem(`consumer_announcement:${sessionId}`, '1')
+}
+
+function setCartCache(next: ConsumerCart): void {
+  queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next)
+}
+
+function describeItem(item: ConsumerMenuItem): string {
+  const parts: string[] = []
+  if (item.skus.length > 1) parts.push(`${item.skus.length} 种规格`)
+  if (item.optionGroups.length > 0) parts.push('可选口味')
+  return parts.join(' · ')
+}
+
+async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
+  if (!canOrder.value) {
+    toast(cartDisabledReason.value || '当前暂不可点单')
+    return
+  }
+  if (!item.orderable) {
+    toast(item.orderableReason || '该菜品暂不可点')
+    return
+  }
+  if (!item.skus.every(Boolean)) return
+  if (needsOptionSheet(item)) {
+    sheetItem.value = item
+    return
+  }
+  if (addingIds.value.has(item.storeGoodsId)) return
+  addingIds.value.add(item.storeGoodsId)
+  try {
+    const next = await consumerApi.addCartItem(token.value, {
+      opId: newOpId(),
+      storeGoodsId: item.storeGoodsId,
+      ...(item.skus[0] ? { skuId: item.skus[0].id } : {}),
+      quantity: 1,
+    })
+    setCartCache(next)
+    toast('已加入购物车', 'success')
+  } catch (err) {
+    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
+    void cartQuery.refetch()
+  } finally {
+    addingIds.value.delete(item.storeGoodsId)
+  }
+}
+
+async function handleSheetAdd(payload: {
+  skuId?: string
+  optionIds: string[]
+  quantity: number
+  remark: string
+}): Promise<void> {
+  const item = sheetItem.value
+  if (!item || sheetSubmitting.value) return
+  sheetSubmitting.value = true
+  try {
+    const next = await consumerApi.addCartItem(token.value, {
+      opId: newOpId(),
+      storeGoodsId: item.storeGoodsId,
+      ...(payload.skuId ? { skuId: payload.skuId } : {}),
+      ...(payload.optionIds.length ? { optionIds: payload.optionIds } : {}),
+      quantity: payload.quantity,
+      ...(payload.remark ? { remark: payload.remark } : {}),
+    })
+    setCartCache(next)
+    sheetItem.value = null
+    toast('已加入购物车', 'success')
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '加入购物车失败', 'error')
+    void cartQuery.refetch()
+    void menuQuery.refetch()
+  } finally {
+    sheetSubmitting.value = false
+  }
+}
+
+function goCart(): void {
+  void router.push(`/s/${sessionId}/cart`)
+}
+
+function goOrders(): void {
+  void router.push(`/s/${sessionId}/orders`)
+}
+
+</script>
+
+<template>
+  <div class="pb-32">
+    <!-- 公告 -->
+    <div
+      v-if="session?.settings.announcement && !announcementDismissed"
+      class="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]"
+    >
+      <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
+      <p class="flex-1">{{ session.settings.announcement }}</p>
+      <button class="press shrink-0 opacity-60" aria-label="关闭公告" @click="dismissAnnouncement">
+        <AppIcon name="close" :size="15" />
+      </button>
+    </div>
+
+    <div data-menu-top />
+
+    <!-- 已下单摘要（老客继续点单时可见进度） -->
+    <button
+      v-if="session && session.orders.length > 0"
+      class="press mx-4 mt-3 flex w-[calc(100%-32px)] items-center gap-3 rounded-2xl bg-[var(--c-surface)] px-4 py-3 text-left shadow-sm"
+      @click="goOrders"
+    >
+      <span class="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
+        <AppIcon name="receipt" :size="16" />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-[13px] font-semibold">
+          已下单 {{ session.orders.length }} 轮 · 最新：{{ orderStatusLabel(session.orders[session.orders.length - 1]!.status) }}
+        </span>
+        <span class="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
+          待付 {{ formatMoney(session.totals.unpaidAmount) }} · 查看本桌订单
+        </span>
+      </span>
+      <AppIcon name="chevron-right" :size="17" class="text-[var(--c-muted)]" />
+    </button>
+
+    <!-- 加载 -->
+    <div v-if="menuQuery.isPending.value && !menu" class="px-4 pt-4">
+      <div class="flex gap-2">
+        <div v-for="i in 4" :key="i" class="skeleton h-9 w-16 rounded-full" />
+      </div>
+      <div class="mt-4 space-y-3">
+        <div v-for="i in 4" :key="i" class="card flex gap-3 p-3">
+          <div class="skeleton h-[88px] w-[88px] rounded-2xl" />
+          <div class="flex-1 space-y-2 py-1">
+            <div class="skeleton h-4 w-1/2 rounded" />
+            <div class="skeleton h-3 w-4/5 rounded" />
+            <div class="skeleton h-4 w-16 rounded" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 错误 -->
+    <div v-else-if="menuQuery.isError.value && !menu" class="flex flex-col items-center px-6 pt-20 text-center">
+      <div class="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
+        <AppIcon name="warning" :size="30" />
+      </div>
+      <p class="mt-4 text-[16px] font-semibold">菜单加载失败</p>
+      <p class="mt-1 text-[13px] text-[var(--c-muted)]">请检查网络后重试</p>
+      <button
+        class="press mt-5 rounded-full bg-[var(--c-primary)] px-6 py-2.5 text-[14px] font-semibold text-[var(--c-on-primary)]"
+        @click="menuQuery.refetch()"
+      >
+        重新加载
+      </button>
+    </div>
+
+    <!-- 空菜单 -->
+    <div v-else-if="menu && menu.items.length === 0" class="flex flex-col items-center px-6 pt-24 text-center">
+      <div class="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[var(--c-muted)]">
+        <AppIcon name="store" :size="30" />
+      </div>
+      <p class="mt-4 text-[16px] font-semibold">门店暂未上架菜品</p>
+      <p class="mt-1 text-[13px] text-[var(--c-muted)]">请联系服务员获取纸质菜单</p>
+    </div>
+
+    <template v-else-if="menu">
+      <!-- 分类锚点（横向滑动，贴合移动端单手操作） -->
+      <nav class="no-scrollbar glass-header sticky top-[calc(60px+env(safe-area-inset-top))] z-20 mt-2 flex gap-2 overflow-x-auto px-4 py-2.5">
+        <button
+          class="press shrink-0 rounded-full px-7 py-2 text-[13px] font-medium"
+          :class="
+            activeCategory === 'all'
+              ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
+              : 'bg-[var(--c-surface)] shadow-sm'
+          "
+          @click="scrollToCategory('all')"
+        >
+          全部
+        </button>
+        <button
+          v-for="group in groups"
+          :key="group.id"
+          class="press shrink-0 rounded-full px-4 py-2 text-[13px] font-medium"
+          :class="
+            activeCategory === group.id
+              ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm'
+              : 'bg-[var(--c-surface)] shadow-sm'
+          "
+          @click="scrollToCategory(group.id)"
+        >
+          {{ group.name }}
+        </button>
+      </nav>
+
+      <div class="space-y-6 px-4 pt-4">
+        <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
+          <div class="mb-2.5 flex items-center gap-2 px-1">
+            <h2 class="text-[16px] font-bold">{{ group.name }}</h2>
+            <span class="text-[11.5px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
+          </div>
+
+          <div class="space-y-2.5">
+            <article
+              v-for="item in group.items"
+              :key="item.storeGoodsId"
+              class="card flex gap-3 p-3"
+              :class="{ 'opacity-70': !item.orderable }"
+            >
+              <div class="relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-2xl bg-[var(--c-primary-weak)]">
+                <img v-if="item.imageUrl" :src="item.imageUrl" :alt="item.name" class="h-full w-full object-cover" loading="lazy" />
+                <div v-else class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--c-primary-weak)] to-[var(--c-surface-2)] text-[30px] font-bold text-[var(--c-primary)]/70">
+                  {{ item.name.slice(0, 1) }}
+                </div>
+                <div
+                  v-if="item.soldOut"
+                  class="absolute inset-0 flex items-center justify-center bg-black/45 text-[12px] font-semibold text-white"
+                >
+                  已售罄
+                </div>
+              </div>
+
+              <div class="flex min-w-0 flex-1 flex-col">
+                <h3 class="truncate text-[15px] font-semibold leading-snug">{{ item.name }}</h3>
+                <p
+                  v-if="item.description"
+                  class="mt-1 text-[12px] leading-relaxed text-[var(--c-muted)]"
+                  style="display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"
+                >
+                  {{ item.description }}
+                </p>
+                <div class="mt-auto flex items-end justify-between gap-2 pt-2">
+                  <div class="min-w-0">
+                    <p class="text-[16px] font-bold text-[var(--c-primary)]">
+                      {{ formatMoney(menuItemFromPrice(item)) }}
+                      <span v-if="item.skus.length > 1" class="text-[11px] font-normal text-[var(--c-muted)]">起</span>
+                    </p>
+                    <p v-if="describeItem(item)" class="mt-0.5 truncate text-[10.5px] text-[var(--c-muted)]">
+                      {{ describeItem(item) }}
+                    </p>
+                  </div>
+                  <button
+                    v-if="item.orderable"
+                    class="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md disabled:opacity-60"
+                    :disabled="addingIds.has(item.storeGoodsId) || !canOrder"
+                    :aria-label="`添加${item.name}`"
+                    @click="handleItemClick(item)"
+                  >
+                    <span
+                      v-if="addingIds.has(item.storeGoodsId)"
+                      class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                    />
+                    <AppIcon v-else-if="needsOptionSheet(item)" name="plus" :size="18" />
+                    <AppIcon v-else name="plus" :size="18" />
+                  </button>
+                  <span
+                    v-else
+                    class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--c-muted)]"
+                  >
+                    {{ item.soldOut ? '已售罄' : item.orderableReason || '暂不可点' }}
+                  </span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <p class="pb-4 text-center text-[11.5px] text-[var(--c-muted)]/70">
+          菜品价格以提交订单时为准 · 如有疑问请联系服务员
+        </p>
+      </div>
+    </template>
+
+    <!-- 底部悬浮购物车栏 -->
+    <div
+      v-if="menu && session"
+      class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pb-3 safe-bottom pointer-events-none"
+    >
+      <div class="pointer-events-auto">
+        <button
+          v-if="displayCart && displayCart.itemCount > 0"
+          class="press flex w-full items-center gap-3 rounded-full bg-[var(--c-surface)] p-2 pl-4 shadow-2xl ring-1 ring-black/5"
+          @click="goCart"
+        >
+          <div class="relative">
+            <span class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)]">
+              <AppIcon name="bag" :size="21" />
+            </span>
+            <span class="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-accent)] px-1 text-[10px] font-bold text-white">
+              {{ displayCart.itemCount }}
+            </span>
+          </div>
+          <div class="min-w-0 flex-1 text-left">
+            <p class="text-[16px] font-bold leading-none">{{ formatMoney(displayCart.totalAmount) }}</p>
+            <p class="mt-1 truncate text-[11px] text-[var(--c-muted)]">
+              <template v-if="displayCart.hasUnavailable">有菜品售罄，请到购物车调整</template>
+              <template v-else-if="!canOrder">{{ cartDisabledReason }}</template>
+              <template v-else>同桌共享购物车 · {{ displayCart.itemCount }} 件</template>
+            </p>
+          </div>
+          <span
+            class="flex h-11 shrink-0 items-center gap-1 rounded-full px-5 text-[14px] font-semibold"
+            :class="
+              canSubmitCart(displayCart) && canOrder
+                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+                : 'bg-[var(--c-surface-2)] text-[var(--c-muted)]'
+            "
+          >
+            去购物车
+            <AppIcon name="chevron-right" :size="15" />
+          </span>
+        </button>
+        <div
+          v-else
+          class="flex items-center justify-center rounded-full bg-[var(--c-surface)]/95 px-4 py-3 text-[12px] text-[var(--c-muted)] shadow-lg ring-1 ring-black/5 backdrop-blur"
+        >
+          {{ canOrder ? '选好菜品后，点击「去购物车」提交订单' : cartDisabledReason }}
+        </div>
+      </div>
+    </div>
+
+    <OptionSheet
+      :open="!!sheetItem"
+      :item="sheetItem"
+      :submitting="sheetSubmitting"
+      @close="sheetItem = null"
+      @add="handleSheetAdd"
+    />
+  </div>
+</template>

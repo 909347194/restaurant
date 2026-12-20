@@ -37,6 +37,16 @@ export const orderRepo = {
     return row ?? null;
   },
 
+  /** 顾客提交幂等：按门店 + 客户端提交键回读已生成订单 */
+  async findByClientRequestId(storeId: string, clientRequestId: string): Promise<OrderRow | null> {
+    const [row] = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.storeId, storeId), eq(orders.clientRequestId, clientRequestId)))
+      .limit(1);
+    return row ?? null;
+  },
+
   async list(query: ListOrdersQuery, storeIds?: string[]): Promise<{ rows: OrderRow[]; total: number }> {
     const conditions: SQL[] = [];
     if (query.storeId) conditions.push(eq(orders.storeId, query.storeId));

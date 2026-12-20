@@ -1,0 +1,161 @@
+@import 'tailwindcss';
+
+/* ========== 移动端设计令牌（iOS / 微信小程序质感） ========== */
+:root,
+html[data-theme='CLASSIC'] {
+  --c-bg: #fff7f2;
+  --c-surface: #ffffff;
+  --c-surface-2: #fbf3ed;
+  --c-text: #2a1e1a;
+  --c-muted: #8c7b72;
+  --c-primary: #c8452d;
+  --c-primary-weak: #fce8e2;
+  --c-on-primary: #ffffff;
+  --c-accent: #e7a94b;
+  --c-border: rgba(42, 30, 26, 0.08);
+  --c-hero-from: #f6d8c8;
+  --c-hero-to: #fff3e9;
+  --c-shadow: 0 8px 24px rgba(80, 40, 20, 0.08);
+  --theme-color: #fff7f2;
+}
+html[data-theme='TEA'] {
+  --c-bg: #f5f1e8;
+  --c-surface: #fffdf8;
+  --c-surface-2: #f0eadc;
+  --c-text: #1f2c27;
+  --c-muted: #77837d;
+  --c-primary: #1c564b;
+  --c-primary-weak: #e2eee9;
+  --c-on-primary: #fdf8ec;
+  --c-accent: #c5a469;
+  --c-border: rgba(31, 44, 39, 0.09);
+  --c-hero-from: #d9e8e0;
+  --c-hero-to: #f5f1e8;
+  --c-shadow: 0 8px 24px rgba(28, 86, 75, 0.09);
+  --theme-color: #f5f1e8;
+}
+html[data-theme='COFFEE'] {
+  --c-bg: #f4f1ea;
+  --c-surface: #ffffff;
+  --c-surface-2: #eee9de;
+  --c-text: #1e2922;
+  --c-muted: #6f7c74;
+  --c-primary: #0b6b4b;
+  --c-primary-weak: #e1efe8;
+  --c-on-primary: #ffffff;
+  --c-accent: #b88a5a;
+  --c-border: rgba(30, 41, 34, 0.09);
+  --c-hero-from: #dbe9e1;
+  --c-hero-to: #f4f1ea;
+  --c-shadow: 0 8px 24px rgba(11, 107, 75, 0.09);
+  --theme-color: #f4f1ea;
+}
+html[data-theme='BISTRO'] {
+  --c-bg: #f5f2ee;
+  --c-surface: #ffffff;
+  --c-surface-2: #efebe5;
+  --c-text: #24211e;
+  --c-muted: #7a736c;
+  --c-primary: #2b2b2b;
+  --c-primary-weak: #ecebe8;
+  --c-on-primary: #ffffff;
+  --c-accent: #e0622e;
+  --c-border: rgba(36, 33, 30, 0.09);
+  --c-hero-from: #f0e2d5;
+  --c-hero-to: #faf7f2;
+  --c-shadow: 0 8px 24px rgba(36, 33, 30, 0.08);
+  --theme-color: #f5f2ee;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #e9e4dc;
+  color: var(--c-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue',
+    'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+input,
+textarea {
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.press:active {
+  transform: scale(0.96);
+}
+.press {
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.card {
+  background: var(--c-surface);
+  border-radius: 20px;
+  box-shadow: var(--c-shadow);
+}
+
+.glass-header {
+  background: color-mix(in srgb, var(--c-bg) 86%, transparent);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+}
+
+/* 骨架屏微光 */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--c-surface-2) 25%, var(--c-surface) 50%, var(--c-surface-2) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.pop-in {
+  animation: pop-in 0.22s ease both;
+}

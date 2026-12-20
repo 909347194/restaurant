@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   KDS_TICKET_STATUSES,
   ORDER_DINE_TYPES,
+  ORDER_SOURCES,
   ORDER_STATUSES,
   ORDER_TARGET_STATUSES,
   PAYMENT_METHODS,
@@ -80,7 +81,10 @@ export const orderSchema = z.object({
   /** 挂接的桌台会话；历史订单/外带单可为空 */
   tableSessionId: z.string().nullable().optional(),
   totalAmount: z.number(),
-  createdBy: z.string(),
+  /** 下单员工：顾客扫码/小程序自助下单时为 null（无员工身份） */
+  createdBy: z.string().nullable(),
+  /** 订单来源（迁移 0026）；历史与员工单默认 STAFF */
+  source: z.enum(ORDER_SOURCES),
   remark: z.string().nullable(),
   createdAt: z.string(),
   paidAt: z.string().nullable(),

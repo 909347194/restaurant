@@ -40,6 +40,7 @@ import { and, eq } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
+import { emitConsumerMenuChanged } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
@@ -618,6 +619,7 @@ export async function addStoreGoods(storeId: string, input: CreateStoreGoodsInpu
       throw err;
     }
   });
+  emitConsumerMenuChanged(storeId);
   return toStoreGoods(result.row, result.goods);
 }
 
@@ -731,6 +733,8 @@ export async function updateStoreGoods(
     }
     return { updated: updated!, goods: goodsRow };
   });
+  // 顾客端菜单实时失效通知（Best-Effort：推送失败不影响改价/沽清结果）
+  emitConsumerMenuChanged(storeId);
   // 带上 goods 才能按品牌层最新价格范围算出 priceOutOfRange，避免返回值恒为 false
   return toStoreGoods(result.updated, result.goods);
 }

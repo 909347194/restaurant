@@ -1,0 +1,34 @@
+/**
+ * 壳适配器接口：consumer-core 不依赖 Vue / React / axios / Socket.IO / localStorage。
+ * H5 壳（web-consumer）与未来小程序壳各自注入实现。
+ */
+
+export interface HttpAdapter {
+  get<T>(path: string): Promise<T>;
+  post<T>(path: string, body?: unknown): Promise<T>;
+  patch<T>(path: string, body?: unknown): Promise<T>;
+  delete<T>(path: string, query?: Record<string, string>): Promise<T>;
+}
+
+export interface StorageAdapter {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export type RealtimeStatus = "connected" | "disconnected" | "reconnecting";
+
+export interface RealtimeHandlers {
+  /** 服务端推送的任意事件（事件名 + payload） */
+  onEvent(event: string, payload: unknown): void;
+  onStatus?(status: RealtimeStatus): void;
+}
+
+export interface RealtimeConnection {
+  disconnect(): void;
+}
+
+export interface RealtimeAdapter {
+  /** 使用游客令牌建立实时通道；重连由适配器负责 */
+  connect(token: string, handlers: RealtimeHandlers): RealtimeConnection;
+}

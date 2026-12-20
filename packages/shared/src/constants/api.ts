@@ -32,6 +32,22 @@ export const ERROR_CODES = {
   NOT_FOUND: 404,
   /** 资源冲突（如手机号已占用）（HTTP 409） */
   CONFLICT: 40900,
+  /** 顾客点单：门店未开启扫码点单（HTTP 409） */
+  CONSUMER_ORDERING_DISABLED: 40901,
+  /** 顾客点单：门店暂停接单（HTTP 409） */
+  CONSUMER_ORDERING_PAUSED: 40902,
+  /** 顾客点单：门店不允许顾客自助开台（HTTP 409） */
+  SELF_OPEN_DISABLED: 40903,
+  /** 桌台待清台（HTTP 409） */
+  TABLE_PENDING_CLEAN: 40904,
+  /** 桌会话非用餐中，不可点单/加购（HTTP 409） */
+  SESSION_NOT_OPEN: 40905,
+  /** 购物车为空（HTTP 409） */
+  CART_EMPTY: 40906,
+  /** 购物车存在已售罄/不可售行（HTTP 409） */
+  CART_ITEM_UNAVAILABLE: 40907,
+  /** 订单已收款，不可重复支付（HTTP 409） */
+  ORDER_ALREADY_PAID: 40908,
   /** 服务内部异常（HTTP 500），生产不回堆栈 */
   INTERNAL_ERROR: 50000,
 } as const;

@@ -15,7 +15,7 @@ const envSchema = z.object({
   /** 种子脚本创建初始超级管理员时使用的初始密码（仅首次启动用） */
   SUPER_ADMIN_PASSWORD: z.string().min(8).default("Admin@123456"),
   /** 允许携带凭据（Cookie）跨域访问的前端源，多个用逗号分隔 */
-  CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  CORS_ORIGINS: z.string().default("http://localhost:5173,http://localhost:5175"),
   /**
    * 反向代理跳数：Express `trust proxy`。
    * 架构约定前面只有一层 Nginx（见《后端工程规范》§限流），默认 1；
@@ -27,6 +27,10 @@ const envSchema = z.object({
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   /** 桌码签名密钥（D11：qr_token = storeId + tableId + HMAC 签名，防篡改）；生产必填，可轮换 */
   QR_TOKEN_SECRET: z.string().min(16).default("dev-only-qr-secret"),
+  /** 顾客游客令牌签名密钥（与员工 JWT_SECRET 隔离）；生产必填，禁止默认值 */
+  GUEST_JWT_SECRET: z.string().min(16).default("dev-only-guest-secret"),
+  /** 顾客 H5 对外访问基地址（用于生成桌码绝对 URL：scanUrl = base + scanPath） */
+  CONSUMER_APP_BASE_URL: z.string().url().default("http://localhost:5175"),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */
   FIELD_ENCRYPTION_KEY: z
     .string()
@@ -47,6 +51,10 @@ if (parsed.data.NODE_ENV === "production" && parsed.data.JWT_SECRET === "dev-onl
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.QR_TOKEN_SECRET === "dev-only-qr-secret") {
   console.error("生产环境必须显式配置 QR_TOKEN_SECRET，禁止使用默认桌码签名密钥");
+  process.exit(1);
+}
+if (parsed.data.NODE_ENV === "production" && parsed.data.GUEST_JWT_SECRET === "dev-only-guest-secret") {
+  console.error("生产环境必须显式配置 GUEST_JWT_SECRET，禁止使用默认游客令牌密钥");
   process.exit(1);
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {

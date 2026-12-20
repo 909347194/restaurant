@@ -14,6 +14,7 @@ import { ChevronLeft, RefreshCw } from "lucide-vue-next";
 import {
   FUND_ALERT_THRESHOLDS,
   ORDER_ADJUSTMENT_TYPE_LABELS,
+  ORDER_SOURCE_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   POS_ACCESS_PERMISSION,
@@ -318,6 +319,12 @@ async function confirmClose() {
                       "
                     >
                       {{ ORDER_STATUS_LABELS[order.status] }}
+                    </span>
+                    <span
+                      v-if="order.source && order.source !== 'STAFF'"
+                      class="rounded bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800"
+                    >
+                      {{ ORDER_SOURCE_LABELS[order.source] }}
                     </span>
                     <span class="text-xs text-muted-foreground">{{ formatTime(order.createdAt) }}</span>
                   </div>

@@ -482,7 +482,7 @@ apps/api/src/modules/payment/           # 在线支付域（P1）
 
 ### 8.2 数据库变更（拟）
 
-> 迁移编号从现有 `0025` 之后续：`0026_consumer_ordering.sql`（P0）、后续 `00xx_payment.sql`（P1）。金额统一 `numeric(10,2)`，与现有库一致。
+> 实现时因主线已占用 0026–0028，迁移顺延编号（当前 `0029`/`0030`）：`0029_consumer_ordering.sql`（P0）、后续 `00xx_payment.sql`（P1）。金额统一 `numeric(10,2)`，与现有库一致。
 
 ```sql
 -- 1) 门店级顾客点单配置
@@ -905,3 +905,41 @@ CREATE TABLE payment_refunds (
 12. Taro 官方《小程序性能优化指南》：<https://docs.taro.zone/docs/optimized/>；腾讯云开发者社区《携程 Taro 多端化探索与实践》（Taro H5 端 WebComponent 渲染大量重复节点耗时约为原生 div 的 7 倍）：<https://cloud.tencent.com/developer/article/2324657>
 
 > 外部项目仅用于对照功能模型与踩坑点（多人协同购物车、桌码/多门店、支付幂等/对账），本系统的数据模型、接口与界面以本文档及仓库既有规范为准。
+---
+
+## 15. 实现落地补充（2026-12-20，P0 已落地）
+
+本节记录实际交付时在评审稿基础上补充/收敛的口径，代码为准。
+
+### 15.1 多门店风格与公开门店目录
+
+- 门店新增 `store_consumer_settings.theme_preset`（迁移 `0030_store_consumer_theme.sql`，`VARCHAR(20)`，CHECK `CLASSIC | TEA | COFFEE | BISTRO`），默认 `CLASSIC`。
+  - `CLASSIC` 经典暖红、`TEA` 茶韵墨绿、`COFFEE` 咖啡深绿、`BISTRO` 小馆炭橙；H5 通过 `html[data-theme]` 切换 4 套 CSS 变量（背景/卡片/主色/强调色/Hero 渐变）。
+  - 该字段同时出现在 `GET /api/v1/consumer/stores`、`GET /api/v1/consumer/stores/:storeId`、`resolveQr`/`session` 的 `store` 对象中，H5 进入门店后自动应用该店主题。
+- 新增公开门店目录（无需登录、复用二维码限流）：
+  - `GET /api/v1/consumer/stores`：仅返回 `ACTIVE` 且 `ordering_enabled = true` 的门店（含 `id/name/address/businessHours/phone/announcement/themePreset` 等公开字段）。
+  - `GET /api/v1/consumer/stores/:storeId`：单店公开信息（未开启/不存在按不可用处理）。
+- H5 多门店入口：定位按钮（读取浏览器定位权限/状态，当前仅展示定位中/已定位/未授权/不可用；`stores` 暂无经纬度字段，不计算距离）、手动搜索选择门店、门店预览页、扫码自动按 `storeId` 命中门店；未配置 `CONSUMER_APP_BASE_URL` 时桌码回退相对 `scanUrl`。
+
+### 15.2 实际代码结构
+
+- `packages/consumer-core`（纯 TS，无 Vue/axios/Socket.IO 依赖）：`adapters.ts`（Http/Storage/Realtime）、`api.ts`（`CONSUMER_API_PREFIX = /api/v1/consumer`，H5 与未来小程序共用）、`domain.ts`（金额/状态/价格预览/可提交判断）、`errors.ts`（错误码文案映射）、`queries.ts`（Query key 与失效集合）、`realtime.ts`（事件映射与连接封装）。
+- `apps/web-consumer`（Vue3 + Vite + Tailwind4 + Pinia + TanStack Query + Axios + socket.io-client，端口 `5175`）：
+  - 路由 `/`（首页/多门店）、`/store/:storeId`（门店预览）、`/scan`（扫码解析与人数选择）、`/s/:sessionId/{menu,cart,orders,info}`。
+  - 游客凭证按 `consumer_guest:<sessionId>` 存 localStorage；SessionLayout 统一加载会话/菜单/购物车并订阅实时事件，断线重连/页面可见时全量失效兜底。
+  - 菜单：分类胶囊、菜品卡片、售罄/称重/暂停接单态、规格与口味 BottomSheet（必选校验）、底部共享购物车栏；购物车：共享提示、行项备注/数量/删除、整单备注、清空、幂等提交；订单：净额/已付待付/轮次卡片/售后与退款明细；信息：门店与本桌信息、重新扫码。
+  - 视觉：移动端优先，桌面浏览器限宽 480px 居中；圆角卡片、玻璃吸顶、底部悬浮购物车、安全区适配、骨架屏与轻提示。
+- 管理端：`StoreOrgView` 新增「扫码点单」列与配置弹窗（3 开关 + 主题 + 公告）；`TableManageView` 桌码复制使用绝对 `qr.scanUrl`。
+- 桌面端：`PosLayout` 订阅 `CONSUMER_ORDER_CREATED`，本店顾客新单 toast + WebAudio 提示音并刷新桌台/仪表盘缓存；`SettingsView` 新增「顾客扫码点单」配置卡片；订单列表/收款页对非 `STAFF` 订单展示来源徽标。
+
+### 15.3 验证记录
+
+- `pnpm --filter @restaurant/api test`：29 文件 281 项通过（含 `test/consumer-ordering.test.ts` 15 项：开关/权限/验签/自助开台/共享购物车/幂等/加菜/收款后只读/暂停接单/公开目录与主题）。
+- `pnpm --filter @restaurant/desktop test`：10 文件 73 项通过。
+- `pnpm typecheck` 全仓通过；`web-consumer`、`web-management`、`desktop` 构建通过；`web-consumer lint` 通过。
+- Chromium（390×844）H5 冒烟：首页门店目录与定位入口 → 门店预览（TEA 主题）→ 扫桌码选人数开台 → 菜单加购 → 第二位顾客扫同桌码加入并看到共享购物车 → B 加购后 A 页面经 WebSocket 实时同步到 2 件 ¥50.00 → A 提交订单 → 订单页刷新持久化（第 1 轮、订单号、待付金额）。
+- 冒烟中修复：HTTP 适配器 baseURL 与 `consumer-core` 的 `/api/v1` 前缀重复导致 404；全局 `button { color: inherit }` 覆盖 Tailwind 文字色导致主题主按钮文字对比度不足；CartView/OrdersView 重复弹出「下单成功」。
+
+### 15.4 仍属后续范围
+
+- 在线支付（P1）、服务请求/逐菜进度、自定义品牌配色/Logo/封面、精确距离排序（需门店经纬度）、点单小程序壳（复用 `packages/consumer-core` 与同一套 API）。

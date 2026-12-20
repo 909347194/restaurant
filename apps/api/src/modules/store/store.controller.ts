@@ -1,6 +1,8 @@
 /** store controller：校验入参、调 service、组织响应；不写 try-catch（全局错误中间件兜底）。 */
 import type { Request, Response } from "express";
+import { updateStoreConsumerSettingsSchema } from "@restaurant/shared";
 import { page, success } from "../../core/response/index.js";
+import { getStoreConsumerSettings, updateStoreConsumerSettings } from "../consumer/consumer.index.js";
 import {
   availableGoodsQuerySchema,
   createCategorySchema,
@@ -80,6 +82,21 @@ export async function createStoreHandler(req: Request, res: Response): Promise<v
 
 export async function updateStoreHandler(req: Request, res: Response): Promise<void> {
   success(res, await updateStore(String(req.params.id), updateStoreSchema.parse(req.body)));
+}
+
+/** 门店级顾客扫码点单配置：读按数据范围；写由 service 做可写范围 + 收银线/超管权限校验 */
+export async function getStoreConsumerSettingsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getStoreConsumerSettings(String(req.params.storeId)));
+}
+
+export async function updateStoreConsumerSettingsHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await updateStoreConsumerSettings(
+      String(req.params.storeId),
+      updateStoreConsumerSettingsSchema.parse(req.body),
+    ),
+  );
 }
 
 // ---------- 商品分类树 ----------

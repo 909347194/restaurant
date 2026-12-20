@@ -402,6 +402,58 @@ importers:
         specifier: ^2.18.0
         version: 2.19.2
 
+  apps/web-consumer:
+    dependencies:
+      '@restaurant/consumer-core':
+        specifier: workspace:*
+        version: link:../../packages/consumer-core
+      '@restaurant/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@tanstack/vue-query':
+        specifier: ^5.108.8
+        version: 5.108.8(vue@3.5.47(typescript@6.0.3))
+      axios:
+        specifier: ^1.22.0
+        version: 1.22.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
+      pinia:
+        specifier: ^4.1.1
+        version: 4.1.1(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4(supports-color@7.2.0)
+      vue:
+        specifier: ^3.5.47
+        version: 3.5.47(typescript@6.0.3)
+      vue-router:
+        specifier: ^4.6.5
+        version: 4.6.5(vue@3.5.47(typescript@6.0.3))
+    devDependencies:
+      '@tailwindcss/vite':
+        specifier: ^4.3.5
+        version: 4.3.5(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      '@vitejs/plugin-vue':
+        specifier: ^6.1.1
+        version: 6.1.1(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))(vue@3.5.47(typescript@6.0.3))
+      '@vue/tsconfig':
+        specifier: ^0.9.1
+        version: 0.9.1(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.4.3
+        version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)
+      vue-tsc:
+        specifier: ^3.4.1
+        version: 3.4.3(typescript@6.0.3)
+
   apps/web-management:
     dependencies:
       '@lucide/vue':
@@ -515,6 +567,16 @@ importers:
         version: 5.9.3
 
   packages/api-client:
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/consumer-core:
+    dependencies:
+      '@restaurant/shared':
+        specifier: workspace:*
+        version: link:../shared
     devDependencies:
       typescript:
         specifier: ^5.7.3

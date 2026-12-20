@@ -18,7 +18,8 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
-import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
+import { emitToConsumerSession, pushPendingToStore } from "../../infra/socket/socket.gateway.js";
+import { SOCKET_EVENTS } from "@restaurant/shared";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { verifyFundReview } from "../employee/employee.service.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
@@ -27,6 +28,7 @@ import { restockForAdjustmentTx, type StockMutationLine, type StockTx } from "..
 import { assertDayWritable } from "../settlement/settlement.guard.js";
 import { assertPermission, assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { stores } from "../store/store.table.js";
+import { orders } from "./order.table.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
 import type { NewOrderAdjustmentItemRow } from "./order-adjustment.table.js";
@@ -280,6 +282,24 @@ export async function createOrderAdjustment(
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已登记售后）
   if (result.printTaskNo) await pushPendingToStore(result.storeId);
+  try {
+    const [orderRow] = await db
+      .select({ tableSessionId: orders.tableSessionId, orderNo: orders.orderNo, status: orders.status })
+      .from(orders)
+      .where(eq(orders.id, result.row.orderId))
+      .limit(1);
+    if (orderRow?.tableSessionId) {
+      emitToConsumerSession(orderRow.tableSessionId, SOCKET_EVENTS.CONSUMER_ORDER_UPDATED, {
+        storeId: result.storeId,
+        sessionId: orderRow.tableSessionId,
+        orderId: result.row.orderId,
+        orderNo: orderRow.orderNo,
+        status: orderRow.status as "PAID" | "PREPARING" | "COMPLETED",
+      });
+    }
+  } catch {
+    // 推送 Best-Effort
+  }
   return toOrderAdjustment(result.row, result.persistedItems);
 }
 
