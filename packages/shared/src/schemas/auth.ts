@@ -25,6 +25,10 @@ export const authUserSchema = z.object({
   /** 有效权限集（功能权限码，服务端按配置表计算）。可选以兼容尚未切换的客户端；web-management 据此渲染菜单与守卫。 */
   permissions: z.array(z.string()).optional(),
   storeId: z.string().nullable(),
+  /** 组织节点归属（业态/区域/门店），storeId 为空时按此节点子树定数据范围 */
+  orgUnitId: z.string().uuid().nullable(),
+  /** 财务专属可见门店白名单；空表示全店。随登录态注入，改动后刷新/重新登录即时生效 */
+  scopeStoreIds: z.array(z.string()),
   status: z.enum(EMPLOYEE_STATUSES),
   mustChangePassword: z.boolean(),
 });

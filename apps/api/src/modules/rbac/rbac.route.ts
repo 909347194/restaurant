@@ -8,6 +8,7 @@ import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   getRbacConfigHandler,
+  previewScopeHandler,
   resetRbacConfigHandler,
   setRoleInheritsHandler,
   setRolePermissionsHandler,
@@ -17,6 +18,11 @@ export const rbacRouter: Router = Router();
 rbacRouter.use(authenticate, requirePasswordChanged);
 
 rbacRouter.get("/config", requirePermission(PERMISSIONS.STORE_CONFIG_WRITE), getRbacConfigHandler);
+rbacRouter.get(
+  "/scope-preview",
+  requirePermission(PERMISSIONS.STORE_CONFIG_WRITE),
+  previewScopeHandler,
+);
 rbacRouter.put(
   "/roles/:role/permissions",
   requirePermission(PERMISSIONS.STORE_CONFIG_WRITE),

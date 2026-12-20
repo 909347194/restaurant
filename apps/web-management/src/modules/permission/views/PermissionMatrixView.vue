@@ -17,6 +17,7 @@ import { toast } from 'vue-sonner'
 import {
   ALL_PERMISSIONS,
   ALL_ROLE_CODES,
+  ORG_UNIT_LABELS,
   PAGE_ACCESS,
   PAGE_VISIBILITY,
   PERMISSION_GROUPS,
@@ -25,6 +26,7 @@ import {
   ROLE_LABELS,
   type PermissionCode,
   type RoleCode,
+  type ScopePreview,
 } from '@restaurant/shared'
 import {
   Badge,
@@ -41,6 +43,7 @@ import {
   TableRow,
 } from '@restaurant/ui'
 import { permissionApi } from '../api/permission.api'
+import { storeApi } from '../../store/api/store.api'
 
 const queryClient = useQueryClient()
 
@@ -224,6 +227,37 @@ const accessRows = toRows(PAGE_ACCESS, accessLabels)
 const visibilityRows = toRows(PAGE_VISIBILITY, visibilityLabels)
 const posRows = toRows(POS_ACCESS, posLabels)
 const allows = (row: MatrixRow, role: RoleCode) => row.roles.includes(role)
+
+// ---------- 可见门店预览：与后端真实鉴权共用同一套 scope 计算 ----------
+const previewRole = ref<RoleCode>('STORE_MANAGER')
+const previewOrgUnitId = ref<string>('')
+const previewScopeStoreIds = ref<string[]>([])
+const orgUnitsQuery = useQuery({ queryKey: ['org-units'], queryFn: () => storeApi.orgUnits() })
+const storesQuery = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
+const previewIsFinance = computed(() => previewRole.value === 'FINANCE')
+const previewQuery = useQuery({
+  queryKey: computed(() => [
+    'scope-preview',
+    previewRole.value,
+    previewOrgUnitId.value,
+    [...previewScopeStoreIds.value].sort().join(','),
+  ]),
+  queryFn: () =>
+    permissionApi.scopePreview({
+      role: previewRole.value,
+      ...(previewOrgUnitId.value ? { orgUnitId: previewOrgUnitId.value } : {}),
+      ...(previewIsFinance.value && previewScopeStoreIds.value.length
+        ? { scopeStoreIds: previewScopeStoreIds.value.join(',') }
+        : {}),
+    }),
+})
+const preview = computed<ScopePreview | null>(() => previewQuery.data.value ?? null)
+// 总部根不作为员工挂点（与后端 fail-close 防线一致），不出现在选项里
+const orgUnitOptions = computed(() => (orgUnitsQuery.data.value ?? []).filter((u) => u.type !== 'HQ'))
+function togglePreviewStore(id: string) {
+  const cur = previewScopeStoreIds.value
+  previewScopeStoreIds.value = cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id]
+}
 </script>
 
 <template>
@@ -449,5 +483,81 @@ const allows = (row: MatrixRow, role: RoleCode) => row.roles.includes(role)
         </p>
       </div>
     </details>
+
+    <!-- 数据范围预览：与真实鉴权同源，改配置后可立即确认角色能看到哪些店 -->
+    <Card>
+      <CardHeader class="pb-2">
+        <CardTitle class="text-sm">四、可见门店预览（角色 × 归属挂点）</CardTitle>
+        <CardDescription class="text-xs">
+          预览与后端鉴权共用同一套数据范围计算：换角色或挂点后立即看到该角色实际能访问的门店。
+          总部根不作为员工挂点，不在选项中。
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="space-y-3">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="text-xs">
+            <span class="mb-1 block text-muted-foreground">角色</span>
+            <select v-model="previewRole" class="h-9 rounded-md border bg-background px-2 text-sm">
+              <option v-for="role in ALL_ROLE_CODES" :key="role" :value="role">
+                {{ ROLE_LABELS[role] }}
+              </option>
+            </select>
+          </label>
+          <label v-if="!previewIsFinance" class="text-xs">
+            <span class="mb-1 block text-muted-foreground">归属挂点（留空 = 无归属）</span>
+            <select v-model="previewOrgUnitId" class="h-9 min-w-56 rounded-md border bg-background px-2 text-sm">
+              <option value="">无归属（普通角色零范围 / 全局角色全店）</option>
+              <option v-for="unit in orgUnitOptions" :key="unit.id" :value="unit.id">
+                {{ ORG_UNIT_LABELS[unit.type] }} · {{ unit.name }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <!-- 财务：指定门店范围（白名单）；不勾 = 全店只读，勾选 = 仅这几家店 -->
+        <div v-if="previewIsFinance" class="space-y-2">
+          <p class="text-xs text-muted-foreground">
+            财务指定门店范围（可多选）：不勾选 = 全店只读；勾选后仅看这几家店。
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="store in storesQuery.data.value ?? []"
+              :key="store.id"
+              type="button"
+              class="rounded-md border px-2 py-1 text-xs"
+              :class="previewScopeStoreIds.includes(store.id) ? 'border-primary text-primary' : 'text-muted-foreground'"
+              @click="togglePreviewStore(store.id)"
+            >
+              {{ store.name }}
+            </button>
+            <button
+              v-if="previewScopeStoreIds.length"
+              type="button"
+              class="rounded-md border px-2 py-1 text-xs text-muted-foreground"
+              @click="previewScopeStoreIds = []"
+            >
+              清除（回到全店）
+            </button>
+          </div>
+        </div>
+        <div v-if="previewQuery.isPending.value" class="text-xs text-muted-foreground">计算中…</div>
+        <div v-else-if="preview" class="space-y-2">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-muted-foreground">数据范围：</span>
+            <Badge v-if="preview.anchor" variant="outline">
+              {{ ORG_UNIT_LABELS[preview.anchor.type] }} · {{ preview.anchor.name }}
+            </Badge>
+            <Badge v-else variant="outline">不按挂点限制</Badge>
+            <span class="text-muted-foreground">
+              {{ preview.crossStore ? '跨店（全部门店）' : previewIsFinance ? '仅指定门店' : '仅挂点子树门店' }} ·
+              {{ preview.dataScopeWritable ? '可写' : '只读' }}
+            </span>
+          </div>
+          <div v-if="preview.stores.length" class="flex flex-wrap gap-2">
+            <Badge v-for="store in preview.stores" :key="store.id" variant="outline">{{ store.name }}</Badge>
+          </div>
+          <p v-else class="text-xs text-amber-600">零范围：该角色在当前归属下看不到任何门店。</p>
+        </div>
+      </CardContent>
+    </Card>
   </section>
 </template>

@@ -50,8 +50,15 @@ export const employeeProfileSchema = z.object({
   phone: z.string(),
   gender: z.enum(GENDERS),
   roles: z.array(roleCodeSchema),
-  /** 所属门店；总部角色（超管/财务）为空 */
+  /** 所属门店；总部角色（超管/财务）为空。优先于 orgUnitId */
   storeId: z.string().nullable(),
+  /** 所属组织节点（业态/区域/门店）；门店职能线挂点为根取子树门店 */
+  orgUnitId: z.string().uuid().nullable(),
+  /**
+   * 总部职能（财务）显式门店白名单：空表示全店，非空表示仅这几家店（只读）。
+   * 超管始终全店、不受此限制，故超管档案此字段恒为空。
+   */
+  scopeStoreIds: z.array(z.string()),
   /** 入职日期 YYYY-MM-DD */
   hireDate: z.string(),
   /** 月薪（元） */
@@ -76,8 +83,12 @@ export const createEmployeeSchema = z.object({
   phone: phoneSchema,
   gender: z.enum(GENDERS).default("UNKNOWN"),
   roles: z.array(roleCodeSchema).min(1, "至少分配一个角色"),
-  /** 所属门店 ID；总部角色不填或传 null */
+  /** 所属门店 ID（老归属，优先）；总部角色不填或传 null */
   storeId: z.string().min(1).nullable().optional(),
+  /** 所属组织节点 ID（新归属：业态/区域/门店）；与 storeId 至少填其一，两者都填时须指向同一门店子树 */
+  orgUnitId: z.string().uuid().nullable().optional(),
+  /** 财务专属：限定可见门店（只读）；空/不填表示全店。传值时须含 FINANCE 角色且 storeId/orgUnitId 为空，门店须存在 */
+  scopeStoreIds: z.array(z.string().min(1)).optional(),
   hireDate: dateOnlySchema,
   monthlySalary: monthlySalarySchema,
   bankCardNo: bankCardNoSchema.nullable().optional(),
@@ -96,6 +107,8 @@ export const updateEmployeeSchema = z
     gender: z.enum(GENDERS).optional(),
     roles: z.array(roleCodeSchema).min(1).optional(),
     storeId: z.string().min(1).nullable().optional(),
+    orgUnitId: z.string().uuid().nullable().optional(),
+    scopeStoreIds: z.array(z.string().min(1)).optional(),
     hireDate: dateOnlySchema.optional(),
     monthlySalary: monthlySalarySchema.optional(),
     bankCardNo: bankCardNoSchema.nullable().optional(),
@@ -126,3 +139,14 @@ export const changePasswordSchema = z.object({
   newPassword: passwordPolicySchema,
 });
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/**
+ * 资金复核 PIN：4-6 位纯数字，与登录密码隔离（超管代设，本人不通过登录态修改）。
+ * 用于退款/免单的经理二次确认，避免知道收银密码即可单笔冲减实收。
+ */
+export const fundPinSchema = z.string().regex(/^\d{4,6}$/, "复核 PIN 须为 4-6 位数字");
+export type FundPin = z.infer<typeof fundPinSchema>;
+
+/** 超管为员工设置/重置资金复核 PIN */
+export const setFundPinSchema = z.object({ pin: fundPinSchema });
+export type SetFundPinInput = z.infer<typeof setFundPinSchema>;

@@ -2,6 +2,7 @@ import type {
   RbacConfig,
   RbacResetResult,
   RoleCode,
+  ScopePreview,
   SetRoleInheritsInput,
   SetRolePermissionsInput,
 } from '@restaurant/shared'
@@ -22,4 +23,7 @@ export const permissionApi = {
   setRoleInherits: (role: RoleCode, input: SetRoleInheritsInput) =>
     http.put<{ role: RoleCode; parents: RoleCode[] }>(`/rbac/roles/${role}/inherits`, input),
   reset: () => http.post<RbacResetResult>('/rbac/reset'),
+  /** 可见门店预览：与后端真实鉴权共用同一套 scope 计算 */
+  scopePreview: (query: { role: RoleCode; storeId?: string; orgUnitId?: string; scopeStoreIds?: string }) =>
+    http.get<ScopePreview>('/rbac/scope-preview', { params: query }),
 }

@@ -4,6 +4,8 @@
  */
 import {
   ERROR_CODES,
+  FUND_REVIEW_ROLES,
+  ROLE_CODES,
   type AuthUser,
   type ChangePasswordInput,
   type CreateEmployeeInput,
@@ -17,8 +19,87 @@ import {
 import { hashPassword, verifyPassword } from "../../core/auth/password.js";
 import { decryptField, encryptField } from "../../core/crypto/field-encryption.js";
 import { BusinessError } from "../../core/errors/business.error.js";
+import { orgUnitRepo, storeRepo } from "../store/store.repo.js";
 import { employeeRepo, type EmployeePatch } from "./employee.repo.js";
 import type { EmployeeRow } from "./employee.table.js";
+
+/**
+ * 校验员工归属合法性——这是多业态隔离的写入口防线：
+ * - orgUnitId 指向的节点须存在、未停用；
+ * - 总部节点不能作为归属（超管/财务本就走全店分支，挂 HQ 只会制造越权歧义）；
+ * - storeId 与 orgUnitId 同时填时，门店的挂点必须落在该组织节点子树内，
+ *   杜绝「烤肉经理同时挂火锅业态」这类矛盾配置。
+ */
+async function validateOrgAssignment(
+  storeId: string | null | undefined,
+  orgUnitId: string | null | undefined,
+): Promise<void> {
+  if (orgUnitId) {
+    const unit = await orgUnitRepo.findById(orgUnitId);
+    if (!unit) throw new BusinessError(ERROR_CODES.NOT_FOUND, "组织节点不存在", 404);
+    if (unit.type === "HQ") {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "总部节点不能作为员工归属", 400);
+    }
+    if (unit.status !== "ACTIVE") {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "组织节点已停用", 400);
+    }
+  }
+  if (storeId && orgUnitId) {
+    const store = await storeRepo.findById(storeId);
+    if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+    const subtree = await orgUnitRepo.descendantIds(orgUnitId);
+    if (!subtree.includes(store.orgUnitId)) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "所属门店不在所选组织节点的范围内",
+        400,
+      );
+    }
+  }
+}
+
+/**
+ * 校验总部职能门店白名单——财务「指定门店范围」的写入口防线：
+ * - 只有含 FINANCE 角色才允许配置（超管始终全店，无需白名单；门店职能线按组织归属）；
+ * - 与 storeId / orgUnitId 互斥，避免「既挂烤肉业态又白名单指火锅店」这类矛盾配置；
+ * - 每个门店 ID 须真实存在，杜绝脏范围。
+ * 传空数组 / 不传表示清除白名单（回到全店只读），无需校验角色。
+ */
+async function validateScopeStoreIds(
+  scopeStoreIds: string[] | null | undefined,
+  roles: readonly RoleCode[] | null | undefined,
+  storeId: string | null | undefined,
+  orgUnitId: string | null | undefined,
+): Promise<{
+  scopeStoreIds: string[];
+  storeId: string | null | undefined;
+  orgUnitId: string | null | undefined;
+}> {
+  const ids = scopeStoreIds ?? [];
+  // 去重并保持顺序
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return { scopeStoreIds: [], storeId, orgUnitId };
+
+  if (!roles?.includes(ROLE_CODES.FINANCE)) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "仅财务角色可配置指定门店范围",
+      400,
+    );
+  }
+  if (storeId || orgUnitId) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "指定门店范围与门店/组织归属互斥，请先清空归属",
+      400,
+    );
+  }
+  const found = await storeRepo.listByIds(unique);
+  if (found.length !== unique.length) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "指定门店范围含不存在的门店", 400);
+  }
+  return { scopeStoreIds: unique, storeId, orgUnitId };
+}
 
 function toProfile(row: EmployeeRow): EmployeeProfile {
   return {
@@ -29,6 +110,8 @@ function toProfile(row: EmployeeRow): EmployeeProfile {
     gender: row.gender as Gender,
     roles: row.roles as RoleCode[],
     storeId: row.storeId,
+    orgUnitId: row.orgUnitId ?? null,
+    scopeStoreIds: row.scopeStoreIds ?? [],
     hireDate: row.hireDate,
     monthlySalary: Number(row.monthlySalary),
     bankCardNo: decryptField(row.bankCardNo),
@@ -49,6 +132,8 @@ function toAuthUser(row: EmployeeRow): AuthUser {
     phone: row.phone,
     roles: row.roles as RoleCode[],
     storeId: row.storeId,
+    orgUnitId: row.orgUnitId ?? null,
+    scopeStoreIds: row.scopeStoreIds ?? [],
     status: row.status as EmployeeStatus,
     mustChangePassword: row.mustChangePassword,
   };
@@ -75,6 +160,8 @@ export async function createEmployee(
   input: CreateEmployeeInput,
   operatorId: string,
 ): Promise<EmployeeProfile> {
+  await validateOrgAssignment(input.storeId, input.orgUnitId);
+  const scope = await validateScopeStoreIds(input.scopeStoreIds, input.roles, input.storeId, input.orgUnitId);
   const employeeNo = await employeeRepo.nextEmployeeNo();
   const passwordHash = await hashPassword(input.initialPassword);
   try {
@@ -86,6 +173,8 @@ export async function createEmployee(
       gender: input.gender,
       roles: input.roles,
       storeId: input.storeId ?? null,
+      orgUnitId: input.orgUnitId ?? null,
+      scopeStoreIds: scope.scopeStoreIds,
       hireDate: input.hireDate,
       monthlySalary: String(input.monthlySalary),
       bankCardNo: encryptField(input.bankCardNo ?? null),
@@ -127,14 +216,44 @@ export async function updateEmployee(
   if (input.gender !== undefined) patch.gender = input.gender;
   if (input.roles !== undefined) patch.roles = input.roles;
   if (input.storeId !== undefined) patch.storeId = input.storeId;
+  if (input.orgUnitId !== undefined) patch.orgUnitId = input.orgUnitId;
+  if (input.scopeStoreIds !== undefined) patch.scopeStoreIds = input.scopeStoreIds;
   if (input.hireDate !== undefined) patch.hireDate = input.hireDate;
   if (input.monthlySalary !== undefined) patch.monthlySalary = String(input.monthlySalary);
   if (input.bankCardNo !== undefined) patch.bankCardNo = encryptField(input.bankCardNo);
   if (input.bankName !== undefined) patch.bankName = input.bankName;
   if (input.remark !== undefined) patch.remark = input.remark;
 
-  if (row.status === "CANCELLED" && (input.roles !== undefined || input.storeId !== undefined)) {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可再调整角色或门店", 400);
+  if (
+    row.status === "CANCELLED" &&
+    (input.roles !== undefined ||
+      input.storeId !== undefined ||
+      input.orgUnitId !== undefined ||
+      input.scopeStoreIds !== undefined)
+  ) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可再调整角色或归属", 400);
+  }
+
+  if (input.storeId !== undefined || input.orgUnitId !== undefined) {
+    const nextStoreId = input.storeId !== undefined ? input.storeId : row.storeId;
+    const nextOrgUnitId = input.orgUnitId !== undefined ? input.orgUnitId : row.orgUnitId;
+    await validateOrgAssignment(nextStoreId, nextOrgUnitId);
+  }
+
+  // 白名单最终态校验：取「改后」的角色与归属合并判断，避免分次修改留下矛盾配置
+  // （如先给财务配白名单、再给同一人挂上组织节点）。
+  if (
+    input.scopeStoreIds !== undefined ||
+    input.roles !== undefined ||
+    input.storeId !== undefined ||
+    input.orgUnitId !== undefined
+  ) {
+    const nextRoles = input.roles ?? (row.roles as RoleCode[]);
+    const nextStoreId = input.storeId !== undefined ? input.storeId : row.storeId;
+    const nextOrgUnitId = input.orgUnitId !== undefined ? input.orgUnitId : row.orgUnitId;
+    const nextScopeStoreIds =
+      input.scopeStoreIds !== undefined ? input.scopeStoreIds : (row.scopeStoreIds ?? []);
+    await validateScopeStoreIds(nextScopeStoreIds, nextRoles, nextStoreId, nextOrgUnitId);
   }
 
   try {
@@ -220,6 +339,45 @@ export async function changeOwnPassword(
   }
   const passwordHash = await hashPassword(input.newPassword);
   await employeeRepo.updateById(employeeId, { passwordHash, mustChangePassword: false });
+}
+
+/** 超管为员工设置/重置资金复核 PIN（独立 scrypt 哈希，与登录密码隔离） */
+export async function setFundPin(employeeId: string, pin: string): Promise<void> {
+  const row = await getRowOrThrow(employeeId);
+  if (row.status === "CANCELLED") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可设置复核 PIN", 400);
+  }
+  await employeeRepo.updateById(employeeId, { fundPinHash: await hashPassword(pin) });
+}
+
+export interface FundReviewResult {
+  approverId: string;
+  approverName: string;
+}
+
+/**
+ * 资金复核校验：退款/免单交易调用。
+ * - 复核人须存在、在职、工号匹配；
+ * - 角色须在 FUND_REVIEW_ROLES（经理/店长/财务/超管）；
+ * - 不能与操作人同一人（双人原则）；
+ * - PIN 已设置且校验通过。
+ * 任一不满足抛 403，不暴露具体是工号错还是 PIN 错（防枚举）。
+ */
+export async function verifyFundReview(
+  employeeNo: string,
+  pin: string,
+  operatorId: string,
+): Promise<FundReviewResult> {
+  const reviewError = (): BusinessError =>
+    new BusinessError(ERROR_CODES.FORBIDDEN, "资金复核未通过：请确认复核人工号与 PIN", 403);
+
+  const row = await employeeRepo.findByEmployeeNo(employeeNo);
+  if (!row || row.status !== "ACTIVE") throw reviewError();
+  if (row.id === operatorId) throw reviewError();
+  const roles = row.roles as RoleCode[];
+  if (!roles.some((r) => (FUND_REVIEW_ROLES as readonly RoleCode[]).includes(r))) throw reviewError();
+  if (!row.fundPinHash || !(await verifyPassword(pin, row.fundPinHash))) throw reviewError();
+  return { approverId: row.id, approverName: row.name };
 }
 
 /** 供 auth 模块经门面调用：登录时按工号取账户（含密码哈希） */

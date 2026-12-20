@@ -214,11 +214,19 @@ export async function createOrgUnit(input: CreateOrgUnitInput): Promise<OrgUnit>
   if (parent.status === "DISABLED") {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "不能在停用节点下新建", 400);
   }
-  if (input.type === "REGION" && parent.type !== "HQ") {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "区域只能挂在总部下", 400);
+  if (input.type === "CONCEPT" && parent.type !== "HQ" && parent.type !== "REGION") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "业态只能挂在总部或区域下", 400);
   }
-  if (input.type === "STORE" && parent.type !== "REGION" && parent.type !== "HQ") {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "门店只能挂在区域或总部下", 400);
+  if (input.type === "REGION" && parent.type !== "HQ" && parent.type !== "CONCEPT") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "区域只能挂在总部或业态下", 400);
+  }
+  if (
+    input.type === "STORE" &&
+    parent.type !== "REGION" &&
+    parent.type !== "HQ" &&
+    parent.type !== "CONCEPT"
+  ) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "门店只能挂在业态、区域或总部下", 400);
   }
   try {
     const row = await orgUnitRepo.insert({

@@ -1,7 +1,7 @@
 /**
  * 鉴权中间件：
  * - authenticate：解析 Bearer access token → 校验签名/有效期 → 查员工当前状态与 tokenVersion
- *   → 写入 ALS 上下文（userId / identityType / storeId / roles / permissions）；
+ *   → 写入 ALS 上下文（userId / identityType / storeId / orgUnitId / scopeStoreIds / roles / permissions）；
  * - requirePermission：按权限码放行（功能权限，route 层声明），查 ctx.permissions 的 O(1) Set。
  *
  * 职责边界：本层只判"能不能做"（功能权限）；"能看哪家店的数据"（数据范围）
@@ -42,6 +42,8 @@ export async function authenticate(
   ctx.userId = state.authUser.id;
   ctx.identityType = "employee";
   ctx.storeId = state.authUser.storeId ?? undefined;
+  ctx.orgUnitId = state.authUser.orgUnitId ?? undefined;
+  ctx.scopeStoreIds = state.authUser.scopeStoreIds ?? undefined;
   ctx.roles = state.authUser.roles;
   ctx.mustChangePassword = state.authUser.mustChangePassword;
   // 功能权限：按当前角色取有效权限集（配置时算好、缓存命中，O(1) Set 命中）

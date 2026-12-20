@@ -17,8 +17,11 @@ import {
   ROLE_DIRECT_PERMISSIONS,
   ROLE_INHERITS,
   effectivePermissionsOf,
+  type OrgUnitType,
   type PermissionCode,
   type RoleCode,
+  type ScopePreview,
+  type ScopePreviewQuery,
 } from "@restaurant/shared";
 import { eq } from "drizzle-orm";
 import { db } from "../../infra/db/client.js";
@@ -28,6 +31,8 @@ import { getContext } from "../../core/context/als.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLog } from "../operation-log/operation-log.recorder.js";
+import { orgUnitRepo, storeRepo } from "../store/store.repo.js";
+import { computeStoreScope } from "../store/store.scope.js";
 import { roleInherits, rolePermissions } from "./rbac.table.js";
 
 const VERSION_KEY = "rbac:version";
@@ -338,4 +343,38 @@ export async function resetRbacConfig(): Promise<{ permissions: number; inherits
   let inherits = 0;
   for (const role of ALL_ROLE_CODES) inherits += ROLE_INHERITS[role].length;
   return { permissions, inherits };
+}
+
+/**
+ * 可见门店预览：按「角色 + 归属」算出数据范围。
+ * 与真实鉴权共用 computeStoreScope —— 配置页看到的门店列表就是该角色实际能访问的集合。
+ */
+export async function previewScope(query: ScopePreviewQuery): Promise<ScopePreview> {
+  const scope = await computeStoreScope({
+    roles: [query.role],
+    storeId: query.storeId,
+    orgUnitId: query.orgUnitId,
+    scopeStoreIds: query.scopeStoreIds
+      ? query.scopeStoreIds.split(",").map((s) => s.trim()).filter(Boolean)
+      : [],
+  });
+  const stores = await storeRepo.listByIds(scope.storeIds);
+  let anchor: ScopePreview["anchor"] = null;
+  if (scope.anchor) {
+    const unit = await orgUnitRepo.findById(scope.anchor.orgUnitId);
+    if (unit) {
+      anchor = {
+        orgUnitId: unit.id,
+        type: unit.type as OrgUnitType,
+        name: unit.name,
+      };
+    }
+  }
+  return {
+    role: query.role,
+    anchor,
+    stores: stores.map((s) => ({ id: s.id, name: s.name })),
+    crossStore: scope.crossStore,
+    dataScopeWritable: scope.dataScopeWritable,
+  };
 }

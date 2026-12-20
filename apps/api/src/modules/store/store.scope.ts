@@ -2,20 +2,40 @@
  * 门店数据范围工具：把「当前登录者」解析成可访问的门店 ID 集合。
  * 规则（与《组织与权限设计》一致）：
  * - 超级管理员：全部门店（可操作）；
- * - 财务：全部门店（仅报表/账务读，本模块暂无财务专用入口，按只读处理）；
+ * - 财务：默认全部门店只读；若配置「指定门店范围」（scopeStoreIds）则仅这几家店只读；
  * - 总部其他职能：无门店归属 → 空集合（拒绝，不退化成查全部）；
- * - 门店职能线：以所属组织单元为根的子树内门店（配置时闭包已展开，请求时 O(1) 查）。
- * 硬规则：返回空集合时调用方必须拒绝，不得查全部。
+ * - 门店职能线：以所属组织单元为根的子树内门店（配置时闭包已展开，请求时 O(1) 查）；
+ *   双轨归属：storeId（老，挂具体门店）优先；为空时用 orgUnitId（新，挂业态/区域/门店节点）。
+ * 硬规则：
+ * - 返回空集合时调用方必须拒绝，不得查全部；
+ * - 严格按门店隔离：多业态下烤肉经理只能拿到烤肉子树内门店，火锅店连读都不出现；
+ * - 无归属、挂点到 HQ 或节点停用，一律零范围（fail-close），除超管/财务外无例外；
+ * - 财务白名单生效时 crossStore 强制 false（否则仓储层绕过 storeIds 过滤退回全店）。
  */
-import { ROLE_CODES, type PermissionCode, type RoleCode } from "@restaurant/shared";
+import {
+  ROLE_CODES,
+  type OrgUnitStatus,
+  type OrgUnitType,
+  type PermissionCode,
+  type RoleCode,
+} from "@restaurant/shared";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { ERROR_CODES } from "@restaurant/shared";
 import { orgUnitRepo, storeRepo } from "./store.repo.js";
 
+/** 数据范围的授权挂点：权限配置页据此预览「某角色在某挂点下能看哪些店」。 */
+export interface StoreScopeAnchor {
+  orgUnitId: string;
+  type: OrgUnitType;
+  status: OrgUnitStatus;
+}
+
 export interface StoreScope {
   /** 可访问的门店 ID 集合；空表示无门店数据权限 */
   storeIds: string[];
+  /** 授权挂点；null 表示不按挂点限制（超管/财务全店） */
+  anchor: StoreScopeAnchor | null;
   /** 是否拥有跨店权限（超管/财务） */
   crossStore: boolean;
   /**
@@ -26,40 +46,89 @@ export interface StoreScope {
   dataScopeWritable: boolean;
 }
 
-/** 从 JWT+ALS 身份解析门店数据范围 */
-export async function resolveStoreScope(): Promise<StoreScope> {
-  const ctx = getContext();
-  const roles = (ctx.roles ?? []) as RoleCode[];
+/** 计算数据范围所需的身份片段（真实请求来自 ALS；预览接口由调用方显式传入）。 */
+export interface StoreScopeIdentity {
+  roles?: readonly RoleCode[];
+  storeId?: string | null;
+  orgUnitId?: string | null;
+  /** 财务专属可见门店白名单；空表示全店 */
+  scopeStoreIds?: readonly string[] | null;
+}
+
+/**
+ * 纯计算：按身份 + 归属解析门店数据范围，不读 ALS。
+ * 权限配置页的「可见门店预览」与真实鉴权共用本函数，保证预览不会与实际行为漂移。
+ */
+export async function computeStoreScope(identity: StoreScopeIdentity): Promise<StoreScope> {
+  const roles = (identity.roles ?? []) as RoleCode[];
   const isSuper = roles.includes(ROLE_CODES.SUPER_ADMIN);
   const isFinance = roles.includes(ROLE_CODES.FINANCE);
 
   if (isSuper || isFinance) {
+    // 财务若配置了门店白名单：只看白名单内的店（只读）。
+    // 关键：crossStore 必须为 false——仓储层用它决定是否绕过 storeIds 过滤，
+    // 若仍为 true，白名单会被忽略、退回全店，隔离形同虚设。
+    const whitelist = isFinance ? (identity.scopeStoreIds ?? []) : [];
+    if (whitelist.length > 0) {
+      const scoped = await storeRepo.listByIds([...whitelist]);
+      return {
+        storeIds: scoped.map((s) => s.id),
+        anchor: null, // 白名单是显式门店集合，不是组织挂点
+        crossStore: false,
+        dataScopeWritable: false, // 财务始终只读
+      };
+    }
     const all = await storeRepo.listAll();
     return {
       storeIds: all.map((s) => s.id),
+      anchor: null, // 全局角色不按挂点限制
       crossStore: true,
       dataScopeWritable: isSuper, // 财务只读，超管可写
     };
   }
 
-  // 门店职能线：以员工所属组织单元为根，取子树下的门店
-  // 说明：employee.store_id 指向 stores.id；先由它反查 org_unit_id，再取子树。
-  const storeId = ctx.storeId;
-  if (!storeId) {
-    // 总部职能线但非超管/财务：无门店数据权限，空集合
-    return { storeIds: [], crossStore: false, dataScopeWritable: false };
+  // 门店职能线：确定「挂点组织节点」，再以其子树为数据范围。
+  // 双轨兼容：storeId（老字段）优先；为空才用 orgUnitId（新字段）。
+  let rootOrgUnitId: string | undefined;
+  if (identity.storeId) {
+    // 老归属：员工挂具体门店 -> 反查该门店的组织节点。店长挂 STORE 节点，子树只含自己一店。
+    const ownStore = await storeRepo.findById(identity.storeId);
+    if (!ownStore) return emptyScope();
+    rootOrgUnitId = ownStore.orgUnitId;
+  } else if (identity.orgUnitId) {
+    // 新归属：员工直接挂业态/区域/门店节点，子树内门店即「自己的店」。
+    rootOrgUnitId = identity.orgUnitId;
+  } else {
+    // 无归属且非超管/财务：零范围，不退化成查全部
+    return emptyScope();
   }
 
-  const ownStore = await storeRepo.findById(storeId);
-  if (!ownStore) return { storeIds: [], crossStore: false, dataScopeWritable: false };
+  // fail-close 防线：挂点节点须存在、未停用，且不能是总部根。
+  // 即使有人绕过 service 把归属写成 HQ，这里也直接零范围，杜绝跨业态全店可见。
+  const rootUnit = await orgUnitRepo.findById(rootOrgUnitId);
+  if (!rootUnit || rootUnit.status !== "ACTIVE" || rootUnit.type === "HQ") return emptyScope();
 
-  const descendantOrgUnitIds = await orgUnitRepo.descendantIds(ownStore.orgUnitId);
+  const descendantOrgUnitIds = await orgUnitRepo.descendantIds(rootOrgUnitId);
   const scopedStores = await storeRepo.listByOrgUnits(descendantOrgUnitIds);
   return {
     storeIds: scopedStores.map((s) => s.id),
+    anchor: {
+      orgUnitId: rootUnit.id,
+      type: rootUnit.type as OrgUnitType,
+      status: rootUnit.status as OrgUnitStatus,
+    },
     crossStore: false,
     dataScopeWritable: true,
   };
+}
+
+/** 从 JWT+ALS 身份解析门店数据范围（业务请求统一入口） */
+export async function resolveStoreScope(): Promise<StoreScope> {
+  return computeStoreScope(getContext());
+}
+
+function emptyScope(): StoreScope {
+  return { storeIds: [], anchor: null, crossStore: false, dataScopeWritable: false };
 }
 
 /**

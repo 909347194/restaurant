@@ -12,6 +12,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+import { orgUnits } from "../store/store.table.js";
 
 export const employees = pgTable(
   "employees",
@@ -21,9 +22,19 @@ export const employees = pgTable(
     name: varchar("name", { length: 32 }).notNull(),
     phone: varchar("phone", { length: 20 }).notNull().unique(),
     passwordHash: text("password_hash").notNull(),
+    /** 资金复核 PIN（scrypt 哈希，与登录密码隔离）；退款/免单二次确认用，未设置为空 */
+    fundPinHash: text("fund_pin_hash"),
     gender: varchar("gender", { length: 8 }).notNull().default("UNKNOWN"),
     roles: text("roles").array().notNull(),
+    /** 老字段：挂具体门店，语义与行为完全不变（优先于 orgUnitId） */
     storeId: uuid("store_id"),
+    /** 新字段：挂组织节点（CONCEPT/REGION/STORE），取该节点子树内门店为数据范围 */
+    orgUnitId: uuid("org_unit_id").references(() => orgUnits.id, { onDelete: "set null" }),
+    /**
+     * 总部职能（财务）显式门店白名单：为空表示全店（兼容旧行为），非空表示仅这几家店。
+     * 超管不受此限制；仅财务角色使用。写入时校验门店存在且与 storeId/orgUnitId 互斥。
+     */
+    scopeStoreIds: uuid("scope_store_ids").array(),
     hireDate: date("hire_date").notNull(),
     monthlySalary: numeric("monthly_salary", { precision: 10, scale: 2 }).notNull(),
     bankCardNo: varchar("bank_card_no", { length: 32 }),
@@ -40,6 +51,7 @@ export const employees = pgTable(
   (t) => [
     index("idx_employees_status").on(t.status),
     index("idx_employees_store").on(t.storeId),
+    index("idx_employees_org_unit").on(t.orgUnitId),
   ],
 );
 

@@ -4,8 +4,12 @@ export {
   setRolePermissionsSchema,
   setRoleInheritsSchema,
   rbacResetResultSchema,
+  scopePreviewQuerySchema,
+  scopePreviewSchema,
   type RbacConfig,
   type SetRolePermissionsInput,
   type SetRoleInheritsInput,
   type RbacResetResult,
+  type ScopePreview,
+  type ScopePreviewQuery,
 } from "@restaurant/shared";

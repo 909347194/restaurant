@@ -1,17 +1,21 @@
 /**
  * 组织与商品常量：
- * - 组织单元 org_units 是一棵树：总部(HQ)为根 → 区域(REGION) → 门店(STORE)；
+ * - 组织单元 org_units 是一棵树：总部(HQ)为根 → 业态(CONCEPT) / 区域(REGION) → 门店(STORE)；
+ *   CONCEPT 表示经营业态（烤肉 / 火锅 / 快餐…），多业态连锁下同一品牌的不同业态共用总部口径，
+ *   但菜单/价格/出单等经营配置按业态分家；业态是可选的中间层，也可直接 HQ → STORE。
  * - 总部职能线（超管/财务）挂根节点，不占门店名额、不参与经营统计；
- * - 数据范围 = 以员工所属节点为根的子树；配置时递归展开闭包，请求时 O(1) 查表。
+ * - 数据范围 = 以员工挂点为根的子树；配置时递归展开闭包，请求时 O(1) 查表。
+ *   员工挂门店(STORE) → 单店；挂业态/区域节点 → 该子树内多店；挂总部 → 全店（仅超管/财务）。
  * - 商品范围：菜 / 酒水 / 包装零售，统一叫商品(goods)；菜品只是分类树里的一个节点。
  */
 
-/** 组织单元类型 */
-export const ORG_UNIT_TYPES = ["HQ", "REGION", "STORE"] as const;
+/** 组织单元类型（CONCEPT=经营业态，多业态连锁的分支层） */
+export const ORG_UNIT_TYPES = ["HQ", "CONCEPT", "REGION", "STORE"] as const;
 export type OrgUnitType = (typeof ORG_UNIT_TYPES)[number];
 
 export const ORG_UNIT_LABELS: Record<OrgUnitType, string> = {
   HQ: "总部",
+  CONCEPT: "业态",
   REGION: "区域",
   STORE: "门店",
 };

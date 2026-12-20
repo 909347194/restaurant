@@ -3,9 +3,15 @@ import type { Request, Response } from "express";
 import { ALL_ROLE_CODES, ERROR_CODES, type RoleCode } from "@restaurant/shared";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { success } from "../../core/response/index.js";
-import { rbacConfigSchema, setRoleInheritsSchema, setRolePermissionsSchema } from "./rbac.schema.js";
+import {
+  rbacConfigSchema,
+  scopePreviewQuerySchema,
+  setRoleInheritsSchema,
+  setRolePermissionsSchema,
+} from "./rbac.schema.js";
 import {
   getRbacConfig,
+  previewScope,
   resetRbacConfig,
   setRoleInherits,
   setRolePermissions,
@@ -42,4 +48,10 @@ export async function setRoleInheritsHandler(req: Request, res: Response): Promi
 /** 恢复默认配置（shared 矩阵反推值）。 */
 export async function resetRbacConfigHandler(_req: Request, res: Response): Promise<void> {
   success(res, await resetRbacConfig());
+}
+
+/** 可见门店预览：按角色 + 归属挂点计算数据范围（仅超管配置页使用） */
+export async function previewScopeHandler(req: Request, res: Response): Promise<void> {
+  const query = scopePreviewQuerySchema.parse(req.query);
+  success(res, await previewScope(query));
 }

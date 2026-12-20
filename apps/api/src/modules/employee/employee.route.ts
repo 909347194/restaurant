@@ -14,6 +14,7 @@ import {
   getEmployeeHandler,
   listEmployeesHandler,
   resetEmployeePasswordHandler,
+  setFundPinHandler,
   updateEmployeeHandler,
 } from "./employee.controller.js";
 
@@ -33,3 +34,4 @@ employeeRouter.post("/:id/disable", disableEmployeeHandler);
 employeeRouter.post("/:id/enable", enableEmployeeHandler);
 employeeRouter.post("/:id/cancel", cancelEmployeeHandler);
 employeeRouter.post("/:id/reset-password", resetEmployeePasswordHandler);
+employeeRouter.post("/:id/fund-pin", setFundPinHandler);

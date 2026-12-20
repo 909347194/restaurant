@@ -6,6 +6,7 @@ import {
   createEmployeeSchema,
   listEmployeesQuerySchema,
   resetPasswordSchema,
+  setFundPinSchema,
   updateEmployeeSchema,
 } from "./employee.schema.js";
 import {
@@ -16,6 +17,7 @@ import {
   getEmployee,
   listEmployees,
   resetEmployeePassword,
+  setFundPin,
   updateEmployee,
 } from "./employee.service.js";
 
@@ -67,4 +69,11 @@ export async function resetEmployeePasswordHandler(req: Request, res: Response):
   const input = resetPasswordSchema.parse(req.body);
   const profile = await resetEmployeePassword(String(req.params.id), input.newPassword);
   success(res, profile);
+}
+
+/** 超管为员工设置/重置资金复核 PIN（不回显 PIN 或哈希） */
+export async function setFundPinHandler(req: Request, res: Response): Promise<void> {
+  const input = setFundPinSchema.parse(req.body);
+  await setFundPin(String(req.params.id), input.pin);
+  success(res, { employeeId: String(req.params.id), updated: true });
 }
