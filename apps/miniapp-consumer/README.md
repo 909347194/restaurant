@@ -1,0 +1,110 @@
+# @restaurant/miniapp-consumer
+
+顾客点单小程序（微信首发，后续可扩展支付宝 / 抖音小程序）。设计讨论见
+[`docs/design/2026-12-20-顾客小程序设计.md`](../../docs/design/2026-12-20-顾客小程序设计.md)。
+
+## 技术栈
+
+- **Taro 4.3.3（webpack5 编译器）+ React 18 + TypeScript**
+- **Tailwind CSS 4 + weapp-tailwindcss 5**（`WeappTailwindcss` webpack 插件唯一接管生成，`@import "tailwindcss"` 入口，不再叠加 `@tailwindcss/postcss`）
+- **React Query** 管服务端状态，**zustand** 管壳层状态
+- 业务逻辑与 API 定义来自 `@restaurant/consumer-core` / `@restaurant/shared`，本包不重复实现
+- UI 组件规划为 `@restaurant/ui-react`（taro-shadcn 移植，与网页端 shadcn-vue 同一套设计令牌）；M2 先以 `src/shared/ui` 基础件实现游客点单闭环，后续再迁到 `@restaurant/ui-react`
+
+## 常用命令
+
+```bash
+# 在仓库根目录执行
+pnpm --filter @restaurant/miniapp-consumer dev:weapp     # 监听构建，产物 dist/，用微信开发者工具打开本目录
+pnpm --filter @restaurant/miniapp-consumer build:weapp   # 生产构建
+pnpm --filter @restaurant/miniapp-consumer typecheck     # 类型检查（已纳入根 turbo typecheck）
+pnpm --filter @restaurant/miniapp-consumer lint          # ESLint（已纳入根 turbo lint）
+```
+
+本地开发先复制 `.env.example` 为 `.env.local`，配置 `TARO_APP_API_BASE_URL`。
+微信开发者工具导入本目录（`project.config.json` 的 `miniprogramRoot` 指向 `./dist`），
+AppID 先用 `touristappid` 占位；正式 AppID 通过本地 `project.private.config.json` 覆盖，不入库。
+本地联调需在开发者工具勾选“不校验合法域名”。
+
+## 目录结构
+
+```
+apps/miniapp-consumer
+├── config/                     # Taro 构建配置（index.ts 基础 / dev.ts / prod.ts）
+├── types/                      # 全局类型声明（Taro、TARO_APP_* 环境变量）
+├── project.config.json         # 微信开发者工具项目配置
+├── src/
+│   ├── app.tsx                 # 入口：Provider + 启动恢复游客/会员态 + 401 统一回扫码
+│   ├── app.config.ts           # 页面注册 + 3 个 Tab（首页 / 点单 / 我的）
+│   ├── platform/               # 平台适配层（页面只 import `@/platform`）
+│   │   ├── auth(.weapp).ts     #   登录取码（wx.login）
+│   │   ├── scan(.weapp).ts     #   扫一扫
+│   │   ├── storage(.weapp).ts  #   持久化（其余端兜底内存）
+│   │   ├── theme(.weapp).ts    #   导航栏/窗口主题
+│   │   ├── request.ts          #   Taro.request 封装，对齐 H5 的 ConsumerApiError / 401 语义
+│   │   ├── realtime.ts         #   实时通道（占位，待后端提供小程序 WebSocket 端点）
+│   │   └── index.ts            #   统一出口
+│   ├── shared/                 # 壳层共享（与业务模块解耦）
+│   │   ├── api/                # consumer-core API 单例（createConsumerApi）
+│   │   ├── config/env.ts       # 环境变量读取
+│   │   ├── constants/storage.ts# 存储 key 约定（`consumer_miniapp:` 前缀）
+│   │   ├── query/client.ts     # React Query QueryClient
+│   │   ├── stores/             # zustand：guest（游客桌会话，过期自动清理）/ member（微信登录态）
+│   │   ├── theme/              # useStoreTheme：主题 class + 强调色 CSS 变量
+│   │   ├── ui/                 # PageRoot / BottomSheet / QuantityStepper / Loading/Error/Empty
+│   │   ├── lib/                # cn() / toast / format / scan（二维码解析）
+│   │   └── hooks/              # 业务无关 hooks（预留）
+│   ├── styles/                 # index.css（Tailwind/weapp-tailwindcss 入口）、theme.css（设计令牌）
+│   ├── assets/tabbar/          # Tab 图标资源（待补）
+│   └── modules/                # 业务模块（每个模块自带页面/组件/查询）
+│       ├── home/               # 首页 Tab：门店列表 + 扫一扫 + 当前桌会话
+│       ├── order/              # 点单 Tab：当前桌会话入口
+│       ├── profile/            # 我的 Tab：游客/微信登录占位、当前桌会话、历史订单入口
+│       ├── store/              # 门店预览（只预览与引导扫码，不直接点单）
+│       ├── scan/               # 扫码解析/选人数开台
+│       ├── menu/               # 菜单（两模板）+ components（MenuItemCard/OptionSheet）
+│       ├── cart/               # 共享购物车 / 提交订单
+│       ├── orders/             # 当前桌订单
+│       ├── history/            # 我的订单（等待 M3 会员接口）
+│       └── session/            # 会话查询基座（use-session-queries：query options/轮询/onShow 失效）
+```
+
+每个模块目录内按需扩展 `components/`、`queries.ts` 等，不在本包内复制 `consumer-core` 的 API、类型或金额计算。
+
+## 菜单生成与一致性（与桌面端、管理端同源）
+
+- 菜单只由后端 `buildConsumerMenu(storeId)` 统一生成（读 `categories / storeGoods / goods / goodsSkus / optionGroups / options` 同一组表）；管理端与门店桌面端改的是同一数据源，小程序**不本地拼菜单、不维护副本**。
+- 小程序只调 `consumerApi.getMenu(token)`（`/api/v1/consumer/menu`）；页面 `onShow` / 下拉刷新时失效 `consumerQueryKeys.all(sessionId)`；刷新节奏复用 `CONSUMER_QUERY_TIMING`（menu 60s、session/cart 15s）；实时通道接入后监听 `consumer:menu:changed`，**同时失效 `menu` 与 `cart`**（菜单变化会影响购物车可售状态与算价）。
+- `ConsumerMenu.version` 暂不作为比较依据：后端当前取现存行 `updatedAt` 最大值，删除行时可能不变或回退；待后端提供单调 revision 后再用于条件请求。
+- 提交订单时由服务端事务内再次校验售罄/下架/规格/价格并重算金额（`createOrderInTx`）；小程序不信任本地价格、不自行算应付金额，提交/加购失败时同样失效 `menu` 与 `cart`（必要时刷新 `session`）。
+- 详细约定见 `docs/design/2026-12-20-顾客小程序设计.md` §10.7 与 `src/modules/menu/README.md`。
+
+## 与 web-consumer / web-management 的约定（详见设计稿 §十）
+
+- **同名包只复用、不复制**：API 契约、类型、金额计算、查询键，以及菜单分组（`groupConsumerMenu`）、订单进度统计（`countConsumerOrderStatuses`）、凭据过期（`isCredentialExpired`）、桌码错误文案（`qrResolveErrorCopy`）、不可点单原因（`sessionOrderBlockReason`）都从 `@restaurant/consumer-core` / `@restaurant/shared` 引入，H5 与小程序共用同一份规则；本包只做页面、交互与平台适配。
+- **存储隔离**：小程序 key 统一 `consumer_miniapp:` 前缀（如 `consumer_miniapp:guest:${sessionId}`、`consumer_miniapp:member:session`），不与 H5 的 `consumer_guest:` 冲突。
+- **后端命名空间**：只调用 `/api/v1/consumer/*`，只做加法；本包不新增管理/配置入口（配置写端只有 web-management）。
+- **端分工**：H5 是分享/预览/桌面浏览的基准；小程序负责扫码、桌会话点单、微信登录与支付唤起。前台支付与在线支付都是共享订单/支付域的两种方式，小程序只展示不使用。
+- **只支持小程序端**：`outputRoot: dist` 只构建 weapp（后续 alipay/tt），不产出 H5。
+- **不做会员折扣与积分**：会员态只承载身份/头像/历史订单。
+
+## 新增小程序平台（如支付宝 / 抖音）
+
+1. `package.json` 补 `@tarojs/plugin-platform-alipay` / `@tarojs/plugin-platform-tt` 依赖与 `dev:alipay` / `build:alipay` 等脚本。
+2. `platform/` 下补对应后缀文件（如 `auth.alipay.ts`、`scan.tt.ts`），页面代码无需改动。
+3. `app.config.ts` 的 `tabBar` 可用 Taro 多端配置文件拆分为 `app.config.weapp.ts` 等（按平台差异处理图标与标题）。
+4. `config/index.ts` 增加 `alipay` / `tt` 配置段（编译目标由 `taro build --type` 指定）。
+
+## 构建注意（共享包源码编译）
+
+`@restaurant/shared` / `@restaurant/consumer-core` 以 TS 源码直出，且源码内用 NodeNext 的 `./x.js` 说明符：
+- `mini.webpackChain` 的 `resolve.extensionAlias` 负责把 `.js` 解析到 `.ts`；
+- 还需在 `mini.compile.include` 纳入 `packages/shared/src` 与 `packages/consumer-core/src`，否则 webpack 会把共享包的 `.ts` 当普通 JS 解析报 `ModuleParseError`。
+- 目前 `@restaurant/shared` 入口同时导出 zod schema，打包体积会包含 zod（vendors.js 约 100KB），后续可拆纯常量/类型子入口或改为按需导出。
+
+## 当前状态
+
+- ✅ 工程目录、Taro 4 webpack5、Tailwind CSS 4 + weapp-tailwindcss、平台适配层、zustand 壳层 store
+- ✅ M1 主题/模板上移至 `consumer-core`；小程序 6 套主题 CSS 变量 + `useStoreTheme`
+- ✅ M2 游客点单闭环页面：首页 / 门店预览 / 扫码开台 / 点单 Tab / 菜单（两模板 + 规格弹层）/ 购物车 / 当前桌订单 / 我的 / 我的订单空态；`typecheck`/`lint`/`build:weapp` 通过，待连本地后端走通
+- ⏳ 待下一阶段：`@restaurant/ui-react` 组件库、M3 微信登录与会员历史订单接口、realtime 方案落地、Tab 图标与视觉打磨

@@ -1,0 +1,247 @@
+import { useMemo, useState } from "react";
+
+import { Image, Input, Text, View } from "@tarojs/components";
+import Taro, { useDidShow, usePullDownRefresh, stopPullDownRefresh } from "@tarojs/taro";
+import { useQuery } from "@tanstack/react-query";
+import { themeColor } from "@restaurant/consumer-core";
+import { CONSUMER_THEME_PRESET_LABELS } from "@restaurant/shared";
+
+import { scanAdapter } from "@/platform/scan";
+
+import { consumerApi } from "@/shared/api";
+import { toast } from "@/shared/lib/toast";
+import { parseQrContent } from "@/shared/lib/scan";
+import { useGuestStore } from "@/shared/stores/guest";
+import { useMemberStore } from "@/shared/stores/member";
+import { PageRoot } from "@/shared/ui/page-root";
+import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
+
+export default function HomePage() {
+  const [keyword, setKeyword] = useState("");
+  const memberSession = useMemberStore((state) => state.session);
+  const currentSessionId = useGuestStore((state) => state.currentSessionId);
+  const currentCredential = useGuestStore((state) =>
+    state.currentSessionId ? state.credentials[state.currentSessionId] : undefined,
+  );
+
+  const storesQuery = useQuery({
+    queryKey: ["consumer-stores"],
+    queryFn: () => consumerApi.listStores(),
+    staleTime: 60_000,
+  });
+
+  const stores = storesQuery.data ?? [];
+  const filtered = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return stores;
+    return stores.filter((store) =>
+      [store.name, store.address ?? ""].some((text) => text.toLowerCase().includes(q)),
+    );
+  }, [keyword, stores]);
+
+  useDidShow(() => {
+    useGuestStore.getState().hydrateCurrent();
+    useMemberStore.getState().hydrate();
+  });
+
+  usePullDownRefresh(() => {
+    void storesQuery.refetch().finally(() => {
+      void stopPullDownRefresh();
+    });
+  });
+
+  async function handleScan(): Promise<void> {
+    try {
+      const result = await scanAdapter.scanQrCode();
+      if (!parseQrContent(result)) {
+        toast("请扫描门店桌台二维码");
+        return;
+      }
+      void Taro.navigateTo({ url: `/modules/scan/index?q=${encodeURIComponent(result)}` });
+    } catch {
+      toast("已取消扫码");
+    }
+  }
+
+  return (
+    <PageRoot theme="CLASSIC" className="pb-10">
+      {/* 顶部：登录状态条（游客默认头像 + 微信用户占位，不做强制登录） */}
+      <View className="flex items-center justify-between px-4 pb-3 pt-4">
+        <View className="flex items-center gap-2.5">
+          <View className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[14px] font-semibold text-[var(--c-primary)]">
+            <Text>微</Text>
+          </View>
+          <View>
+            <Text className="block text-[14px] font-semibold">
+              {memberSession?.nickname || "微信用户"}
+            </Text>
+            <Text className="block text-[11px] text-[var(--c-muted)]">
+              {memberSession ? "已登录" : "游客模式 · 扫码即可点单"}
+            </Text>
+          </View>
+        </View>
+        {memberSession ? null : (
+          <View
+            className="c-press rounded-full bg-[var(--c-primary)] px-3.5 py-1.5 shadow-sm"
+            onClick={() => void Taro.switchTab({ url: "/modules/profile/index" })}
+          >
+            <Text className="text-[12px] font-semibold text-[var(--c-on-primary)]">微信登录</Text>
+          </View>
+        )}
+      </View>
+
+      {/* 品牌头图 + 扫码主入口 */}
+      <View className="px-4 pt-1">
+        <View
+          className="relative overflow-hidden rounded-[28px] px-6 pb-7 pt-8"
+          style={{ background: "linear-gradient(145deg, var(--c-hero-from), var(--c-hero-to))" }}
+        >
+          <View className="relative">
+            <View className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--c-primary)] text-[24px] text-[var(--c-on-primary)] shadow-lg">
+              <Text>⌗</Text>
+            </View>
+            <Text className="mt-5 block text-[26px] font-bold leading-tight text-[var(--c-text)]">
+              扫码点单
+            </Text>
+            <Text className="mt-2 block max-w-[250px] text-[13px] leading-relaxed text-[var(--c-text)] opacity-70">
+              选择您所在的门店，或直接扫描桌台上的二维码，开始自助点餐
+            </Text>
+            <View
+              className="c-press mt-5 inline-flex items-center gap-2 rounded-full bg-[var(--c-primary)] px-5 py-2.5 shadow-lg"
+              onClick={() => void handleScan()}
+            >
+              <Text className="text-[14px] font-semibold text-[var(--c-on-primary)]">
+                扫桌台二维码
+              </Text>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* 当前桌会话入口 */}
+      {currentSessionId && currentCredential ? (
+        <View className="px-4 pt-4">
+          <View
+            className="c-card c-press flex items-center justify-between px-4 py-3.5"
+            onClick={() =>
+              void Taro.navigateTo({ url: `/modules/menu/index?sessionId=${currentSessionId}` })
+            }
+          >
+            <View className="min-w-0">
+              <Text className="block text-[14px] font-semibold">当前桌台 · 继续点单</Text>
+              <Text className="mt-0.5 block text-[12px] text-[var(--c-muted)]">
+                已连接本桌会话，可直接查看菜单与购物车
+              </Text>
+            </View>
+            <Text className="shrink-0 text-[13px] font-semibold text-[var(--c-primary)]">
+              进入菜单 ›
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* 搜索 */}
+      <View className="px-4 pt-5">
+        <View className="flex items-center gap-2 rounded-2xl bg-[var(--c-surface)] px-3.5 py-2.5 shadow-sm">
+          <Text className="shrink-0 text-[15px] text-[var(--c-muted)]">⌕</Text>
+          <Input
+            value={keyword}
+            onInput={(event) => setKeyword(event.detail.value)}
+            placeholder="搜索门店名称或地址"
+            confirmType="search"
+            className="w-full bg-transparent text-[14px] text-[var(--c-text)]"
+          />
+        </View>
+      </View>
+
+      {/* 门店列表 */}
+      <View className="mt-6 px-4">
+        <View className="mb-3 flex items-end justify-between px-1">
+          <View>
+            <Text className="block text-[17px] font-bold">选择门店</Text>
+            <Text className="mt-0.5 block text-[12px] text-[var(--c-muted)]">
+              按品牌 / 门店查找，到店后扫码点单
+            </Text>
+          </View>
+          {storesQuery.isSuccess ? (
+            <Text className="text-[12px] text-[var(--c-muted)]">共 {filtered.length} 家</Text>
+          ) : null}
+        </View>
+
+        {storesQuery.isPending && stores.length === 0 ? (
+          <LoadingView text="正在加载门店…" />
+        ) : storesQuery.isError && stores.length === 0 ? (
+          <ErrorView
+            title="门店列表加载失败"
+            message="请检查网络后重试"
+            actionLabel="重新加载"
+            onAction={() => void storesQuery.refetch()}
+          />
+        ) : filtered.length === 0 ? (
+          <EmptyView
+            title={keyword ? "没有匹配的门店" : "暂无开放扫码点单的门店"}
+            message={
+              keyword
+                ? "换个关键词试试，或直接扫描桌台二维码"
+                : "门店开启扫码点单后会显示在这里"
+            }
+          />
+        ) : (
+          <View className="flex flex-col gap-3">
+            {filtered.map((store) => {
+              const color = store.accentColor ?? themeColor(store.themePreset);
+              return (
+                <View
+                  key={store.id}
+                  className="c-card c-press flex items-center gap-3.5 p-4"
+                  onClick={() => void Taro.navigateTo({ url: `/modules/store/index?storeId=${store.id}` })}
+                >
+                  {store.logoUrl ? (
+                    <Image
+                      src={store.logoUrl}
+                      mode="aspectFill"
+                      className="h-14 w-14 shrink-0 rounded-2xl bg-[var(--c-surface-2)]"
+                    />
+                  ) : (
+                    <View
+                      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-[20px] font-bold text-white shadow-sm"
+                      style={{ background: color }}
+                    >
+                      <Text>{store.name.slice(0, 1)}</Text>
+                    </View>
+                  )}
+                  <View className="min-w-0 flex-1">
+                    <View className="flex items-center gap-2">
+                      <Text className="truncate text-[15px] font-semibold">{store.name}</Text>
+                      <Text
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                        style={{ color, background: `${color}18` }}
+                      >
+                        {CONSUMER_THEME_PRESET_LABELS[store.themePreset]}
+                      </Text>
+                    </View>
+                    <Text className="mt-1 block truncate text-[12px] text-[var(--c-muted)]">
+                      {store.address || "地址待完善"}
+                    </Text>
+                    {store.businessHours ? (
+                      <Text className="mt-0.5 block text-[12px] text-[var(--c-muted)]">
+                        {store.businessHours}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface-2)]">
+                    <Text className="text-[14px] text-[var(--c-muted)]">›</Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
+      <Text className="mt-8 block text-center text-[11px] text-[var(--c-muted)]">
+        同桌多人可同时点单，购物车共享 · 请以门店结账为准
+      </Text>
+    </PageRoot>
+  );
+}

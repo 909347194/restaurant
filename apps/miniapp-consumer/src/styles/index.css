@@ -1,0 +1,4 @@
+/* stylelint-disable at-rule-no-unknown */
+@import "tailwindcss";
+@source "../**/*.{ts,tsx}";
+@import "./theme.css";

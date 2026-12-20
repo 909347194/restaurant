@@ -1,0 +1,594 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { ScrollView, Text, View } from "@tarojs/components";
+import Taro, { usePageScroll, usePullDownRefresh, useRouter, stopPullDownRefresh } from "@tarojs/taro";
+import { useQueryClient } from "@tanstack/react-query";
+
+import {
+  canSubmitCart,
+  consumerErrorMessage,
+  consumerQueryKeys,
+  formatMoney,
+  groupConsumerMenu,
+  needsOptionSheet,
+  newOpId,
+  orderStatusLabel,
+  resolveTemplate,
+  sessionOrderBlockReason,
+} from "@restaurant/consumer-core";
+import type { ConsumerCart, ConsumerMenuItem } from "@restaurant/shared";
+
+import { storageAdapter } from "@/platform/storage";
+
+import { consumerApi } from "@/shared/api";
+import { toast } from "@/shared/lib/toast";
+import { PageRoot } from "@/shared/ui/page-root";
+import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
+
+import { MenuItemCard } from "./components/menu-item-card";
+import { OptionSheet, type OptionSheetAddPayload } from "./components/option-sheet";
+import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
+
+const ANNOUNCEMENT_STORAGE_PREFIX = "consumer_miniapp:announcement:";
+
+export default function MenuPage() {
+  const { params } = useRouter();
+  const sessionId = params.sessionId ?? "";
+  const queryClient = useQueryClient();
+
+  const { token, hydrated, sessionQuery, menuQuery, cartQuery, session, orderable } =
+    useSessionQueries(sessionId);
+  const menu = menuQuery.data ?? null;
+  const cart = cartQuery.data ?? null;
+
+  const [activeCategory, setActiveCategory] = useState("all");
+  const [sheetItem, setSheetItem] = useState<ConsumerMenuItem | null>(null);
+  const [sheetSubmitting, setSheetSubmitting] = useState(false);
+  const [addingIds, setAddingIds] = useState<Set<string>>(new Set());
+  const [announcementDismissed, setAnnouncementDismissed] = useState(() =>
+    Boolean(storageAdapter.getItem(`${ANNOUNCEMENT_STORAGE_PREFIX}${sessionId}`)),
+  );
+
+  const manualLockUntilRef = useRef(0);
+  const lastSpyAtRef = useRef(0);
+  const sheetItemRef = useRef<ConsumerMenuItem | null>(null);
+  sheetItemRef.current = sheetItem;
+
+  useInvalidateOnShow(sessionId, true);
+
+  usePullDownRefresh(() => {
+    if (!sessionId) {
+      void stopPullDownRefresh();
+      return;
+    }
+    void queryClient
+      .invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) })
+      .then(() => Promise.all([sessionQuery.refetch(), menuQuery.refetch(), cartQuery.refetch()]))
+      .finally(() => {
+        void stopPullDownRefresh();
+      });
+  });
+
+  // 菜单轮询/刷新后，同步已打开弹层里的菜品（沽清、改名、改价能即时反映，但不清空用户已选规格）
+  useEffect(() => {
+    const opened = sheetItemRef.current;
+    if (!opened || !menu) return;
+    const updated = menu.items.find((item) => item.storeGoodsId === opened.storeGoodsId);
+    if (updated) {
+      if (updated !== opened) setSheetItem(updated);
+    } else {
+      setSheetItem(null);
+    }
+  }, [menu]);
+
+  const storeName = session?.store.name ?? "";
+  const tableName = session?.tableName ?? "";
+  useEffect(() => {
+    if (!storeName || !tableName) return;
+    void Taro.setNavigationBarTitle({ title: `${storeName} · ${tableName}` });
+  }, [storeName, tableName]);
+
+  const template = resolveTemplate(session?.store.templateKey);
+  const isGroupTemplate = template.layout === "group";
+  const storeHeroTitle = session?.store.heroTitle?.trim() || "";
+
+  const groups = useMemo(() => (menu ? groupConsumerMenu(menu) : []), [menu]);
+
+  const cartDisabledReason = session ? sessionOrderBlockReason(session, "compact") : "";
+
+  // 滚动联动高亮：节流查询各分类区块位置；点击分类后的短暂锁定避免高亮抖动
+  usePageScroll(({ scrollTop }) => {
+    if (!groups.length) return;
+    if (Date.now() < manualLockUntilRef.current) return;
+    if (Date.now() - lastSpyAtRef.current < 150) return;
+    lastSpyAtRef.current = Date.now();
+    if (scrollTop < 24) {
+      if (activeCategory !== "all") setActiveCategory("all");
+      return;
+    }
+    const query = Taro.createSelectorQuery();
+    query.selectAll(".menu-section").boundingClientRect();
+    query.exec((res) => {
+      const rects = res?.[0] as Array<{ top: number }> | undefined;
+      if (!rects?.length) return;
+      let current = "all";
+      rects.forEach((rect, index) => {
+        if (rect && rect.top <= 150) {
+          const group = groups[index];
+          if (group) current = group.id;
+        }
+      });
+      if (activeCategory !== current) setActiveCategory(current);
+    });
+  });
+
+  function scrollToCategory(id: string): void {
+    setActiveCategory(id);
+    manualLockUntilRef.current = Date.now() + 800;
+    if (id === "all") {
+      void Taro.pageScrollTo({ scrollTop: 0, duration: 250 });
+      return;
+    }
+    const query = Taro.createSelectorQuery();
+    query.select(`#menu-section-${id}`).boundingClientRect();
+    query.selectViewport().scrollOffset();
+    query.exec((res) => {
+      const rect = res?.[0] as { top: number } | null | undefined;
+      const viewport = res?.[1] as { scrollTop: number } | null | undefined;
+      if (!rect || !viewport) return;
+      const top = Math.max(0, rect.top + viewport.scrollTop - 96);
+      void Taro.pageScrollTo({ scrollTop: top, duration: 250 });
+    });
+  }
+
+  function dismissAnnouncement(): void {
+    setAnnouncementDismissed(true);
+    storageAdapter.setItem(`${ANNOUNCEMENT_STORAGE_PREFIX}${sessionId}`, "1");
+  }
+
+  function setCartCache(next: ConsumerCart): void {
+    queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next);
+  }
+
+  async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
+    if (!orderable) {
+      toast(cartDisabledReason || "当前暂不可点单");
+      return;
+    }
+    if (!item.orderable) {
+      toast(item.orderableReason || "该菜品暂不可点");
+      return;
+    }
+    if (needsOptionSheet(item)) {
+      setSheetItem(item);
+      return;
+    }
+    if (addingIds.has(item.storeGoodsId)) return;
+    setAddingIds((current) => new Set(current).add(item.storeGoodsId));
+    try {
+      const firstSku = item.skus[0];
+      const next = await consumerApi.addCartItem(token, {
+        opId: newOpId(),
+        storeGoodsId: item.storeGoodsId,
+        ...(firstSku ? { skuId: firstSku.id } : {}),
+        quantity: 1,
+      });
+      setCartCache(next);
+      toast("已加入购物车", "success");
+    } catch (error) {
+      toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
+      void cartQuery.refetch();
+      void menuQuery.refetch();
+    } finally {
+      setAddingIds((current) => {
+        const next = new Set(current);
+        next.delete(item.storeGoodsId);
+        return next;
+      });
+    }
+  }
+
+  async function handleSheetAdd(payload: OptionSheetAddPayload): Promise<void> {
+    const item = sheetItemRef.current;
+    if (!item || sheetSubmitting) return;
+    setSheetSubmitting(true);
+    try {
+      const next = await consumerApi.addCartItem(token, {
+        opId: newOpId(),
+        storeGoodsId: item.storeGoodsId,
+        ...(payload.skuId ? { skuId: payload.skuId } : {}),
+        ...(payload.optionIds.length ? { optionIds: payload.optionIds } : {}),
+        quantity: payload.quantity,
+        ...(payload.remark ? { remark: payload.remark } : {}),
+      });
+      setCartCache(next);
+      setSheetItem(null);
+      toast("已加入购物车", "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "加入购物车失败");
+      void cartQuery.refetch();
+      void menuQuery.refetch();
+    } finally {
+      setSheetSubmitting(false);
+    }
+  }
+
+  function goCart(): void {
+    void Taro.navigateTo({ url: `/modules/cart/index?sessionId=${sessionId}` });
+  }
+
+  function goOrders(): void {
+    void Taro.navigateTo({ url: `/modules/orders/index?sessionId=${sessionId}` });
+  }
+
+  function refreshAll(): void {
+    void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) });
+  }
+
+  // ---------- 守卫态 ----------
+  if (!sessionId) {
+    return (
+      <PageRoot theme="CLASSIC">
+        <ErrorView
+          title="缺少桌台会话"
+          message="请从首页扫码进入点单"
+          actionLabel="返回首页"
+          onAction={() => void Taro.switchTab({ url: "/modules/home/index" })}
+        />
+      </PageRoot>
+    );
+  }
+
+  if (!hydrated) {
+    return (
+      <PageRoot theme="CLASSIC">
+        <LoadingView />
+      </PageRoot>
+    );
+  }
+
+  if (!token) {
+    return (
+      <PageRoot theme="CLASSIC">
+        <ErrorView
+          title="用餐凭证已失效"
+          message="请重新扫描桌上的二维码进入点单"
+          actionLabel="重新扫码"
+          onAction={() => void Taro.redirectTo({ url: "/modules/scan/index?expired=1" })}
+          secondaryLabel="返回首页"
+          onSecondary={() => void Taro.switchTab({ url: "/modules/home/index" })}
+        />
+      </PageRoot>
+    );
+  }
+
+  if (sessionQuery.isPending && !session) {
+    return (
+      <PageRoot theme="CLASSIC">
+        <LoadingView text="正在进入本桌菜单…" />
+      </PageRoot>
+    );
+  }
+
+  if ((sessionQuery.isError && !session) || !session) {
+    return (
+      <PageRoot theme="CLASSIC">
+        <ErrorView
+          title="桌台信息加载失败"
+          message="请检查网络后重试"
+          actionLabel="重新加载"
+          onAction={() => void sessionQuery.refetch()}
+          secondaryLabel="重新扫码"
+          onSecondary={() => void Taro.redirectTo({ url: "/modules/scan/index" })}
+        />
+      </PageRoot>
+    );
+  }
+
+  if (menuQuery.isPending && !menu) {
+    return (
+      <PageRoot theme={session.store}>
+        <LoadingView text="正在加载菜单…" />
+      </PageRoot>
+    );
+  }
+
+  if (menuQuery.isError && !menu) {
+    return (
+      <PageRoot theme={session.store}>
+        <ErrorView
+          title="菜单加载失败"
+          message="请检查网络后重试"
+          actionLabel="重新加载"
+          onAction={() => void menuQuery.refetch()}
+        />
+      </PageRoot>
+    );
+  }
+
+  if (menu && menu.items.length === 0) {
+    return (
+      <PageRoot theme={session.store}>
+        <EmptyView
+          title="门店暂未上架菜品"
+          message="请联系服务员获取纸质菜单"
+          actionLabel="刷新菜单"
+          onAction={refreshAll}
+        />
+      </PageRoot>
+    );
+  }
+
+  if (!menu) return null;
+
+  const latestOrder = session.orders.length
+    ? session.orders[session.orders.length - 1]
+    : undefined;
+
+  return (
+    <PageRoot theme={session.store} className="pb-36">
+      {/* 门店 / 桌台条 */}
+      <View className="flex items-start justify-between gap-3 px-4 pt-4">
+        <View className="min-w-0">
+          <Text className="block truncate text-[19px] font-bold">{session.store.name}</Text>
+          <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+            {session.tableName}
+            {session.zone ? ` · ${session.zone}` : ""} · {session.partySize}人 ·{" "}
+            {session.status === "OPEN" && session.settings.acceptingOrders
+              ? "可点单"
+              : cartDisabledReason || "暂不可点单"}
+          </Text>
+        </View>
+        <View className="flex shrink-0 items-center gap-2">
+          <View
+            className="c-press rounded-full bg-[var(--c-surface)] px-3 py-1.5 shadow-sm"
+            onClick={goOrders}
+          >
+            <Text className="text-[12px] font-semibold">
+              本桌订单{session.orders.length > 0 ? ` ${session.orders.length}` : ""}
+            </Text>
+          </View>
+          <View
+            className="c-press flex h-8 w-8 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+            onClick={refreshAll}
+          >
+            <Text className="text-[14px] text-[var(--c-muted)]">↻</Text>
+          </View>
+        </View>
+      </View>
+
+      {!orderable ? (
+        <View className="mx-4 mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
+          <Text className="text-[12.5px] leading-relaxed text-amber-800">
+            当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜请联系服务员。
+          </Text>
+        </View>
+      ) : null}
+
+      {/* 公告 */}
+      {session.settings.announcement && !announcementDismissed ? (
+        <View className="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5">
+          <Text className="mt-0.5 shrink-0 text-[13px] font-bold text-[var(--c-primary)]">!</Text>
+          <Text className="flex-1 text-[12.5px] leading-relaxed text-[var(--c-primary)]">
+            {session.settings.announcement}
+          </Text>
+          <View className="c-press shrink-0 px-1" onClick={dismissAnnouncement}>
+            <Text className="text-[14px] text-[var(--c-primary)] opacity-60">×</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* 已下单摘要 */}
+      {session.orders.length > 0 && latestOrder ? (
+        <View
+          className="c-card c-press mx-4 mt-3 flex items-center gap-3 px-4 py-3"
+          onClick={goOrders}
+        >
+          <View className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[13px] font-bold text-[var(--c-primary)]">
+            <Text>单</Text>
+          </View>
+          <View className="min-w-0 flex-1">
+            <Text className="block truncate text-[13px] font-semibold">
+              已下单 {session.orders.length} 轮 · 最新：{orderStatusLabel(latestOrder.status)}
+            </Text>
+            <Text className="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
+              待付 {formatMoney(session.totals.unpaidAmount)} · 查看本桌订单
+            </Text>
+          </View>
+          <Text className="shrink-0 text-[14px] text-[var(--c-muted)]">›</Text>
+        </View>
+      ) : null}
+
+      {/* 聚餐模板：顶部提示条 */}
+      {isGroupTemplate ? (
+        <View
+          className="mx-4 mt-3 flex items-center gap-3 rounded-3xl bg-[var(--c-primary)] px-4 py-3.5 text-[var(--c-on-primary)] shadow-md"
+        >
+          <View className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-[18px] font-bold">
+            <Text>聚</Text>
+          </View>
+          <View className="min-w-0">
+            <Text className="block truncate text-[15px] font-bold">
+              {storeHeroTitle || template.bannerTitle}
+            </Text>
+            <Text className="mt-0.5 block text-[11.5px] opacity-80">
+              左侧选分类，右侧看菜品 · 同桌购物车实时同步
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {isGroupTemplate ? (
+        /* 聚餐模板：左侧分类栏 + 右侧大图菜品卡 */
+        <View className="flex items-start gap-2.5 px-3 pt-3">
+          <View className="flex w-[76px] shrink-0 flex-col gap-1.5">
+            <View
+              className={`c-press rounded-2xl px-2 py-2.5 text-center ${
+                activeCategory === "all"
+                  ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
+                  : "bg-[var(--c-surface)] shadow-sm"
+              }`}
+              onClick={() => scrollToCategory("all")}
+            >
+              <Text className="text-[12px] font-medium leading-tight">全部</Text>
+            </View>
+            {groups.map((group) => (
+              <View
+                key={group.id}
+                className={`c-press rounded-2xl px-2 py-2.5 text-center ${
+                  activeCategory === group.id
+                    ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
+                    : "bg-[var(--c-surface)] shadow-sm"
+                }`}
+                onClick={() => scrollToCategory(group.id)}
+              >
+                <Text className="text-[12px] font-medium leading-tight">{group.name}</Text>
+              </View>
+            ))}
+          </View>
+
+          <View className="min-w-0 flex-1 flex flex-col gap-5">
+            {groups.map((group) => (
+              <View key={group.id} id={`menu-section-${group.id}`} className="menu-section">
+                <View className="mb-2 flex items-center gap-2 px-0.5">
+                  <Text className="text-[15px] font-bold">{group.name}</Text>
+                  <Text className="text-[11px] text-[var(--c-muted)]">{group.items.length} 道</Text>
+                </View>
+                <View className="flex flex-col gap-2.5">
+                  {group.items.map((item) => (
+                    <MenuItemCard
+                      key={item.storeGoodsId}
+                      item={item}
+                      variant="tile"
+                      adding={addingIds.has(item.storeGoodsId)}
+                      disabled={!orderable}
+                      onAdd={() => void handleItemClick(item)}
+                    />
+                  ))}
+                </View>
+              </View>
+            ))}
+            <Text className="block pb-4 text-center text-[11px] text-[var(--c-muted)]">
+              菜品价格以提交订单时为准 · 如有疑问请联系服务员
+            </Text>
+          </View>
+        </View>
+      ) : (
+        /* 快捷点单：横向分类 + 横向图文卡 */
+        <>
+          <View className="c-glass-header mt-3 py-2">
+            <ScrollView scrollX showScrollbar={false} className="w-full">
+              <View className="inline-flex gap-2 px-4">
+                <View
+                  className={`c-press shrink-0 rounded-full px-6 py-2 ${
+                    activeCategory === "all"
+                      ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
+                      : "bg-[var(--c-surface)] shadow-sm"
+                  }`}
+                  onClick={() => scrollToCategory("all")}
+                >
+                  <Text className="text-[13px] font-medium">全部</Text>
+                </View>
+                {groups.map((group) => (
+                  <View
+                    key={group.id}
+                    className={`c-press shrink-0 rounded-full px-4 py-2 ${
+                      activeCategory === group.id
+                        ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
+                        : "bg-[var(--c-surface)] shadow-sm"
+                    }`}
+                    onClick={() => scrollToCategory(group.id)}
+                  >
+                    <Text className="text-[13px] font-medium">{group.name}</Text>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+
+          <View className="flex flex-col gap-6 px-4 pt-4">
+            {groups.map((group) => (
+              <View key={group.id} id={`menu-section-${group.id}`} className="menu-section">
+                <View className="mb-2.5 flex items-center gap-2 px-1">
+                  <Text className="text-[16px] font-bold">{group.name}</Text>
+                  <Text className="text-[11.5px] text-[var(--c-muted)]">
+                    {group.items.length} 道
+                  </Text>
+                </View>
+                <View className="flex flex-col gap-2.5">
+                  {group.items.map((item) => (
+                    <MenuItemCard
+                      key={item.storeGoodsId}
+                      item={item}
+                      variant="row"
+                      adding={addingIds.has(item.storeGoodsId)}
+                      disabled={!orderable}
+                      onAdd={() => void handleItemClick(item)}
+                    />
+                  ))}
+                </View>
+              </View>
+            ))}
+            <Text className="block pb-4 text-center text-[11.5px] text-[var(--c-muted)]">
+              菜品价格以提交订单时为准 · 如有疑问请联系服务员
+            </Text>
+          </View>
+        </>
+      )}
+
+      {/* 底部悬浮购物车条 */}
+      <View className="fixed inset-x-0 bottom-0 z-30 px-4 pb-5">
+        {cart && cart.itemCount > 0 ? (
+          <View
+            className="c-card c-press flex items-center gap-3 rounded-full p-2 pl-4 shadow-2xl"
+            onClick={goCart}
+          >
+            <View className="relative">
+              <View className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--c-primary)] text-[15px] font-bold text-[var(--c-on-primary)]">
+                <Text>袋</Text>
+              </View>
+              <View className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--c-accent)] px-1">
+                <Text className="text-[10px] font-bold text-white">{cart.itemCount}</Text>
+              </View>
+            </View>
+            <View className="min-w-0 flex-1">
+              <Text className="block text-[16px] font-bold leading-none">
+                {formatMoney(cart.totalAmount)}
+              </Text>
+              <Text className="mt-1 block truncate text-[11px] text-[var(--c-muted)]">
+                {cart.hasUnavailable
+                  ? "有菜品售罄，请到购物车调整"
+                  : !orderable
+                    ? cartDisabledReason
+                    : `同桌共享购物车 · ${cart.itemCount} 件`}
+              </Text>
+            </View>
+            <View
+              className={`flex h-11 shrink-0 items-center rounded-full px-5 ${
+                canSubmitCart(cart) && orderable
+                  ? "bg-[var(--c-primary)] text-[var(--c-on-primary)]"
+                  : "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
+              }`}
+            >
+              <Text className="text-[14px] font-semibold">去购物车 ›</Text>
+            </View>
+          </View>
+        ) : (
+          <View className="flex items-center justify-center rounded-full bg-[var(--c-surface)]/95 px-4 py-3 shadow-lg">
+            <Text className="text-[12px] text-[var(--c-muted)]">
+              {orderable ? "选好菜品后，点击「去购物车」提交订单" : cartDisabledReason}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <OptionSheet
+        open={!!sheetItem}
+        item={sheetItem}
+        submitting={sheetSubmitting}
+        onClose={() => setSheetItem(null)}
+        onAdd={(payload) => void handleSheetAdd(payload)}
+      />
+    </PageRoot>
+  );
+}

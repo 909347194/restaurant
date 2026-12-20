@@ -1,0 +1,43 @@
+/**
+ * 全局配置：页面注册与底部 Tab。
+ * Tab 顺序：首页 / 点单 / 我的（点单 Tab 是当前桌会话入口，见设计稿 §五）。
+ */
+export default defineAppConfig({
+  pages: [
+    "modules/home/index",
+    "modules/order/index",
+    "modules/profile/index",
+    "modules/scan/index",
+    "modules/store/index",
+    "modules/menu/index",
+    "modules/cart/index",
+    "modules/orders/index",
+    "modules/history/index",
+  ],
+  window: {
+    backgroundTextStyle: "light",
+    navigationBarBackgroundColor: "#ffffff",
+    navigationBarTitleText: "扫码点单",
+    navigationBarTextStyle: "black",
+  },
+  tabBar: {
+    color: "#8c7b72",
+    selectedColor: "#c8452d",
+    backgroundColor: "#ffffff",
+    borderStyle: "white",
+    list: [
+      {
+        pagePath: "modules/home/index",
+        text: "首页",
+      },
+      {
+        pagePath: "modules/order/index",
+        text: "点单",
+      },
+      {
+        pagePath: "modules/profile/index",
+        text: "我的",
+      },
+    ],
+  },
+});

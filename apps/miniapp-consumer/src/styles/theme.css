@@ -1,0 +1,188 @@
+/*
+ * 顾客端主题令牌（6 套预设，与 web-consumer/src/styles/main.css 同名同值）。
+ * 页面根节点挂 `.theme-<preset>`；门店强调色通过 core 的 accentThemeVars() 以内联 CSS 变量覆盖。
+ * 基础 shadcn token 保留供后续 @restaurant/ui-react 组件使用，业务色统一走 --c-*。
+ */
+page {
+  background: #fff7f2;
+  color: #2a1e1a;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+}
+
+.theme-classic {
+  --c-bg: #fff7f2;
+  --c-surface: #ffffff;
+  --c-surface-2: #fbf3ed;
+  --c-text: #2a1e1a;
+  --c-muted: #8c7b72;
+  --c-primary: #c8452d;
+  --c-primary-weak: #fce8e2;
+  --c-on-primary: #ffffff;
+  --c-accent: #e7a94b;
+  --c-border: rgba(42, 30, 26, 0.08);
+  --c-hero-from: #f6d8c8;
+  --c-hero-to: #fff3e9;
+  --c-shadow: 0 8px 24px rgba(80, 40, 20, 0.08);
+}
+
+.theme-tea {
+  --c-bg: #f5f1e8;
+  --c-surface: #fffdf8;
+  --c-surface-2: #f0eadc;
+  --c-text: #1f2c27;
+  --c-muted: #77837d;
+  --c-primary: #1c564b;
+  --c-primary-weak: #e2eee9;
+  --c-on-primary: #fdf8ec;
+  --c-accent: #c5a469;
+  --c-border: rgba(31, 44, 39, 0.09);
+  --c-hero-from: #d9e8e0;
+  --c-hero-to: #f5f1e8;
+  --c-shadow: 0 8px 24px rgba(28, 86, 75, 0.09);
+}
+
+.theme-coffee {
+  --c-bg: #f4f1ea;
+  --c-surface: #ffffff;
+  --c-surface-2: #eee9de;
+  --c-text: #1e2922;
+  --c-muted: #6f7c74;
+  --c-primary: #0b6b4b;
+  --c-primary-weak: #e1efe8;
+  --c-on-primary: #ffffff;
+  --c-accent: #b88a5a;
+  --c-border: rgba(30, 41, 34, 0.09);
+  --c-hero-from: #dbe9e1;
+  --c-hero-to: #f4f1ea;
+  --c-shadow: 0 8px 24px rgba(11, 107, 75, 0.09);
+}
+
+.theme-bistro {
+  --c-bg: #f5f2ee;
+  --c-surface: #ffffff;
+  --c-surface-2: #efebe5;
+  --c-text: #24211e;
+  --c-muted: #7a736c;
+  --c-primary: #2b2b2b;
+  --c-primary-weak: #ecebe8;
+  --c-on-primary: #ffffff;
+  --c-accent: #e0622e;
+  --c-border: rgba(36, 33, 30, 0.09);
+  --c-hero-from: #f0e2d5;
+  --c-hero-to: #faf7f2;
+  --c-shadow: 0 8px 24px rgba(36, 33, 30, 0.08);
+}
+
+.theme-bbq {
+  --c-bg: #f7f1e8;
+  --c-surface: #fffdf9;
+  --c-surface-2: #f0e6d8;
+  --c-text: #2a211b;
+  --c-muted: #8a7a6d;
+  --c-primary: #9a3e1f;
+  --c-primary-weak: #f6e3d8;
+  --c-on-primary: #ffffff;
+  --c-accent: #e0a33b;
+  --c-border: rgba(42, 33, 27, 0.09);
+  --c-hero-from: #edd3b8;
+  --c-hero-to: #f8f1e8;
+  --c-shadow: 0 8px 24px rgba(90, 45, 20, 0.09);
+}
+
+.theme-hotpot {
+  --c-bg: #fff5f2;
+  --c-surface: #ffffff;
+  --c-surface-2: #f9e8e3;
+  --c-text: #2d1b18;
+  --c-muted: #94736d;
+  --c-primary: #b42318;
+  --c-primary-weak: #fde4e0;
+  --c-on-primary: #ffffff;
+  --c-accent: #e8a33d;
+  --c-border: rgba(45, 27, 24, 0.09);
+  --c-hero-from: #f7cabf;
+  --c-hero-to: #fff0eb;
+  --c-shadow: 0 8px 24px rgba(180, 35, 24, 0.09);
+}
+
+/* 卡片、胶囊按钮等复用的语义类（页面里只写结构与 Tailwind 布局） */
+.c-card {
+  background: var(--c-surface);
+  border-radius: 20px;
+  box-shadow: var(--c-shadow);
+}
+
+.c-glass-header {
+  background: var(--c-bg);
+  box-shadow: 0 1px 0 var(--c-border);
+}
+
+.c-press {
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.c-press:active {
+  opacity: 0.82;
+  transform: scale(0.97);
+}
+
+/* 基础 shadcn token（保留给 @restaurant/ui-react 组件 token 映射） */
+page {
+  --radius: 0.625rem;
+  --background: oklch(0.99 0 0);
+  --foreground: oklch(0.24 0.01 260);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.24 0.01 260);
+  --primary: oklch(0.55 0.19 260);
+  --primary-foreground: oklch(0.98 0 0);
+  --secondary: oklch(0.96 0.004 260);
+  --secondary-foreground: oklch(0.24 0.01 260);
+  --muted: oklch(0.96 0.004 260);
+  --muted-foreground: oklch(0.5 0.01 260);
+  --accent: oklch(0.95 0.01 260);
+  --accent-foreground: oklch(0.24 0.01 260);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.24 0.01 260);
+  --destructive: oklch(0.58 0.22 27);
+  --destructive-foreground: oklch(0.98 0 0);
+  --border: oklch(0.91 0.005 260);
+  --input: oklch(0.91 0.005 260);
+  --ring: oklch(0.55 0.19 260);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+page,
+view,
+text,
+button,
+input,
+textarea,
+label,
+scroll-view,
+image {
+  border-color: var(--border);
+}
