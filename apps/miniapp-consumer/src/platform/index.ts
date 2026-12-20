@@ -6,6 +6,7 @@
 export { authAdapter, type AuthAdapter, type AuthLoginPayload } from "./auth";
 export {
   httpAdapter,
+  setMemberUnauthorizedHandler,
   setUnauthorizedHandler,
 } from "./request";
 export { scanAdapter, type ScanAdapter } from "./scan";

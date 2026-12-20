@@ -1,29 +1,93 @@
-import { Text, View } from "@tarojs/components";
-import Taro, { useDidShow } from "@tarojs/taro";
+import { useRef } from "react";
 
+import { Text, View } from "@tarojs/components";
+import Taro, { useDidShow, usePullDownRefresh, stopPullDownRefresh } from "@tarojs/taro";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  CONSUMER_MEMBER_QUERY_TIMING,
+  consumerMemberQueryKeys,
+  formatMoney,
+} from "@restaurant/consumer-core";
+import { CONSUMER_ORDER_STATUS_LABELS } from "@restaurant/shared";
+
+import { consumerApi } from "@/shared/api";
+import { formatDateTime, orderItemsSummary } from "@/shared/lib/format";
 import { useGuestStore } from "@/shared/stores/guest";
-import { useMemberStore } from "@/shared/stores/member";
+import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { PageRoot } from "@/shared/ui/page-root";
-import { EmptyView } from "@/shared/ui/states";
+import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
+
+const PAGE_SIZE = 10;
+
+const STATUS_STYLE: Record<string, string> = {
+  CREATED: "bg-amber-50 text-amber-700",
+  PAID: "bg-sky-50 text-sky-700",
+  PREPARING: "bg-violet-50 text-violet-700",
+  COMPLETED: "bg-emerald-50 text-emerald-700",
+  CANCELLED: "bg-gray-100 text-gray-500",
+};
 
 /**
  * 我的订单（历史订单）：
- * - 仅微信登录后可见（跨桌、跨店历史）；游客只能查看当前桌会话订单；
- * - 数据接口属于 M3 会员登录的一部分，当前先完成登录闸门与空态，接口接入后在此列表替换。
+ * - 仅微信登录后可见（跨桌、跨店），只返回当前会员本人订单；
+ * - 分页懒加载，下拉刷新第一页；登录过期由全局会员 401 处理清会员态后回到登录闸门。
  */
 export default function HistoryPage() {
+  const queryClient = useQueryClient();
+  const firstShowRef = useRef(true);
   const memberSession = useMemberStore((state) => state.session);
+  const validMember = isMemberSessionValid(memberSession) ? memberSession : null;
   const currentSessionId = useGuestStore((state) => state.currentSessionId);
   const currentCredential = useGuestStore((state) =>
     state.currentSessionId ? state.credentials[state.currentSessionId] : undefined,
   );
 
+  const ordersQuery = useInfiniteQuery({
+    queryKey: consumerMemberQueryKeys.orders(1, PAGE_SIZE),
+    queryFn: ({ pageParam }) =>
+      consumerApi.listMemberOrders(validMember!.token, {
+        page: pageParam,
+        pageSize: PAGE_SIZE,
+      }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: Boolean(validMember?.token),
+    staleTime: CONSUMER_MEMBER_QUERY_TIMING.ordersStaleMs,
+    retry: false,
+  });
+
   useDidShow(() => {
     useMemberStore.getState().hydrate();
     useGuestStore.getState().hydrateCurrent();
+    if (firstShowRef.current) {
+      firstShowRef.current = false;
+      return;
+    }
+    if (validMember) {
+      void queryClient.invalidateQueries({ queryKey: consumerMemberQueryKeys.all() });
+    }
+  });
+
+  usePullDownRefresh(() => {
+    if (!validMember) {
+      void stopPullDownRefresh();
+      return;
+    }
+    void ordersQuery.refetch().finally(() => {
+      void stopPullDownRefresh();
+    });
   });
 
   const hasCurrentSession = Boolean(currentSessionId && currentCredential);
+  const orders = ordersQuery.data?.pages.flatMap((page) => page.items) ?? [];
+
+  function goScanOrCurrent(): void {
+    if (hasCurrentSession) {
+      void Taro.navigateTo({ url: `/modules/orders/index?sessionId=${currentSessionId}` });
+    } else {
+      void Taro.navigateTo({ url: "/modules/scan/index" });
+    }
+  }
 
   return (
     <PageRoot theme="CLASSIC" className="pb-10">
@@ -34,7 +98,7 @@ export default function HistoryPage() {
         </Text>
       </View>
 
-      {!memberSession ? (
+      {!validMember ? (
         <View className="px-4 pt-4">
           <EmptyView
             title="登录后查看历史订单"
@@ -42,33 +106,100 @@ export default function HistoryPage() {
             actionLabel="去登录"
             onAction={() => void Taro.switchTab({ url: "/modules/profile/index" })}
             secondaryLabel={hasCurrentSession ? "查看当前桌订单" : "先去扫码点单"}
-            onSecondary={() => {
-              if (hasCurrentSession) {
-                void Taro.navigateTo({
-                  url: `/modules/orders/index?sessionId=${currentSessionId}`,
-                });
-              } else {
-                void Taro.navigateTo({ url: "/modules/scan/index" });
-              }
-            }}
+            onSecondary={goScanOrCurrent}
+          />
+        </View>
+      ) : ordersQuery.isPending ? (
+        <View className="px-4 pt-6">
+          <LoadingView text="正在加载历史订单…" />
+        </View>
+      ) : ordersQuery.isError && orders.length === 0 ? (
+        <View className="px-4 pt-6">
+          <ErrorView
+            title="历史订单加载失败"
+            message="请检查网络后重试"
+            actionLabel="重新加载"
+            onAction={() => void ordersQuery.refetch()}
+          />
+        </View>
+      ) : orders.length === 0 ? (
+        <View className="px-4 pt-4">
+          <EmptyView
+            title="暂无历史订单"
+            message="登录后在本店下单，订单会自动归属到当前微信账号并显示在这里。"
+            actionLabel={hasCurrentSession ? "查看当前桌订单" : "去扫码点单"}
+            onAction={goScanOrCurrent}
           />
         </View>
       ) : (
         <View className="px-4 pt-4">
-          <EmptyView
-            title="暂无历史订单"
-            message="完成微信登录并在门店下单后，历史订单会显示在这里；当前版本的历史订单同步将在微信登录上线后开放。"
-            actionLabel={hasCurrentSession ? "查看当前桌订单" : "去扫码点单"}
-            onAction={() => {
-              if (hasCurrentSession) {
-                void Taro.navigateTo({
-                  url: `/modules/orders/index?sessionId=${currentSessionId}`,
-                });
-              } else {
-                void Taro.navigateTo({ url: "/modules/scan/index" });
-              }
-            }}
-          />
+          <View className="flex flex-col gap-3">
+            {orders.map((order) => (
+              <View key={order.orderId} className="c-card p-4">
+                <View className="flex items-start justify-between gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className="block truncate text-[15px] font-semibold">
+                      {order.storeName}
+                    </Text>
+                    <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+                      {order.tableNo ? `${order.tableNo} · ` : ""}
+                      {formatDateTime(order.createdAt)}
+                    </Text>
+                  </View>
+                  <Text
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                      STATUS_STYLE[order.status] ?? "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
+                    }`}
+                  >
+                    {CONSUMER_ORDER_STATUS_LABELS[order.status]}
+                  </Text>
+                </View>
+
+                <View className="mt-3 rounded-2xl bg-[var(--c-surface-2)] px-3 py-2.5">
+                  <Text className="block text-[12.5px] leading-relaxed text-[var(--c-text)]">
+                    {orderItemsSummary(order.items, order.itemCount)}
+                  </Text>
+                </View>
+
+                <View className="mt-3 flex items-end justify-between">
+                  <Text className="text-[11px] text-[var(--c-muted)]">
+                    订单号 {order.orderNo}
+                  </Text>
+                  <View className="text-right">
+                    <Text className="block text-[15px] font-bold">
+                      {formatMoney(order.netAmount)}
+                    </Text>
+                    {order.unpaidAmount > 0 && order.status !== "CANCELLED" ? (
+                      <Text className="mt-0.5 block text-[11px] text-amber-700">
+                        待付 {formatMoney(order.unpaidAmount)}
+                      </Text>
+                    ) : order.paidAmount > 0 ? (
+                      <Text className="mt-0.5 block text-[11px] text-emerald-700">
+                        已付 {formatMoney(order.paidAmount)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            ))}
+          </View>
+
+          {ordersQuery.hasNextPage ? (
+            <View
+              className="c-press mt-4 flex items-center justify-center rounded-full bg-[var(--c-surface)] py-3 shadow-sm"
+              onClick={() => {
+                if (!ordersQuery.isFetchingNextPage) void ordersQuery.fetchNextPage();
+              }}
+            >
+              <Text className="text-[13px] font-medium text-[var(--c-text)]">
+                {ordersQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
+              </Text>
+            </View>
+          ) : (
+            <Text className="mt-4 block text-center text-[11px] text-[var(--c-muted)]">
+              已显示全部订单
+            </Text>
+          )}
         </View>
       )}
     </PageRoot>

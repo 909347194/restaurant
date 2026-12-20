@@ -1,6 +1,11 @@
 import Taro from "@tarojs/taro";
 
-import { ConsumerApiError, consumerErrorMessage, type HttpAdapter } from "@restaurant/consumer-core";
+import {
+  ConsumerApiError,
+  consumerErrorMessage,
+  type ConsumerAuthKind,
+  type HttpAdapter,
+} from "@restaurant/consumer-core";
 import { SUCCESS_CODE, type ApiResponse } from "@restaurant/shared";
 
 import { API_BASE_URL } from "@/shared/config/env";
@@ -15,10 +20,22 @@ import { API_BASE_URL } from "@/shared/config/env";
 const TIMEOUT_MS = 15_000;
 
 let authToken = "";
+let authKind: ConsumerAuthKind | null = null;
 let onUnauthorized: (() => void) | null = null;
+let onMemberUnauthorized: (() => void) | null = null;
 
+/** 游客会话 401：壳层清游客凭据并回扫码页 */
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
+}
+
+/** 会员账号 401：壳层只清会员态，不打断当前桌会话与购物车 */
+export function setMemberUnauthorizedHandler(handler: (() => void) | null): void {
+  onMemberUnauthorized = handler;
+}
+
+function isConsumerAuthEndpoint(url: string): boolean {
+  return url.includes("/consumer/auth/login") || url.includes("/consumer/auth/logout");
 }
 
 function joinUrl(base: string, path: string): string {
@@ -56,8 +73,14 @@ async function request<T>(
     const payload = res.data as Partial<ApiResponse<T>> | undefined;
     const code = typeof payload?.code === "number" ? payload.code : -1;
 
-    if (status === 401 && !url.includes("/consumer/qr/resolve") && !url.includes("/consumer/stores")) {
-      onUnauthorized?.();
+    if (
+      status === 401 &&
+      !isConsumerAuthEndpoint(url) &&
+      !url.includes("/consumer/qr/resolve") &&
+      !url.includes("/consumer/stores")
+    ) {
+      if (authKind === "member") onMemberUnauthorized?.();
+      else if (authKind === "guest") onUnauthorized?.();
     }
 
     if (status < 200 || status >= 300 || code !== SUCCESS_CODE) {
@@ -75,9 +98,12 @@ async function request<T>(
   }
 }
 
-export const httpAdapter: HttpAdapter & { setAuthToken(token: string | null): void } = {
+export const httpAdapter: HttpAdapter = {
   setAuthToken(token) {
     authToken = token ?? "";
+  },
+  setAuthKind(kind) {
+    authKind = kind;
   },
   get<T>(path: string) {
     return request<T>("GET", path);

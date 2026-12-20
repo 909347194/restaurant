@@ -17,7 +17,9 @@ import { consumerApi } from "@/shared/api";
 import { decodeOnce } from "@/shared/lib/format";
 import { parseQrContent, type TableQrParams } from "@/shared/lib/scan";
 import { toast } from "@/shared/lib/toast";
+import { CLIENT_PLATFORM } from "@/shared/config/env";
 import { useGuestStore } from "@/shared/stores/guest";
+import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { useStoreTheme } from "@/shared/theme/use-store-theme";
 
 type Stage = "idle" | "resolving" | "party" | "error";
@@ -85,10 +87,16 @@ export default function ScanPage() {
       if (party !== undefined) lastPartySizeRef.current = party;
       setStage((current) => (current === "party" ? current : "resolving"));
       try {
-        const result: ConsumerQrResolveResult = await consumerApi.resolveQr({
-          ...target,
-          ...(party ? { partySize: party } : {}),
-        });
+        const member = useMemberStore.getState().session;
+        const memberToken = isMemberSessionValid(member) ? member.token : undefined;
+        const result: ConsumerQrResolveResult = await consumerApi.resolveQr(
+          {
+            ...target,
+            ...(party ? { partySize: party } : {}),
+            clientPlatform: CLIENT_PLATFORM,
+          },
+          { memberToken },
+        );
         if (result.needPartySize) {
           setPreviewStore(result.store);
           setPreviewTable(result.table);

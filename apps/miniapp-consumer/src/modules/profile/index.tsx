@@ -3,15 +3,18 @@ import Taro, { useDidShow } from "@tarojs/taro";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useGuestStore } from "@/shared/stores/guest";
-import { useMemberStore } from "@/shared/stores/member";
+import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { toast } from "@/shared/lib/toast";
 import { PageRoot } from "@/shared/ui/page-root";
 
+import { useMemberAuth } from "@/modules/member/use-member-auth";
 import { useSessionQueries } from "@/modules/session/use-session-queries";
 
 export default function ProfilePage() {
   const queryClient = useQueryClient();
   const memberSession = useMemberStore((state) => state.session);
+  const validMember = isMemberSessionValid(memberSession) ? memberSession : null;
+  const { busy, login, logout } = useMemberAuth();
   const currentSessionId = useGuestStore((state) => state.currentSessionId);
   const currentCredential = useGuestStore((state) =>
     state.currentSessionId ? state.credentials[state.currentSessionId] : undefined,
@@ -25,11 +28,23 @@ export default function ProfilePage() {
   });
 
   function handleLogin(): void {
-    toast("微信登录即将开放，当前游客模式可正常点单");
+    void login();
+  }
+
+  function handleLogout(): void {
+    void Taro.showModal({
+      title: "退出登录",
+      content: "退出后将无法查看历史订单；当前桌会话与共享购物车仍可继续使用。",
+      confirmText: "退出",
+      success: (res) => {
+        if (!res.confirm) return;
+        void logout();
+      },
+    });
   }
 
   function handleHistory(): void {
-    if (!memberSession) {
+    if (!validMember) {
       toast("微信登录后可查看历史订单");
       return;
     }
@@ -57,9 +72,9 @@ export default function ProfilePage() {
       {/* 身份卡片：默认头像 + 微信用户占位，游客/微信登录不阻断点单 */}
       <View className="px-4 pt-5">
         <View className="c-card flex items-center gap-4 p-5">
-          {memberSession?.avatarUrl ? (
+          {validMember?.avatarUrl ? (
             <Image
-              src={memberSession.avatarUrl}
+              src={validMember.avatarUrl}
               mode="aspectFill"
               className="h-16 w-16 shrink-0 rounded-full bg-[var(--c-surface-2)]"
             />
@@ -70,19 +85,28 @@ export default function ProfilePage() {
           )}
           <View className="min-w-0 flex-1">
             <Text className="block truncate text-[19px] font-bold">
-              {memberSession?.nickname || "微信用户"}
+              {validMember?.nickname || "微信用户"}
             </Text>
             <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
-              {memberSession ? "已登录 · 可查看跨桌历史订单" : "游客模式 · 无需登录即可扫码点单"}
+              {validMember ? "已登录 · 可查看跨桌历史订单" : "游客模式 · 无需登录即可扫码点单"}
             </Text>
           </View>
-          {memberSession ? null : (
+          {validMember ? (
+            <View
+              className="c-press shrink-0 rounded-full bg-[var(--c-surface-2)] px-3.5 py-2"
+              onClick={handleLogout}
+            >
+              <Text className="text-[12px] font-medium text-[var(--c-muted)]">
+                {busy === "logout" ? "退出中…" : "退出登录"}
+              </Text>
+            </View>
+          ) : (
             <View
               className="c-press shrink-0 rounded-full bg-[var(--c-primary)] px-4 py-2"
               onClick={handleLogin}
             >
               <Text className="text-[12.5px] font-semibold text-[var(--c-on-primary)]">
-                微信登录
+                {busy === "login" ? "登录中…" : "微信登录"}
               </Text>
             </View>
           )}
@@ -173,7 +197,7 @@ export default function ProfilePage() {
               <View>
                 <Text className="block text-[14px] font-medium">我的订单</Text>
                 <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
-                  {memberSession ? "查看跨桌历史订单" : "微信登录后可查看"}
+                  {validMember ? "查看跨桌历史订单" : "微信登录后可查看"}
                 </Text>
               </View>
             </View>

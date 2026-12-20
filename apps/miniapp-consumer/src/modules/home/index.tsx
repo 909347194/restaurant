@@ -3,22 +3,35 @@ import { useMemo, useState } from "react";
 import { Image, Input, Text, View } from "@tarojs/components";
 import Taro, { useDidShow, usePullDownRefresh, stopPullDownRefresh } from "@tarojs/taro";
 import { useQuery } from "@tanstack/react-query";
-import { themeColor } from "@restaurant/consumer-core";
-import { CONSUMER_THEME_PRESET_LABELS } from "@restaurant/shared";
+import {
+  CONSUMER_MEMBER_QUERY_TIMING,
+  consumerMemberQueryKeys,
+  formatMoney,
+  themeColor,
+} from "@restaurant/consumer-core";
+import {
+  CONSUMER_ORDER_STATUS_LABELS,
+  CONSUMER_THEME_PRESET_LABELS,
+} from "@restaurant/shared";
 
 import { scanAdapter } from "@/platform/scan";
 
 import { consumerApi } from "@/shared/api";
+import { formatDateTime, orderItemsSummary } from "@/shared/lib/format";
 import { toast } from "@/shared/lib/toast";
 import { parseQrContent } from "@/shared/lib/scan";
 import { useGuestStore } from "@/shared/stores/guest";
-import { useMemberStore } from "@/shared/stores/member";
+import { isMemberSessionValid, useMemberStore } from "@/shared/stores/member";
 import { PageRoot } from "@/shared/ui/page-root";
 import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
+
+import { useMemberAuth } from "@/modules/member/use-member-auth";
 
 export default function HomePage() {
   const [keyword, setKeyword] = useState("");
   const memberSession = useMemberStore((state) => state.session);
+  const validMember = isMemberSessionValid(memberSession) ? memberSession : null;
+  const { busy: authBusy, login: loginMember } = useMemberAuth();
   const currentSessionId = useGuestStore((state) => state.currentSessionId);
   const currentCredential = useGuestStore((state) =>
     state.currentSessionId ? state.credentials[state.currentSessionId] : undefined,
@@ -28,6 +41,14 @@ export default function HomePage() {
     queryKey: ["consumer-stores"],
     queryFn: () => consumerApi.listStores(),
     staleTime: 60_000,
+  });
+
+  const recentOrdersQuery = useQuery({
+    queryKey: consumerMemberQueryKeys.orders(1, 2),
+    queryFn: () => consumerApi.listMemberOrders(validMember!.token, { page: 1, pageSize: 2 }),
+    enabled: Boolean(validMember?.token),
+    staleTime: CONSUMER_MEMBER_QUERY_TIMING.ordersStaleMs,
+    retry: false,
   });
 
   const stores = storesQuery.data ?? [];
@@ -45,7 +66,10 @@ export default function HomePage() {
   });
 
   usePullDownRefresh(() => {
-    void storesQuery.refetch().finally(() => {
+    void Promise.all([
+      storesQuery.refetch(),
+      validMember ? recentOrdersQuery.refetch() : Promise.resolve(),
+    ]).finally(() => {
       void stopPullDownRefresh();
     });
   });
@@ -73,19 +97,21 @@ export default function HomePage() {
           </View>
           <View>
             <Text className="block text-[14px] font-semibold">
-              {memberSession?.nickname || "微信用户"}
+              {validMember?.nickname || "微信用户"}
             </Text>
             <Text className="block text-[11px] text-[var(--c-muted)]">
-              {memberSession ? "已登录" : "游客模式 · 扫码即可点单"}
+              {validMember ? "已登录" : "游客模式 · 扫码即可点单"}
             </Text>
           </View>
         </View>
-        {memberSession ? null : (
+        {validMember ? null : (
           <View
             className="c-press rounded-full bg-[var(--c-primary)] px-3.5 py-1.5 shadow-sm"
-            onClick={() => void Taro.switchTab({ url: "/modules/profile/index" })}
+            onClick={() => void loginMember()}
           >
-            <Text className="text-[12px] font-semibold text-[var(--c-on-primary)]">微信登录</Text>
+            <Text className="text-[12px] font-semibold text-[var(--c-on-primary)]">
+              {authBusy === "login" ? "登录中…" : "微信登录"}
+            </Text>
           </View>
         )}
       </View>
@@ -137,6 +163,74 @@ export default function HomePage() {
               进入菜单 ›
             </Text>
           </View>
+        </View>
+      ) : null}
+
+      {/* 最近订单（仅登录后展示最近 2 条，完整历史在「我的订单」） */}
+      {validMember ? (
+        <View className="px-4 pt-4">
+          <View className="mb-2 flex items-center justify-between px-1">
+            <Text className="text-[15px] font-bold">最近订单</Text>
+            <Text
+              className="c-press text-[12px] font-medium text-[var(--c-primary)]"
+              onClick={() => void Taro.navigateTo({ url: "/modules/history/index" })}
+            >
+              全部订单 ›
+            </Text>
+          </View>
+          {recentOrdersQuery.isPending ? (
+            <View className="c-card px-4 py-4">
+              <Text className="text-[12px] text-[var(--c-muted)]">正在加载最近订单…</Text>
+            </View>
+          ) : recentOrdersQuery.isError ? (
+            <View
+              className="c-card c-press px-4 py-4"
+              onClick={() => void recentOrdersQuery.refetch()}
+            >
+              <Text className="text-[12px] text-[var(--c-muted)]">
+                最近订单加载失败，点击重试
+              </Text>
+            </View>
+          ) : (recentOrdersQuery.data?.items.length ?? 0) === 0 ? (
+            <View className="c-card px-4 py-4">
+              <Text className="text-[12px] text-[var(--c-muted)]">
+                暂无历史订单，完成点单后可在这里快速查看
+              </Text>
+            </View>
+          ) : (
+            <View className="c-card overflow-hidden">
+              {(recentOrdersQuery.data?.items ?? []).map((order, index) => (
+                <View key={order.orderId}>
+                  {index > 0 ? <View className="mx-4 h-px bg-[var(--c-border)]" /> : null}
+                  <View
+                    className="c-press flex items-center justify-between gap-3 px-4 py-3.5"
+                    onClick={() => void Taro.navigateTo({ url: "/modules/history/index" })}
+                  >
+                    <View className="min-w-0 flex-1">
+                      <View className="flex items-center gap-2">
+                        <Text className="truncate text-[14px] font-semibold">
+                          {order.storeName}
+                        </Text>
+                        <Text className="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2 py-0.5 text-[10px] text-[var(--c-muted)]">
+                          {CONSUMER_ORDER_STATUS_LABELS[order.status]}
+                        </Text>
+                      </View>
+                      <Text className="mt-1 block truncate text-[12px] text-[var(--c-muted)]">
+                        {order.tableNo ? `${order.tableNo} · ` : ""}
+                        {formatDateTime(order.createdAt)}
+                      </Text>
+                      <Text className="mt-0.5 block truncate text-[12px] text-[var(--c-muted)]">
+                        {orderItemsSummary(order.items, order.itemCount)}
+                      </Text>
+                    </View>
+                    <Text className="shrink-0 text-[14px] font-bold">
+                      {formatMoney(order.netAmount)}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
       ) : null}
 

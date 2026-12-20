@@ -3,8 +3,11 @@ import { useEffect, type PropsWithChildren } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import Taro from "@tarojs/taro";
 
-import { setUnauthorizedHandler } from "@/platform";
+import { consumerMemberQueryKeys } from "@restaurant/consumer-core";
 
+import { setMemberUnauthorizedHandler, setUnauthorizedHandler } from "@/platform";
+
+import { toast } from "@/shared/lib/toast";
 import { queryClient } from "@/shared/query/client";
 
 import { useGuestStore } from "@/shared/stores/guest";
@@ -15,7 +18,8 @@ import "@/styles/index.css";
 /**
  * 应用入口：只挂全局 Provider，不包页面壳（Taro 会把每个页面渲染为独立 page）。
  * - 启动时恢复最近一次桌会话与会员态；
- * - 任意消费端接口 401：清空本地游客凭据并回到扫码页（扫码页负责提示过期）。
+ * - 游客接口 401：清空本地游客凭据并回到扫码页（扫码页负责提示过期）；
+ * - 会员接口 401：只清会员态与会员缓存，不打断当前桌会话与购物车。
  */
 function App({ children }: PropsWithChildren) {
   useEffect(() => {
@@ -27,9 +31,15 @@ function App({ children }: PropsWithChildren) {
       queryClient.clear();
       void Taro.reLaunch({ url: "/modules/scan/index?expired=1" });
     });
+    setMemberUnauthorizedHandler(() => {
+      useMemberStore.getState().clear();
+      queryClient.removeQueries({ queryKey: consumerMemberQueryKeys.all() });
+      toast("登录已过期，请重新登录");
+    });
 
     return () => {
       setUnauthorizedHandler(null);
+      setMemberUnauthorizedHandler(null);
     };
   }, []);
 

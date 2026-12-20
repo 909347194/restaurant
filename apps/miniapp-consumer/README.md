@@ -34,7 +34,7 @@ apps/miniapp-consumer
 ├── types/                      # 全局类型声明（Taro、TARO_APP_* 环境变量）
 ├── project.config.json         # 微信开发者工具项目配置
 ├── src/
-│   ├── app.tsx                 # 入口：Provider + 启动恢复游客/会员态 + 401 统一回扫码
+│   ├── app.tsx                 # 入口：Provider + 启动恢复游客/会员态 + 游客/会员 401 分流
 │   ├── app.config.ts           # 页面注册 + 3 个 Tab（首页 / 点单 / 我的）
 │   ├── platform/               # 平台适配层（页面只 import `@/platform`）
 │   │   ├── auth(.weapp).ts     #   登录取码（wx.login）
@@ -57,15 +57,16 @@ apps/miniapp-consumer
 │   ├── styles/                 # index.css（Tailwind/weapp-tailwindcss 入口）、theme.css（设计令牌）
 │   ├── assets/tabbar/          # Tab 图标资源（待补）
 │   └── modules/                # 业务模块（每个模块自带页面/组件/查询）
-│       ├── home/               # 首页 Tab：门店列表 + 扫一扫 + 当前桌会话
+│       ├── home/               # 首页 Tab：门店列表 + 扫一扫 + 当前桌会话 + 登录态 + 最近订单
 │       ├── order/              # 点单 Tab：当前桌会话入口
-│       ├── profile/            # 我的 Tab：游客/微信登录占位、当前桌会话、历史订单入口
+│       ├── profile/            # 我的 Tab：微信登录/退出登录、当前桌会话、历史订单入口
 │       ├── store/              # 门店预览（只预览与引导扫码，不直接点单）
 │       ├── scan/               # 扫码解析/选人数开台
 │       ├── menu/               # 菜单（两模板）+ components（MenuItemCard/OptionSheet）
 │       ├── cart/               # 共享购物车 / 提交订单
 │       ├── orders/             # 当前桌订单
-│       ├── history/            # 我的订单（等待 M3 会员接口）
+│       ├── history/            # 我的订单（会员跨桌历史，分页加载）
+│       ├── member/             # 会员登录/登出动作钩子（首页与「我的」共用）
 │       └── session/            # 会话查询基座（use-session-queries：query options/轮询/onShow 失效）
 ```
 
@@ -107,4 +108,5 @@ apps/miniapp-consumer
 - ✅ 工程目录、Taro 4 webpack5、Tailwind CSS 4 + weapp-tailwindcss、平台适配层、zustand 壳层 store
 - ✅ M1 主题/模板上移至 `consumer-core`；小程序 6 套主题 CSS 变量 + `useStoreTheme`
 - ✅ M2 游客点单闭环页面：首页 / 门店预览 / 扫码开台 / 点单 Tab / 菜单（两模板 + 规格弹层）/ 购物车 / 当前桌订单 / 我的 / 我的订单空态；`typecheck`/`lint`/`build:weapp` 通过，待连本地后端走通
-- ⏳ 待下一阶段：`@restaurant/ui-react` 组件库、M3 微信登录与会员历史订单接口、realtime 方案落地、Tab 图标与视觉打磨
+- ✅ M3 微信登录与会员历史订单：`Taro.login` → 登录/登出、会话内绑定与解绑（共享购物车不丢）、首页与「我的」真实登录态、最近订单、历史订单分页、会员 401 只清会员态；后端接口与迁移见 `apps/api/migrations/0035_consumer_members.sql`，微信后台需配置 `WECHAT_MINI_APPID` / `WECHAT_MINI_SECRET` 与 request 合法域名
+- ⏳ 待下一阶段：`@restaurant/ui-react` 组件库、realtime 方案落地、Tab 图标与视觉打磨；`apps/api/test/consumer-auth.test.ts` 待 PostgreSQL 环境执行
