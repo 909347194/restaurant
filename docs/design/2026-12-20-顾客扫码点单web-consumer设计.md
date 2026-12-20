@@ -887,7 +887,7 @@ CREATE TABLE payment_refunds (
 - `docs/客户端工程规范.md`：§2 共享层、§3 通用约定、§4 小程序、§7 Web。
 - `docs/组织与权限设计.md`：§4 数据范围、§9 顾客与员工账号隔离。
 - `docs/design/2026-12-19-收银端desktop设计.md`：D11 开台双入口与签名桌码/并发/幽灵会话；`docs/devlog/2026-12-20.md`：门店出单时机、退菜退款、reopen 的现状口径。
-- 代码索引：`apps/api/src/modules/session/table-qr.service.ts`、`apps/api/src/modules/session/table-session.service.ts`、`apps/api/src/modules/order/order.service.ts`、`apps/api/src/modules/order/order.print.ts`、`apps/api/src/infra/socket/socket.gateway.ts`、`packages/shared/src/constants/table-session.ts`、`packages/shared/src/constants/socket.ts`、`apps/web-management/src/modules/store/views/TableManageView.vue`（现有桌码生成）、`apps/desktop/src/modules/session/components/ScanOpenDialog.vue`（现有扫码交互）。
+- 代码索引：`apps/api/src/modules/session/table-qr.service.ts`、`apps/api/src/modules/session/table-session.service.ts`、`apps/api/src/modules/order/order.service.ts`、`apps/api/src/modules/order/order.print.ts`、`apps/api/src/infra/socket/socket.gateway.ts`、`packages/shared/src/constants/table-session.ts`、`packages/shared/src/constants/socket.ts`、`apps/web-management/src/modules/store/views/TableManageView.vue`（现有桌码生成）、`apps/desktop-cashier/src/modules/session/components/ScanOpenDialog.vue`（现有扫码交互）。
 
 ### 14.2 外部资料（仅调研参考，非代码依赖）
 
