@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * 语义色板：与 web-management / desktop-cashier 同一套词表（background/foreground/card/
+ * primary/secondary/muted/accent/destructive + 餐饮扩展 success/warning/info）。
+ * 只在这里定义变量，组件里一律写语义名，禁止写死 #hex —— 暗色模式与品牌换肤都靠这一处。
+ */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 4%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 4%;
+    --primary: 15 90% 48%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 96%;
+    --muted-foreground: 240 4% 46%;
+    --accent: 240 5% 96%;
+    --accent-foreground: 240 6% 10%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 15 90% 48%;
+    --radius: 0.75rem;
+
+    --success: 152 60% 36%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 50%;
+    --warning-foreground: 26 60% 12%;
+    --info: 217 76% 52%;
+    --info-foreground: 0 0% 100%;
+
+    --chart-1: 15 90% 48%;
+    --chart-2: 173 58% 39%;
+    --chart-3: 217 76% 52%;
+    --chart-4: 43 74% 66%;
+    --chart-5: 27 87% 57%;
+  }
+
+  .dark:root {
+    --background: 240 10% 6%;
+    --foreground: 0 0% 96%;
+    --card: 240 8% 10%;
+    --card-foreground: 0 0% 96%;
+    --popover: 240 8% 10%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 15 90% 55%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 16%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 5% 16%;
+    --muted-foreground: 240 5% 65%;
+    --accent: 240 5% 18%;
+    --accent-foreground: 0 0% 96%;
+    --destructive: 0 70% 50%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 5% 20%;
+    --input: 240 5% 20%;
+    --ring: 15 90% 55%;
+
+    --success: 152 55% 42%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 88% 56%;
+    --warning-foreground: 26 60% 10%;
+    --info: 217 70% 60%;
+    --info-foreground: 0 0% 100%;
+  }
+}
