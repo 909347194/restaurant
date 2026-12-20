@@ -20,6 +20,7 @@ apps/desktop-cashier/
 │  ├─ services/
 │  │  ├─ auth-session.ts       refresh token 唯一持有者：捕获、safeStorage 加密落盘、单飞刷新与轮换
 │  │  ├─ config-store.ts       本机配置 + 打印历史 + 已处理任务缓存（JSON 落盘）
+│  │  ├─ local-audit-store.ts  本机操作留痕（userData/local-audit.json，清缓存/重装不丢）
 │  │  └─ updater.ts            electron-updater + generic provider
 │  └─ print-bridge/            ★ 门店打印桥（常驻主进程）
 │     ├─ index.ts              PrintBridge 编排：连接/注册/重连补发/状态探测/测试打印/历史
