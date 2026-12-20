@@ -257,8 +257,10 @@ describe("排班：读取与覆盖", () => {
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.every((e) => e.employeeId === staffAId)).toBe(true);
     expect(entries.map((e) => e.workDate)).toContain("2026-12-22");
-    // staffB 的排班不会出现在 staffA 的结果里
-    expect(entries.map((e) => e.workDate)).not.toContain("2026-12-23");
+    // staffB 独有的排班不会出现在 staffA 的结果里（2026-12-26 只排给了 staffB；
+    // 注意 2026-12-23 是厨师长排给 staffA 本人的，属于本人排班，应出现）
+    expect(entries.map((e) => e.workDate)).toContain("2026-12-23");
+    expect(entries.map((e) => e.workDate)).not.toContain("2026-12-26");
   });
 
   it("门店排班视图：店长拿到在职名单 + 区间内排班；员工 403", async () => {
