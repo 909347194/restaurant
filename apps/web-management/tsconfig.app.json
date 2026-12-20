@@ -7,7 +7,11 @@
 
     /* 路径别名（TS6 起无需 baseUrl） */
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@restaurant/ui": ["../../packages/ui/src/index.ts"],
+      "@restaurant/ui/components/ui": ["../../packages/ui/src/components/ui"],
+      "@restaurant/ui/components/ui/*": ["../../packages/ui/src/components/ui/*"],
+      "@restaurant/ui/*": ["../../packages/ui/src/components/*"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue"]

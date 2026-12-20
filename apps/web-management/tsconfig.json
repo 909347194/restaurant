@@ -6,7 +6,11 @@
   ],
   "compilerOptions": {
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@restaurant/ui": ["../../packages/ui/src/index.ts"],
+      "@restaurant/ui/components/ui": ["../../packages/ui/src/components/ui"],
+      "@restaurant/ui/components/ui/*": ["../../packages/ui/src/components/ui/*"],
+      "@restaurant/ui/*": ["../../packages/ui/src/components/*"]
     }
   }
 }

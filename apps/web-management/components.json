@@ -12,7 +12,7 @@
   "aliases": {
     "components": "@/components",
     "utils": "@/shared/utils/cn",
-    "ui": "@restaurant/ui",
+    "ui": "@restaurant/ui/components/ui",
     "lib": "@/shared",
     "hooks": "@/shared/hooks"
   },
