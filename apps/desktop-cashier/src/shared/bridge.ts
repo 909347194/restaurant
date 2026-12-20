@@ -69,6 +69,7 @@ const browserFallback: DesktopApi = {
     toggleMaximize: async () => undefined,
     close: async () => undefined,
     openKds: async () => undefined,
+    openManager: async () => undefined,
   },
   audit: {
     list: () => listLocalAudit(),
