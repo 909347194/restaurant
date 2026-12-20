@@ -16,7 +16,7 @@ import {
   type ConsumerMenuItem,
 } from "@restaurant/shared";
 
-import { QuantityStepper, Sheet } from "@restaurant/ui-react";
+import { Button, QuantityStepper, Sheet } from "@restaurant/ui-react";
 
 export interface OptionSheetAddPayload {
   skuId?: string;
@@ -213,22 +213,19 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             </View>
           </View>
 
-          <View
-            className={`c-press mt-6 flex w-full items-center justify-center rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg ${
-              submitting || missingRequired || unavailable ? "opacity-50" : ""
-            }`}
+          <Button
+            className="mt-6 h-auto w-full py-3.5 text-[15px] shadow-lg"
+            disabled={submitting || missingRequired || unavailable}
             onClick={handleSubmit}
           >
-            <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-              {unavailable
-                ? item.orderableReason || "该菜品暂不可点"
-                : missingRequired
-                  ? "请选择必选项"
-                  : submitting
-                    ? "加入中…"
-                    : `加入购物车 · ${formatMoney(subtotal)}`}
-            </Text>
-          </View>
+            {unavailable
+              ? item.orderableReason || "该菜品暂不可点"
+              : missingRequired
+                ? "请选择必选项"
+                : submitting
+                  ? "加入中…"
+                  : `加入购物车 · ${formatMoney(subtotal)}`}
+          </Button>
           {unavailable ? (
             <Text className="mt-2 block text-center text-[12px] text-amber-700">
               {item.soldOut

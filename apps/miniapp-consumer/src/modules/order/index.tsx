@@ -3,6 +3,8 @@ import Taro, { useDidShow } from "@tarojs/taro";
 
 import { formatMoney, sessionOrderBlockReason, sessionStatusLabel } from "@restaurant/consumer-core";
 
+import { Button } from "@restaurant/ui-react";
+
 import { scanAdapter } from "@/platform/scan";
 
 import { parseQrContent } from "@/shared/lib/scan";
@@ -97,16 +99,14 @@ export default function OrderPage() {
           ) : null}
 
           <View className="mt-4 px-4">
-            <View
-              className="c-press flex items-center justify-center rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg"
+            <Button
+              className="h-auto w-full py-3.5 text-[15px] shadow-lg"
               onClick={() =>
                 void Taro.navigateTo({ url: `/modules/menu/index?sessionId=${session.id}` })
               }
             >
-              <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-                {orderable ? "进入菜单点单 / 继续加菜" : "查看菜单"}
-              </Text>
-            </View>
+              {orderable ? "进入菜单点单 / 继续加菜" : "查看菜单"}
+            </Button>
           </View>
 
           <View className="mt-3 grid grid-cols-2 gap-2.5 px-4">
@@ -135,12 +135,13 @@ export default function OrderPage() {
           </View>
 
           <View className="mt-4 px-4">
-            <View
-              className="c-press flex items-center justify-center rounded-full bg-[var(--c-surface)] py-3 shadow-sm"
+            <Button
+              variant="outline"
+              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[13.5px] font-medium shadow-sm"
               onClick={() => void handleScan()}
             >
-              <Text className="text-[13.5px] font-medium">扫码换桌 / 新开一桌</Text>
-            </View>
+              扫码换桌 / 新开一桌
+            </Button>
           </View>
         </>
       ) : (
@@ -154,20 +155,19 @@ export default function OrderPage() {
               <Text className="mt-2 block text-[13px] leading-relaxed text-[var(--c-muted)]">
                 扫描桌上的二维码，选择就餐人数后即可开始点单；同桌伙伴扫同一张桌码会自动进入共享购物车。
               </Text>
-              <View
-                className="c-press mt-6 w-full rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg"
+              <Button
+                className="mt-6 h-auto w-full py-3.5 text-[15px] shadow-lg"
                 onClick={() => void handleScan()}
               >
-                <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-                  扫桌台二维码
-                </Text>
-              </View>
-              <View
-                className="c-press mt-3 w-full rounded-full bg-[var(--c-surface-2)] py-3"
+                扫桌台二维码
+              </Button>
+              <Button
+                variant="secondary"
+                className="mt-3 h-auto w-full py-3 text-[13.5px] font-medium"
                 onClick={() => void Taro.switchTab({ url: "/modules/home/index" })}
               >
-                <Text className="text-[13.5px] font-medium">浏览门店列表</Text>
-              </View>
+                浏览门店列表
+              </Button>
             </View>
           </View>
 

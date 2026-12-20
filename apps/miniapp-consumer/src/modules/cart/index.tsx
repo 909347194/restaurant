@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Input, Text, Textarea, View } from "@tarojs/components";
+import { Text, Textarea, View } from "@tarojs/components";
 import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@tarojs/taro";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -22,7 +22,7 @@ import {
 
 import { consumerApi } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
-import { QuantityStepper, Sheet } from "@restaurant/ui-react";
+import { Badge, Button, Input, QuantityStepper, Sheet } from "@restaurant/ui-react";
 
 import { PageRoot } from "@/shared/ui/page-root";
 
@@ -290,12 +290,9 @@ export default function CartPage() {
             <Text className="mt-1 block text-[13px] text-[var(--c-muted)]">
               去菜单挑几道喜欢的菜吧
             </Text>
-            <View
-              className="c-press mt-5 rounded-full bg-[var(--c-primary)] px-6 py-2.5"
-              onClick={goMenu}
-            >
-              <Text className="text-[14px] font-semibold text-[var(--c-on-primary)]">去点菜</Text>
-            </View>
+            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[14px]" onClick={goMenu}>
+              去点菜
+            </Button>
           </View>
         ) : (
           <>
@@ -316,9 +313,12 @@ export default function CartPage() {
                             {item.goodsName}
                           </Text>
                           {!item.available ? (
-                            <Text className="shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-600">
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-600"
+                            >
                               {item.unavailableReason || "不可点"}
-                            </Text>
+                            </Badge>
                           ) : null}
                         </View>
                         {cartItemSummary(item) ? (
@@ -332,16 +332,17 @@ export default function CartPage() {
                           </Text>
                         ) : null}
                       </View>
-                      <View
-                        className={`c-press flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[15px] ${
-                          busy ? "opacity-40" : ""
-                        }`}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0 text-[15px] text-muted-foreground"
+                        disabled={busy}
                         onClick={() => {
                           if (!busy) removeItem(item.id);
                         }}
                       >
-                        <Text className="text-[var(--c-muted)]">🗑</Text>
-                      </View>
+                        🗑
+                      </Button>
                     </View>
 
                     {/* 行备注编辑 */}
@@ -358,16 +359,15 @@ export default function CartPage() {
                           }
                           onConfirm={() => saveRemark(item.id)}
                           placeholder="口味备注（选填）"
-                          className="min-w-0 flex-1 rounded-xl bg-[var(--c-surface-2)] px-3 py-2 text-[13px]"
+                          className="h-auto min-w-0 flex-1 rounded-xl border-0 bg-[var(--c-surface-2)] px-3 py-2 text-[13px]"
                         />
-                        <View
-                          className="c-press shrink-0 rounded-xl bg-[var(--c-primary)] px-3.5 py-2"
+                        <Button
+                          size="sm"
+                          className="h-auto shrink-0 rounded-xl px-3.5 py-2 text-[12.5px]"
                           onClick={() => saveRemark(item.id)}
                         >
-                          <Text className="text-[12.5px] font-semibold text-[var(--c-on-primary)]">
-                            保存
-                          </Text>
-                        </View>
+                          保存
+                        </Button>
                       </View>
                     ) : null}
 
@@ -382,14 +382,14 @@ export default function CartPage() {
                       </View>
                       <View className="flex items-center gap-2">
                         {editingId !== item.id ? (
-                          <View
-                            className="c-press rounded-full bg-[var(--c-surface-2)] px-2.5 py-1.5"
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="h-auto px-2.5 py-1.5 text-[11.5px] font-normal text-muted-foreground"
                             onClick={() => startEditRemark(item.id, item.remark)}
                           >
-                            <Text className="text-[11.5px] text-[var(--c-muted)]">
-                              {item.remark ? "改备注" : "加备注"}
-                            </Text>
-                          </View>
+                            {item.remark ? "改备注" : "加备注"}
+                          </Button>
                         ) : null}
                         <QuantityStepper
                           value={item.quantity}
@@ -425,9 +425,13 @@ export default function CartPage() {
               />
             </View>
 
-            <View className="c-press mt-4 flex items-center justify-center rounded-full bg-[var(--c-surface)] py-2.5 shadow-sm" onClick={() => setClearConfirmOpen(true)}>
-              <Text className="text-[12.5px] font-medium text-[var(--c-muted)]">清空购物车</Text>
-            </View>
+            <Button
+              variant="outline"
+              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-2.5 text-[12.5px] font-medium text-muted-foreground shadow-sm"
+              onClick={() => setClearConfirmOpen(true)}
+            >
+              清空购物车
+            </Button>
           </>
         )}
       </View>
@@ -443,26 +447,22 @@ export default function CartPage() {
               合计 {formatMoney(cart.totalAmount)}
             </Text>
           </View>
-          <View
-            className={`c-press flex w-full items-center justify-center rounded-full py-3.5 shadow-lg ${
-              showSubmitDisabled
-                ? "bg-[var(--c-surface-2)] text-[var(--c-muted)] opacity-45"
-                : "bg-[var(--c-primary)] text-[var(--c-on-primary)]"
-            }`}
+          <Button
+            variant={showSubmitDisabled ? "secondary" : "default"}
+            className="h-auto w-full py-3.5 text-[15px] shadow-lg"
+            disabled={showSubmitDisabled}
             onClick={() => {
               if (!showSubmitDisabled) void submit();
             }}
           >
-            <Text className="text-[15px] font-semibold">
-              {submitting
-                ? "正在提交…"
-                : !canOrder
-                  ? blockReason || "当前暂不可下单"
-                  : cart.hasUnavailable
-                    ? "请先移除不可点菜品"
-                    : "提交订单"}
-            </Text>
-          </View>
+            {submitting
+              ? "正在提交…"
+              : !canOrder
+                ? blockReason || "当前暂不可下单"
+                : cart.hasUnavailable
+                  ? "请先移除不可点菜品"
+                  : "提交订单"}
+          </Button>
         </View>
       ) : null}
 
@@ -478,24 +478,24 @@ export default function CartPage() {
             件），同行的伙伴也会同步看到清空结果。
           </Text>
           <View className="mt-5 grid grid-cols-2 gap-2.5">
-            <View
-              className="c-press flex items-center justify-center rounded-full bg-[var(--c-surface-2)] py-3"
+            <Button
+              variant="secondary"
+              className="h-auto w-full py-3 text-[14px] font-medium"
               onClick={() => setClearConfirmOpen(false)}
             >
-              <Text className="text-[14px] font-medium">取消</Text>
-            </View>
-            <View
-              className={`c-press flex items-center justify-center rounded-full bg-red-600 py-3 shadow-md ${
-                clearing ? "opacity-50" : ""
-              }`}
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              className="h-auto w-full py-3 text-[14px] shadow-md"
+              loading={clearing}
+              disabled={clearing}
               onClick={() => {
                 if (!clearing) void clearCart();
               }}
             >
-              <Text className="text-[14px] font-semibold text-white">
-                {clearing ? "清空中…" : "确认清空"}
-              </Text>
-            </View>
+              {clearing ? "清空中…" : "确认清空"}
+            </Button>
           </View>
         </View>
       </Sheet>

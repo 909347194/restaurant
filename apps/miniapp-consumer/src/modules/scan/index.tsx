@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { Input, Text, View } from "@tarojs/components";
+import { Text, View } from "@tarojs/components";
 import Taro, { useRouter } from "@tarojs/taro";
 import { ConsumerApiError, qrResolveErrorCopy, readableOn, themeColor } from "@restaurant/consumer-core";
 import {
@@ -9,6 +9,8 @@ import {
   type ConsumerStorePublic,
   type ConsumerTablePublic,
 } from "@restaurant/shared";
+
+import { Button, Input } from "@restaurant/ui-react";
 
 import { scanAdapter } from "@/platform/scan";
 import { themeAdapter } from "@/platform/theme";
@@ -170,12 +172,14 @@ export default function ScanPage() {
     >
       {/* 顶部返回条 */}
       <View className="flex h-12 items-center justify-between pt-1">
-        <View
-          className="c-press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+        <Button
+          variant="secondary"
+          size="icon"
+          className="h-9 w-9 bg-[var(--c-surface)] text-[17px] shadow-sm"
           onClick={goHome}
         >
-          <Text className="text-[17px]">‹</Text>
-        </View>
+          ‹
+        </Button>
         <Text className="text-[15px] font-semibold">扫码点单</Text>
         <View className="h-9 w-9" />
       </View>
@@ -193,20 +197,19 @@ export default function ScanPage() {
               ? "本次用餐凭证已失效，请重新扫描桌上二维码进入点单。"
               : "使用手机相机或微信扫一扫，扫描桌台上的专属二维码即可开始点单。"}
           </Text>
-          <View
-            className="c-press mt-7 w-full max-w-[280px] rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg"
+          <Button
+            className="mt-7 h-auto w-full max-w-[280px] py-3.5 text-[15px] shadow-lg"
             onClick={() => void handleScan()}
           >
-            <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-              扫桌台二维码
-            </Text>
-          </View>
-          <View
-            className="c-press mt-3 w-full max-w-[280px] rounded-full bg-[var(--c-surface)] py-3 shadow-sm"
+            扫桌台二维码
+          </Button>
+          <Button
+            variant="outline"
+            className="mt-3 h-auto w-full max-w-[280px] border-0 bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm"
             onClick={goHome}
           >
-            <Text className="text-[14px] font-medium">返回选择门店</Text>
-          </View>
+            返回选择门店
+          </Button>
           <Text className="mt-4 text-[12px] text-[var(--c-muted)]">遇到问题请联系门店服务员</Text>
         </View>
       ) : stage === "resolving" || stage === "idle" ? (
@@ -241,32 +244,33 @@ export default function ScanPage() {
           </Text>
 
           <View className="mt-5 grid grid-cols-4 gap-2.5">
-            {QUICK_PARTY_SIZES.map((size) => (
-              <View
-                key={size}
-                className={`c-press flex h-14 items-center justify-center rounded-2xl text-[16px] font-semibold ${
-                  !useCustomParty && partySize === size
-                    ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md"
-                    : "bg-[var(--c-surface)] shadow-sm"
-                }`}
-                onClick={() => {
-                  setUseCustomParty(false);
-                  setPartySize(size);
-                }}
-              >
-                <Text>{size}人</Text>
-              </View>
-            ))}
-            <View
-              className={`c-press col-span-4 flex h-12 items-center justify-center rounded-2xl text-[14px] font-medium ${
-                useCustomParty
-                  ? "bg-[var(--c-primary)] text-[var(--c-on-primary)]"
-                  : "bg-[var(--c-surface)] shadow-sm"
+            {QUICK_PARTY_SIZES.map((size) => {
+              const selected = !useCustomParty && partySize === size;
+              return (
+                <Button
+                  key={size}
+                  variant={selected ? "default" : "outline"}
+                  className={`h-14 rounded-2xl px-0 text-[16px] font-semibold ${
+                    selected ? "shadow-md" : "border-0 bg-[var(--c-surface)] shadow-sm"
+                  }`}
+                  onClick={() => {
+                    setUseCustomParty(false);
+                    setPartySize(size);
+                  }}
+                >
+                  {size}人
+                </Button>
+              );
+            })}
+            <Button
+              variant={useCustomParty ? "default" : "outline"}
+              className={`col-span-4 h-12 rounded-2xl text-[14px] font-medium ${
+                useCustomParty ? "" : "border-0 bg-[var(--c-surface)] shadow-sm"
               }`}
               onClick={() => setUseCustomParty(true)}
             >
-              <Text>{useCustomParty ? "其他人数" : "12 人以上 / 其他人数"}</Text>
-            </View>
+              {useCustomParty ? "其他人数" : "12 人以上 / 其他人数"}
+            </Button>
           </View>
 
           {useCustomParty ? (
@@ -276,7 +280,7 @@ export default function ScanPage() {
                 value={customParty}
                 onInput={(event) => setCustomParty(event.detail.value)}
                 placeholder="输入人数"
-                className="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px]"
+                className="h-auto w-full rounded-xl border-0 bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px]"
               />
               <Text className="shrink-0 pr-1 text-[13px] text-[var(--c-muted)]">
                 人（最多 {TABLE_SESSION_PARTY_SIZE_MAX} 人）
@@ -285,16 +289,13 @@ export default function ScanPage() {
           ) : null}
 
           <View className="mt-auto pt-8 pb-4">
-            <View
-              className={`c-press flex w-full items-center justify-center rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg ${
-                submitting || effectivePartySize === null ? "opacity-40" : ""
-              }`}
+            <Button
+              className="h-auto w-full py-3.5 text-[15px] shadow-lg"
+              disabled={submitting || effectivePartySize === null}
               onClick={confirmParty}
             >
-              <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-                {submitting ? "正在进入…" : "开始点单"}
-              </Text>
-            </View>
+              {submitting ? "正在进入…" : "开始点单"}
+            </Button>
           </View>
         </View>
       ) : (
@@ -312,29 +313,30 @@ export default function ScanPage() {
             </Text>
           ) : null}
           <View className="mt-8 flex w-full max-w-[280px] flex-col gap-2.5">
-            <View
-              className="c-press flex w-full items-center justify-center rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg"
+            <Button
+              className="h-auto w-full py-3.5 text-[15px] shadow-lg"
+              disabled={submitting}
               onClick={() => {
                 if (qrParams) void resolve(qrParams, lastPartySizeRef.current);
                 else void handleScan();
               }}
             >
-              <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-                {submitting ? "正在重试…" : "重试"}
-              </Text>
-            </View>
-            <View
-              className="c-press flex w-full items-center justify-center rounded-full bg-[var(--c-surface)] py-3 shadow-sm"
+              {submitting ? "正在重试…" : "重试"}
+            </Button>
+            <Button
+              variant="outline"
+              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm"
               onClick={() => void handleScan()}
             >
-              <Text className="text-[14px] font-medium">重新扫码</Text>
-            </View>
-            <View
-              className="c-press flex w-full items-center justify-center rounded-full bg-[var(--c-surface)] py-3 shadow-sm"
+              重新扫码
+            </Button>
+            <Button
+              variant="outline"
+              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm"
               onClick={goHome}
             >
-              <Text className="text-[14px] font-medium">返回首页</Text>
-            </View>
+              返回首页
+            </Button>
           </View>
         </View>
       )}

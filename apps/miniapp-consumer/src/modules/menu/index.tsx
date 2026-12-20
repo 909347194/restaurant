@@ -18,6 +18,8 @@ import {
 } from "@restaurant/consumer-core";
 import type { ConsumerCart, ConsumerMenuItem } from "@restaurant/shared";
 
+import { Button } from "@restaurant/ui-react";
+
 import { storageAdapter } from "@/platform/storage";
 
 import { consumerApi } from "@/shared/api";
@@ -350,20 +352,22 @@ export default function MenuPage() {
           </View>
         </View>
         <View className="flex shrink-0 items-center gap-2">
-          <View
-            className="c-press rounded-full bg-[var(--c-surface)] px-3 py-1.5 shadow-sm"
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[12px] font-semibold shadow-sm"
             onClick={goOrders}
           >
-            <Text className="text-[12px] font-semibold">
-              本桌订单{session.orders.length > 0 ? ` ${session.orders.length}` : ""}
-            </Text>
-          </View>
-          <View
-            className="c-press flex h-8 w-8 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+            本桌订单{session.orders.length > 0 ? ` ${session.orders.length}` : ""}
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-8 w-8 border-0 bg-[var(--c-surface)] text-[14px] text-muted-foreground shadow-sm"
             onClick={refreshAll}
           >
-            <Text className="text-[14px] text-[var(--c-muted)]">↻</Text>
-          </View>
+            ↻
+          </Button>
         </View>
       </View>
 

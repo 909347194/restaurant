@@ -9,6 +9,7 @@ import {
   formatMoney,
 } from "@restaurant/consumer-core";
 import { CONSUMER_ORDER_STATUS_LABELS } from "@restaurant/shared";
+import { Badge, Button } from "@restaurant/ui-react";
 
 import { consumerApi } from "@/shared/api";
 import { formatDateTime, orderItemsSummary } from "@/shared/lib/format";
@@ -146,13 +147,14 @@ export default function HistoryPage() {
                       {formatDateTime(order.createdAt)}
                     </Text>
                   </View>
-                  <Text
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                  <Badge
+                    variant="secondary"
+                    className={`shrink-0 px-2.5 py-1 text-[11px] font-medium ${
                       STATUS_STYLE[order.status] ?? "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
                     }`}
                   >
                     {CONSUMER_ORDER_STATUS_LABELS[order.status]}
-                  </Text>
+                  </Badge>
                 </View>
 
                 <View className="mt-3 rounded-2xl bg-[var(--c-surface-2)] px-3 py-2.5">
@@ -185,16 +187,16 @@ export default function HistoryPage() {
           </View>
 
           {ordersQuery.hasNextPage ? (
-            <View
-              className="c-press mt-4 flex items-center justify-center rounded-full bg-[var(--c-surface)] py-3 shadow-sm"
+            <Button
+              variant="outline"
+              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[13px] font-medium shadow-sm"
+              loading={ordersQuery.isFetchingNextPage}
               onClick={() => {
                 if (!ordersQuery.isFetchingNextPage) void ordersQuery.fetchNextPage();
               }}
             >
-              <Text className="text-[13px] font-medium text-[var(--c-text)]">
-                {ordersQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
-              </Text>
-            </View>
+              {ordersQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
+            </Button>
           ) : (
             <Text className="mt-4 block text-center text-[11px] text-[var(--c-muted)]">
               已显示全部订单

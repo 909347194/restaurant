@@ -1,6 +1,7 @@
 import { Image, Text, View } from "@tarojs/components";
 
 import { formatMoney, menuItemFromPrice } from "@restaurant/consumer-core";
+import { Badge, Button } from "@restaurant/ui-react";
 import type { ConsumerMenuItem } from "@restaurant/shared";
 
 interface MenuItemCardProps {
@@ -31,28 +32,25 @@ export function MenuItemCard({
   const showAddButton = item.orderable;
 
   const addButton = showAddButton ? (
-    <View
-      className={`c-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md ${
-        adding || disabled ? "opacity-60" : ""
-      }`}
+    <Button
+      size="icon"
+      className="h-9 w-9 shrink-0 text-[20px] shadow-md"
+      loading={adding}
+      disabled={disabled}
       onClick={(event) => {
         event.stopPropagation?.();
-        if (adding || disabled) return;
         onAdd();
       }}
     >
-      {adding ? (
-        <View className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-      ) : (
-        <Text className="text-[20px] leading-none">+</Text>
-      )}
-    </View>
+      +
+    </Button>
   ) : (
-    <View className="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2.5 py-1">
-      <Text className="text-[10.5px] font-medium text-[var(--c-muted)]">
-        {item.soldOut ? "已售罄" : item.orderableReason || "暂不可点"}
-      </Text>
-    </View>
+    <Badge
+      variant="secondary"
+      className="shrink-0 px-2.5 py-1 text-[10.5px] font-medium text-muted-foreground"
+    >
+      {item.soldOut ? "已售罄" : item.orderableReason || "暂不可点"}
+    </Badge>
   );
 
   if (variant === "tile") {

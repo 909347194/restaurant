@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { readableOn, themeColor } from "@restaurant/consumer-core";
 import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESET_LABELS } from "@restaurant/shared";
 
+import { Badge, Button } from "@restaurant/ui-react";
+
 import { themeAdapter } from "@/platform/theme";
 
 import { consumerApi } from "@/shared/api";
@@ -101,12 +103,12 @@ export default function StorePreviewPage() {
                     </Text>
                   ) : null}
                   <View className="mt-2 flex flex-wrap gap-1.5">
-                    <Text className="rounded-full bg-white/70 px-2.5 py-0.5 text-[11px] font-medium">
+                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[11px] font-medium">
                       {CONSUMER_THEME_PRESET_LABELS[store.themePreset]}风格
-                    </Text>
-                    <Text className="rounded-full bg-white/70 px-2.5 py-0.5 text-[11px] font-medium">
+                    </Badge>
+                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[11px] font-medium">
                       {CONSUMER_TEMPLATE_LABELS[store.templateKey]}
-                    </Text>
+                    </Badge>
                   </View>
                 </View>
               </View>
@@ -146,12 +148,13 @@ export default function StorePreviewPage() {
                 ) : null}
               </View>
               {store.phone ? (
-                <View
-                  className="c-press mt-4 flex items-center justify-center rounded-full bg-[var(--c-surface-2)] py-2.5"
+                <Button
+                  variant="secondary"
+                  className="mt-4 h-auto w-full py-2.5 text-[13px] font-semibold"
                   onClick={() => void Taro.makePhoneCall({ phoneNumber: store.phone as string })}
                 >
-                  <Text className="text-[13px] font-semibold text-[var(--c-text)]">致电门店</Text>
-                </View>
+                  致电门店
+                </Button>
               ) : null}
             </View>
           </View>
@@ -180,30 +183,28 @@ export default function StorePreviewPage() {
           {/* 底部操作条：没有桌台上下文时不能直接进入点单，只能扫码 */}
           <View className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--c-border)] bg-[var(--c-surface)]/95 px-4 pb-5 pt-3 backdrop-blur">
             {store.orderingEnabled ? (
-              <View
-                className="c-press flex items-center justify-center rounded-full bg-[var(--c-primary)] py-3"
-                onClick={handleScan}
-              >
-                <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">
-                  扫码点单 · 扫描桌台二维码
-                </Text>
-              </View>
+              <Button className="h-auto w-full py-3 text-[15px]" onClick={handleScan}>
+                扫码点单 · 扫描桌台二维码
+              </Button>
             ) : (
-              <View className="flex items-center justify-center rounded-full bg-[var(--c-surface-2)] py-3">
-                <Text className="text-[14px] font-semibold text-[var(--c-muted)]">
-                  本店暂未开放扫码点单
-                </Text>
-              </View>
+              <Button
+                variant="secondary"
+                disabled
+                className="h-auto w-full py-3 text-[14px] font-semibold"
+              >
+                本店暂未开放扫码点单
+              </Button>
             )}
-            <View
-              className="c-press mt-2 flex items-center justify-center py-1"
+            <Button
+              variant="ghost"
+              className="mt-2 h-auto w-full py-1 text-[12px] font-normal text-muted-foreground"
               onClick={() => {
                 if (store.phone) void Taro.makePhoneCall({ phoneNumber: store.phone });
                 else toast("该门店暂未提供联系电话");
               }}
             >
-              <Text className="text-[12px] text-[var(--c-muted)]">联系门店 · 到店咨询</Text>
-            </View>
+              联系门店 · 到店咨询
+            </Button>
           </View>
         </>
       )}

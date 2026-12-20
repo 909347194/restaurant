@@ -19,6 +19,8 @@ import {
   type PaymentMethod,
 } from "@restaurant/shared";
 
+import { Button } from "@restaurant/ui-react";
+
 import { PageRoot } from "@/shared/ui/page-root";
 import { ErrorView, LoadingView } from "@/shared/ui/states";
 
@@ -210,16 +212,17 @@ export default function OrdersPage() {
       <View className="mt-5 px-4">
         <View className="mb-3 flex items-center justify-between px-1">
           <Text className="text-[16px] font-bold">订单明细</Text>
-          <View
-            className={`c-press rounded-full bg-[var(--c-surface)] px-3 py-1.5 shadow-sm ${
-              refreshing ? "opacity-50" : ""
-            }`}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[12px] font-medium text-muted-foreground shadow-sm"
+            disabled={refreshing}
             onClick={() => {
               if (!refreshing) void refresh();
             }}
           >
-            <Text className="text-[12px] font-medium text-[var(--c-muted)]">刷新</Text>
-          </View>
+            刷新
+          </Button>
         </View>
 
         {orders.length === 0 ? (
@@ -231,12 +234,9 @@ export default function OrdersPage() {
             <Text className="mt-1 block text-[13px] text-[var(--c-muted)]">
               选好菜品并提交后，订单会显示在这里
             </Text>
-            <View
-              className="c-press mt-5 rounded-full bg-[var(--c-primary)] px-6 py-2.5"
-              onClick={goMenu}
-            >
-              <Text className="text-[14px] font-semibold text-[var(--c-on-primary)]">去点菜</Text>
-            </View>
+            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[14px]" onClick={goMenu}>
+              去点菜
+            </Button>
           </View>
         ) : (
           <View className="flex flex-col gap-3">
@@ -379,29 +379,24 @@ export default function OrdersPage() {
       {/* 底部操作 */}
       <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 pb-5 pt-3">
         {orderable ? (
-          <View
-            className="c-press flex w-full items-center justify-center rounded-full bg-[var(--c-primary)] py-3.5 shadow-lg"
-            onClick={goMenu}
-          >
-            <Text className="text-[15px] font-semibold text-[var(--c-on-primary)]">继续加菜</Text>
-          </View>
+          <Button className="h-auto w-full py-3.5 text-[15px] shadow-lg" onClick={goMenu}>
+            继续加菜
+          </Button>
         ) : (
-          <View
-            className={`flex w-full items-center justify-center rounded-full bg-[var(--c-surface-2)] py-3.5 ${
-              refreshing ? "opacity-60" : ""
-            }`}
+          <Button
+            variant="secondary"
+            className="h-auto w-full py-3.5 text-[14px] font-semibold"
+            disabled={refreshing}
             onClick={() => {
               if (!refreshing) void refresh();
             }}
           >
-            <Text className="text-[14px] font-semibold text-[var(--c-muted)]">
-              {session.status === "SETTLED"
-                ? "已结账待清台"
-                : session.status === "OPEN"
-                  ? "暂停接单中"
-                  : "本次用餐已结束"}
-            </Text>
-          </View>
+            {session.status === "SETTLED"
+              ? "已结账待清台"
+              : session.status === "OPEN"
+                ? "暂停接单中"
+                : "本次用餐已结束"}
+          </Button>
         )}
       </View>
     </PageRoot>
