@@ -6,6 +6,7 @@ import {
   createEmployeeSchema,
   listEmployeesQuerySchema,
   resetPasswordSchema,
+  setEmployeePermissionsSchema,
   setFundPinSchema,
   updateEmployeeSchema,
 } from "./employee.schema.js";
@@ -15,8 +16,10 @@ import {
   disableEmployee,
   enableEmployee,
   getEmployee,
+  getEmployeePermissions,
   listEmployees,
   resetEmployeePassword,
+  setEmployeePermissions,
   setFundPin,
   updateEmployee,
 } from "./employee.service.js";
@@ -46,8 +49,21 @@ export async function getEmployeeHandler(req: Request, res: Response): Promise<v
 
 export async function updateEmployeeHandler(req: Request, res: Response): Promise<void> {
   const input = updateEmployeeSchema.parse(req.body);
-  const profile = await updateEmployee(String(req.params.id), input);
+  // 传操作人：service 用它拦「移除自己的超管角色 / 改自己的权限例外」这类自锁操作
+  const profile = await updateEmployee(String(req.params.id), input, currentEmployeeId());
   success(res, profile);
+}
+
+/** 员工权限明细：角色基线 + 账号例外 + 合并后的生效集合 */
+export async function getEmployeePermissionsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getEmployeePermissions(String(req.params.id)));
+}
+
+/** 覆盖式保存账号级权限例外（独立「权限」弹窗） */
+export async function setEmployeePermissionsHandler(req: Request, res: Response): Promise<void> {
+  const input = setEmployeePermissionsSchema.parse(req.body);
+  const result = await setEmployeePermissions(String(req.params.id), input, currentEmployeeId());
+  success(res, result);
 }
 
 export async function disableEmployeeHandler(req: Request, res: Response): Promise<void> {

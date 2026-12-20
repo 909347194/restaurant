@@ -6,10 +6,12 @@ export {
   resetPasswordSchema,
   changePasswordSchema,
   setFundPinSchema,
+  setEmployeePermissionsSchema,
   type CreateEmployeeInput,
   type UpdateEmployeeInput,
   type ListEmployeesQuery,
   type ResetPasswordInput,
   type ChangePasswordInput,
   type SetFundPinInput,
+  type SetEmployeePermissionsInput,
 } from "@restaurant/shared";

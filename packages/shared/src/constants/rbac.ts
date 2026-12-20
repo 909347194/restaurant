@@ -200,6 +200,35 @@ export function effectivePermissionsOf(role: RoleCode): Set<PermissionCode> {
 }
 
 /**
+ * 账号级权限例外：不可以委派给个人的权限码（只能由角色提供）。
+ *
+ * `employee:manage` 是建号/改角色/改权限的入口——一旦能委派给别人，
+ * 对方就能建一个超管账号完成彻底提权，等价于把超管权限本身发出去。
+ * 因此它只能来自 SUPER_ADMIN 角色，不能出现在 grants 里（revokes 由「超管不配例外」规则覆盖）。
+ */
+export const NON_DELEGABLE_PERMISSIONS: readonly PermissionCode[] = [PERMISSIONS.EMPLOYEE_MANAGE];
+
+/**
+ * 合并「角色基线 + 账号例外」，得到该账号的有效权限集。
+ *
+ * 规则：`(base ∪ grants) − revokes`。收回后置——即使脏数据里同一码既给又收，
+ * 也以「收回」为准（fail-close，宁可少给不可多给）。
+ *
+ * 前后端共用同一函数：前端用它实时预览「保存后会怎样」，后端用它计算真实
+ * `ctx.permissions`，杜绝预览与生效漂移。
+ */
+export function applyPermissionOverrides(
+  base: Iterable<string>,
+  grants: readonly string[] = [],
+  revokes: readonly string[] = [],
+): Set<string> {
+  const result = new Set<string>(base);
+  for (const permission of grants) result.add(permission);
+  for (const permission of revokes) result.delete(permission);
+  return result;
+}
+
+/**
  * 权限码展示口径：中文名与所属能力分组（配置界面用，不参与鉴权）。
  * 与 PERMISSIONS 同步维护；分组按「能力域 × 作用端」划分，仅用于表格行分组展示。
  */
@@ -232,10 +261,61 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
 
 /** 权限分组：按能力域归类（配置界面行分组的依据，顺序即展示顺序）。 */
 export const PERMISSION_GROUPS = [
-  { key: "hq", label: "总部配置", permissions: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.STORE_CONFIG_WRITE] },
-  { key: "finance", label: "财务与报表", permissions: [PERMISSIONS.PAYROLL_READ, PERMISSIONS.ORDER_ADJUST_WRITE, PERMISSIONS.REPORT_SALES_READ, PERMISSIONS.REPORT_FUNDS_READ, PERMISSIONS.REPORT_COST_READ] },
-  { key: "stock", label: "库存与采购", permissions: [PERMISSIONS.STOCK_PURCHASE_READ, PERMISSIONS.STOCK_PURCHASE_WRITE, PERMISSIONS.STOCK_ADJUST_WRITE] },
-  { key: "store", label: "门店经营", permissions: [PERMISSIONS.MENU_STORE_WRITE, PERMISSIONS.MENU_PRICE_WRITE, PERMISSIONS.TABLE_CONFIG_WRITE, PERMISSIONS.PRINT_MANAGE, PERMISSIONS.SETTLEMENT_LOCK, PERMISSIONS.SETTLEMENT_READ, PERMISSIONS.KDS_ACCESS] },
-  { key: "pos", label: "收银台操作", permissions: [PERMISSIONS.POS_FLOOR_WRITE, PERMISSIONS.POS_CASHIER_WRITE, PERMISSIONS.POS_DASHBOARD_READ, PERMISSIONS.POS_SHIFT_READ] },
-  { key: "fund", label: "资金敏感操作", permissions: [PERMISSIONS.POS_REFUND_WRITE, PERMISSIONS.POS_VOID_WRITE, PERMISSIONS.POS_DAILY_WRITE] },
+  {
+    key: "hq",
+    label: "总部配置",
+    permissions: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.STORE_CONFIG_WRITE],
+  },
+  {
+    key: "finance",
+    label: "财务与报表",
+    permissions: [
+      PERMISSIONS.PAYROLL_READ,
+      PERMISSIONS.ORDER_ADJUST_WRITE,
+      PERMISSIONS.REPORT_SALES_READ,
+      PERMISSIONS.REPORT_FUNDS_READ,
+      PERMISSIONS.REPORT_COST_READ,
+    ],
+  },
+  {
+    key: "stock",
+    label: "库存与采购",
+    permissions: [
+      PERMISSIONS.STOCK_PURCHASE_READ,
+      PERMISSIONS.STOCK_PURCHASE_WRITE,
+      PERMISSIONS.STOCK_ADJUST_WRITE,
+    ],
+  },
+  {
+    key: "store",
+    label: "门店经营",
+    permissions: [
+      PERMISSIONS.MENU_STORE_WRITE,
+      PERMISSIONS.MENU_PRICE_WRITE,
+      PERMISSIONS.TABLE_CONFIG_WRITE,
+      PERMISSIONS.PRINT_MANAGE,
+      PERMISSIONS.SETTLEMENT_LOCK,
+      PERMISSIONS.SETTLEMENT_READ,
+      PERMISSIONS.KDS_ACCESS,
+    ],
+  },
+  {
+    key: "pos",
+    label: "收银台操作",
+    permissions: [
+      PERMISSIONS.POS_FLOOR_WRITE,
+      PERMISSIONS.POS_CASHIER_WRITE,
+      PERMISSIONS.POS_DASHBOARD_READ,
+      PERMISSIONS.POS_SHIFT_READ,
+    ],
+  },
+  {
+    key: "fund",
+    label: "资金敏感操作",
+    permissions: [
+      PERMISSIONS.POS_REFUND_WRITE,
+      PERMISSIONS.POS_VOID_WRITE,
+      PERMISSIONS.POS_DAILY_WRITE,
+    ],
+  },
 ] as const;

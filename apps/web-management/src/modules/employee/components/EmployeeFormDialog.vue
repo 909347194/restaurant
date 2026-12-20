@@ -4,11 +4,11 @@
  * 校验复用 @restaurant/shared 的 createEmployeeSchema / updateEmployeeSchema；
  * 弹窗只做「表单值 → 契约值」的 UI 适配（空串转 null、数字串转 number）。
  */
-import { computed, ref, watch } from 'vue'
-import { useQuery, useQueryClient, useMutation } from '@tanstack/vue-query'
-import { useForm } from 'vee-validate'
-import { toTypedSchema } from '@vee-validate/zod'
-import { z } from 'zod'
+import { computed, ref, watch } from "vue";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/vue-query";
+import { useForm } from "vee-validate";
+import { toTypedSchema } from "@vee-validate/zod";
+import { z } from "zod";
 import {
   GENDERS,
   HQ_ROLE_CODES,
@@ -21,45 +21,91 @@ import {
   type CreateEmployeeInput,
   type EmployeeProfile,
   type Gender,
+  type PermissionCode,
   type RoleCode,
   type UpdateEmployeeInput,
-} from '@restaurant/shared'
-import { employeeApi } from '../api/employee.api'
-import { storeApi } from '../../store/api/store.api'
+} from "@restaurant/shared";
+import { employeeApi } from "../api/employee.api";
+import { permissionApi } from "../../permission/api/permission.api";
+import { storeApi } from "../../store/api/store.api";
+import PermissionEditor from "./PermissionEditor.vue";
 
 const props = defineProps<{
-  open: boolean
+  open: boolean;
   /** 传入则为编辑模式，否则为新建 */
-  employee?: EmployeeProfile | null
-}>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+  employee?: EmployeeProfile | null;
+}>();
+const emit = defineEmits<{ close: []; saved: [] }>();
 
-const isEdit = computed(() => Boolean(props.employee))
-const submitError = ref('')
+const isEdit = computed(() => Boolean(props.employee));
+const submitError = ref("");
 /** 仅在用户点击保存后展示字段校验错误，避免切换角色时整表错误提前跳出 */
-const attempted = ref(false)
-const queryClient = useQueryClient()
+const attempted = ref(false);
+const queryClient = useQueryClient();
 
 /** 财务指定门店范围（独立于 vee-validate 表单，提交时合并进契约值） */
-const scopeStoreIds = ref<string[]>([])
-const storesQuery = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const activeStores = computed(() => (storesQuery.data.value ?? []).filter((s) => s.status === 'ACTIVE'))
-const isFinance = computed(() => (roles.value ?? []).includes(ROLE_CODES.FINANCE))
-const isSuperAdmin = computed(() => (roles.value ?? []).includes(ROLE_CODES.SUPER_ADMIN))
+const scopeStoreIds = ref<string[]>([]);
+const storesQuery = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
+const activeStores = computed(() =>
+  (storesQuery.data.value ?? []).filter((s) => s.status === "ACTIVE"),
+);
+const isFinance = computed(() => (roles.value ?? []).includes(ROLE_CODES.FINANCE));
+const isSuperAdmin = computed(() => (roles.value ?? []).includes(ROLE_CODES.SUPER_ADMIN));
+
+/**
+ * 账号级权限例外：默认「按角色」，切到「自定义」才写例外。
+ * 角色基线由服务端按当前角色实时算（与鉴权同一份配置），不信任前端静态矩阵。
+ */
+const overrideMode = ref<"role" | "custom">("role");
+const permissionGrants = ref<PermissionCode[]>([]);
+const permissionRevokes = ref<PermissionCode[]>([]);
+const rolesKey = computed(() => [...(roles.value ?? [])].sort().join(","));
+const roleBaselineQuery = useQuery({
+  queryKey: computed(() => ["role-permissions", rolesKey.value]),
+  queryFn: () => permissionApi.rolePermissions(roles.value ?? []),
+  enabled: computed(() => (roles.value?.length ?? 0) > 0),
+});
+const roleBaseline = computed(() => roleBaselineQuery.data.value?.permissions ?? []);
+/** 超管是全量角色：例外无意义且易误配，直接禁用自定义 */
+const overrideDisabled = computed(() => isSuperAdmin.value);
+
+/**
+ * 角色变了，基线也变：把已不成立的例外剪掉（授予的码现在角色自带 / 收回的码已不在基线），
+ * 免得界面上挂着「收回 −1」却什么都没收回。后端计算本身是幂等的，这里只是让配置口径干净。
+ */
+watch(roleBaseline, (baseline) => {
+  if (!roleBaselineQuery.isSuccess.value) return;
+  const base = new Set(baseline);
+  const nextGrants = permissionGrants.value.filter((p) => !base.has(p));
+  const nextRevokes = permissionRevokes.value.filter((p) => base.has(p));
+  if (nextGrants.length !== permissionGrants.value.length) permissionGrants.value = nextGrants;
+  if (nextRevokes.length !== permissionRevokes.value.length) permissionRevokes.value = nextRevokes;
+});
+
+watch(
+  overrideDisabled,
+  (disabled) => {
+    if (!disabled) return;
+    overrideMode.value = "role";
+    permissionGrants.value = [];
+    permissionRevokes.value = [];
+  },
+  { immediate: true },
+);
 /** 总部职能线（超管/财务）不绑定任何门店 */
-const isHqSelected = computed(() => (roles.value ?? []).some((r) => isHqRole(r)))
+const isHqSelected = computed(() => (roles.value ?? []).some((r) => isHqRole(r)));
 function toggleScopeStore(id: string) {
-  const cur = scopeStoreIds.value
-  scopeStoreIds.value = cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id]
+  const cur = scopeStoreIds.value;
+  scopeStoreIds.value = cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id];
 }
 
-const GENDER_LABELS: Record<Gender, string> = { MALE: '男', FEMALE: '女', UNKNOWN: '未填写' }
+const GENDER_LABELS: Record<Gender, string> = { MALE: "男", FEMALE: "女", UNKNOWN: "未填写" };
 
 /** 表单适配：空字符串转 null；月薪字符串转 number（业务规则仍由 shared schema 校验） */
 function normalizeRaw(raw: Record<string, unknown>): Record<string, unknown> {
-  const blankToNull = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? null : v)
+  const blankToNull = (v: unknown) => (typeof v === "string" && v.trim() === "" ? null : v);
   const numeric = (v: unknown) =>
-    typeof v === 'string' ? (v.trim() === '' ? undefined : Number(v)) : v
+    typeof v === "string" ? (v.trim() === "" ? undefined : Number(v)) : v;
   return {
     ...raw,
     storeId: blankToNull(raw.storeId),
@@ -67,7 +113,7 @@ function normalizeRaw(raw: Record<string, unknown>): Record<string, unknown> {
     bankName: blankToNull(raw.bankName),
     remark: blankToNull(raw.remark),
     monthlySalary: numeric(raw.monthlySalary),
-  }
+  };
 }
 
 const formSchema = computed(() =>
@@ -77,65 +123,69 @@ const formSchema = computed(() =>
       isEdit.value ? updateEmployeeSchema : createEmployeeSchema,
     ),
   ),
-)
+);
 
 interface FormValues {
-  name: string
-  phone: string
-  gender: Gender
-  roles: RoleCode[]
-  storeId: string
-  hireDate: string
-  monthlySalary: string
-  bankCardNo: string
-  bankName: string
-  remark: string
-  initialPassword: string
+  name: string;
+  phone: string;
+  gender: Gender;
+  roles: RoleCode[];
+  storeId: string;
+  hireDate: string;
+  monthlySalary: string;
+  bankCardNo: string;
+  bankName: string;
+  remark: string;
+  initialPassword: string;
 }
 
 const { handleSubmit, defineField, errors, resetForm, setValues } = useForm<FormValues>({
   validationSchema: formSchema,
-})
+});
 
-const [name, nameAttrs] = defineField('name')
-const [phone, phoneAttrs] = defineField('phone')
-const [gender] = defineField('gender')
-const [roles] = defineField('roles')
-const [storeId, storeIdAttrs] = defineField('storeId')
-const [hireDate, hireDateAttrs] = defineField('hireDate')
-const [monthlySalary, salaryAttrs] = defineField('monthlySalary')
-const [bankCardNo, bankCardAttrs] = defineField('bankCardNo')
-const [bankName, bankNameAttrs] = defineField('bankName')
-const [remark, remarkAttrs] = defineField('remark')
-const [initialPassword, passwordAttrs] = defineField('initialPassword')
+const [name, nameAttrs] = defineField("name");
+const [phone, phoneAttrs] = defineField("phone");
+const [gender] = defineField("gender");
+const [roles] = defineField("roles");
+const [storeId, storeIdAttrs] = defineField("storeId");
+const [hireDate, hireDateAttrs] = defineField("hireDate");
+const [monthlySalary, salaryAttrs] = defineField("monthlySalary");
+const [bankCardNo, bankCardAttrs] = defineField("bankCardNo");
+const [bankName, bankNameAttrs] = defineField("bankName");
+const [remark, remarkAttrs] = defineField("remark");
+const [initialPassword, passwordAttrs] = defineField("initialPassword");
 
 function fillForm() {
-  const e = props.employee
+  const e = props.employee;
   setValues({
-    name: e?.name ?? '',
-    phone: e?.phone ?? '',
-    gender: e?.gender ?? 'UNKNOWN',
+    name: e?.name ?? "",
+    phone: e?.phone ?? "",
+    gender: e?.gender ?? "UNKNOWN",
     roles: e?.roles ?? [ROLE_CODES.STAFF],
-    storeId: e?.storeId ?? '',
+    storeId: e?.storeId ?? "",
     hireDate: e?.hireDate ?? new Date().toISOString().slice(0, 10),
-    monthlySalary: e ? String(e.monthlySalary) : '',
-    bankCardNo: e?.bankCardNo ?? '',
-    bankName: e?.bankName ?? '',
-    remark: e?.remark ?? '',
-    initialPassword: '',
-  })
-  scopeStoreIds.value = e?.scopeStoreIds ?? []
-  submitError.value = ''
-  attempted.value = false
+    monthlySalary: e ? String(e.monthlySalary) : "",
+    bankCardNo: e?.bankCardNo ?? "",
+    bankName: e?.bankName ?? "",
+    remark: e?.remark ?? "",
+    initialPassword: "",
+  });
+  scopeStoreIds.value = e?.scopeStoreIds ?? [];
+  permissionGrants.value = (e?.permissionGrants ?? []) as PermissionCode[];
+  permissionRevokes.value = (e?.permissionRevokes ?? []) as PermissionCode[];
+  overrideMode.value =
+    permissionGrants.value.length > 0 || permissionRevokes.value.length > 0 ? "custom" : "role";
+  submitError.value = "";
+  attempted.value = false;
 }
 
 watch(
   () => props.open,
   (open) => {
-    if (open) fillForm()
+    if (open) fillForm();
   },
   { immediate: true },
-)
+);
 
 /**
  * 角色线与归属联动：
@@ -143,40 +193,48 @@ watch(
  * - 门店职能内部可多岗兼职（如店长兼厨师长）。
  */
 function toggleRole(role: RoleCode) {
-  const current = roles.value ?? []
+  const current = roles.value ?? [];
   if (current.includes(role)) {
-    roles.value = current.filter((r) => r !== role)
-    return
+    roles.value = current.filter((r) => r !== role);
+    return;
   }
   if (isHqRole(role)) {
-    roles.value = [role]
-    storeId.value = ''
-    scopeStoreIds.value = []
-    return
+    roles.value = [role];
+    storeId.value = "";
+    scopeStoreIds.value = [];
+    return;
   }
-  const storeOnly = current.filter((r) => !isHqRole(r))
-  roles.value = [...storeOnly, role]
+  const storeOnly = current.filter((r) => !isHqRole(r));
+  roles.value = [...storeOnly, role];
 }
 
 const saveMutation = useMutation({
   mutationFn: (values: CreateEmployeeInput | UpdateEmployeeInput) => {
     if (isEdit.value && props.employee) {
-      return employeeApi.update(props.employee.id, values as UpdateEmployeeInput)
+      return employeeApi.update(props.employee.id, values as UpdateEmployeeInput);
     }
-    return employeeApi.create(values as CreateEmployeeInput)
+    return employeeApi.create(values as CreateEmployeeInput);
   },
   onSuccess: async () => {
-    await queryClient.invalidateQueries({ queryKey: ['employees'] })
+    await queryClient.invalidateQueries({ queryKey: ["employees"] });
   },
-})
+});
 
 const submitForm = handleSubmit(async (values) => {
-  submitError.value = ''
-  const roleList = values.roles ?? []
-  const hqLine = roleList.some((r) => isHqRole(r))
+  submitError.value = "";
+  const roleList = values.roles ?? [];
+  const hqLine = roleList.some((r) => isHqRole(r));
   if (!hqLine && !values.storeId) {
-    submitError.value = '门店职能员工必须选择所属门店；总部职能（超管/财务）无需选择门店'
-    return
+    submitError.value = "门店职能员工必须选择所属门店；总部职能（超管/财务）无需选择门店";
+    return;
+  }
+  if (
+    overrideMode.value === "custom" &&
+    (permissionGrants.value.length > 0 || permissionRevokes.value.length > 0) &&
+    roleList.includes(ROLE_CODES.SUPER_ADMIN)
+  ) {
+    submitError.value = "超级管理员始终拥有全部权限，不支持账号级例外";
+    return;
   }
   try {
     // 经 shared schema 预处理后，values 已是契约类型（空串已转 null、月薪已转 number）
@@ -186,24 +244,27 @@ const submitForm = handleSubmit(async (values) => {
       storeId: hqLine ? null : values.storeId || null,
       orgUnitId: null,
       scopeStoreIds: isFinance.value && !isSuperAdmin.value ? scopeStoreIds.value : [],
-    }
-    await saveMutation.mutateAsync(payload as unknown as CreateEmployeeInput | UpdateEmployeeInput)
-    emit('saved')
-    emit('close')
+      // 默认「按角色」提交空数组 = 清空例外；「自定义」提交当前勾选结果
+      permissionGrants: overrideMode.value === "custom" ? permissionGrants.value : [],
+      permissionRevokes: overrideMode.value === "custom" ? permissionRevokes.value : [],
+    };
+    await saveMutation.mutateAsync(payload as unknown as CreateEmployeeInput | UpdateEmployeeInput);
+    emit("saved");
+    emit("close");
   } catch (err) {
-    submitError.value = err instanceof Error ? err.message : '保存失败，请稍后重试'
+    submitError.value = err instanceof Error ? err.message : "保存失败，请稍后重试";
   }
-})
+});
 
 async function onSubmit(event?: Event): Promise<void> {
-  attempted.value = true
-  await submitForm(event)
+  attempted.value = true;
+  await submitForm(event);
 }
 
 function onCancel() {
-  attempted.value = false
-  resetForm()
-  emit('close')
+  attempted.value = false;
+  resetForm();
+  emit("close");
 }
 </script>
 
@@ -213,7 +274,7 @@ function onCancel() {
       class="max-h-[90vh] w-[680px] overflow-y-auto rounded-xl border bg-card p-6 shadow-lg"
       @submit.prevent="onSubmit"
     >
-      <h2 class="mb-1 text-lg font-semibold">{{ isEdit ? '编辑员工档案' : '员工建档' }}</h2>
+      <h2 class="mb-1 text-lg font-semibold">{{ isEdit ? "编辑员工档案" : "员工建档" }}</h2>
       <p v-if="isEdit && employee" class="mb-3 text-xs text-muted-foreground">
         工号 {{ employee.employeeNo }}（系统生成，不可修改）
       </p>
@@ -225,13 +286,17 @@ function onCancel() {
         <label class="flex flex-col gap-1">
           <span>姓名 *</span>
           <input v-model="name" v-bind="nameAttrs" class="h-9 rounded-md border px-3" />
-          <span v-if="attempted && errors.name" class="text-xs text-destructive">{{ errors.name }}</span>
+          <span v-if="attempted && errors.name" class="text-xs text-destructive">{{
+            errors.name
+          }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
           <span>手机号 *</span>
           <input v-model="phone" v-bind="phoneAttrs" class="h-9 rounded-md border px-3" />
-          <span v-if="attempted && errors.phone" class="text-xs text-destructive">{{ errors.phone }}</span>
+          <span v-if="attempted && errors.phone" class="text-xs text-destructive">{{
+            errors.phone
+          }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -243,8 +308,15 @@ function onCancel() {
 
         <label class="flex flex-col gap-1">
           <span>入职日期 *</span>
-          <input v-model="hireDate" v-bind="hireDateAttrs" type="date" class="h-9 rounded-md border px-3" />
-          <span v-if="attempted && errors.hireDate" class="text-xs text-destructive">{{ errors.hireDate }}</span>
+          <input
+            v-model="hireDate"
+            v-bind="hireDateAttrs"
+            type="date"
+            class="h-9 rounded-md border px-3"
+          />
+          <span v-if="attempted && errors.hireDate" class="text-xs text-destructive">{{
+            errors.hireDate
+          }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -257,13 +329,19 @@ function onCancel() {
             min="0"
             class="h-9 rounded-md border px-3"
           />
-          <span v-if="attempted && errors.monthlySalary" class="text-xs text-destructive">{{ errors.monthlySalary }}</span>
+          <span v-if="attempted && errors.monthlySalary" class="text-xs text-destructive">{{
+            errors.monthlySalary
+          }}</span>
         </label>
 
         <div v-if="isHqSelected" class="flex flex-col gap-1 rounded-md border border-dashed p-2.5">
           <span class="text-xs font-medium">归属：总部职能（不绑定门店）</span>
           <span class="text-xs text-muted-foreground">
-            {{ isSuperAdmin ? '超级管理员：全局全店权限，不归属任何单一门店。' : '财务：总部职能不绑定门店；可在下方按需限定只读门店范围。' }}
+            {{
+              isSuperAdmin
+                ? "超级管理员：全局全店权限，不归属任何单一门店。"
+                : "财务：总部职能不绑定门店；可在下方按需限定只读门店范围。"
+            }}
           </span>
         </div>
         <label v-else class="flex flex-col gap-1">
@@ -275,9 +353,15 @@ function onCancel() {
             </option>
           </select>
           <span class="text-xs text-muted-foreground">
-            门店职能员工必须归属具体门店；{{ employee?.orgUnitId && !employee?.storeId ? '当前按组织节点授权，保存后将收敛到所选门店。' : '数据范围随门店归属确定。' }}
+            门店职能员工必须归属具体门店；{{
+              employee?.orgUnitId && !employee?.storeId
+                ? "当前按组织节点授权，保存后将收敛到所选门店。"
+                : "数据范围随门店归属确定。"
+            }}
           </span>
-          <span v-if="storesQuery.isPending.value" class="text-xs text-muted-foreground">门店加载中…</span>
+          <span v-if="storesQuery.isPending.value" class="text-xs text-muted-foreground"
+            >门店加载中…</span
+          >
         </label>
 
         <label class="flex flex-col gap-1">
@@ -288,7 +372,9 @@ function onCancel() {
             class="h-9 rounded-md border px-3"
             placeholder="12-19 位数字"
           />
-          <span v-if="attempted && errors.bankCardNo" class="text-xs text-destructive">{{ errors.bankCardNo }}</span>
+          <span v-if="attempted && errors.bankCardNo" class="text-xs text-destructive">{{
+            errors.bankCardNo
+          }}</span>
         </label>
 
         <label class="flex flex-col gap-1">
@@ -306,7 +392,9 @@ function onCancel() {
                 :key="r"
                 type="button"
                 class="rounded-md border px-2 py-1 text-xs"
-                :class="roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'"
+                :class="
+                  roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'
+                "
                 @click="toggleRole(r)"
               >
                 {{ ROLE_LABELS[r] }}
@@ -319,18 +407,79 @@ function onCancel() {
                 :key="r"
                 type="button"
                 class="rounded-md border px-2 py-1 text-xs"
-                :class="roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'"
+                :class="
+                  roles?.includes(r) ? 'border-primary text-primary' : 'text-muted-foreground'
+                "
                 @click="toggleRole(r)"
               >
                 {{ ROLE_LABELS[r] }}
               </button>
             </div>
           </div>
-          <span v-if="attempted && errors.roles" class="text-xs text-destructive">{{ errors.roles }}</span>
+          <span v-if="attempted && errors.roles" class="text-xs text-destructive">{{
+            errors.roles
+          }}</span>
+        </div>
+
+        <!-- 权限：默认按角色；需要区别对待时按账号配置例外（角色基线 ∪ 授予 − 收回） -->
+        <div class="col-span-2 flex flex-col gap-2 rounded-md border p-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <span class="text-sm font-medium">权限配置</span>
+              <p class="text-xs text-muted-foreground">
+                默认「按角色」；同角色需要区别对待时切到「自定义例外」，单独授予或收回某些权限。
+              </p>
+            </div>
+            <div class="flex gap-1 text-xs">
+              <button
+                type="button"
+                class="rounded-md border px-2 py-1 disabled:opacity-40"
+                :class="
+                  overrideMode === 'role' ? 'border-primary text-primary' : 'text-muted-foreground'
+                "
+                :disabled="overrideDisabled"
+                @click="overrideMode = 'role'"
+              >
+                按角色
+              </button>
+              <button
+                type="button"
+                class="rounded-md border px-2 py-1 disabled:opacity-40"
+                :class="
+                  overrideMode === 'custom'
+                    ? 'border-primary text-primary'
+                    : 'text-muted-foreground'
+                "
+                :disabled="overrideDisabled"
+                @click="overrideMode = 'custom'"
+              >
+                自定义例外
+              </button>
+            </div>
+          </div>
+
+          <p v-if="overrideDisabled" class="text-xs text-muted-foreground">
+            超级管理员始终拥有全部权限，不支持账号级例外。
+          </p>
+          <p v-else-if="overrideMode === 'role'" class="text-xs text-muted-foreground">
+            完全按角色权限。保存后仍可在员工列表的「权限」里单独调整。
+          </p>
+          <PermissionEditor
+            v-else
+            v-model:grants="permissionGrants"
+            v-model:revokes="permissionRevokes"
+            :roles="roles ?? []"
+            :role-permissions="roleBaseline"
+            :loading="roleBaselineQuery.isPending.value"
+            :disabled="overrideDisabled"
+          />
         </div>
 
         <!-- 财务专属：指定门店范围（白名单）。不勾 = 全店只读，勾选 = 仅这几家店 -->
-        <div v-if="isFinance" class="col-span-2 flex flex-col gap-2 rounded-md border border-dashed p-3">
+        <div
+          v-if="isFinance"
+          class="col-span-2 flex flex-col gap-2 rounded-md border border-dashed p-3"
+        >
           <div>
             <span class="text-sm font-medium">指定门店范围（财务专属，只读）</span>
             <p class="text-xs text-muted-foreground">
@@ -343,12 +492,18 @@ function onCancel() {
               :key="store.id"
               type="button"
               class="rounded-md border px-2 py-1 text-xs"
-              :class="scopeStoreIds.includes(store.id) ? 'border-primary text-primary' : 'text-muted-foreground'"
+              :class="
+                scopeStoreIds.includes(store.id)
+                  ? 'border-primary text-primary'
+                  : 'text-muted-foreground'
+              "
               @click="toggleScopeStore(store.id)"
             >
               {{ store.name }}
             </button>
-            <span v-if="storesQuery.isPending.value" class="text-xs text-muted-foreground">门店加载中…</span>
+            <span v-if="storesQuery.isPending.value" class="text-xs text-muted-foreground"
+              >门店加载中…</span
+            >
             <button
               v-if="scopeStoreIds.length"
               type="button"
@@ -369,25 +524,34 @@ function onCancel() {
             class="h-9 rounded-md border px-3"
             placeholder="至少 8 位，含字母和数字"
           />
-          <span v-if="attempted && errors.initialPassword" class="text-xs text-destructive">{{ errors.initialPassword }}</span>
+          <span v-if="attempted && errors.initialPassword" class="text-xs text-destructive">{{
+            errors.initialPassword
+          }}</span>
         </label>
 
         <label class="col-span-2 flex flex-col gap-1">
           <span>备注</span>
-          <textarea v-model="remark" v-bind="remarkAttrs" rows="2" class="rounded-md border px-3 py-2" />
+          <textarea
+            v-model="remark"
+            v-bind="remarkAttrs"
+            rows="2"
+            class="rounded-md border px-3 py-2"
+          />
         </label>
       </div>
 
       <p v-if="submitError" class="mt-3 text-xs text-destructive">{{ submitError }}</p>
 
       <div class="mt-5 flex justify-end gap-2">
-        <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="onCancel">取消</button>
+        <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="onCancel">
+          取消
+        </button>
         <button
           type="submit"
           :disabled="saveMutation.isPending.value"
           class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-60"
         >
-          {{ saveMutation.isPending.value ? '保存中…' : '保存' }}
+          {{ saveMutation.isPending.value ? "保存中…" : "保存" }}
         </button>
       </div>
     </form>

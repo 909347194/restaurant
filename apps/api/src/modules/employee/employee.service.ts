@@ -3,24 +3,30 @@
  * 规则：工号由系统生成 11 位唯一；手机号唯一；注销为终态；停用/注销/重置密码后令牌立即失效。
  */
 import {
+  ALL_PERMISSIONS,
   ERROR_CODES,
   FUND_REVIEW_ROLES,
+  NON_DELEGABLE_PERMISSIONS,
   ROLE_CODES,
   isHqRole,
   isStoreRole,
   type AuthUser,
   type ChangePasswordInput,
   type CreateEmployeeInput,
+  type EmployeePermissions,
   type EmployeeProfile,
   type EmployeeStatus,
   type Gender,
   type ListEmployeesQuery,
+  type PermissionCode,
   type RoleCode,
+  type SetEmployeePermissionsInput,
   type UpdateEmployeeInput,
 } from "@restaurant/shared";
 import { hashPassword, verifyPassword } from "../../core/auth/password.js";
 import { decryptField, encryptField } from "../../core/crypto/field-encryption.js";
 import { BusinessError } from "../../core/errors/business.error.js";
+import { loadPermissions } from "../rbac/rbac.service.js";
 import { orgUnitRepo, storeRepo } from "../store/store.repo.js";
 import { employeeRepo, type EmployeePatch } from "./employee.repo.js";
 import type { EmployeeRow } from "./employee.table.js";
@@ -58,11 +64,7 @@ async function validateOrgAssignment(
     return;
   }
   if (!storeId && !orgUnitId) {
-    throw new BusinessError(
-      ERROR_CODES.VALIDATION_FAILED,
-      "门店职能员工必须归属具体门店",
-      400,
-    );
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "门店职能员工必须归属具体门店", 400);
   }
   let store: Awaited<ReturnType<typeof storeRepo.findById>> = null;
   if (storeId) {
@@ -117,11 +119,7 @@ async function validateScopeStoreIds(
   if (unique.length === 0) return { scopeStoreIds: [], storeId, orgUnitId };
 
   if (!roles?.includes(ROLE_CODES.FINANCE) || roles.includes(ROLE_CODES.SUPER_ADMIN)) {
-    throw new BusinessError(
-      ERROR_CODES.VALIDATION_FAILED,
-      "仅财务角色可配置指定门店范围",
-      400,
-    );
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "仅财务角色可配置指定门店范围", 400);
   }
   if (storeId || orgUnitId) {
     throw new BusinessError(
@@ -157,6 +155,8 @@ function toProfile(row: EmployeeRow): EmployeeProfile {
     mustChangePassword: row.mustChangePassword,
     leftDate: row.leftDate,
     createdAt: row.createdAt.toISOString(),
+    permissionGrants: (row.permissionGrants ?? []) as PermissionCode[],
+    permissionRevokes: (row.permissionRevokes ?? []) as PermissionCode[],
   };
 }
 
@@ -173,6 +173,75 @@ function toAuthUser(row: EmployeeRow): AuthUser {
     status: row.status as EmployeeStatus,
     mustChangePassword: row.mustChangePassword,
   };
+}
+
+/* ------------------------------ 账号级权限例外 ------------------------------ */
+
+/** 去重 + 稳定排序：同一份配置无论提交顺序如何，落库与比对结果一致 */
+function normalizePermissionCodes(codes: readonly string[] | null | undefined): string[] {
+  return [...new Set(codes ?? [])].sort();
+}
+
+function sameCodeSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((code) => set.has(code));
+}
+
+/**
+ * 校验账号级权限例外——这是「按人配权限」的唯一写入口防线：
+ * - 权限码必须在 ALL_PERMISSIONS 内（防脏数据进入鉴权配置）；
+ * - 同一码不能既授予又收回（语义矛盾）；
+ * - employee:manage 不可作为例外授予（能管成员 = 能建超管账号 = 完全提权）；
+ * - 超管角色不配置例外（全量角色，例外只会造成误配）。
+ */
+function validatePermissionOverrides(input: {
+  roles: readonly RoleCode[];
+  grants?: readonly string[] | null;
+  revokes?: readonly string[] | null;
+}): { grants: string[]; revokes: string[] } {
+  const grants = normalizePermissionCodes(input.grants);
+  const revokes = normalizePermissionCodes(input.revokes);
+  const allowed = new Set<string>(ALL_PERMISSIONS);
+
+  const unknown = [...grants, ...revokes].filter((code) => !allowed.has(code));
+  if (unknown.length > 0) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      `存在无效权限码：${unknown.join(", ")}`,
+      400,
+    );
+  }
+
+  const overlap = grants.filter((code) => revokes.includes(code));
+  if (overlap.length > 0) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      `同一权限码不能既授予又收回：${overlap.join(", ")}`,
+      400,
+    );
+  }
+
+  const nonDelegable = grants.filter((code) =>
+    (NON_DELEGABLE_PERMISSIONS as readonly string[]).includes(code),
+  );
+  if (nonDelegable.length > 0) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "「员工管理」只能由超级管理员角色提供，不能作为账号例外授予",
+      400,
+    );
+  }
+
+  if (input.roles.includes(ROLE_CODES.SUPER_ADMIN) && (grants.length > 0 || revokes.length > 0)) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "超级管理员始终拥有全部权限，不支持账号级例外",
+      400,
+    );
+  }
+
+  return { grants, revokes };
 }
 
 /** Postgres 唯一约束冲突（23505）——drizzle 可能把原始错误包在 cause 里 */
@@ -197,7 +266,17 @@ export async function createEmployee(
   operatorId: string,
 ): Promise<EmployeeProfile> {
   await validateOrgAssignment(input.roles, input.storeId, input.orgUnitId);
-  const scope = await validateScopeStoreIds(input.scopeStoreIds, input.roles, input.storeId, input.orgUnitId);
+  const scope = await validateScopeStoreIds(
+    input.scopeStoreIds,
+    input.roles,
+    input.storeId,
+    input.orgUnitId,
+  );
+  const overrides = validatePermissionOverrides({
+    roles: input.roles,
+    grants: input.permissionGrants,
+    revokes: input.permissionRevokes,
+  });
   const employeeNo = await employeeRepo.nextEmployeeNo();
   const passwordHash = await hashPassword(input.initialPassword);
   try {
@@ -211,6 +290,8 @@ export async function createEmployee(
       storeId: input.storeId ?? null,
       orgUnitId: input.orgUnitId ?? null,
       scopeStoreIds: scope.scopeStoreIds,
+      permissionGrants: overrides.grants,
+      permissionRevokes: overrides.revokes,
       hireDate: input.hireDate,
       monthlySalary: String(input.monthlySalary),
       bankCardNo: encryptField(input.bankCardNo ?? null),
@@ -240,12 +321,20 @@ export async function getEmployee(id: string): Promise<EmployeeProfile> {
   return toProfile(await getRowOrThrow(id));
 }
 
-/** 修改档案信息（工号/密码/状态不可经此修改） */
+/**
+ * 修改档案信息（工号/密码/状态不可经此修改；状态走停用/启用/注销动作）。
+ *
+ * operatorId 用于「防自锁」：不允许把自己的超管角色移除、不允许改自己的权限例外——
+ * 否则一次误操作就可能把唯一的超级管理员锁在门外，且无人能恢复。
+ */
 export async function updateEmployee(
   id: string,
   input: UpdateEmployeeInput,
+  operatorId?: string,
 ): Promise<EmployeeProfile> {
   const row = await getRowOrThrow(id);
+  const currentRoles = row.roles as RoleCode[];
+  const isSelf = operatorId !== undefined && operatorId === row.id;
   const patch: EmployeePatch = {};
   if (input.name !== undefined) patch.name = input.name;
   if (input.phone !== undefined) patch.phone = input.phone;
@@ -265,13 +354,19 @@ export async function updateEmployee(
     (input.roles !== undefined ||
       input.storeId !== undefined ||
       input.orgUnitId !== undefined ||
-      input.scopeStoreIds !== undefined)
+      input.scopeStoreIds !== undefined ||
+      input.permissionGrants !== undefined ||
+      input.permissionRevokes !== undefined)
   ) {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可再调整角色或归属", 400);
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "已注销员工不可再调整角色、归属或权限例外",
+      400,
+    );
   }
 
   if (input.roles !== undefined || input.storeId !== undefined || input.orgUnitId !== undefined) {
-    const nextRoles = input.roles ?? (row.roles as RoleCode[]);
+    const nextRoles = input.roles ?? currentRoles;
     const nextStoreId = input.storeId !== undefined ? input.storeId : row.storeId;
     const nextOrgUnitId = input.orgUnitId !== undefined ? input.orgUnitId : row.orgUnitId;
     await validateOrgAssignment(nextRoles, nextStoreId, nextOrgUnitId);
@@ -285,12 +380,60 @@ export async function updateEmployee(
     input.storeId !== undefined ||
     input.orgUnitId !== undefined
   ) {
-    const nextRoles = input.roles ?? (row.roles as RoleCode[]);
+    const nextRoles = input.roles ?? currentRoles;
     const nextStoreId = input.storeId !== undefined ? input.storeId : row.storeId;
     const nextOrgUnitId = input.orgUnitId !== undefined ? input.orgUnitId : row.orgUnitId;
     const nextScopeStoreIds =
       input.scopeStoreIds !== undefined ? input.scopeStoreIds : (row.scopeStoreIds ?? []);
     await validateScopeStoreIds(nextScopeStoreIds, nextRoles, nextStoreId, nextOrgUnitId);
+  }
+
+  // 权限例外：取「改后」最终态校验（角色改为超管时必须清空例外，不能留半套配置）
+  const nextRoles = input.roles ?? currentRoles;
+  const nextGrants =
+    input.permissionGrants !== undefined
+      ? normalizePermissionCodes(input.permissionGrants)
+      : normalizePermissionCodes(row.permissionGrants);
+  const nextRevokes =
+    input.permissionRevokes !== undefined
+      ? normalizePermissionCodes(input.permissionRevokes)
+      : normalizePermissionCodes(row.permissionRevokes);
+
+  if (isSelf) {
+    if (
+      currentRoles.includes(ROLE_CODES.SUPER_ADMIN) &&
+      !nextRoles.includes(ROLE_CODES.SUPER_ADMIN)
+    ) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "不能移除自己账号的超级管理员角色，请由其他超级管理员操作",
+        400,
+      );
+    }
+    if (
+      !sameCodeSet(nextGrants, normalizePermissionCodes(row.permissionGrants)) ||
+      !sameCodeSet(nextRevokes, normalizePermissionCodes(row.permissionRevokes))
+    ) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "不能修改自己账号的权限例外，请由其他超级管理员操作",
+        400,
+      );
+    }
+  }
+
+  if (
+    input.permissionGrants !== undefined ||
+    input.permissionRevokes !== undefined ||
+    input.roles !== undefined
+  ) {
+    const overrides = validatePermissionOverrides({
+      roles: nextRoles,
+      grants: nextGrants,
+      revokes: nextRevokes,
+    });
+    patch.permissionGrants = overrides.grants;
+    patch.permissionRevokes = overrides.revokes;
   }
 
   try {
@@ -303,6 +446,60 @@ export async function updateEmployee(
     }
     throw err;
   }
+}
+
+/**
+ * 员工权限明细：角色基线 + 账号例外 + 合并后的生效集合。
+ * 三类值一次给全，前端编辑时能区分「角色本来就有」「额外授予」「已收回」，
+ * 排查越权/少权时也只需要看这一个接口。
+ */
+export async function getEmployeePermissions(id: string): Promise<EmployeePermissions> {
+  const row = await getRowOrThrow(id);
+  const roles = row.roles as RoleCode[];
+  const grants = normalizePermissionCodes(row.permissionGrants) as PermissionCode[];
+  const revokes = normalizePermissionCodes(row.permissionRevokes) as PermissionCode[];
+  const rolePermissions = await loadPermissions(roles);
+  const effective = await loadPermissions(roles, { grants, revokes });
+  return {
+    employeeId: row.id,
+    roles,
+    rolePermissions: [...rolePermissions].sort() as PermissionCode[],
+    grants,
+    revokes,
+    effective: [...effective].sort() as PermissionCode[],
+  };
+}
+
+/**
+ * 覆盖式保存账号级权限例外（独立「权限」弹窗）。
+ * 立即生效：例外不进角色缓存，下一次请求的 authenticate 就按新集合判定。
+ */
+export async function setEmployeePermissions(
+  id: string,
+  input: SetEmployeePermissionsInput,
+  operatorId: string,
+): Promise<EmployeePermissions> {
+  const row = await getRowOrThrow(id);
+  if (row.status === "CANCELLED") {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "已注销员工不可再调整权限", 400);
+  }
+  if (row.id === operatorId) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "不能修改自己账号的权限例外，请由其他超级管理员操作",
+      400,
+    );
+  }
+  const overrides = validatePermissionOverrides({
+    roles: row.roles as RoleCode[],
+    grants: input.grants,
+    revokes: input.revokes,
+  });
+  await employeeRepo.updateById(id, {
+    permissionGrants: overrides.grants,
+    permissionRevokes: overrides.revokes,
+  });
+  return getEmployeePermissions(id);
 }
 
 /** 停用：禁止登录并踢掉现有会话；不可停用自己；已注销不可停用 */
@@ -412,7 +609,8 @@ export async function verifyFundReview(
   if (!row || row.status !== "ACTIVE") throw reviewError();
   if (row.id === operatorId) throw reviewError();
   const roles = row.roles as RoleCode[];
-  if (!roles.some((r) => (FUND_REVIEW_ROLES as readonly RoleCode[]).includes(r))) throw reviewError();
+  if (!roles.some((r) => (FUND_REVIEW_ROLES as readonly RoleCode[]).includes(r)))
+    throw reviewError();
   if (!row.fundPinHash || !(await verifyPassword(pin, row.fundPinHash))) throw reviewError();
   return { approverId: row.id, approverName: row.name };
 }
@@ -423,14 +621,22 @@ export function findAccountForLogin(employeeNo: string): Promise<EmployeeRow | n
 }
 
 /** 供 auth 模块经门面调用：按主键取认证所需状态（状态 / 令牌版本 / 身份信息） */
-export async function getAuthState(
-  employeeId: string,
-): Promise<{ status: EmployeeStatus; tokenVersion: number; authUser: AuthUser } | null> {
+export async function getAuthState(employeeId: string): Promise<{
+  status: EmployeeStatus;
+  tokenVersion: number;
+  authUser: AuthUser;
+  permissionOverrides: { grants: string[]; revokes: string[] };
+} | null> {
   const row = await employeeRepo.findById(employeeId);
   if (!row) return null;
   return {
     status: row.status as EmployeeStatus,
     tokenVersion: row.tokenVersion,
     authUser: toAuthUser(row),
+    // 账号级例外随员工行返回：鉴权链路零额外查询，改完下一次请求即生效
+    permissionOverrides: {
+      grants: normalizePermissionCodes(row.permissionGrants),
+      revokes: normalizePermissionCodes(row.permissionRevokes),
+    },
   };
 }

@@ -85,7 +85,9 @@ export async function login(input: LoginInput): Promise<IssuedSession> {
   // 下发有效权限集供前端渲染菜单/守卫；后端鉴权仍以 ctx.permissions 为准（此字段仅展示用）
   const user = {
     ...authState.authUser,
-    permissions: [...(await loadPermissions(authState.authUser.roles))],
+    permissions: [
+      ...(await loadPermissions(authState.authUser.roles, authState.permissionOverrides)),
+    ],
   };
   const result: LoginResult = { accessToken: tokens.accessToken, user };
   return { ...result, refreshToken: tokens.refreshToken };
@@ -132,7 +134,7 @@ export async function me(employeeId: string): Promise<AuthUser> {
   if (!state) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "登录已失效，请重新登录", 401);
   return {
     ...state.authUser,
-    permissions: [...(await loadPermissions(state.authUser.roles))],
+    permissions: [...(await loadPermissions(state.authUser.roles, state.permissionOverrides))],
   };
 }
 
@@ -143,4 +145,3 @@ export async function changePassword(
 ): Promise<void> {
   await changeOwnPassword(employeeId, input);
 }
-

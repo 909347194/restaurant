@@ -2,11 +2,10 @@ import { z } from "zod";
 import { ROLE_CODES, type RoleCode } from "../constants/roles.js";
 import { EMPLOYEE_NO_LENGTH, EMPLOYEE_STATUSES, GENDERS } from "../constants/employee.js";
 import { pageQuerySchema } from "./api.js";
+import { permissionCodeSchema, permissionOverrideSchema } from "./rbac.js";
 
 /** 角色编码运行时校验：必须属于 7 个角色之一 */
-export const roleCodeSchema = z.enum(
-  Object.values(ROLE_CODES) as [RoleCode, ...RoleCode[]],
-);
+export const roleCodeSchema = z.enum(Object.values(ROLE_CODES) as [RoleCode, ...RoleCode[]]);
 
 /** 工号：11 位数字（由系统生成，前端只读展示） */
 export const employeeNoSchema = z
@@ -23,9 +22,7 @@ export const dateOnlySchema = z
   .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), "无效日期");
 
 /** 工资卡号：12-19 位数字 */
-export const bankCardNoSchema = z
-  .string()
-  .regex(/^\d{12,19}$/, "工资卡号应为 12-19 位数字");
+export const bankCardNoSchema = z.string().regex(/^\d{12,19}$/, "工资卡号应为 12-19 位数字");
 
 /** 月薪（元），最多两位小数 */
 export const monthlySalarySchema = z
@@ -74,8 +71,46 @@ export const employeeProfileSchema = z.object({
   /** 离职（注销）日期 YYYY-MM-DD，在职为空 */
   leftDate: z.string().nullable(),
   createdAt: z.string(),
+  /**
+   * 账号级权限例外：角色基线之外额外授予的权限码。
+   * 为空即「完全按角色」，绝大多数账号都是这个状态。
+   */
+  permissionGrants: z.array(permissionCodeSchema).default([]),
+  /** 账号级权限例外：从角色基线里收回的权限码 */
+  permissionRevokes: z.array(permissionCodeSchema).default([]),
 });
 export type EmployeeProfile = z.infer<typeof employeeProfileSchema>;
+
+/**
+ * 员工权限明细（员工管理「权限」弹窗 / 建档预览用）：
+ * rolePermissions 是角色基线，grants/revokes 是例外，effective 是合并后的真实生效集合。
+ * 前端用 shared 的 applyPermissionOverrides 复算，排查时以 effective 为准。
+ */
+export const employeePermissionsSchema = z.object({
+  employeeId: z.string(),
+  roles: z.array(roleCodeSchema),
+  rolePermissions: z.array(permissionCodeSchema),
+  grants: z.array(permissionCodeSchema),
+  revokes: z.array(permissionCodeSchema),
+  effective: z.array(permissionCodeSchema),
+});
+export type EmployeePermissions = z.infer<typeof employeePermissionsSchema>;
+
+/** 覆盖式保存账号级权限例外（独立「权限」弹窗；传空数组 = 回到完全按角色） */
+export const setEmployeePermissionsSchema = permissionOverrideSchema;
+export type SetEmployeePermissionsInput = z.infer<typeof setEmployeePermissionsSchema>;
+
+/** 带账号例外的账号（权限配置页总览用，不含薪资等敏感档案字段） */
+export const employeePermissionExceptionSchema = z.object({
+  id: z.string(),
+  employeeNo: employeeNoSchema,
+  name: z.string(),
+  roles: z.array(roleCodeSchema),
+  status: z.enum(EMPLOYEE_STATUSES),
+  grants: z.array(permissionCodeSchema),
+  revokes: z.array(permissionCodeSchema),
+});
+export type EmployeePermissionException = z.infer<typeof employeePermissionExceptionSchema>;
 
 /** 创建员工账户（仅超级管理员）：工号由系统生成，不由入参传入 */
 export const createEmployeeSchema = z.object({
@@ -94,6 +129,10 @@ export const createEmployeeSchema = z.object({
   bankCardNo: bankCardNoSchema.nullable().optional(),
   bankName: z.string().trim().max(64).nullable().optional(),
   remark: z.string().trim().max(500).nullable().optional(),
+  /** 账号级权限例外（可选）：额外授予，须在 PERMISSIONS 内且不能是 employee:manage */
+  permissionGrants: z.array(permissionCodeSchema).max(64).optional(),
+  /** 账号级权限例外（可选）：从角色基线收回 */
+  permissionRevokes: z.array(permissionCodeSchema).max(64).optional(),
   /** 初始密码，首次登录后强制修改 */
   initialPassword: passwordPolicySchema,
 });
@@ -114,6 +153,9 @@ export const updateEmployeeSchema = z
     bankCardNo: bankCardNoSchema.nullable().optional(),
     bankName: z.string().trim().max(64).nullable().optional(),
     remark: z.string().trim().max(500).nullable().optional(),
+    /** 覆盖式修改账号级权限例外：传空数组即「回到完全按角色」 */
+    permissionGrants: z.array(permissionCodeSchema).max(64).optional(),
+    permissionRevokes: z.array(permissionCodeSchema).max(64).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;

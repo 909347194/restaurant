@@ -5,11 +5,17 @@
  */
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
+import {
+  authenticate,
+  requirePasswordChanged,
+  requirePermission,
+} from "../auth/auth.middleware.js";
 import {
   getRbacConfigHandler,
+  listPermissionExceptionsHandler,
   previewScopeHandler,
   resetRbacConfigHandler,
+  rolePermissionsHandler,
   setRoleInheritsHandler,
   setRolePermissionsHandler,
 } from "./rbac.controller.js";
@@ -33,4 +39,18 @@ rbacRouter.put(
   requirePermission(PERMISSIONS.STORE_CONFIG_WRITE),
   setRoleInheritsHandler,
 );
-rbacRouter.post("/reset", requirePermission(PERMISSIONS.STORE_CONFIG_WRITE), resetRbacConfigHandler);
+rbacRouter.post(
+  "/reset",
+  requirePermission(PERMISSIONS.STORE_CONFIG_WRITE),
+  resetRbacConfigHandler,
+);
+rbacRouter.post(
+  "/role-permissions",
+  requirePermission(PERMISSIONS.STORE_CONFIG_WRITE),
+  rolePermissionsHandler,
+);
+rbacRouter.get(
+  "/overrides",
+  requirePermission(PERMISSIONS.STORE_CONFIG_WRITE),
+  listPermissionExceptionsHandler,
+);

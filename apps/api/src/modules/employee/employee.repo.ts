@@ -2,7 +2,7 @@
  * employee 数据访问：Drizzle 强类型查询。
  * 员工档案按主键/工号/手机号查；列表支持关键字、状态、角色筛选与分页。
  */
-import { and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import type { ListEmployeesQuery } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import { employees, type EmployeeRow, type NewEmployeeRow } from "./employee.table.js";
@@ -64,16 +64,24 @@ export const employeeRepo = {
     return row ?? null;
   },
 
+  /** 带账号级权限例外的账号（权限配置页总览用；例外规模很小，一次取全） */
+  async listWithPermissionOverrides(): Promise<EmployeeRow[]> {
+    return db
+      .select()
+      .from(employees)
+      .where(
+        sql`coalesce(cardinality(${employees.permissionGrants}), 0) > 0
+          or coalesce(cardinality(${employees.permissionRevokes}), 0) > 0`,
+      )
+      .orderBy(asc(employees.employeeNo));
+  },
+
   async list(query: ListEmployeesQuery): Promise<{ rows: EmployeeRow[]; total: number }> {
     const conditions = [];
     if (query.keyword) {
       const kw = `%${query.keyword}%`;
       conditions.push(
-        or(
-          ilike(employees.employeeNo, kw),
-          ilike(employees.name, kw),
-          ilike(employees.phone, kw),
-        ),
+        or(ilike(employees.employeeNo, kw), ilike(employees.name, kw), ilike(employees.phone, kw)),
       );
     }
     if (query.status) conditions.push(eq(employees.status, query.status));

@@ -5,15 +5,21 @@
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
 // 直连中间件文件而非 index：避免 employee.index ↔ auth.index 的门面循环依赖
-import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
+import {
+  authenticate,
+  requirePasswordChanged,
+  requirePermission,
+} from "../auth/auth.middleware.js";
 import {
   cancelEmployeeHandler,
   createEmployeeHandler,
   disableEmployeeHandler,
   enableEmployeeHandler,
   getEmployeeHandler,
+  getEmployeePermissionsHandler,
   listEmployeesHandler,
   resetEmployeePasswordHandler,
+  setEmployeePermissionsHandler,
   setFundPinHandler,
   updateEmployeeHandler,
 } from "./employee.controller.js";
@@ -29,6 +35,8 @@ employeeRouter.use(
 employeeRouter.post("/", createEmployeeHandler);
 employeeRouter.get("/", listEmployeesHandler);
 employeeRouter.get("/:id", getEmployeeHandler);
+employeeRouter.get("/:id/permissions", getEmployeePermissionsHandler);
+employeeRouter.put("/:id/permissions", setEmployeePermissionsHandler);
 employeeRouter.patch("/:id", updateEmployeeHandler);
 employeeRouter.post("/:id/disable", disableEmployeeHandler);
 employeeRouter.post("/:id/enable", enableEmployeeHandler);

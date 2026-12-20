@@ -35,6 +35,12 @@ export const employees = pgTable(
      * 超管不受此限制；仅财务角色使用。写入时校验门店存在且与 storeId/orgUnitId 互斥。
      */
     scopeStoreIds: uuid("scope_store_ids").array(),
+    /**
+     * 账号级权限例外：角色基线之外额外授予 / 从基线收回的权限码。
+     * 有效权限 = (角色有效集 ∪ grants) − revokes；为空表示完全按角色。
+     */
+    permissionGrants: text("permission_grants").array(),
+    permissionRevokes: text("permission_revokes").array(),
     hireDate: date("hire_date").notNull(),
     monthlySalary: numeric("monthly_salary", { precision: 10, scale: 2 }).notNull(),
     bankCardNo: varchar("bank_card_no", { length: 32 }),
