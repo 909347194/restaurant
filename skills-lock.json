@@ -6,6 +6,13 @@
       "skillPath": "skills/shadcn-vue/SKILL.md",
       "source": "unovue/shadcn-vue",
       "sourceType": "github"
+    },
+    "taro-shadcn-cli-helper": {
+      "commit": "8b6a1766b952bb6e9f0b390bd6ee9dc9b0f968d9",
+      "computedHash": "405c132edee085650bbe5635459f9d166db5de1f2800566c644b89df01467560",
+      "skillPath": "SKILL.md",
+      "source": "louisyoungx/taro-shadcn",
+      "sourceType": "github"
     }
   },
   "version": 2
