@@ -27,6 +27,7 @@
     "cn": "^0.5.2",
     "echarts": "^6.1.0",
     "lucide-vue-next": "^1.0.0",
+    "maplibre-gl": "^6.23.0",
     "pinia": "^4.1.1",
     "qrcode": "^1.5.4",
     "reka-ui": "^2.12.0",
