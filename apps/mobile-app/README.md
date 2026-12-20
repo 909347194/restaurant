@@ -65,8 +65,12 @@ npx @react-native-reusables/cli@latest doctor            # 体检：Root Layout 
 
 ## 环境与变体
 
-`APP_VARIANT = development | preview | production` 决定包名后缀、显示名与默认后端地址（见 `app.config.ts` 的 `VARIANT_META`）。
-运行时配置统一从 `Constants.expoConfig.extra` 读，由 `src/core/config/env.ts` 用 Zod 校验；`process.env` 在 RN 里只有 `EXPO_PUBLIC_*` 静态字面量会被内联，别用它做动态判断。
+`APP_VARIANT = development | preview | production` 决定包名后缀、显示名与 API 地址来源（见 `app.config.ts`）。
+
+- **应用标识**集中在 `app.config.ts` 顶部的 `APP_IDENTITY`（`bundleId: com.restaurant.mobileapp` / `slug` / `scheme`）。生产包名一经建应用永不再改。
+- **API 地址**：development 默认 `http://127.0.0.1:3000/api/v1`；**preview / production 必须提供 `EXPO_PUBLIC_API_URL`**（且以 `/api/v1` 结尾），否则构建当场失败——配置里不内置占位域名。EAS 上通过 `eas env:create` 按环境注入；`EXPO_PUBLIC_SOCKET_URL` 可省略，会从 API 地址推导。
+- **`EAS_PROJECT_ID`**：`eas init` 后经环境变量注入，不进仓库。
+- 运行时配置统一从 `Constants.expoConfig.extra` 读，由 `src/core/config/env.ts` 用 Zod 校验；`process.env` 在 RN 里只有 `EXPO_PUBLIC_*` 静态字面量会被内联，别用它做动态判断。
 
 | 命令 | 说明 |
 | --- | --- |
