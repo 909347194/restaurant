@@ -8,10 +8,15 @@ const client = axios.create({
 })
 
 let authToken = ''
+let authKind: 'guest' | 'member' | null = null
 let onUnauthorized: (() => void) | null = null
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler
+}
+
+function isConsumerAuthEndpoint(url: string): boolean {
+  return url.includes('/consumer/auth/login') || url.includes('/consumer/auth/logout')
 }
 
 function toApiError(err: unknown, url: string): ConsumerApiError {
@@ -24,7 +29,13 @@ function toApiError(err: unknown, url: string): ConsumerApiError {
       status === 0
         ? '网络异常，请检查网络后重试'
         : consumerErrorMessage(code > 0 ? code : undefined, body?.message)
-    if (status === 401 && !url.includes('/consumer/qr/resolve') && !url.includes('/consumer/stores')) {
+    if (
+      status === 401 &&
+      authKind !== 'member' &&
+      !isConsumerAuthEndpoint(url) &&
+      !url.includes('/consumer/qr/resolve') &&
+      !url.includes('/consumer/stores')
+    ) {
       onUnauthorized?.()
     }
     return new ConsumerApiError(message, code > 0 ? code : 50000, status || 500)
@@ -58,9 +69,12 @@ async function request<T>(
   }
 }
 
-export const httpAdapter: HttpAdapter & { setAuthToken(token: string | null): void } = {
+export const httpAdapter: HttpAdapter = {
   setAuthToken(token) {
     authToken = token ?? ''
+  },
+  setAuthKind(kind) {
+    authKind = kind
   },
   get<T>(path: string) {
     return request<T>('get', path)

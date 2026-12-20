@@ -8,6 +8,38 @@ export const consumerQueryKeys = {
   cart: (sessionId: string) => ["consumer", sessionId, "cart"] as const,
 };
 
+/** 会员账号（我的/我的订单）query key：与桌会话 key 分树，不影响游客缓存 */
+export const consumerMemberQueryKeys = {
+  all: () => ["consumer", "member"] as const,
+  me: () => ["consumer", "member", "me"] as const,
+  ordersRoot: () => ["consumer", "member", "orders"] as const,
+  orders: (page: number, pageSize: number) =>
+    ["consumer", "member", "orders", page, pageSize] as const,
+};
+
+/** 会员查询节奏：历史订单无需高频轮询，回页/下拉时刷新即可 */
+export const CONSUMER_MEMBER_QUERY_TIMING = {
+  meStaleMs: 5 * 60_000,
+  ordersStaleMs: 15_000,
+} as const;
+
+export function createConsumerMemberQueryOptions(api: ConsumerApi, memberToken: string) {
+  return {
+    me: {
+      queryKey: consumerMemberQueryKeys.me(),
+      queryFn: () => api.getMe(memberToken),
+      staleTime: CONSUMER_MEMBER_QUERY_TIMING.meStaleMs,
+      retry: false,
+    },
+    orders: (page: number, pageSize: number) => ({
+      queryKey: consumerMemberQueryKeys.orders(page, pageSize),
+      queryFn: () => api.listMemberOrders(memberToken, { page, pageSize }),
+      staleTime: CONSUMER_MEMBER_QUERY_TIMING.ordersStaleMs,
+      retry: false,
+    }),
+  };
+}
+
 /** 供壳层缓存失效使用的 key 分组 */
 export const consumerInvalidateTargets = {
   session: (sessionId: string) => [consumerQueryKeys.session(sessionId)],

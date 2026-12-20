@@ -3,30 +3,40 @@ import { ERROR_CODES, SOCKET_EVENTS } from "@restaurant/shared";
 import { createConsumerApi } from "../src/api.js";
 import { ConsumerApiError, consumerErrorMessage, isUnauthorized } from "../src/errors.js";
 import { mapRealtimeEvent } from "../src/realtime.js";
-import { consumerInvalidateTargets, consumerQueryKeys, createConsumerQueryOptions } from "../src/queries.js";
-import type { HttpAdapter } from "../src/adapters.js";
+import {
+  consumerInvalidateTargets,
+  consumerMemberQueryKeys,
+  consumerQueryKeys,
+  createConsumerMemberQueryOptions,
+  createConsumerQueryOptions,
+} from "../src/queries.js";
+import type { ConsumerAuthKind, HttpAdapter } from "../src/adapters.js";
 
 function fakeHttp() {
-  const calls: Array<{ method: string; path: string; body?: unknown; query?: Record<string, string>; token: string }> = [];
+  const calls: Array<{ method: string; path: string; body?: unknown; query?: Record<string, string>; token: string; kind: ConsumerAuthKind | null }> = [];
   let token = "";
-  const http: HttpAdapter & { setAuthToken(t: string | null): void } = {
+  let kind: ConsumerAuthKind | null = null;
+  const http: HttpAdapter = {
     setAuthToken(t) {
       token = t ?? "";
     },
+    setAuthKind(k) {
+      kind = k;
+    },
     get: vi.fn(async (path: string) => {
-      calls.push({ method: "get", path, token });
+      calls.push({ method: "get", path, token, kind });
       return [];
     }),
     post: vi.fn(async (path: string, body?: unknown) => {
-      calls.push({ method: "post", path, body, token });
+      calls.push({ method: "post", path, body, token, kind });
       return {};
     }),
     patch: vi.fn(async (path: string, body?: unknown) => {
-      calls.push({ method: "patch", path, body, token });
+      calls.push({ method: "patch", path, body, token, kind });
       return {};
     }),
     delete: vi.fn(async (path: string, query?: Record<string, string>) => {
-      calls.push({ method: "delete", path, query, token });
+      calls.push({ method: "delete", path, query, token, kind });
       return {};
     }),
   };
@@ -65,6 +75,52 @@ describe("ConsumerApi 接口编排", () => {
     expect(calls.at(-3)).toMatchObject({ method: "delete", path: "/api/v1/consumer/cart/items/item%2F1", query: { opId: "op-32345678" } });
     expect(calls.at(-2)).toMatchObject({ method: "delete", path: "/api/v1/consumer/cart", query: { opId: "op-42345678" } });
     expect(calls.at(-1)).toMatchObject({ method: "post", path: "/api/v1/consumer/orders", body: { opId: "op-52345678", remark: "少辣" } });
+  });
+});
+
+describe("会员 API 与查询键", () => {
+  it("登录携带游客令牌，会员接口使用会员令牌与 member 鉴权类型", async () => {
+    const { http, calls } = fakeHttp();
+    const api = createConsumerApi(http);
+    await api.resolveQr(
+      {
+        storeId: "11111111-1111-4111-8111-111111111111",
+        tableId: "22222222-2222-4222-8222-222222222222",
+        signature: "sig",
+        partySize: 2,
+        clientPlatform: "WECHAT_MINI",
+      },
+      { memberToken: "member-1" },
+    );
+    await api.login({ provider: "WECHAT", code: "code-1" }, "guest-1");
+    await api.logout("guest-1");
+    await api.getMe("member-1");
+    await api.listMemberOrders("member-1", { page: 2, pageSize: 5 });
+
+    expect(calls[0]).toMatchObject({ path: "/api/v1/consumer/qr/resolve", token: "member-1", kind: "member" });
+    expect(calls[1]).toMatchObject({
+      method: "post",
+      path: "/api/v1/consumer/auth/login",
+      token: "guest-1",
+      kind: "guest",
+      body: { provider: "WECHAT", code: "code-1" },
+    });
+    expect(calls[2]).toMatchObject({ path: "/api/v1/consumer/auth/logout", token: "guest-1", kind: "guest" });
+    expect(calls[3]).toMatchObject({ path: "/api/v1/consumer/me", token: "member-1", kind: "member" });
+    expect(calls[4]).toMatchObject({
+      path: "/api/v1/consumer/me/orders?page=2&pageSize=5",
+      token: "member-1",
+      kind: "member",
+    });
+
+    expect(consumerMemberQueryKeys.me()).toEqual(["consumer", "member", "me"]);
+    expect(consumerMemberQueryKeys.orders(2, 5)).toEqual(["consumer", "member", "orders", 2, 5]);
+    const fakeApi = { getMe: vi.fn(), listMemberOrders: vi.fn() } as unknown as Parameters<
+      typeof createConsumerMemberQueryOptions
+    >[0];
+    const options = createConsumerMemberQueryOptions(fakeApi, "member-1");
+    expect(options.me.queryKey).toEqual(consumerMemberQueryKeys.me());
+    expect(options.orders(1, 10).queryKey).toEqual(consumerMemberQueryKeys.orders(1, 10));
   });
 });
 

@@ -3,11 +3,17 @@
  * H5 壳（web-consumer）与未来小程序壳各自注入实现。
  */
 
+export type ConsumerAuthKind = "guest" | "member";
+
 export interface HttpAdapter {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;
   delete<T>(path: string, query?: Record<string, string>): Promise<T>;
+  /** 壳层注入当前请求令牌；consumer-core 按调用自动设置 */
+  setAuthToken?(token: string | null): void;
+  /** 壳层据此区分游客/会员 401 处理（会员 401 只清会员态，不影响桌会话） */
+  setAuthKind?(kind: ConsumerAuthKind | null): void;
 }
 
 export interface StorageAdapter {
