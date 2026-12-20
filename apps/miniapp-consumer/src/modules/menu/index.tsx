@@ -36,7 +36,7 @@ export default function MenuPage() {
   const sessionId = params.sessionId ?? "";
   const queryClient = useQueryClient();
 
-  const { token, hydrated, sessionQuery, menuQuery, cartQuery, session, orderable } =
+  const { token, hydrated, sessionQuery, menuQuery, cartQuery, session, orderable, realtimeStatus } =
     useSessionQueries(sessionId);
   const menu = menuQuery.data ?? null;
   const cart = cartQuery.data ?? null;
@@ -331,13 +331,23 @@ export default function MenuPage() {
       <View className="flex items-start justify-between gap-3 px-4 pt-4">
         <View className="min-w-0">
           <Text className="block truncate text-[19px] font-bold">{session.store.name}</Text>
-          <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
-            {session.tableName}
-            {session.zone ? ` · ${session.zone}` : ""} · {session.partySize}人 ·{" "}
-            {session.status === "OPEN" && session.settings.acceptingOrders
-              ? "可点单"
-              : cartDisabledReason || "暂不可点单"}
-          </Text>
+          <View className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <Text className="text-[12px] text-[var(--c-muted)]">
+              {session.tableName}
+              {session.zone ? ` · ${session.zone}` : ""} · {session.partySize}人 ·{" "}
+              {session.status === "OPEN" && session.settings.acceptingOrders
+                ? "可点单"
+                : cartDisabledReason || "暂不可点单"}
+            </Text>
+            <View className="inline-flex items-center gap-1">
+              <View
+                className={`h-1.5 w-1.5 rounded-full ${
+                  realtimeStatus === "connected" ? "bg-emerald-500" : "bg-amber-400"
+                }`}
+              />
+              <Text className="text-[11px] text-[var(--c-muted)]">同桌实时同步</Text>
+            </View>
+          </View>
         </View>
         <View className="flex shrink-0 items-center gap-2">
           <View
