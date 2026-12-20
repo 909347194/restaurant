@@ -83,3 +83,4 @@
 - 代码：`apps/mobile-app` 已创建并迭代到可视化 v2（5 格底栏：首页群聊、门店现场大盘、点单 WebView、考勤两列、我；另有登录、工作台二级页）；工程结构与决策见 `docs/design/2026-12-20-移动APP工程结构与信息架构设计.md`。
 - 门店群：**已落地**（后端 `apps/api/src/modules/chat` + `migrations/0034_store_chat_messages.sql`；App `src/modules/chat`）。设计与实施差异见 `docs/design/2026-12-20-移动APP门店群自动建群设计.md` §0。
 - 依赖的前置能力：员工角色与门店归属数据、门店群消息通道、点单模式接口（同顾客端）。
+- 并行开发分工：剩余功能按业务域拆成两线——**Task A 员工日常域**（群聊增强、考勤打卡、工资、排班/休息安排、公告、经营数据）由 MainAgent 负责；**Task B 现场经营域**（门店现场写操作、代客点单/结账/清台、点单 Tab 改版与 web-consumer 配合）由另一位 AI 负责。文件边界、接口契约、迁移号段、PR 与互审规则见 `docs/design/2026-12-21-移动APP双线开发分工与协作约定.md`。
