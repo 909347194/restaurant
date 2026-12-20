@@ -5,7 +5,7 @@
  * 弹窗只做「表单值 → 契约值」的 UI 适配（空串转 null、数字串转 number）。
  */
 import { computed, ref, watch } from 'vue'
-import { useQueryClient, useMutation } from '@tanstack/vue-query'
+import { useQuery, useQueryClient, useMutation } from '@tanstack/vue-query'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
@@ -23,6 +23,7 @@ import {
   type UpdateEmployeeInput,
 } from '@restaurant/shared'
 import { employeeApi } from '../api/employee.api'
+import { storeApi } from '../../store/api/store.api'
 
 const props = defineProps<{
   open: boolean
@@ -34,6 +35,15 @@ const emit = defineEmits<{ close: []; saved: [] }>()
 const isEdit = computed(() => Boolean(props.employee))
 const submitError = ref('')
 const queryClient = useQueryClient()
+
+/** 财务指定门店范围（独立于 vee-validate 表单，提交时合并进契约值） */
+const scopeStoreIds = ref<string[]>([])
+const storesQuery = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
+const isFinance = computed(() => (roles.value ?? []).includes(ROLE_CODES.FINANCE))
+function toggleScopeStore(id: string) {
+  const cur = scopeStoreIds.value
+  scopeStoreIds.value = cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id]
+}
 
 const GENDER_LABELS: Record<Gender, string> = { MALE: '男', FEMALE: '女', UNKNOWN: '未填写' }
 
@@ -106,6 +116,7 @@ function fillForm() {
     remark: e?.remark ?? '',
     initialPassword: '',
   })
+  scopeStoreIds.value = e?.scopeStoreIds ?? []
   submitError.value = ''
 }
 
@@ -138,7 +149,12 @@ const onSubmit = handleSubmit(async (values) => {
   submitError.value = ''
   try {
     // 经 shared schema 预处理后，values 已是契约类型（空串已转 null、月薪已转 number）
-    await saveMutation.mutateAsync(values as unknown as CreateEmployeeInput | UpdateEmployeeInput)
+    // 财务白名单独立注入；非财务强制清空，避免角色变更后残留白名单被后端校验拒绝
+    const payload = {
+      ...values,
+      scopeStoreIds: isFinance.value ? scopeStoreIds.value : [],
+    }
+    await saveMutation.mutateAsync(payload as unknown as CreateEmployeeInput | UpdateEmployeeInput)
     emit('saved')
     emit('close')
   } catch (err) {
@@ -246,6 +262,37 @@ function onCancel() {
             </button>
           </div>
           <span v-if="errors.roles" class="text-xs text-destructive">{{ errors.roles }}</span>
+        </div>
+
+        <!-- 财务专属：指定门店范围（白名单）。不勾 = 全店只读，勾选 = 仅这几家店 -->
+        <div v-if="isFinance" class="col-span-2 flex flex-col gap-2 rounded-md border border-dashed p-3">
+          <div>
+            <span class="text-sm font-medium">指定门店范围（财务专属，只读）</span>
+            <p class="text-xs text-muted-foreground">
+              不勾选 = 全店只读；勾选后该财务账号仅能查看所选门店的报表与账务。与「所属门店」互斥。
+            </p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="store in storesQuery.data.value ?? []"
+              :key="store.id"
+              type="button"
+              class="rounded-md border px-2 py-1 text-xs"
+              :class="scopeStoreIds.includes(store.id) ? 'border-primary text-primary' : 'text-muted-foreground'"
+              @click="toggleScopeStore(store.id)"
+            >
+              {{ store.name }}
+            </button>
+            <span v-if="storesQuery.isPending.value" class="text-xs text-muted-foreground">门店加载中…</span>
+            <button
+              v-if="scopeStoreIds.length"
+              type="button"
+              class="rounded-md border px-2 py-1 text-xs text-muted-foreground"
+              @click="scopeStoreIds = []"
+            >
+              清除（回到全店）
+            </button>
+          </div>
         </div>
 
         <label v-if="!isEdit" class="flex flex-col gap-1">
