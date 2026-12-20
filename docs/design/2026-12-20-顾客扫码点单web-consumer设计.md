@@ -935,8 +935,8 @@ CREATE TABLE payment_refunds (
 ### 15.3 验证记录
 
 - `pnpm --filter @restaurant/api test`：29 文件 281 项通过（含 `test/consumer-ordering.test.ts` 15 项：开关/权限/验签/自助开台/共享购物车/幂等/加菜/收款后只读/暂停接单/公开目录与主题）。
-- `pnpm --filter @restaurant/desktop test`：10 文件 73 项通过。
-- `pnpm typecheck` 全仓通过；`web-consumer`、`web-management`、`desktop` 构建通过；`web-consumer lint` 通过。
+- `pnpm --filter @restaurant/desktop-cashier test`：11 文件 77 项通过（rebase 合入远端收银端 P2 后）。
+- `pnpm typecheck` 全仓通过；`web-consumer`、`web-management`、`desktop-cashier` 构建通过；`web-consumer lint` 通过。
 - Chromium（390×844）H5 冒烟：首页门店目录与定位入口 → 门店预览（TEA 主题）→ 扫桌码选人数开台 → 菜单加购 → 第二位顾客扫同桌码加入并看到共享购物车 → B 加购后 A 页面经 WebSocket 实时同步到 2 件 ¥50.00 → A 提交订单 → 订单页刷新持久化（第 1 轮、订单号、待付金额）。
 - 冒烟中修复：HTTP 适配器 baseURL 与 `consumer-core` 的 `/api/v1` 前缀重复导致 404；全局 `button { color: inherit }` 覆盖 Tailwind 文字色导致主题主按钮文字对比度不足；CartView/OrdersView 重复弹出「下单成功」。
 
