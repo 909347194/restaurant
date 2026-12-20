@@ -7,9 +7,11 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  CONSUMER_DEFAULT_CLIENT_PLATFORM,
   CONSUMER_WEIGHTED_ITEM_REASON,
   ERROR_CODES,
   SELF_SERVICE_NAME,
+  type ConsumerClientPlatform,
   type ConsumerMenu,
   type ConsumerOrder,
   type ConsumerOrderItem,
@@ -29,6 +31,7 @@ import { orderRepo } from "../order/order.repo.js";
 import { categories, goods, storeGoods, stores } from "../store/store.table.js";
 import { storeRepo } from "../store/store.repo.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
+import { consumerMemberRepo } from "./consumer-member.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { verifyTableQrSignature } from "../session/table-qr.service.js";
 import { loadStoreConsumerSettings, mapStoreConsumerSettingsRow } from "./consumer.config.service.js";
@@ -329,8 +332,12 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
  * - 已有 OPEN 会话：直接加入（created=false），不再要求人数与自助开台开关；
  * - 无会话：allowSelfOpen=false 拒绝；未传人数返回 needPartySize；传人数则开台（source=QR）。
  */
-export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<ConsumerQrResolveResult> {
+export async function resolveConsumerQr(
+  input: ConsumerQrResolveInput,
+  memberId?: string | null,
+): Promise<ConsumerQrResolveResult> {
   verifyTableQrSignature(input.storeId, input.tableId, input.signature);
+  const channel: ConsumerClientPlatform = input.clientPlatform ?? CONSUMER_DEFAULT_CLIENT_PLATFORM;
 
   const [table, store, settings] = await Promise.all([
     sessionRepo.findTableById(input.tableId),
@@ -363,7 +370,7 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
     if (existing.status === "SETTLED") {
       throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
     }
-    return issueResolvedSession(existing.id, existing.storeId, false);
+    return issueResolvedSession(existing.id, existing.storeId, false, channel, memberId ?? null);
   }
 
   if (!settings.allowSelfOpen) {
@@ -420,16 +427,27 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
     }
   }
 
-  return issueResolvedSession(result.sessionId, input.storeId, result.created);
+  return issueResolvedSession(result.sessionId, input.storeId, result.created, channel, memberId ?? null);
 }
 
 async function issueResolvedSession(
   sessionId: string,
   storeId: string,
   created: boolean,
+  channel: ConsumerClientPlatform,
+  memberId: string | null,
 ): Promise<ConsumerQrResolveResult> {
   const guestId = randomUUID();
-  const { token, expiresAt } = signGuestToken({ guestId, storeId, sessionId });
+  // 扫码带入的会员令牌：仅会员仍 ACTIVE 才写入 mid，否则按游客签发
+  const member = memberId ? await consumerMemberRepo.findById(memberId) : null;
+  const activeMemberId = member?.status === "ACTIVE" ? member.id : null;
+  const { token, expiresAt } = signGuestToken({
+    guestId,
+    storeId,
+    sessionId,
+    memberId: activeMemberId,
+    channel,
+  });
   const session = await buildConsumerSession(sessionId);
   return {
     needPartySize: false,

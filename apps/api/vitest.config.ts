@@ -15,6 +15,7 @@ export default defineConfig({
       NODE_ENV: "test",
       DATABASE_URL: TEST_DATABASE_URL,
       JWT_SECRET: "test-secret",
+      CUSTOMER_MEMBER_JWT_SECRET: "test-member-secret",
       SUPER_ADMIN_PASSWORD: "Admin@123456",
       ACCESS_TOKEN_TTL_SECONDS: "900",
     },

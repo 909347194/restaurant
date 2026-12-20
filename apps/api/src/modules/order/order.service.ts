@@ -81,6 +81,10 @@ export interface CreateOrderActor {
   operatorName: string;
   source: OrderSource;
   guestId?: string | null;
+  /** 顾客登录会员（会话令牌 mid）；员工/游客单为空 */
+  memberId?: string | null;
+  /** 顾客客户端平台（WECHAT_MINI/H5 等） */
+  clientPlatform?: string | null;
   clientRequestId?: string | null;
 }
 
@@ -289,6 +293,8 @@ export async function createOrderInTx(
       createdBy,
       source: actor.source,
       guestId: actor.guestId ?? null,
+      memberId: actor.memberId ?? null,
+      clientPlatform: actor.clientPlatform ?? null,
       clientRequestId: actor.clientRequestId ?? null,
       remark: input.remark ?? null,
     });

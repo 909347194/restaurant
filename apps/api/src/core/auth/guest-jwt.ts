@@ -6,7 +6,11 @@
  * - 会话结束/清台由服务端按会话状态兜底校验。
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { CONSUMER_GUEST_TOKEN_TTL_SECONDS } from "@restaurant/shared";
+import {
+  CONSUMER_GUEST_TOKEN_TTL_SECONDS,
+  isConsumerClientPlatform,
+  type ConsumerClientPlatform,
+} from "@restaurant/shared";
 import { env } from "../config/env.js";
 
 export interface GuestTokenClaims {
@@ -14,6 +18,10 @@ export interface GuestTokenClaims {
   storeId: string;
   sessionId: string;
   typ: "guest";
+  /** 可选：已登录会员 id（登录后下单写入 member_id） */
+  mid?: string;
+  /** 可选：客户端渠道（缺省视为 H5，兼容旧令牌）；决定订单 source 与 client_platform */
+  channel?: ConsumerClientPlatform;
   iat: number;
   exp: number;
 }
@@ -28,7 +36,13 @@ function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-export function signGuestToken(input: { guestId: string; storeId: string; sessionId: string }): {
+export function signGuestToken(input: {
+  guestId: string;
+  storeId: string;
+  sessionId: string;
+  memberId?: string | null;
+  channel?: ConsumerClientPlatform;
+}): {
   token: string;
   expiresAt: string;
 } {
@@ -39,6 +53,8 @@ export function signGuestToken(input: { guestId: string; storeId: string; sessio
     storeId: input.storeId,
     sessionId: input.sessionId,
     typ: "guest",
+    ...(input.memberId ? { mid: input.memberId } : {}),
+    ...(input.channel ? { channel: input.channel } : {}),
     iat,
     exp,
   };
@@ -66,7 +82,9 @@ export function verifyGuestToken(token: string): GuestTokenClaims | null {
       typeof claims.storeId !== "string" ||
       typeof claims.sessionId !== "string" ||
       typeof claims.exp !== "number" ||
-      claims.exp <= nowSeconds()
+      claims.exp <= nowSeconds() ||
+      (claims.mid !== undefined && typeof claims.mid !== "string") ||
+      (claims.channel !== undefined && !isConsumerClientPlatform(claims.channel))
     ) {
       return null;
     }

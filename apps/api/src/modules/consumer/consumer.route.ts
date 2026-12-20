@@ -1,7 +1,10 @@
 /**
  * consumer route：顾客扫码点单公开入口（/api/v1/consumer）。
- * - POST /qr/resolve：公开 + 按 IP 限流（桌码验签与门店配置在 service 校验）；
+ * - POST /qr/resolve、GET /stores*：公开 + 按 IP 限流（桌码验签与门店配置在 service 校验）；
+ * - POST /auth/login、POST /auth/logout：公开（登录限流）+ 可选携带会话令牌做会话内绑定/解绑；
+ * - GET /me、GET /me/orders：会员账号令牌鉴权（CUSTOMER_MEMBER_JWT_SECRET + typ=member）；
  * - 其余全部挂 authenticateGuest（GUEST_JWT_SECRET + typ=guest，只操作令牌绑定的本桌会话）；
+ * - 必须先把会员/公开路由注册在 authenticateGuest 之前，避免 /me 被游客中间件误拦；
  * - 员工接口不受影响；禁止在顾客路由复用员工鉴权/数据范围逻辑。
  */
 import { Router } from "express";
@@ -9,8 +12,12 @@ import rateLimit from "express-rate-limit";
 import { ERROR_CODES } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { fail } from "../../core/response/index.js";
-import { authenticateGuest } from "./consumer.auth.js";
+import { authenticateGuest, authenticateMember } from "./consumer.auth.js";
 import {
+  getConsumerMeHandler,
+  listConsumerMemberOrdersHandler,
+  loginConsumerHandler,
+  logoutConsumerHandler,
   addConsumerCartItemHandler,
   clearConsumerCartHandler,
   getConsumerCartHandler,
@@ -40,9 +47,29 @@ const qrResolveRateLimiter = rateLimit({
   skip: () => env.NODE_ENV === "test",
 });
 
+/** 登录接口限流：防刷 code2session / 撞库；测试环境跳过 */
+const loginRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => `consumer-auth:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
+  handler: (_req, res, _next, options) => {
+    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
+    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
+  },
+  skip: () => env.NODE_ENV === "test",
+});
+
 consumerRouter.post("/qr/resolve", qrResolveRateLimiter, resolveConsumerQrHandler);
 consumerRouter.get("/stores", qrResolveRateLimiter, listConsumerStoresHandler);
 consumerRouter.get("/stores/:storeId", qrResolveRateLimiter, getConsumerStoreHandler);
+consumerRouter.post("/auth/login", loginRateLimiter, loginConsumerHandler);
+consumerRouter.post("/auth/logout", loginRateLimiter, logoutConsumerHandler);
+
+// 会员账号令牌路由（必须先于 authenticateGuest 注册）
+consumerRouter.get("/me", authenticateMember, getConsumerMeHandler);
+consumerRouter.get("/me/orders", authenticateMember, listConsumerMemberOrdersHandler);
 
 consumerRouter.use(authenticateGuest);
 

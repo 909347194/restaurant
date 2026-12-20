@@ -29,6 +29,11 @@ const envSchema = z.object({
   QR_TOKEN_SECRET: z.string().min(16).default("dev-only-qr-secret"),
   /** 顾客游客令牌签名密钥（与员工 JWT_SECRET 隔离）；生产必填，禁止默认值 */
   GUEST_JWT_SECRET: z.string().min(16).default("dev-only-guest-secret"),
+  /** 顾客会员账号令牌签名密钥（与员工/游客密钥隔离）；生产必填，禁止默认值 */
+  CUSTOMER_MEMBER_JWT_SECRET: z.string().min(16).default("dev-only-member-secret"),
+  /** 微信小程序 appid / secret（jscode2session）；不配置时微信登录接口返回未开放，不阻断其他功能 */
+  WECHAT_MINI_APPID: z.string().optional(),
+  WECHAT_MINI_SECRET: z.string().optional(),
   /** 顾客 H5 对外访问基地址（用于生成桌码绝对 URL：scanUrl = base + scanPath） */
   CONSUMER_APP_BASE_URL: z.string().url().default("http://localhost:5175"),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */
@@ -55,6 +60,13 @@ if (parsed.data.NODE_ENV === "production" && parsed.data.QR_TOKEN_SECRET === "de
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.GUEST_JWT_SECRET === "dev-only-guest-secret") {
   console.error("生产环境必须显式配置 GUEST_JWT_SECRET，禁止使用默认游客令牌密钥");
+  process.exit(1);
+}
+if (
+  parsed.data.NODE_ENV === "production" &&
+  parsed.data.CUSTOMER_MEMBER_JWT_SECRET === "dev-only-member-secret"
+) {
+  console.error("生产环境必须显式配置 CUSTOMER_MEMBER_JWT_SECRET，禁止使用默认会员令牌密钥");
   process.exit(1);
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {

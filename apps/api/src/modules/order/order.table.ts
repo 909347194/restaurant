@@ -13,6 +13,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+import { consumerMembers } from "../consumer/consumer.table.js";
 import { employees } from "../employee/employee.table.js";
 import { stores } from "../store/store.table.js";
 
@@ -35,6 +36,10 @@ export const orders = pgTable(
     source: varchar("source", { length: 16 }).notNull().default("STAFF"),
     /** 顾客匿名标识（仅顾客单有值，无个人身份含义） */
     guestId: uuid("guest_id"),
+    /** 下单会员（登录后通过会话令牌 mid 写入；游客单为空，迁移 0035） */
+    memberId: uuid("member_id").references(() => consumerMembers.id, { onDelete: "set null" }),
+    /** 顾客客户端平台来源（WECHAT_MINI / H5 等，仅登录后顾客单写入；迁移 0035） */
+    clientPlatform: varchar("client_platform", { length: 16 }),
     /** 顾客提交幂等键（同一门店内唯一），员工单为空 */
     clientRequestId: varchar("client_request_id", { length: 64 }),
     remark: varchar("remark", { length: 200 }),
@@ -58,11 +63,16 @@ export const orders = pgTable(
     index("idx_orders_table_session").on(t.tableSessionId),
     index("idx_orders_status").on(t.status),
     index("idx_orders_created_at").on(t.createdAt),
+    index("idx_orders_member_created").on(t.memberId, t.createdAt),
     uniqueIndex("uq_orders_client_request")
       .on(t.storeId, t.clientRequestId)
       .where(sql`${t.clientRequestId} is not null`),
     check("chk_orders_status", sql`${t.status} in ('CREATED','PAID','PREPARING','COMPLETED','CANCELLED')`),
     check("chk_orders_source", sql`${t.source} in ('STAFF','CUSTOMER_QR','CUSTOMER_MINI')`),
+    check(
+      "chk_orders_client_platform",
+      sql`${t.clientPlatform} is null or ${t.clientPlatform} in ('H5','WECHAT_MINI','ALIPAY_MINI','DOUYIN_MINI')`,
+    ),
     check("chk_orders_dine_type", sql`${t.dineType} in ('DINE_IN','TAKEOUT')`),
     check(
       "chk_orders_payment_method",

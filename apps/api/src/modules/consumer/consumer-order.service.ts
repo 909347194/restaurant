@@ -1,12 +1,13 @@
 /**
  * 顾客提交订单：
- * - 把当前桌共享购物车整单提交为一笔订单（挂桌会话，source=CUSTOMER_QR，created_by=null）；
+ * - 把当前桌共享购物车整单提交为一笔订单（挂桌会话，source 按会话令牌 channel 推导，created_by=null）；
  * - 幂等：opId 写 orders.client_request_id（门店内唯一），重复提交返回原订单，不重复扣/不重复打印；
  * - 并发：事务内锁桌会话行，与员工收款/结账/清台/reopen 串行；提交成功后清空购物车并版本 +1；
  * - 落单复用订单核心 createOrderInTx（定价/规格/选项/沽清/称重/出单时机一套规则）；
  * - 提交后推送：打印任务（ON_ORDER 已入队）、顾客端购物车/订单/会话事件、门店员工端新单提醒。
  */
 import {
+  consumerOrderSourceForChannel,
   ERROR_CODES,
   SELF_SERVICE_NAME,
   SOCKET_EVENTS,
@@ -54,6 +55,8 @@ async function buildResultByOrderId(orderId: string): Promise<ConsumerSubmitOrde
 /** 游客提交当前桌购物车 */
 export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Promise<ConsumerSubmitOrderResult> {
   const guest = requireGuestContext();
+  // 来源只由服务端按会话令牌 channel 推导：H5→CUSTOMER_QR，小程序渠道→CUSTOMER_MINI
+  const orderSource = consumerOrderSourceForChannel(guest.channel);
 
   // 快速幂等路径：同 opId 已成功落单，直接返回原订单
   const existingQuick = await orderRepo.findByClientRequestId(guest.storeId, input.opId);
@@ -146,8 +149,10 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
           {
             employeeId: null,
             operatorName: SELF_SERVICE_NAME,
-            source: "CUSTOMER_QR",
+            source: orderSource,
             guestId: guest.guestId,
+            memberId: guest.memberId ?? null,
+            clientPlatform: guest.memberId ? guest.channel : null,
             clientRequestId: input.opId,
           },
         );
@@ -207,7 +212,7 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
       orderNo: result.order.orderNo,
       itemCount,
       totalAmount: result.order.totalAmount,
-      source: "CUSTOMER_QR",
+      source: orderSource,
     });
     // 清空后的购物车版本通知（前端据此清空本地购物车）
     const [cartRow] = await db

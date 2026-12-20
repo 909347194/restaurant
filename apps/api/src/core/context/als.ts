@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { RoleCode } from "@restaurant/shared";
+import type { ConsumerClientPlatform, RoleCode } from "@restaurant/shared";
 
 /**
  * ALS 请求上下文：requestId / userId / identityType / storeId / orgUnitId / scopeStoreIds / roles / permissions。
@@ -23,6 +23,10 @@ export interface RequestContext {
   /** 顾客游客身份（consumer 模块 authenticateGuest 注入；与员工 userId 互斥） */
   guestId?: string;
   guestSessionId?: string;
+  /** 顾客登录会员 id：会话令牌 mid（游客鉴权）或账号令牌 sub（会员鉴权） */
+  memberId?: string;
+  /** 顾客会话渠道（来自会话令牌 channel；旧令牌默认 H5） */
+  guestChannel?: ConsumerClientPlatform;
 }
 
 export const als = new AsyncLocalStorage<RequestContext>();

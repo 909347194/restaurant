@@ -1,4 +1,4 @@
-/** consumer 模块 Drizzle 表定义：门店顾客点单配置 + 同桌共享购物车。 */
+/** consumer 模块 Drizzle 表定义：门店顾客点单配置 + 同桌共享购物车 + 顾客会员。 */
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -15,6 +15,48 @@ import {
 import { employees } from "../employee/employee.table.js";
 import { stores } from "../store/store.table.js";
 import { tableSessions } from "../session/table-session.table.js";
+
+/** 顾客会员：跨桌/跨店账号主体；本期不做积分/折扣/储值，昵称头像不主动索取 */
+export const consumerMembers = pgTable(
+  "consumer_members",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
+    nickname: varchar("nickname", { length: 64 }),
+    avatarUrl: varchar("avatar_url", { length: 500 }),
+    /** 预留给 P2 跨平台账号打通 */
+    phone: varchar("phone", { length: 20 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("chk_consumer_members_status", sql`${t.status} in ('ACTIVE','DISABLED')`),
+  ],
+);
+
+/** 会员第三方身份：同一微信 openid 唯一；不同平台默认独立，不打通 */
+export const consumerMemberIdentities = pgTable(
+  "consumer_member_identities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => consumerMembers.id, { onDelete: "cascade" }),
+    provider: varchar("provider", { length: 16 }).notNull(),
+    appId: varchar("app_id", { length: 64 }).notNull(),
+    openId: varchar("open_id", { length: 128 }).notNull(),
+    unionId: varchar("union_id", { length: 128 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_consumer_member_identities_open").on(t.provider, t.appId, t.openId),
+    index("idx_consumer_member_identities_member").on(t.memberId),
+    check(
+      "chk_consumer_member_identities_provider",
+      sql`${t.provider} in ('WECHAT','ALIPAY','DOUYIN')`,
+    ),
+  ],
+);
 
 /** 门店级顾客扫码点单配置（未配置的门店读默认值：总开关关闭） */
 export const storeConsumerSettings = pgTable("store_consumer_settings", {
@@ -105,6 +147,10 @@ export const sessionCartOps = pgTable(
   (t) => [index("idx_session_cart_ops_session").on(t.sessionId)],
 );
 
+export type ConsumerMemberRow = typeof consumerMembers.$inferSelect;
+export type NewConsumerMemberRow = typeof consumerMembers.$inferInsert;
+export type ConsumerMemberIdentityRow = typeof consumerMemberIdentities.$inferSelect;
+export type NewConsumerMemberIdentityRow = typeof consumerMemberIdentities.$inferInsert;
 export type StoreConsumerSettingsRow = typeof storeConsumerSettings.$inferSelect;
 export type StoreConsumerSettingsRevisionRow = typeof storeConsumerSettingsRevisions.$inferSelect;
 export type SessionCartRow = typeof sessionCarts.$inferSelect;
