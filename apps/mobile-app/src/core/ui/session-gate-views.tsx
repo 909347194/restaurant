@@ -15,17 +15,23 @@ import { Text } from "@/components/ui/text";
  */
 export function BootView() {
   return (
-    <View className="bg-primary flex-1 items-center justify-center gap-5">
-      <View className="bg-primary-foreground/15 h-16 w-16 items-center justify-center rounded-2xl">
-        <Icon as={UtensilsCrossed} size={30} className="text-primary-foreground" />
+    <View className="bg-background flex-1 items-center justify-center gap-5">
+      <View className="bg-primary/10 h-16 w-16 items-center justify-center rounded-2xl">
+        <Icon as={UtensilsCrossed} size={30} className="text-primary" />
       </View>
-      <ActivityIndicator color="#FFFFFF" />
-      <Text className="text-primary-foreground/70 text-[13px]">正在确认登录状态…</Text>
+      <ActivityIndicator color="#089151" />
+      <Text className="text-muted-foreground text-[13px]">正在确认登录状态…</Text>
     </View>
   );
 }
 
-export function UnavailableView({ message, onRetry }: { message: string | null; onRetry: () => void }) {
+export function UnavailableView({
+  message,
+  onRetry,
+}: {
+  message: string | null;
+  onRetry: () => void;
+}) {
   return (
     <View className="bg-background flex-1 items-center justify-center gap-4 px-8">
       <View className="bg-muted h-16 w-16 items-center justify-center rounded-2xl">

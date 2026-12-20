@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * 色板统一为茶墨绿体系的低饱和底 + 深字，不引入高饱和撞色。
  */
 const AVATAR_TONES = [
-  { bg: "#DCEDE4", fg: "#0F4C3A" },
+  { bg: "#DCF5E8", fg: "#0B7A46" },
   { bg: "#F4E6C8", fg: "#8A5A12" },
   { bg: "#E6DFF2", fg: "#5B3F86" },
   { bg: "#DCE9F2", fg: "#2A5B7A" },

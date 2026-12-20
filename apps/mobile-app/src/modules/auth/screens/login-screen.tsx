@@ -48,26 +48,30 @@ export function LoginScreen() {
   }
 
   return (
-    <Screen edges={["top", "bottom", "left", "right"]} className="bg-primary">
+    <Screen edges={["top", "bottom", "left", "right"]} className="bg-background">
       <KeyboardAvoidingView
         className="flex-1"
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          className="bg-primary flex-1"
+          className="bg-background flex-1"
           contentContainerStyle={{ flexGrow: 1 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* 品牌头图区 */}
-          <View className="items-center px-6 pb-12 pt-14">
-            <BrandMark size={68} tone="glass" />
-            <Text className="text-primary-foreground mt-5 text-[30px] font-bold tracking-[2px]">门店宝</Text>
-            <Text className="text-primary-foreground/70 mt-2 text-[13px]">员工登录 · 工号 11 位数字</Text>
+          {/* 品牌区（紧凑）：图标 + 名称 + 一行说明 */}
+          <View className="items-center px-6 pb-6 pt-12">
+            <BrandMark size={58} tone="solid" />
+            <Text className="text-foreground mt-4 text-[26px] font-bold tracking-[2px]">
+              门店宝
+            </Text>
+            <Text className="text-muted-foreground mt-1.5 text-[13px]">
+              员工登录 · 工号 11 位数字
+            </Text>
           </View>
 
-          {/* 表单页（Sheet） */}
-          <View className="bg-background flex-1 rounded-t-[32px] px-5 pb-8 pt-7">
+          {/* 表单 */}
+          <View className="flex-1 px-5 pb-8 pt-1">
             <View className="gap-4">
               <Field
                 label="工号"
@@ -93,12 +97,19 @@ export function LoginScreen() {
               />
 
               {expiredReason ? (
-                <Text className="text-muted-foreground text-[12px]">{EXPIRED_HINT[expiredReason]}</Text>
+                <Text className="text-muted-foreground text-[12px]">
+                  {EXPIRED_HINT[expiredReason]}
+                </Text>
               ) : null}
 
               <InlineError message={error} />
 
-              <Button size="lg" disabled={submitting} onPress={() => void handleSubmit()} className="mt-2">
+              <Button
+                size="lg"
+                disabled={submitting}
+                onPress={() => void handleSubmit()}
+                className="mt-2"
+              >
                 <Icon as={LogIn} size={18} className="text-primary-foreground" />
                 <Text className="text-[15px] font-semibold">{submitting ? "登录中…" : "登录"}</Text>
               </Button>

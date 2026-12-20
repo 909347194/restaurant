@@ -31,9 +31,9 @@ const OCCUPANCY_CARD: Record<Occupancy, string> = {
 };
 
 const OCCUPANCY_DOT: Record<Occupancy, string> = {
-  IDLE: "#C9CFCB",
-  OCCUPIED: "#0F4C3A",
-  TO_CLEAR: "#C08A2E",
+  IDLE: "#B8BFC9",
+  OCCUPIED: "#089151",
+  TO_CLEAR: "#C76005",
 };
 
 /** 开台时长：不足 1 小时只显示分钟，超过则 `1h20m`（前台喊"这桌坐了多久"时按这个口径） */
@@ -170,47 +170,44 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
   }
 
   return (
-    <Screen edges={["top", "left", "right"]} className="bg-primary">
+    <Screen edges={["top", "left", "right"]} className="bg-background">
       <ScrollView
-        className="flex-1 bg-primary"
+        className="flex-1 bg-background"
         contentContainerStyle={{ paddingBottom: embedded ? 112 : 32 }}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refreshAll} tintColor="#FFFFFF" />
+          <RefreshControl refreshing={refreshing} onRefresh={refreshAll} tintColor="#677383" />
         }
         showsVerticalScrollIndicator={false}
       >
-        {/* 现场头图：店名 + 在桌人数 + 三个关键数（空桌/在吃/待清） */}
-        <View className="px-5 pb-14 pt-3">
-          <View className="flex-row items-start justify-between">
-            <View className="flex-1">
-              <Text className="text-primary-foreground/65 text-[12px]">门店现场</Text>
-              <Text
-                className="text-primary-foreground mt-1 text-[26px] font-bold tracking-tight"
-                numberOfLines={1}
-              >
-                {storeName}
-              </Text>
-              <View className="bg-primary-foreground/10 mt-2 flex-row items-center gap-1.5 self-start rounded-full px-2.5 py-1">
-                <View style={{ backgroundColor: "#7CE0A3" }} className="h-1.5 w-1.5 rounded-full" />
-                <Text className="text-primary-foreground/85 text-[11px]">
-                  {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人
-                </Text>
-              </View>
-            </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="刷新门店现场"
-              onPress={refreshAll}
-              className="bg-primary-foreground/15 h-10 w-10 items-center justify-center rounded-full active:opacity-80"
+        {/* 顶部一行：店名 + 在桌概况 + 刷新（页面名底栏已有，不再重复占一行） */}
+        <View className="flex-row items-center justify-between px-5 pb-3 pt-2">
+          <View className="flex-1">
+            <Text
+              className="text-foreground text-[22px] font-bold tracking-tight"
+              numberOfLines={1}
             >
-              <Icon as={RefreshCw} size={18} className="text-primary-foreground" />
-            </Pressable>
+              {storeName}
+            </Text>
+            <View className="mt-1 flex-row items-center gap-1.5">
+              <View className="bg-primary h-1.5 w-1.5 rounded-full" />
+              <Text className="text-muted-foreground text-[12px]">
+                {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人
+              </Text>
+            </View>
           </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="刷新门店现场"
+            onPress={refreshAll}
+            className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border active:opacity-80"
+          >
+            <Icon as={RefreshCw} size={16} className="text-foreground" />
+          </Pressable>
         </View>
 
-        {/* 米白 Sheet：概览卡 + 营业数字 + 桌位 */}
-        <View className="bg-background -mt-8 flex-1 rounded-t-[28px] px-4 pb-8 pt-6">
+        {/* 内容区：概览卡 + 营业数字 + 桌位 */}
+        <View className="flex-1 px-4 pb-8 pt-1">
           {loadError ? <InlineError message={loadError.message} className="mb-3 mt-0" /> : null}
 
           {/* 三个关键数：空 / 在吃 / 待清（前台口径） */}

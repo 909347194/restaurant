@@ -3,9 +3,11 @@
 @tailwind utilities;
 
 /*
- * 语义色板（2026-12-20 视觉改版 v2：茶墨绿 + 宣纸米白）。
- * 参考微信 / 抖音的顶栏与底栏信息层级、霸王茶姬与星巴克的「深色品牌头图 + 浅色圆角内容页」
- * 层次：深绿只用于品牌头图区（hero）、主按钮、选中态；内容区是暖米白底 + 纯白圆角卡片。
+ * 语义色板（2026-12-21 视觉改版 v3：清爽白灰 + 品牌绿，参考 iOS / 微信 / 支付宝 / 京东）。
+ *
+ * 原则：页面底色是冷的浅灰白（#F3F4F7），内容卡片纯白 + 1px 浅灰描边/分隔线；
+ * 文字近黑（#16181D），次要文字中灰；品牌绿只用于主按钮、选中态、关键数字与图标，
+ * 不大面积铺底——留白给内容，是微信/iOS 的克制感。
  *
  * 与 web-management / desktop-cashier 同一套语义词表；只在这里定义变量，
  * 组件里一律写语义名，禁止写死 #hex —— 暗色模式与品牌换肤都靠这一处。
@@ -13,74 +15,74 @@
  */
 @layer base {
   :root {
-    --background: 42 39% 94%; /* #F5F1E8 宣纸米白 */
-    --foreground: 144 8% 12%; /* #1B201D 墨色 */
+    --background: 220 20% 96%; /* #F3F4F7 浅灰白（iOS 分组背景） */
+    --foreground: 220 13% 10%; /* #16181D 近黑 */
     --card: 0 0% 100%;
-    --card-foreground: 144 8% 12%;
+    --card-foreground: 220 13% 10%;
     --popover: 0 0% 100%;
-    --popover-foreground: 144 8% 12%;
-    --primary: 162 67% 18%; /* #0F4C3A 茶墨绿 */
+    --popover-foreground: 220 13% 10%;
+    --primary: 152 90% 30%; /* #089151 品牌绿（主按钮/选中态） */
     --primary-foreground: 0 0% 100%;
-    --secondary: 41 40% 88%;
-    --secondary-foreground: 152 15% 17%;
-    --muted: 41 37% 90%;
-    --muted-foreground: 40 9% 45%;
-    --accent: 39 45% 91%;
-    --accent-foreground: 152 15% 17%;
-    --destructive: 5 59% 44%; /* #B23A2E 朱砂红 */
+    --secondary: 150 55% 94%; /* #E7F8F0 淡绿底（标签/胶囊） */
+    --secondary-foreground: 160 30% 16%;
+    --muted: 216 20% 95%; /* #F0F2F5 分段控件底/次要块 */
+    --muted-foreground: 215 12% 46%; /* #677383 次要文字 */
+    --accent: 152 50% 94%;
+    --accent-foreground: 160 30% 16%;
+    --destructive: 4 78% 55%; /* #E63F33 警示红 */
     --destructive-foreground: 0 0% 100%;
-    --border: 39 34% 85%;
-    --input: 39 34% 85%;
-    --ring: 162 67% 18%;
+    --border: 220 13% 91%; /* #E5E7EB 分隔线 */
+    --input: 220 13% 91%;
+    --ring: 152 90% 30%;
     --radius: 1rem;
 
-    --success: 154 46% 34%;
+    --success: 145 65% 34%;
     --success-foreground: 0 0% 100%;
-    --warning: 38 61% 47%; /* #C08A2E 暖金 */
-    --warning-foreground: 38 72% 10%;
-    --info: 204 42% 40%;
+    --warning: 28 95% 40%; /* #C76005 橙（待清台/待处理） */
+    --warning-foreground: 0 0% 100%;
+    --info: 215 90% 50%;
     --info-foreground: 0 0% 100%;
 
-    --chart-1: 162 67% 18%;
-    --chart-2: 38 61% 47%;
-    --chart-3: 5 59% 44%;
-    --chart-4: 204 42% 40%;
-    --chart-5: 40 9% 45%;
+    --chart-1: 152 90% 30%;
+    --chart-2: 28 95% 40%;
+    --chart-3: 4 78% 55%;
+    --chart-4: 215 90% 50%;
+    --chart-5: 215 12% 46%;
   }
 
   .dark:root {
-    --background: 158 27% 6%; /* #0B1310 墨绿夜底 */
-    --foreground: 140 17% 93%;
-    --card: 150 21% 9%;
-    --card-foreground: 140 17% 93%;
-    --popover: 150 21% 9%;
-    --popover-foreground: 140 17% 93%;
-    --primary: 161 49% 34%;
+    --background: 220 7% 9%; /* #151619 中性深灰 */
+    --foreground: 220 12% 92%; /* #E8EAED */
+    --card: 220 7% 13%; /* #1F2023 */
+    --card-foreground: 220 12% 92%;
+    --popover: 220 7% 13%;
+    --popover-foreground: 220 12% 92%;
+    --primary: 152 62% 45%; /* #2CBA77 */
     --primary-foreground: 0 0% 100%;
-    --secondary: 154 21% 13%;
-    --secondary-foreground: 140 17% 93%;
-    --muted: 155 21% 11%;
-    --muted-foreground: 150 8% 64%;
-    --accent: 154 21% 15%;
-    --accent-foreground: 140 17% 93%;
-    --destructive: 8 51% 50%;
+    --secondary: 152 20% 17%;
+    --secondary-foreground: 220 12% 92%;
+    --muted: 220 7% 17%;
+    --muted-foreground: 218 8% 63%; /* #999FA8 */
+    --accent: 152 25% 18%;
+    --accent-foreground: 220 12% 92%;
+    --destructive: 4 72% 58%;
     --destructive-foreground: 0 0% 100%;
-    --border: 150 17% 18%;
-    --input: 150 17% 18%;
-    --ring: 161 43% 43%;
+    --border: 220 7% 21%;
+    --input: 220 7% 21%;
+    --ring: 152 62% 45%;
     --radius: 1rem;
 
-    --success: 156 44% 44%;
+    --success: 145 55% 48%;
     --success-foreground: 0 0% 100%;
-    --warning: 38 60% 56%;
-    --warning-foreground: 36 82% 7%;
-    --info: 204 39% 54%;
+    --warning: 32 90% 58%;
+    --warning-foreground: 30 80% 8%;
+    --info: 215 85% 62%;
     --info-foreground: 0 0% 100%;
 
-    --chart-1: 161 49% 34%;
-    --chart-2: 38 60% 56%;
-    --chart-3: 8 51% 50%;
-    --chart-4: 204 39% 54%;
-    --chart-5: 150 8% 64%;
+    --chart-1: 152 62% 45%;
+    --chart-2: 32 90% 58%;
+    --chart-3: 4 72% 58%;
+    --chart-4: 215 85% 62%;
+    --chart-5: 218 8% 63%;
   }
 }

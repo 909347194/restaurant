@@ -136,7 +136,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     versionCode: 1,
     adaptiveIcon: {
       foregroundImage: "./assets/images/adaptive-icon.png",
-      backgroundColor: "#0F4C3A",
+      backgroundColor: "#089151",
     },
     permissions: ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "CAMERA"],
   },
@@ -154,8 +154,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: "./assets/images/splash-icon.png",
         imageWidth: 200,
         resizeMode: "contain",
-        backgroundColor: "#0F4C3A",
-        dark: { backgroundColor: "#0B1310" },
+        backgroundColor: "#089151",
+        dark: { backgroundColor: "#151619" },
       },
     ],
     [
@@ -187,7 +187,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         // 排班变更、公告、代客点单提醒走推送；图标为纯白剪影
         icon: "./assets/images/notification-icon.png",
-        color: "#0F4C3A",
+        color: "#089151",
       },
     ],
   ],

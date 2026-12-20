@@ -53,23 +53,23 @@ export function AttendanceScreen() {
   const roles = roleLabels(user).join(" / ");
 
   return (
-    <Screen edges={["top", "left", "right"]} className="bg-primary">
+    <Screen edges={["top", "left", "right"]} className="bg-background">
       <ScrollView
-        className="flex-1 bg-primary"
+        className="flex-1 bg-background"
         contentContainerStyle={{ flexGrow: 1, paddingBottom: 112 }}
         showsVerticalScrollIndicator={false}
       >
-        <View className="px-5 pb-14 pt-3">
-          <Text className="text-primary-foreground/65 text-[12px]">考勤</Text>
-          <Text className="text-primary-foreground mt-1 text-[26px] font-bold tracking-tight">
+        {/* 紧凑标题：页面名底栏已有，不再重复；只留这页要回答的问题 + 本人身份 */}
+        <View className="px-4 pb-3 pt-2">
+          <Text className="text-foreground text-[20px] font-bold tracking-tight">
             {tab === "clock" ? "今天上班打卡" : "我的工资"}
           </Text>
-          <Text className="text-primary-foreground/70 mt-1 text-[13px]">
+          <Text className="text-muted-foreground mt-0.5 text-[12px]">
             {user ? `${user.name}${roles ? ` · ${roles}` : ""}` : "—"}
           </Text>
         </View>
 
-        <View className="bg-background -mt-8 flex-1 rounded-t-[28px] px-4 pb-8 pt-5">
+        <View className="flex-1 px-4 pb-8 pt-1">
           {/* 顶部两列切换：白卡上浮表示选中，未选中只剩灰字（参考微信"收付款/钱包"的分段） */}
           <View className="bg-muted flex-row gap-1 rounded-2xl p-1">
             {TABS.map((item) => {

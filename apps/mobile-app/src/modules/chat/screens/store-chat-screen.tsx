@@ -51,10 +51,10 @@ const PAGE_SIZE = 50;
 type ConnectionState = RealtimeStatus | "connecting";
 
 const CONNECTION_META: Record<ConnectionState, { label: string; dot: string }> = {
-  connecting: { label: "连接中", dot: "#E8C37A" },
-  connected: { label: "实时", dot: "#7CE0A3" },
-  reconnecting: { label: "重连中", dot: "#E8C37A" },
-  disconnected: { label: "已离线", dot: "#C9CFCB" },
+  connecting: { label: "连接中", dot: "#F59E0B" },
+  connected: { label: "实时", dot: "#12B76A" },
+  reconnecting: { label: "重连中", dot: "#F59E0B" },
+  disconnected: { label: "已离线", dot: "#B5BCC7" },
 };
 
 /** 幂等合并：同 id 或同 clientMsgId 视为同一条（替换乐观气泡 / 去重直达广播） */
@@ -257,30 +257,28 @@ export function StoreChatScreen() {
   }
 
   const headerName = group?.storeName ?? "门店群";
-  const headerSubtitle = group
-    ? `门店全员群 · ${group.memberCount} 人在职`
-    : "门店全员群 · 本店同事都在这里";
+  const headerSubtitle = group ? `${group.memberCount} 人在职` : "本店全员频道";
 
   return (
-    <Screen edges={["top", "left", "right"]} className="bg-primary">
+    <Screen edges={["top", "left", "right"]} className="bg-background">
       <View className="flex-1 bg-background">
-        {/* 顶部深绿频道头：门店头像 + 店名 + 在职人数 + 实时状态（参考微信群的标题结构，视觉延续茶墨绿主题） */}
-        <View className="bg-primary flex-row items-center gap-3 px-5 pb-4 pt-3">
-          <NameAvatar name={headerName} size={42} />
+        {/* 顶部频道头：白底 + 底部细线（参考微信群聊标题结构；不放页面标签，把纵向空间留给消息区） */}
+        <View className="bg-card border-border flex-row items-center gap-2.5 border-b px-4 pb-2.5 pt-2">
+          <NameAvatar name={headerName} size={38} />
           <View className="flex-1">
-            <Text
-              className="text-primary-foreground text-[19px] font-bold leading-6"
-              numberOfLines={1}
-            >
+            <Text className="text-foreground text-[17px] font-semibold leading-6" numberOfLines={1}>
               {headerName}
             </Text>
-            <Text className="text-primary-foreground/70 mt-0.5 text-[12px]" numberOfLines={1}>
+            <Text className="text-muted-foreground text-[11px] leading-4" numberOfLines={1}>
               {headerSubtitle}
             </Text>
           </View>
-          <View className="bg-primary-foreground/15 flex-row items-center gap-1.5 rounded-full px-2.5 py-1">
-            <View style={{ backgroundColor: connectionMeta.dot }} className="h-1.5 w-1.5 rounded-full" />
-            <Text className="text-primary-foreground text-[11px] font-medium">
+          <View className="bg-muted flex-row items-center gap-1.5 rounded-full px-2.5 py-1">
+            <View
+              style={{ backgroundColor: connectionMeta.dot }}
+              className="h-1.5 w-1.5 rounded-full"
+            />
+            <Text className="text-muted-foreground text-[11px] font-medium">
               {connectionMeta.label}
             </Text>
           </View>
@@ -288,9 +286,9 @@ export function StoreChatScreen() {
             accessibilityRole="button"
             accessibilityLabel="工作台"
             onPress={() => router.push("/workbench")}
-            className="bg-primary-foreground/15 h-9 w-9 items-center justify-center rounded-full active:opacity-80"
+            className="bg-muted h-8 w-8 items-center justify-center rounded-full active:opacity-80"
           >
-            <Icon as={LayoutGrid} size={17} className="text-primary-foreground" />
+            <Icon as={LayoutGrid} size={16} className="text-foreground" />
           </Pressable>
         </View>
 
@@ -341,7 +339,7 @@ export function StoreChatScreen() {
                   <RefreshControl
                     refreshing={refreshing}
                     onRefresh={() => void onRefresh()}
-                    tintColor="#0F4C3A"
+                    tintColor="#089151"
                   />
                 }
                 ListHeaderComponent={
@@ -448,7 +446,7 @@ export function StoreChatScreen() {
                         if (sendError) setSendError(null);
                       }}
                       placeholder="全员广播，说点什么…"
-                      placeholderTextColor="#948C7C"
+                      placeholderTextColor="#9AA3AF"
                       maxLength={500}
                       multiline
                       editable={canSend}

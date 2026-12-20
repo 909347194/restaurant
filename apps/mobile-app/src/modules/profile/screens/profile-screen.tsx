@@ -66,29 +66,24 @@ export function ProfileScreen() {
         contentContainerStyle={{ paddingBottom: 112 }}
         showsVerticalScrollIndicator={false}
       >
-        <View className="bg-primary px-5 pb-16 pt-3">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-primary-foreground text-[28px] font-bold leading-9 tracking-tight">
-              我的
-            </Text>
-            <View className="bg-primary-foreground/15 rounded-full px-3 py-1">
-              <Text className="text-primary-foreground text-[11px] font-medium">
-                {STATUS_LABELS[user?.status ?? ""] ?? user?.status ?? "—"}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        <View className="-mt-10 px-4">
+        {/* 「我」这个页面名底栏已有，不再放一个大标题占位，进来直接是个人卡片 */}
+        <View className="px-4 pt-3">
           <View className="border-border/70 bg-card rounded-3xl border p-5">
             <View className="flex-row items-center gap-3.5">
               <View className="bg-primary/10 h-14 w-14 items-center justify-center rounded-full">
                 <Icon as={UserRound} size={26} className="text-primary" />
               </View>
               <View className="flex-1">
-                <Text className="text-foreground text-[20px] font-bold tracking-tight">
-                  {user?.name ?? "—"}
-                </Text>
+                <View className="flex-row items-center gap-2">
+                  <Text className="text-foreground text-[20px] font-bold tracking-tight">
+                    {user?.name ?? "—"}
+                  </Text>
+                  <View className="bg-secondary rounded-full px-2 py-0.5">
+                    <Text className="text-primary text-[11px] font-medium">
+                      {STATUS_LABELS[user?.status ?? ""] ?? user?.status ?? "—"}
+                    </Text>
+                  </View>
+                </View>
                 <Text className="text-muted-foreground mt-0.5 text-[13px]">
                   {roleLabels(user).join(" · ") || "—"}
                 </Text>

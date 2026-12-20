@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { router } from "expo-router";
-import { Bell, ChevronLeft, MapPin, UtensilsCrossed } from "lucide-react-native";
+import { Bell, ChevronLeft, MapPin } from "lucide-react-native";
 import { Pressable } from "react-native";
 
 import { Icon } from "@/components/ui/icon";
@@ -46,84 +46,78 @@ export function WorkbenchScreen() {
   return (
     <Screen>
       <ScrollView
-        className="bg-primary flex-1"
+        className="bg-background flex-1"
         contentContainerStyle={{ flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void onRefresh()}
-            tintColor="#FFFFFF"
+            tintColor="#677383"
           />
         }
       >
-        {/* 品牌头图区 */}
-        <View className="bg-primary px-5 pb-12 pt-3">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-2.5">
-              {router.canGoBack() ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="返回"
-                  hitSlop={10}
-                  onPress={() => router.back()}
-                  className="bg-primary-foreground/15 h-9 w-9 items-center justify-center rounded-full active:opacity-80"
-                >
-                  <Icon as={ChevronLeft} size={18} className="text-primary-foreground" />
-                </Pressable>
-              ) : null}
-              <View className="bg-primary-foreground/15 h-10 w-10 items-center justify-center rounded-2xl">
-                <Icon as={UtensilsCrossed} size={18} className="text-primary-foreground" />
-              </View>
-              <View>
-                <Text className="text-primary-foreground/60 text-[11px] font-medium tracking-[2px]">
-                  门店宝
-                </Text>
-                <View className="mt-0.5 flex-row items-center gap-1">
-                  <Icon as={MapPin} size={12} className="text-primary-foreground/80" />
-                  <Text className="text-primary-foreground text-[13px] font-semibold">
-                    {storeName}
-                  </Text>
-                </View>
-              </View>
+        {/* 紧凑头部：返回 + 标题 + 门店；问候与身份压成两行，不再用大块品牌头图占空间 */}
+        <View className="px-4 pb-3 pt-2">
+          <View className="flex-row items-center gap-2">
+            {router.canGoBack() ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="返回"
+                hitSlop={10}
+                onPress={() => router.back()}
+                className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border active:opacity-80"
+              >
+                <Icon as={ChevronLeft} size={18} className="text-foreground" />
+              </Pressable>
+            ) : null}
+            <Text className="text-foreground flex-1 text-[22px] font-bold tracking-tight">
+              工作台
+            </Text>
+            <View className="border-border bg-card flex-row items-center gap-1 rounded-full border px-2.5 py-1">
+              <Icon as={MapPin} size={11} className="text-muted-foreground" />
+              <Text
+                className="text-foreground max-w-[120px] text-[12px] font-medium"
+                numberOfLines={1}
+              >
+                {storeName}
+              </Text>
             </View>
-            <View className="bg-primary-foreground/10 h-10 w-10 items-center justify-center rounded-full">
-              <Icon as={Bell} size={18} className="text-primary-foreground" />
+            <View className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border">
+              <Icon as={Bell} size={16} className="text-foreground" />
             </View>
           </View>
 
-          <Text className="text-primary-foreground mt-6 text-[28px] font-bold leading-9 tracking-tight">
-            {greeting()}，{user?.name ?? "员工"}
-          </Text>
-          <Text className="text-primary-foreground/70 mt-1 text-[13px]">
-            {roleLabels(user).join(" · ") || "—"}
-          </Text>
+          <View className="mt-3 flex-row items-center gap-2">
+            <Text className="text-foreground text-[15px] font-semibold">
+              {greeting()}，{user?.name ?? "员工"}
+            </Text>
+            <Text className="text-muted-foreground text-[12px]">
+              {roleLabels(user).join(" · ") || "—"}
+            </Text>
+          </View>
 
-          <View className="mt-4 flex-row flex-wrap gap-2">
-            <View className="bg-primary-foreground/10 rounded-full px-3 py-1">
-              <Text className="text-primary-foreground/85 text-[11px] font-medium">
+          <View className="mt-2 flex-row flex-wrap gap-1.5">
+            <View className="border-border bg-card rounded-full border px-2.5 py-0.5">
+              <Text className="text-muted-foreground text-[11px]">
                 工号 {user?.employeeNo ?? "—"}
               </Text>
             </View>
             {isStoreManagement(user) ? (
-              <View className="bg-primary-foreground/10 rounded-full px-3 py-1">
-                <Text className="text-primary-foreground/85 text-[11px] font-medium">
-                  门店管理层
-                </Text>
+              <View className="border-border bg-card rounded-full border px-2.5 py-0.5">
+                <Text className="text-muted-foreground text-[11px]">门店管理层</Text>
               </View>
             ) : null}
             {isHeadquarters(user) ? (
-              <View className="bg-primary-foreground/10 rounded-full px-3 py-1">
-                <Text className="text-primary-foreground/85 text-[11px] font-medium">
-                  总部视角（跨店只读）
-                </Text>
+              <View className="border-border bg-card rounded-full border px-2.5 py-0.5">
+                <Text className="text-muted-foreground text-[11px]">总部视角（跨店只读）</Text>
               </View>
             ) : null}
           </View>
         </View>
 
-        {/* 叠在头图上的米白内容页 */}
-        <View className="bg-background -mt-6 flex-1 rounded-t-[28px] px-4 pb-32 pt-6">
+        {/* 入口宫格 */}
+        <View className="flex-1 px-4 pb-32 pt-1">
           {sections.map((section) => (
             <View key={section.group} className="mb-7 last:mb-0">
               <View className="mb-3 flex-row items-center gap-2 px-1">

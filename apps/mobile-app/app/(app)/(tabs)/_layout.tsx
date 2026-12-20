@@ -21,8 +21,8 @@ import { cn } from "@/lib/utils";
  * - 考勤 = 打卡 / 工资两列：员工问的是同一件事"我的班和钱"；
  * - 我 = 身份、门店、账号安全、退出。
  *
- * 视觉：白底悬浮胶囊（64pt 高、圆角 32）+ 茶墨绿选中态；中央按钮是唯一"重"元素，
- * 其余图标文字保持低存在感，视线落在内容上（微信/星巴克的克制感）。
+ * 视觉：白底悬浮胶囊（64pt 高、圆角 32）+ 品牌绿选中态；中央按钮是唯一"重"元素，
+ * 其余图标文字保持低存在感，视线落在内容上（微信/iOS 的克制感）。
  */
 function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
@@ -48,7 +48,7 @@ function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                 boxShadow:
                   scheme === "dark"
                     ? "0 12px 32px rgba(0,0,0,0.5)"
-                    : "0 12px 32px rgba(11,46,36,0.16)",
+                    : "0 12px 32px rgba(0,0,0,0.12)",
               } as object)
             : null,
         ]}
@@ -85,9 +85,7 @@ function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                   style={[
                     styles.raisedShadow,
                     { shadowColor: palette.shadow },
-                    focused
-                      ? { borderColor: palette.active }
-                      : { borderColor: "rgba(255,255,255,0.75)" },
+                    focused ? { borderColor: palette.active } : { borderColor: palette.background },
                   ]}
                   className="bg-primary -mt-6 h-[54px] w-[54px] items-center justify-center rounded-full border-2"
                 >
