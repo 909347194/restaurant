@@ -38,7 +38,7 @@ const tab = ref<'config' | 'history'>('config')
 const revisions = ref<ConsumerSettingsRevision[]>([])
 const revisionsLoading = ref(false)
 
-const DEFAULT_ACCENT = '#C8452D'
+const DEFAULT_ACCENT = '#7A3228'
 const form = ref({
   orderingEnabled: false,
   acceptingOrders: true,

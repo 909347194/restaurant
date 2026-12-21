@@ -145,66 +145,62 @@ onMounted(() => {
 <template>
   <div class="flex min-h-[100dvh] flex-col px-5 pb-10 safe-top">
     <header class="flex h-14 items-center justify-between">
-      <button
-        class="press hit-area flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
-        aria-label="返回首页"
-        @click="goHome"
-      >
-        <AppIcon name="arrow-left" :size="19" />
+      <button class="press hit-area icon-btn h-9 w-9" aria-label="返回首页" @click="goHome">
+        <AppIcon name="arrow-left" :size="17" />
       </button>
-      <span class="text-[15px] font-semibold">扫码点单</span>
+      <div class="text-center">
+        <p class="eyebrow">Scan Table</p>
+        <span class="type-serif mt-1 block text-[15px] leading-none">扫码点单</span>
+      </div>
       <span class="h-9 w-9" />
     </header>
 
     <!-- 缺少参数 / 过期：引导扫码 -->
     <div v-if="!params" class="flex flex-1 flex-col items-center justify-center text-center">
-      <div class="relative flex h-28 w-28 items-center justify-center rounded-[32px] bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-        <AppIcon name="scan" :size="46" :stroke-width="1.5" />
-        <span class="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md">
-          <AppIcon name="sparkle" :size="16" />
-        </span>
+      <div class="relative flex h-28 w-28 items-center justify-center rounded-full border border-[var(--c-accent)]/45">
+        <div class="flex h-[92px] w-[92px] items-center justify-center rounded-full border border-dashed border-[var(--c-accent)]/35 text-[var(--c-primary)]">
+          <AppIcon name="scan" :size="38" :stroke-width="1.35" />
+        </div>
       </div>
-      <h1 class="mt-6 text-[21px] font-bold">
+      <p class="eyebrow mt-7">Table QR Code</p>
+      <h1 class="type-serif mt-3 text-[23px] tracking-[0.05em]">
         {{ expired ? '页面已过期' : '请扫描桌台二维码' }}
       </h1>
-      <p class="mt-2 max-w-[270px] text-[14px] leading-relaxed text-[var(--c-muted)]">
+      <p class="mt-3 max-w-[270px] text-[13px] leading-[1.8] text-[var(--c-muted)]">
         {{
           expired
             ? '本次用餐凭证已失效，请重新扫描桌上二维码进入点单。'
             : '使用手机相机或微信扫一扫，扫描桌台上的专属二维码即可开始点单。'
         }}
       </p>
-      <button
-        class="press mt-8 w-full max-w-[280px] rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg"
-        @click="goHome"
-      >
-        返回选择门店
-      </button>
-      <p class="mt-4 text-[12px] text-[var(--c-muted)]">遇到问题请联系门店服务员</p>
+      <button class="press btn-primary mt-8 max-w-[280px]" @click="goHome">返回选择门店</button>
+      <p class="mt-4 text-[11px] tracking-[0.06em] text-[var(--c-muted)]">遇到问题请联系门店服务员</p>
     </div>
 
     <!-- 解析中 -->
     <div v-else-if="stage === 'resolving' || stage === 'idle'" class="flex flex-1 flex-col items-center justify-center text-center">
       <div class="relative flex h-24 w-24 items-center justify-center">
-        <span class="absolute inset-0 animate-ping rounded-full bg-[var(--c-primary-weak)]" />
-        <span class="relative flex h-20 w-20 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-lg">
-          <AppIcon name="scan" :size="34" />
+        <span class="absolute inset-0 animate-ping rounded-full border border-[var(--c-accent)]/30" />
+        <span class="relative flex h-20 w-20 items-center justify-center rounded-full border border-[var(--c-accent)]/45 bg-[var(--c-surface)] text-[var(--c-primary)]">
+          <AppIcon name="scan" :size="30" />
         </span>
       </div>
-      <p class="mt-6 text-[17px] font-semibold">正在识别桌台…</p>
-      <p class="mt-1.5 text-[13px] text-[var(--c-muted)]">马上为您打开本桌菜单</p>
+      <p class="type-serif mt-6 text-[19px] tracking-[0.04em]">正在识别桌台…</p>
+      <p class="mt-2 text-[12px] tracking-[0.04em] text-[var(--c-muted)]">马上为您打开本桌菜单</p>
     </div>
 
     <!-- 选择人数 -->
     <div v-else-if="stage === 'party'" class="flex flex-1 flex-col pt-4">
-      <div class="card p-5">
-        <div class="flex items-center gap-3">
-          <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--c-primary)] text-[20px] font-bold text-[var(--c-on-primary)]">
+      <div class="hero-panel p-5">
+        <span class="hero-watermark" style="right: 4px; bottom: -24px; font-size: 106px" aria-hidden="true">席</span>
+        <div class="relative flex items-center gap-4">
+          <div class="type-serif flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[var(--c-accent)]/55 bg-[var(--c-on-primary)]/10 text-[22px] text-[var(--c-on-primary)]">
             {{ previewStore?.name.slice(0, 1) }}
           </div>
           <div class="min-w-0">
-            <p class="truncate text-[17px] font-bold">{{ previewStore?.name }}</p>
-            <p class="mt-0.5 text-[13px] text-[var(--c-muted)]">
+            <p class="eyebrow">Welcome</p>
+            <p class="type-serif mt-1.5 truncate text-[19px] leading-snug">{{ previewStore?.name }}</p>
+            <p class="mt-1.5 text-[11px] tracking-[0.06em] text-[var(--c-on-primary)]/72">
               {{ previewTable?.name }} 桌
               <span v-if="previewTable?.zone"> · {{ previewTable.zone }}</span>
               <span v-if="previewTable?.capacity"> · 建议 {{ previewTable.capacity }} 人桌</span>
@@ -213,18 +209,19 @@ onMounted(() => {
         </div>
       </div>
 
-      <h2 class="mt-7 text-[20px] font-bold">请选择就餐人数</h2>
-      <p class="mt-1.5 text-[13px] text-[var(--c-muted)]">方便后厨与服务员为您准备餐具</p>
+      <p class="eyebrow mt-7">Party Size</p>
+      <h2 class="type-serif mt-2 text-[23px] tracking-[0.04em]">请选择就餐人数</h2>
+      <p class="mt-2 text-[12px] leading-relaxed text-[var(--c-muted)]">方便后厨与服务员为您准备餐具</p>
 
       <div class="mt-5 grid grid-cols-4 gap-2.5">
         <button
           v-for="size in quickPartySizes"
           :key="size"
-          class="press flex h-14 items-center justify-center rounded-2xl text-[16px] font-semibold transition-colors"
+          class="press type-serif flex h-14 items-center justify-center rounded-xl border text-[17px] font-semibold"
           :class="
             !useCustomParty && partySize === size
-              ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md'
-              : 'bg-[var(--c-surface)] shadow-sm'
+              ? 'border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+              : 'border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text)]'
           "
           @click="
             useCustomParty = false;
@@ -234,11 +231,11 @@ onMounted(() => {
           {{ size }}人
         </button>
         <button
-          class="press col-span-4 flex h-12 items-center justify-center rounded-2xl text-[14px] font-medium"
+          class="press col-span-4 flex h-11 items-center justify-center rounded-xl border text-[13px] font-medium"
           :class="
             useCustomParty
-              ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]'
-              : 'bg-[var(--c-surface)] shadow-sm'
+              ? 'border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+              : 'border-[var(--c-border)] bg-[var(--c-surface)]'
           "
           @click="useCustomParty = true"
         >
@@ -246,7 +243,7 @@ onMounted(() => {
         </button>
       </div>
 
-      <div v-if="useCustomParty" class="mt-3 rounded-2xl bg-[var(--c-surface)] p-3 shadow-sm">
+      <div v-if="useCustomParty" class="card mt-3 p-3.5">
         <div class="flex items-center gap-3">
           <input
             v-model="customParty"
@@ -256,14 +253,14 @@ onMounted(() => {
             :max="TABLE_SESSION_PARTY_SIZE_MAX"
             placeholder="输入人数"
             :aria-invalid="customPartyInvalid"
-            class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
-            :class="customPartyInvalid ? 'ring-2 ring-red-300' : ''"
+            class="field"
+            :class="customPartyInvalid ? 'border-[#b54737] ring-2 ring-[#b54737]/15' : ''"
           />
-          <span class="shrink-0 pr-1 text-[13px] text-[var(--c-muted)]">人（最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人）</span>
+          <span class="shrink-0 pr-1 text-[12px] text-[var(--c-muted)]">人（最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人）</span>
         </div>
         <p
           class="mt-1.5 text-[12px]"
-          :class="customPartyInvalid ? 'text-red-600' : 'text-[var(--c-muted)]'"
+          :class="customPartyInvalid ? 'text-[#8a3328]' : 'text-[var(--c-muted)]'"
         >
           请输入 1–{{ TABLE_SESSION_PARTY_SIZE_MAX }} 的整数{{ customPartyInvalid ? '（不能为空、超出范围或非整数）' : '' }}
         </p>
@@ -271,7 +268,7 @@ onMounted(() => {
 
       <div class="mt-auto pt-8 safe-bottom">
         <button
-          class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg disabled:opacity-40"
+          class="press btn-primary"
           :disabled="submitting || effectivePartySize === null"
           @click="confirmParty"
         >
@@ -283,27 +280,20 @@ onMounted(() => {
 
     <!-- 错误态 -->
     <div v-else class="flex flex-1 flex-col items-center justify-center text-center">
-      <div class="flex h-20 w-20 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-        <AppIcon :name="errorTone.icon" :size="34" />
+      <div class="flex h-20 w-20 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-primary)]">
+        <AppIcon :name="errorTone.icon" :size="30" />
       </div>
-      <h1 class="mt-5 text-[20px] font-bold">{{ errorTone.title }}</h1>
-      <p class="mt-2 max-w-[280px] text-[14px] leading-relaxed text-[var(--c-muted)]">
+      <p class="eyebrow mt-6">Notice</p>
+      <h1 class="type-serif mt-3 text-[22px] tracking-[0.04em]">{{ errorTone.title }}</h1>
+      <p class="mt-2.5 max-w-[280px] text-[13px] leading-[1.8] text-[var(--c-muted)]">
         {{ errorMessage || errorTone.hint }}
       </p>
-      <p v-if="errorMessage && errorMessage !== errorTone.hint" class="mt-1 text-[12px] text-[var(--c-muted)]">
+      <p v-if="errorMessage && errorMessage !== errorTone.hint" class="mt-1 text-[11px] leading-relaxed text-[var(--c-muted)]">
         {{ errorTone.hint }}
       </p>
       <div class="mt-8 flex w-full max-w-[280px] flex-col gap-2.5">
-        <button
-          class="press w-full rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg disabled:opacity-50"
-          :disabled="submitting"
-          @click="retry"
-        >
-          重试
-        </button>
-        <button class="press w-full rounded-full bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm" @click="goHome">
-          返回首页
-        </button>
+        <button class="press btn-primary" :disabled="submitting" @click="retry">重试</button>
+        <button class="press btn-secondary" @click="goHome">返回首页</button>
       </div>
     </div>
   </div>

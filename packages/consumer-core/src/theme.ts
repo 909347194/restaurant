@@ -8,12 +8,12 @@ export type ConsumerThemeConfig = Pick<ConsumerStorePublic, "themePreset"> &
 
 /** 6 套主题预设的主色（与 H5/小程序样式层 CSS 变量保持一致） */
 export const CONSUMER_THEME_COLORS: Record<ConsumerThemePreset, string> = {
-  CLASSIC: "#C8452D",
-  TEA: "#1C564B",
-  COFFEE: "#0B6B4B",
-  BISTRO: "#2B2B2B",
-  BBQ: "#9A3E1F",
-  HOTPOT: "#B42318",
+  CLASSIC: "#7A3228",
+  TEA: "#21493C",
+  COFFEE: "#3B3027",
+  BISTRO: "#26231F",
+  BBQ: "#6B3222",
+  HOTPOT: "#7B2722",
 };
 
 export function themeColor(preset: ConsumerThemePreset | undefined | null): string {

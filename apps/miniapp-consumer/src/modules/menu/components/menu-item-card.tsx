@@ -1,7 +1,7 @@
 import { Image, Text, View } from "@tarojs/components";
 
 import { formatMoney, menuItemFromPrice } from "@restaurant/consumer-core";
-import { Badge, Button } from "@restaurant/ui-react";
+import { Button } from "@restaurant/ui-react";
 import type { ConsumerMenuItem } from "@restaurant/shared";
 
 interface MenuItemCardProps {
@@ -34,7 +34,7 @@ export function MenuItemCard({
   const addButton = showAddButton ? (
     <Button
       size="icon"
-      className="h-9 w-9 shrink-0 text-[40rpx] shadow-md"
+      className="h-9 w-9 shrink-0 rounded-full bg-[var(--c-primary)] p-0 text-[34rpx] font-medium leading-none text-[var(--c-on-primary)] shadow-none"
       loading={adding}
       disabled={disabled}
       onClick={(event) => {
@@ -45,12 +45,11 @@ export function MenuItemCard({
       +
     </Button>
   ) : (
-    <Badge
-      variant="secondary"
-      className="shrink-0 px-2.5 py-1 text-[24rpx] font-medium text-muted-foreground"
-    >
-      {item.soldOut ? "已售罄" : item.orderableReason || "暂不可点"}
-    </Badge>
+    <View className="shrink-0 rounded-[12rpx] border border-[var(--c-border)] px-2.5 py-1">
+      <Text className="text-[22rpx] font-medium text-[var(--c-muted)]">
+        {item.soldOut ? "已售罄" : item.orderableReason || "暂不可点"}
+      </Text>
+    </View>
   );
 
   if (variant === "tile") {
@@ -59,7 +58,7 @@ export function MenuItemCard({
         className={`c-card c-press overflow-hidden ${item.orderable ? "" : "opacity-70"}`}
         onClick={onAdd}
       >
-        <View className="relative h-[224rpx] w-full overflow-hidden bg-[var(--c-primary-weak)]">
+        <View className="relative h-[300rpx] w-full overflow-hidden">
           {item.imageUrl ? (
             <Image
               src={item.imageUrl}
@@ -68,41 +67,52 @@ export function MenuItemCard({
               className="h-full w-full"
             />
           ) : (
-            <View className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--c-primary-weak)] to-[var(--c-surface-2)]">
-              <View className="flex h-12 w-12 items-center justify-center rounded-full bg-white/55 text-[44rpx] font-bold text-[var(--c-primary)]">
-                <Text>{item.name.slice(0, 1)}</Text>
-              </View>
+            <View className="c-dish-placeholder h-full w-full">
+              <Text className="c-dish-seal text-[68rpx]">{item.name.slice(0, 1)}</Text>
             </View>
           )}
           {item.soldOut ? (
-            <View className="absolute inset-0 flex items-center justify-center bg-black/45">
-              <Text className="text-[26rpx] font-semibold text-white">已售罄</Text>
+            <View className="c-sold-out-veil">
+              <Text className="c-serif text-[26rpx] tracking-[0.14em]">已售罄</Text>
+              <Text className="mt-1 text-[16rpx] tracking-[0.22em] opacity-70">SOLD OUT</Text>
             </View>
           ) : null}
         </View>
-        <View className="flex items-end justify-between gap-2 p-3">
-          <View className="min-w-0 flex-1">
-            <Text className="block truncate text-[30rpx] font-semibold leading-snug">
-              {item.name}
+        <View className="p-3.5 pb-3.5 pt-3">
+          <Text className="c-serif block truncate text-[31rpx] leading-snug">
+            {item.name}
+          </Text>
+          {item.description ? (
+            <Text
+              className="mt-1.5 text-[23rpx] leading-[1.7] text-[var(--c-muted)]"
+              style={{
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
+            >
+              {item.description}
             </Text>
-            {item.description ? (
-              <Text className="mt-1 block truncate text-[24rpx] text-[var(--c-muted)]">
-                {item.description}
-              </Text>
-            ) : null}
-            <View className="mt-1.5 flex items-baseline gap-1">
-              <Text className="text-[30rpx] font-bold text-[var(--c-primary)]">{fromPrice}</Text>
-              {item.skus.length > 1 ? (
-                <Text className="text-[24rpx] text-[var(--c-muted)]">起</Text>
+          ) : null}
+          <View className="mt-3 flex items-end justify-between gap-2 border-t border-[var(--c-border)] pt-2.5">
+            <View className="min-w-0">
+              <View className="flex items-baseline gap-1">
+                <Text className="c-serif text-[33rpx] font-semibold text-[var(--c-primary)]">
+                  {fromPrice}
+                </Text>
+                {item.skus.length > 1 ? (
+                  <Text className="text-[21rpx] text-[var(--c-muted)]">起</Text>
+                ) : null}
+              </View>
+              {describe ? (
+                <Text className="mt-1.5 block truncate text-[21rpx] tracking-[0.03em] text-[var(--c-muted)]">
+                  {describe}
+                </Text>
               ) : null}
             </View>
-            {describe ? (
-              <Text className="mt-0.5 block truncate text-[24rpx] text-[var(--c-muted)]">
-                {describe}
-              </Text>
-            ) : null}
+            {addButton}
           </View>
-          {addButton}
         </View>
       </View>
     );
@@ -110,33 +120,31 @@ export function MenuItemCard({
 
   return (
     <View
-      className={`c-card c-press flex gap-3 p-3 ${item.orderable ? "" : "opacity-70"}`}
+      className={`c-card c-press flex gap-3.5 p-3.5 ${item.orderable ? "" : "opacity-70"}`}
       onClick={onAdd}
     >
-      <View className="relative h-[176rpx] w-[176rpx] shrink-0 overflow-hidden rounded-2xl bg-[var(--c-primary-weak)]">
+      <View className="relative h-[184rpx] w-[184rpx] shrink-0 overflow-hidden rounded-[24rpx]">
         {item.imageUrl ? (
           <Image src={item.imageUrl} mode="aspectFill" lazyLoad className="h-full w-full" />
         ) : (
-          <View className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--c-primary-weak)] to-[var(--c-surface-2)]">
-            <View className="flex h-12 w-12 items-center justify-center rounded-full bg-white/55 text-[44rpx] font-bold text-[var(--c-primary)]">
-              <Text>{item.name.slice(0, 1)}</Text>
-            </View>
+          <View className="c-dish-placeholder h-full w-full">
+            <Text className="c-dish-seal text-[56rpx]">{item.name.slice(0, 1)}</Text>
           </View>
         )}
         {item.soldOut ? (
-          <View className="absolute inset-0 flex items-center justify-center bg-black/45">
-            <Text className="text-[24rpx] font-semibold text-white">已售罄</Text>
+          <View className="c-sold-out-veil">
+            <Text className="c-serif text-[24rpx] tracking-[0.1em]">已售罄</Text>
           </View>
         ) : null}
       </View>
 
       <View className="flex min-w-0 flex-1 flex-col">
-        <Text className="block truncate text-[30rpx] font-semibold leading-snug">
+        <Text className="c-serif block truncate text-[32rpx] leading-snug">
           {item.name}
         </Text>
         {item.description ? (
           <Text
-            className="mt-1 text-[24rpx] leading-relaxed text-[var(--c-muted)]"
+            className="mt-1.5 text-[23rpx] leading-[1.7] text-[var(--c-muted)]"
             style={{
               display: "-webkit-box",
               WebkitLineClamp: 2,
@@ -147,16 +155,18 @@ export function MenuItemCard({
             {item.description}
           </Text>
         ) : null}
-        <View className="mt-auto flex items-end justify-between gap-2 pt-2">
+        <View className="mt-auto flex items-end justify-between gap-2 pt-2.5">
           <View className="min-w-0">
             <View className="flex items-baseline gap-1">
-              <Text className="text-[32rpx] font-bold text-[var(--c-primary)]">{fromPrice}</Text>
+              <Text className="c-serif text-[34rpx] font-semibold text-[var(--c-primary)]">
+                {fromPrice}
+              </Text>
               {item.skus.length > 1 ? (
-                <Text className="text-[24rpx] text-[var(--c-muted)]">起</Text>
+                <Text className="text-[21rpx] text-[var(--c-muted)]">起</Text>
               ) : null}
             </View>
             {describe ? (
-              <Text className="mt-0.5 block truncate text-[24rpx] text-[var(--c-muted)]">
+              <Text className="mt-1.5 block truncate text-[21rpx] tracking-[0.03em] text-[var(--c-muted)]">
                 {describe}
               </Text>
             ) : null}

@@ -454,109 +454,106 @@ export default function MenuPage() {
 
   return (
     <PageRoot theme={session.store} className="pb-36">
-      {/* 门店 / 桌台条：第一行门店名 + 订单/刷新，第二行桌台/人数/同步 + 呼叫服务员 */}
+      {/* 门店 / 桌台条 */}
       <View className="px-4 pt-4">
-        <View className="flex items-start justify-between gap-3">
+        <View className="flex items-center justify-between gap-3">
           <View className="min-w-0 flex-1">
-            <Text className="block truncate text-[38rpx] font-bold">{session.store.name}</Text>
+            <Text className="c-serif block truncate text-[38rpx]">{session.store.name}</Text>
           </View>
           <View className="flex shrink-0 items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[24rpx] font-semibold shadow-sm"
+            <View
+              className="c-icon-btn c-press c-hit relative h-8 w-8"
               onClick={goOrders}
             >
-              订单{session.orders.length > 0 ? ` ${session.orders.length}` : ""}
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-8 w-8 border-0 bg-[var(--c-surface)] text-[28rpx] text-muted-foreground shadow-sm"
-              onClick={refreshAll}
-            >
-              <GlyphIcon name="refresh" className="text-[30rpx]" />
-            </Button>
+              <GlyphIcon name="bag" className="text-[28rpx]" />
+              {session.orders.length > 0 ? (
+                <View className="absolute -right-1 -top-1 flex h-5 min-w-[36rpx] items-center justify-center rounded-full bg-[var(--c-primary)] px-1">
+                  <Text className="text-[20rpx] font-semibold leading-none text-[var(--c-on-primary)]">
+                    {session.orders.length}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <View className="c-icon-btn c-press c-hit h-8 w-8" onClick={refreshAll}>
+              <GlyphIcon name="refresh" className="text-[28rpx]" />
+            </View>
           </View>
         </View>
-        <View className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <View className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Text className="text-[24rpx] text-[var(--c-muted)]">
+        <View className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--c-border)] pt-2.5">
+          <View className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[24rpx] text-[var(--c-muted)]">
+            <Text className="c-serif shrink-0 rounded-[10rpx] border border-[var(--c-primary)] px-2 py-0.5 text-[24rpx] font-semibold leading-snug text-[var(--c-primary)]">
               {session.tableName}
-              {session.zone ? ` · ${session.zone}` : ""}
             </Text>
+            {session.zone ? <Text>{session.zone}</Text> : null}
             {session.status === "OPEN" ? (
               <Text
-                className="c-press c-hit rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[24rpx] font-medium text-[var(--c-primary)]"
+                className="c-press font-medium text-[var(--c-primary)] underline decoration-dotted underline-offset-4"
                 onClick={openPartyEdit}
               >
                 {session.partySize}人 · 修改
               </Text>
             ) : (
-              <Text className="text-[24rpx] text-[var(--c-muted)]">{session.partySize}人</Text>
+              <Text>{session.partySize}人</Text>
             )}
             <View className="inline-flex items-center gap-1">
               <View
                 className={`h-1.5 w-1.5 rounded-full ${
-                  realtimeStatus === "connected" ? "bg-emerald-500" : "bg-amber-400"
+                  realtimeStatus === "connected" ? "bg-[var(--c-primary)]" : "bg-[var(--c-accent)]"
                 }`}
               />
-              <Text className="text-[24rpx] text-[var(--c-muted)]">同桌实时同步</Text>
+              <Text>同桌实时同步</Text>
             </View>
           </View>
           <Button
             variant="outline"
             size="sm"
-            className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[24rpx] font-semibold text-[var(--c-primary)] shadow-sm"
+            className="c-press h-8 min-h-0 shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-0 text-[23rpx] font-medium text-[var(--c-primary)] shadow-none"
             disabled={callingStaff}
             onClick={() => {
               if (!callingStaff) void callStaff();
             }}
           >
-            {callingStaff ? "呼叫中" : "呼叫服务员"}
+            {callingStaff ? "呼叫中" : "呼叫"}
           </Button>
         </View>
-        <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
-          {session.status === "OPEN" && session.settings.acceptingOrders
-            ? "可点单"
-            : cartDisabledReason || "暂不可点单"}
-        </Text>
       </View>
 
       {!orderable ? (
-        <View className="mx-4 mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-          <Text className="block text-[26rpx] leading-relaxed text-amber-800">
-            当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜或帮助可呼叫服务员。
-          </Text>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2 h-auto border-0 bg-white/70 px-3 py-1.5 text-[24rpx] font-semibold text-amber-800"
-            disabled={callingStaff}
-            onClick={() => {
-              if (!callingStaff) void callStaff();
-            }}
-          >
-            {callingStaff ? "呼叫中…" : "呼叫服务员"}
-          </Button>
+        <View className="c-notice c-notice-warn mx-4 mt-3">
+          <View className="min-w-0 flex-1">
+            <Text className="block text-[25rpx] leading-relaxed">
+              当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜或帮助可呼叫服务员。
+            </Text>
+            <Button
+              variant="outline"
+              size="sm"
+              className="c-press mt-2 h-auto rounded-[18rpx] border border-[var(--c-primary)] bg-transparent px-3 py-1.5 text-[23rpx] font-semibold text-[var(--c-primary)] shadow-none"
+              disabled={callingStaff}
+              onClick={() => {
+                if (!callingStaff) void callStaff();
+              }}
+            >
+              {callingStaff ? "呼叫中…" : "呼叫服务员"}
+            </Button>
+          </View>
         </View>
       ) : null}
 
       {payNotice ? (
-        <View className="mx-4 mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-          <Text className="text-[26rpx] leading-relaxed text-amber-800">{payNotice}</Text>
+        <View className="c-notice c-notice-warn mx-4 mt-3">
+          <Text className="text-[25rpx] leading-relaxed">{payNotice}</Text>
         </View>
       ) : null}
 
       {/* 公告 */}
       {session.settings.announcement && !announcementDismissed ? (
-        <View className="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5">
-          <Text className="mt-0.5 shrink-0 text-[26rpx] font-bold text-[var(--c-primary)]">!</Text>
-          <Text className="line-clamp-2 flex-1 text-[26rpx] leading-relaxed text-[var(--c-primary)]">
+        <View className="mx-4 mt-3 flex items-start gap-2.5 border-y border-[var(--c-border)] py-2.5">
+          <View className="mt-1.5 h-6 w-1 shrink-0 rounded-full bg-[var(--c-accent)]" />
+          <Text className="line-clamp-2 flex-1 text-[25rpx] leading-relaxed text-[var(--c-text)]">
             {session.settings.announcement}
           </Text>
-          <View className="c-press c-hit shrink-0 px-2" onClick={dismissAnnouncement}>
-            <GlyphIcon name="close" className="text-[32rpx]" />
+          <View className="c-press c-hit shrink-0 px-2 text-[var(--c-muted)]" onClick={dismissAnnouncement}>
+            <GlyphIcon name="close" className="text-[28rpx]" />
           </View>
         </View>
       ) : null}
@@ -567,51 +564,52 @@ export default function MenuPage() {
           className="c-card c-press mx-4 mt-3 flex items-center gap-3 px-4 py-3"
           onClick={goOrders}
         >
-          <View className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[26rpx] font-bold text-[var(--c-primary)]">
-            <Text>单</Text>
+          <View className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
+            <GlyphIcon name="bag" className="text-[26rpx]" />
           </View>
           <View className="min-w-0 flex-1">
             <Text className="block truncate text-[26rpx] font-semibold">
               已下单 {session.orders.length} 轮 · 最新：
               {customerOrderStatusLabel(latestOrder, session.settings.orderTiming)}
             </Text>
-            <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
+            <Text className="mt-1 block text-[23rpx] text-[var(--c-muted)]">
               待付 {formatMoney(session.totals.unpaidAmount)} · 查看本桌订单
             </Text>
           </View>
-          <GlyphIcon name="chevron-right" className="text-[28rpx] text-[var(--c-muted)]" />
+          <GlyphIcon name="chevron-right" className="text-[26rpx] text-[var(--c-muted)]" />
         </View>
       ) : null}
 
-      {/* 聚餐模板：顶部提示条 */}
+      {/* 聚餐模板：主视觉条 */}
       {isGroupTemplate ? (
-        <View
-          className="mx-4 mt-3 flex items-center gap-3 rounded-3xl bg-[var(--c-primary)] px-4 py-3.5 text-[var(--c-on-primary)] shadow-md"
-        >
-          <View className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-[36rpx] font-bold">
-            <Text>聚</Text>
-          </View>
-          <View className="min-w-0">
-            <Text className="block truncate text-[30rpx] font-bold">
-              {storeHeroTitle || template.bannerTitle}
-            </Text>
-            <Text className="mt-0.5 block text-[24rpx]">
-              左侧选分类，右侧看菜品 · 同桌购物车实时同步
-            </Text>
+        <View className="c-hero mx-4 mt-3 px-5 py-4">
+          <Text className="c-hero-watermark" style={{ right: "24rpx", bottom: "-44rpx", fontSize: "188rpx" }}>
+            聚
+          </Text>
+          <View className="relative flex items-center gap-3.5">
+            <View className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[rgba(165,123,69,0.55)]">
+              <Text className="c-serif text-[30rpx] text-[var(--c-accent)]">席</Text>
+            </View>
+            <View className="min-w-0">
+              <Text className="c-eyebrow">Gathering Menu</Text>
+              <Text className="c-serif mt-1.5 block truncate text-[37rpx] leading-tight text-[var(--c-on-primary)]">
+                {storeHeroTitle || template.bannerTitle}
+              </Text>
+              <Text className="mt-1.5 block text-[22rpx] tracking-[0.06em] text-[var(--c-on-primary)] opacity-70">
+                左侧选分类，右侧看菜品 · 同桌购物车实时同步
+              </Text>
+            </View>
           </View>
         </View>
       ) : null}
 
       {isGroupTemplate ? (
         /* 聚餐模板：左侧分类栏 + 右侧大图菜品卡 */
-        <View className="flex items-start gap-2.5 px-3 pt-3">
-          <View className="flex w-[168rpx] shrink-0 flex-col gap-1.5">
+        <View className="flex items-start gap-3 px-4 pt-4">
+          <View className="flex w-[160rpx] shrink-0 flex-col gap-1 border-r border-[var(--c-border)] pr-2.5">
             <View
-              className={`c-press rounded-2xl px-2 py-2.5 text-center ${
-                activeCategory === "all"
-                  ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
-                  : "bg-[var(--c-surface)] shadow-sm"
-              }`}
+              className="c-press c-cat-rail-btn"
+              data-active={activeCategory === "all" ? "true" : "false"}
               onClick={() => scrollToCategory("all")}
             >
               <Text className="line-clamp-2 text-[26rpx] font-medium leading-[1.35]">全部</Text>
@@ -619,11 +617,8 @@ export default function MenuPage() {
             {groups.map((group) => (
               <View
                 key={group.id}
-                className={`c-press rounded-2xl px-2 py-2.5 text-center ${
-                  activeCategory === group.id
-                    ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
-                    : "bg-[var(--c-surface)] shadow-sm"
-                }`}
+                className="c-press c-cat-rail-btn"
+                data-active={activeCategory === group.id ? "true" : "false"}
                 onClick={() => scrollToCategory(group.id)}
               >
                 <Text className="line-clamp-2 text-[26rpx] font-medium leading-[1.35]">{group.name}</Text>
@@ -631,14 +626,15 @@ export default function MenuPage() {
             ))}
           </View>
 
-          <View className="min-w-0 flex-1 flex flex-col gap-5">
+          <View className="min-w-0 flex-1 flex flex-col gap-6 pb-2">
             {groups.map((group) => (
               <View key={group.id} id={`menu-section-${group.id}`} className="menu-section">
-                <View className="mb-2 flex items-center gap-2 px-0.5">
-                  <Text className="text-[30rpx] font-bold">{group.name}</Text>
-                  <Text className="text-[24rpx] text-[var(--c-muted)]">{group.items.length} 道</Text>
+                <View className="mb-3 flex items-center gap-2.5">
+                  <Text className="c-menu-section-title">{group.name}</Text>
+                  <View className="c-menu-section-rule" />
+                  <Text className="c-menu-section-count">{group.items.length} 道</Text>
                 </View>
-                <View className="flex flex-col gap-2.5">
+                <View className="flex flex-col gap-3">
                   {group.items.map((item) => (
                     <MenuItemCard
                       key={item.storeGoodsId}
@@ -652,7 +648,7 @@ export default function MenuPage() {
                 </View>
               </View>
             ))}
-            <Text className="block pb-4 text-center text-[24rpx] text-[var(--c-muted)]">
+            <Text className="block pb-4 pt-1 text-center text-[22rpx] leading-relaxed tracking-[0.04em] text-[var(--c-muted)]">
               菜品价格以提交订单时为准 · 如有疑问请联系服务员
             </Text>
           </View>
@@ -660,15 +656,12 @@ export default function MenuPage() {
       ) : (
         /* 快捷点单：横向分类 + 横向图文卡 */
         <>
-          <View className="c-glass-header mt-3 py-2">
+          <View className="c-glass-header mt-1 py-2.5">
             <ScrollView scrollX showScrollbar={false} className="w-full">
               <View className="inline-flex gap-2 px-4">
                 <View
-                  className={`c-press shrink-0 rounded-full px-6 py-2 ${
-                    activeCategory === "all"
-                      ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
-                      : "bg-[var(--c-surface)] shadow-sm"
-                  }`}
+                  className="c-press c-cat-pill"
+                  data-active={activeCategory === "all" ? "true" : "false"}
                   onClick={() => scrollToCategory("all")}
                 >
                   <Text className="text-[26rpx] font-medium">全部</Text>
@@ -676,11 +669,8 @@ export default function MenuPage() {
                 {groups.map((group) => (
                   <View
                     key={group.id}
-                    className={`c-press shrink-0 rounded-full px-4 py-2 ${
-                      activeCategory === group.id
-                        ? "bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-sm"
-                        : "bg-[var(--c-surface)] shadow-sm"
-                    }`}
+                    className="c-press c-cat-pill"
+                    data-active={activeCategory === group.id ? "true" : "false"}
                     onClick={() => scrollToCategory(group.id)}
                   >
                     <Text className="text-[26rpx] font-medium">{group.name}</Text>
@@ -690,16 +680,15 @@ export default function MenuPage() {
             </ScrollView>
           </View>
 
-          <View className="flex flex-col gap-6 px-4 pt-4">
+          <View className="flex flex-col gap-7 px-4 pt-5">
             {groups.map((group) => (
               <View key={group.id} id={`menu-section-${group.id}`} className="menu-section">
-                <View className="mb-2.5 flex items-center gap-2 px-1">
-                  <Text className="text-[32rpx] font-bold">{group.name}</Text>
-                  <Text className="text-[24rpx] text-[var(--c-muted)]">
-                    {group.items.length} 道
-                  </Text>
+                <View className="mb-3 flex items-center gap-2.5">
+                  <Text className="c-menu-section-title">{group.name}</Text>
+                  <View className="c-menu-section-rule" />
+                  <Text className="c-menu-section-count">{group.items.length} 道</Text>
                 </View>
-                <View className="flex flex-col gap-2.5">
+                <View className="flex flex-col gap-3">
                   {group.items.map((item) => (
                     <MenuItemCard
                       key={item.storeGoodsId}
@@ -713,7 +702,7 @@ export default function MenuPage() {
                 </View>
               </View>
             ))}
-            <Text className="block pb-4 text-center text-[24rpx] text-[var(--c-muted)]">
+            <Text className="block pb-4 pt-1 text-center text-[22rpx] leading-relaxed tracking-[0.04em] text-[var(--c-muted)]">
               菜品价格以提交订单时为准 · 如有疑问请联系服务员
             </Text>
           </View>
@@ -723,23 +712,25 @@ export default function MenuPage() {
       {/* 底部悬浮购物车条 */}
       <View className="fixed inset-x-0 bottom-0 z-30 px-4 c-safe-bottom">
         {cart && cart.itemCount > 0 ? (
-          <View
-            className="c-card c-press flex items-center gap-3 rounded-full p-2 pl-4 shadow-2xl"
-            onClick={goCart}
-          >
+          <View className="c-cart-float c-press" onClick={goCart}>
             <View className="relative">
-              <View className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--c-primary)] text-[30rpx] font-bold text-[var(--c-on-primary)]">
-                <GlyphIcon name="bag" />
+              <View className="flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(251,246,236,0.25)] bg-[rgba(251,246,236,0.1)] text-[var(--c-on-primary)]">
+                <GlyphIcon name="bag" className="text-[36rpx]" />
               </View>
-              <View className="absolute -right-1 -top-1 flex h-5 min-w-[40rpx] items-center justify-center rounded-full bg-[var(--c-accent)] px-1">
-                <Text className="text-[24rpx] font-bold text-white">{cart.itemCount}</Text>
+              <View className="absolute -right-1 -top-1 flex h-[36rpx] min-w-[36rpx] items-center justify-center rounded-full bg-[var(--c-on-primary)] px-1">
+                <Text className="text-[20rpx] font-semibold leading-none text-[var(--c-primary)]">
+                  {cart.itemCount}
+                </Text>
               </View>
             </View>
             <View className="min-w-0 flex-1">
-              <Text className="block text-[32rpx] font-bold leading-none">
+              <Text className="c-serif block text-[36rpx] font-semibold leading-none text-[var(--c-on-primary)]">
                 {formatMoney(cart.totalAmount)}
               </Text>
-              <Text className="mt-1 block truncate text-[24rpx] text-[var(--c-muted)]">
+              <Text
+                className="mt-1.5 block truncate text-[22rpx] tracking-[0.03em]"
+                style={{ color: "rgba(251, 246, 236, 0.64)" }}
+              >
                 {cart.hasUnavailable
                   ? "有菜品售罄，请到购物车调整"
                   : !orderable
@@ -748,18 +739,16 @@ export default function MenuPage() {
               </Text>
             </View>
             <View
-              className={`flex h-11 shrink-0 items-center rounded-full px-5 ${
-                canSubmitCart(cart) && orderable
-                  ? "bg-[var(--c-primary)] text-[var(--c-on-primary)]"
-                  : "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
-              }`}
+              className="c-cart-float-cta"
+              data-disabled={canSubmitCart(cart) && orderable ? "false" : "true"}
             >
-              <View className="flex items-center gap-0.5"><Text className="text-[28rpx] font-semibold">去购物车</Text><GlyphIcon name="chevron-right" className="text-[26rpx]" /></View>
+              <Text className="text-[28rpx] font-semibold">去购物车</Text>
+              <GlyphIcon name="chevron-right" className="text-[24rpx]" />
             </View>
           </View>
         ) : (
           <View className="flex justify-center">
-            <Text className="rounded-full bg-[var(--c-bg)]/85 px-3 py-1.5 text-[24rpx] text-[var(--c-muted)] backdrop-blur">
+            <Text className="rounded-full border border-[var(--c-border)] bg-[var(--c-bg)] px-4 py-1.5 text-[22rpx] tracking-[0.04em] text-[var(--c-muted)]">
               {orderable ? "选好菜品后，点击「去购物车」提交订单" : cartDisabledReason}
             </Text>
           </View>
@@ -768,35 +757,39 @@ export default function MenuPage() {
 
       <Sheet open={partyEditOpen} title="修改用餐人数" onClose={() => setPartyEditOpen(false)}>
         <View className="px-5 pb-6 pt-3">
-          <Text className="block text-[26rpx] leading-relaxed text-[var(--c-muted)]">
+          <Text className="block text-[25rpx] leading-relaxed text-[var(--c-muted)]">
             人数用于门店准备餐具，修改后同桌伙伴会实时看到。
           </Text>
           <View className="mt-4 grid grid-cols-4 gap-2.5">
             {QUICK_PARTY_SIZES.map((size) => {
               const selected = !useCustomParty && partyDraft === size;
               return (
-                <Button
+                <View
                   key={size}
-                  variant={selected ? "default" : "secondary"}
-                  className={`h-12 rounded-2xl px-0 text-[30rpx] font-semibold ${
-                    selected ? "shadow-md" : ""
+                  className={`c-press c-serif flex h-12 items-center justify-center rounded-[20rpx] border text-[32rpx] font-semibold ${
+                    selected
+                      ? "border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]"
+                      : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text)]"
                   }`}
                   onClick={() => {
                     setUseCustomParty(false);
                     setPartyDraft(size);
                   }}
                 >
-                  {size}人
-                </Button>
+                  <Text>{size}人</Text>
+                </View>
               );
             })}
-            <Button
-              variant={useCustomParty ? "default" : "secondary"}
-              className="col-span-4 h-10 rounded-2xl text-[26rpx] font-medium"
+            <View
+              className={`c-press col-span-4 flex h-10 items-center justify-center rounded-[20rpx] border text-[26rpx] font-medium ${
+                useCustomParty
+                  ? "border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]"
+                  : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text)]"
+              }`}
               onClick={() => setUseCustomParty(true)}
             >
-              其他人数
-            </Button>
+              <Text>其他人数</Text>
+            </View>
           </View>
           {useCustomParty ? (
             <View className="mt-3">
@@ -807,17 +800,17 @@ export default function MenuPage() {
                   onInput={(event) => setPartyCustom(event.detail.value)}
                   placeholder="输入人数"
                   placeholderClass="c-input-placeholder"
-                  className={`h-auto min-w-0 flex-1 rounded-xl border-0 bg-[var(--c-surface-2)] px-4 py-2.5 text-[32rpx] ${
-                    partyCustomInvalid ? "ring-2 ring-red-300" : ""
+                  className={`c-field h-auto min-w-0 flex-1 px-4 py-2.5 text-[32rpx] ${
+                    partyCustomInvalid ? "border-[#b54737]" : ""
                   }`}
                 />
-                <Text className="shrink-0 text-[24rpx] text-[var(--c-muted)]">
+                <Text className="shrink-0 text-[23rpx] text-[var(--c-muted)]">
                   最多 {TABLE_SESSION_PARTY_SIZE_MAX} 人
                 </Text>
               </View>
               <Text
-                className={`mt-1.5 block text-[24rpx] ${
-                  partyCustomInvalid ? "text-red-600" : "text-[var(--c-muted)]"
+                className={`mt-1.5 block text-[23rpx] ${
+                  partyCustomInvalid ? "text-[#8a3328]" : "text-[var(--c-muted)]"
                 }`}
               >
                 请输入 1–{TABLE_SESSION_PARTY_SIZE_MAX} 的整数
@@ -826,22 +819,20 @@ export default function MenuPage() {
             </View>
           ) : null}
           <View className="mt-5 grid grid-cols-2 gap-2.5">
-            <Button
-              variant="secondary"
-              className="h-auto w-full py-3 text-[28rpx] font-medium"
+            <View
+              className="c-press c-btn-secondary"
               onClick={() => setPartyEditOpen(false)}
             >
-              取消
-            </Button>
-            <Button
-              className="h-auto w-full py-3 text-[28rpx] shadow-md"
-              disabled={partySaving || effectivePartyDraft === null}
+              <Text>取消</Text>
+            </View>
+            <View
+              className={`c-press c-btn-primary ${partySaving || effectivePartyDraft === null ? "opacity-45" : ""}`}
               onClick={() => {
                 if (!partySaving) void savePartySize();
               }}
             >
-              {partySaving ? "保存中…" : "保存人数"}
-            </Button>
+              <Text>{partySaving ? "保存中…" : "保存人数"}</Text>
+            </View>
           </View>
         </View>
       </Sheet>

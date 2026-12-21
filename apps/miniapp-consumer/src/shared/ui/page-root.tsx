@@ -18,7 +18,7 @@ export function PageRoot({ theme, className = "", children }: PageRootProps) {
   const { themeClass, themeStyle } = useStoreTheme(theme);
   return (
     <View
-      className={`${themeClass} min-h-screen bg-[var(--c-bg)] text-[var(--c-text)] ${className}`}
+      className={`${themeClass} c-page min-h-screen text-[var(--c-text)] ${className}`}
       style={themeStyle as CSSProperties}
     >
       {children}

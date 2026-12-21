@@ -19,7 +19,7 @@ import type {
   ConsumerMenuItem,
 } from "@restaurant/shared";
 
-import { Button, QuantityStepper, Sheet } from "@restaurant/ui-react";
+import { QuantityStepper, Sheet } from "@restaurant/ui-react";
 
 export interface OptionSheetAddPayload {
   skuId?: string;
@@ -93,41 +93,43 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
     <Sheet open={open && !!item} onClose={onClose}>
       {item ? (
         <View className="px-5 pb-6 pt-4">
-          <View className="flex items-start gap-3.5">
-            <View className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl bg-[var(--c-primary-weak)]">
+          <View className="flex items-start gap-4">
+            <View className="h-[168rpx] w-[168rpx] shrink-0 overflow-hidden rounded-[24rpx] border border-[var(--c-border)]">
               {item.imageUrl ? (
                 <Image src={item.imageUrl} mode="aspectFill" className="h-full w-full" />
               ) : (
-                <View className="flex h-full w-full items-center justify-center text-[56rpx] font-bold text-[var(--c-primary)]">
-                  <Text>{item.name.slice(0, 1)}</Text>
+                <View className="c-dish-placeholder h-full w-full">
+                  <Text className="c-dish-seal text-[52rpx]">{item.name.slice(0, 1)}</Text>
                 </View>
               )}
             </View>
-            <View className="min-w-0 flex-1 pt-1">
-              <Text className="block text-[38rpx] font-bold leading-snug">{item.name}</Text>
+            <View className="min-w-0 flex-1 pt-0.5">
+              <Text className="c-serif block text-[40rpx] leading-snug">{item.name}</Text>
               {item.description ? (
-                <Text className="mt-1 block text-[24rpx] leading-relaxed text-[var(--c-muted)]">
+                <Text className="mt-1.5 block text-[24rpx] leading-[1.7] text-[var(--c-muted)]">
                   {item.description}
                 </Text>
               ) : null}
-              <View className="mt-2 flex items-baseline gap-1">
-                <Text className="text-[32rpx] font-bold text-[var(--c-primary)]">
+              <View className="mt-2.5 flex items-baseline gap-1">
+                <Text className="c-serif text-[34rpx] font-semibold text-[var(--c-primary)]">
                   {formatMoney(unitPrice)}
                 </Text>
-                <Text className="text-[24rpx] text-[var(--c-muted)]">/ {item.unit}</Text>
+                <Text className="text-[22rpx] text-[var(--c-muted)]">/ {item.unit}</Text>
               </View>
             </View>
           </View>
 
-          <View className="mt-5 flex flex-col gap-5">
+          <View className="c-hairline my-4" />
+
+          <View className="flex flex-col gap-5">
             {/* 规格：多于一个时才显示；仅一个规格默认选中 */}
             {item.skus.length > 1 ? (
               <View>
-                <View className="mb-2.5 flex items-center gap-1.5">
-                  <Text className="text-[28rpx] font-semibold">规格</Text>
-                  <Text className="rounded bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[24rpx] text-[var(--c-primary)]">
-                    必选
-                  </Text>
+                <View className="mb-2.5 flex items-center gap-2">
+                  <Text className="text-[26rpx] font-semibold tracking-[0.06em]">规格</Text>
+                  <View className="rounded-[10rpx] border border-[rgba(165,123,69,0.45)] px-2 py-0.5">
+                    <Text className="text-[20rpx] tracking-[0.08em] text-[var(--c-accent)]">必选</Text>
+                  </View>
                 </View>
                 <View className="flex flex-wrap gap-2">
                   {item.skus.map((sku) => {
@@ -135,10 +137,10 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                     return (
                       <View
                         key={sku.id}
-                        className={`c-press rounded-xl px-4 py-2 ${
+                        className={`c-press rounded-[20rpx] border px-4 py-2.5 ${
                           active
-                            ? "bg-[var(--c-primary)] text-[var(--c-on-primary)]"
-                            : "bg-[var(--c-surface-2)] text-[var(--c-text)]"
+                            ? "border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]"
+                            : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text)]"
                         }`}
                         onClick={() => setSkuId(sku.id)}
                       >
@@ -158,18 +160,20 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             {/* 选项组 */}
             {item.optionGroups.map((group) => (
               <View key={group.id}>
-                <View className="mb-2.5 flex items-center gap-1.5">
-                  <Text className="text-[28rpx] font-semibold">{group.name}</Text>
-                  <Text
-                    className={`rounded px-1.5 py-0.5 text-[24rpx] ${
+                <View className="mb-2.5 flex items-center gap-2">
+                  <Text className="text-[26rpx] font-semibold tracking-[0.06em]">{group.name}</Text>
+                  <View
+                    className={`rounded-[10rpx] border px-2 py-0.5 ${
                       group.required
-                        ? "bg-[var(--c-primary-weak)] text-[var(--c-primary)]"
-                        : "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
+                        ? "border-[rgba(165,123,69,0.45)] text-[var(--c-accent)]"
+                        : "border-[var(--c-border)] text-[var(--c-muted)]"
                     }`}
                   >
-                    {group.required ? "必选" : "选填"} ·{" "}
-                    {group.selectMode === "SINGLE" ? "单选" : "多选"}
-                  </Text>
+                    <Text className="text-[20rpx] tracking-[0.06em]">
+                      {group.required ? "必选" : "选填"} ·{" "}
+                      {group.selectMode === "SINGLE" ? "单选" : "多选"}
+                    </Text>
+                  </View>
                 </View>
                 <View className="flex flex-wrap gap-2">
                   {group.options.map((option) => {
@@ -177,10 +181,10 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                     return (
                       <View
                         key={option.id}
-                        className={`c-press rounded-xl px-4 py-2 ${
+                        className={`c-press rounded-[20rpx] border px-4 py-2.5 ${
                           active
-                            ? "bg-[var(--c-primary)] text-[var(--c-on-primary)]"
-                            : "bg-[var(--c-surface-2)] text-[var(--c-text)]"
+                            ? "border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]"
+                            : "border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text)]"
                         }`}
                         onClick={() => handleToggleOption(group.id, option.id)}
                       >
@@ -200,8 +204,8 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             {/* 口味备注 */}
             <View>
               <View className="mb-2 flex items-center justify-between">
-                <Text className="text-[28rpx] font-semibold">口味备注</Text>
-                <Text className="text-[24rpx] text-[var(--c-muted)]">
+                <Text className="text-[26rpx] font-semibold tracking-[0.06em]">口味备注</Text>
+                <Text className="text-[22rpx] text-[var(--c-muted)]">
                   {remark.length}/{CONSUMER_CART_REMARK_MAX_LENGTH}
                 </Text>
               </View>
@@ -211,14 +215,14 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                 onInput={(event) => setRemark(event.detail.value.slice(0, CONSUMER_CART_REMARK_MAX_LENGTH))}
                 placeholder="如：少辣、不要香菜（选填）"
                 placeholderClass="c-input-placeholder"
-                className="w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[32rpx]"
+                className="c-field w-full px-3.5 py-2.5 text-[32rpx]"
               />
             </View>
 
-            <View className="flex items-center justify-between pt-1">
+            <View className="flex items-center justify-between border-t border-[var(--c-border)] pt-4">
               <View>
-                <Text className="block text-[24rpx] text-[var(--c-muted)]">数量</Text>
-                <Text className="mt-0.5 block text-[36rpx] font-bold text-[var(--c-primary)]">
+                <Text className="block text-[22rpx] tracking-[0.08em] text-[var(--c-muted)]">数量</Text>
+                <Text className="c-serif mt-1 block text-[38rpx] font-semibold text-[var(--c-primary)]">
                   {formatMoney(subtotal)}
                 </Text>
               </View>
@@ -232,21 +236,22 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             </View>
           </View>
 
-          <Button
-            className="mt-6 h-auto w-full py-3.5 text-[30rpx] shadow-lg"
-            disabled={submitting || missingRequired || unavailable}
+          <View
+            className={`c-press c-btn-primary mt-6 ${submitting || missingRequired || unavailable ? "opacity-45" : ""}`}
             onClick={handleSubmit}
           >
-            {unavailable
-              ? item.orderableReason || "该菜品暂不可点"
-              : missingRequired
-                ? "请选择必选项"
-                : submitting
-                  ? "加入中…"
-                  : `加入购物车 · ${formatMoney(subtotal)}`}
-          </Button>
+            <Text>
+              {unavailable
+                ? item.orderableReason || "该菜品暂不可点"
+                : missingRequired
+                  ? "请选择必选项"
+                  : submitting
+                    ? "加入中…"
+                    : `加入购物车 · ${formatMoney(subtotal)}`}
+            </Text>
+          </View>
           {unavailable ? (
-            <Text className="mt-2 block text-center text-[24rpx] text-amber-700">
+            <Text className="mt-2 block text-center text-[24rpx] text-[#7c2b20]">
               {item.soldOut
                 ? "该菜品刚刚售罄，请刷新菜单后选择其他菜品"
                 : "该菜品暂不可自助下单，请联系服务员"}

@@ -15,7 +15,7 @@ function withText(children: ReactNode) {
 }
 
 export function Card({ className, ...props }: ViewProps) {
-  return <View {...props} className={cn("rounded-[40rpx] border border-border bg-card text-card-foreground shadow-sm", className)} />;
+  return <View {...props} className={cn("rounded-[32rpx] border border-border bg-card text-card-foreground shadow-[0_8rpx_24rpx_rgba(35,25,15,0.06)]", className)} />;
 }
 
 export function CardHeader({ className, ...props }: ViewProps) {

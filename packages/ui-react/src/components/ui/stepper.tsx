@@ -20,8 +20,8 @@ export function Stepper({ value, min = 1, max = 99, disabled = false, className,
     <View className={cn("flex items-center gap-2", className)}>
       <View
         className={cn(
-          "c-press c-hit flex h-9 w-9 items-center justify-center rounded-full",
-          canDecrease ? "bg-secondary text-secondary-foreground" : "bg-secondary text-muted-foreground opacity-50",
+          "c-press c-hit c-stepper-btn",
+          !canDecrease && "opacity-35",
         )}
         onClick={() => {
           if (canDecrease) onChange(value - 1);
@@ -29,12 +29,13 @@ export function Stepper({ value, min = 1, max = 99, disabled = false, className,
       >
         <Text className="text-[32rpx] leading-none">−</Text>
       </View>
-      <Text className="min-w-[48rpx] text-center text-[28rpx] font-semibold text-foreground">{value}</Text>
+      <Text className="c-serif min-w-[48rpx] text-center text-[30rpx] font-semibold text-foreground">{value}</Text>
       <View
         className={cn(
-          "c-press c-hit flex h-9 w-9 items-center justify-center rounded-full",
-          canIncrease ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground opacity-50",
+          "c-press c-hit c-stepper-btn",
+          !canIncrease && "opacity-35",
         )}
+        data-primary="true"
         onClick={() => {
           if (canIncrease) onChange(value + 1);
         }}

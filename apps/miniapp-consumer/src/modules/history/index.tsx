@@ -12,8 +12,6 @@ import {
 import {
   CONSUMER_ORDER_STATUS_LABELS,
 } from "@restaurant/shared/constants";
-import { Badge, Button } from "@restaurant/ui-react";
-
 import { consumerApi } from "@/shared/api";
 import { PLATFORM_TEXT } from "@/shared/config/env";
 import { formatDateTime, orderItemsSummary } from "@/shared/lib/format";
@@ -24,12 +22,12 @@ import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
 
 const PAGE_SIZE = 10;
 
-const STATUS_STYLE: Record<string, string> = {
-  CREATED: "bg-amber-50 text-amber-700",
-  PAID: "bg-sky-50 text-sky-700",
-  PREPARING: "bg-violet-50 text-violet-700",
-  COMPLETED: "bg-emerald-50 text-emerald-700",
-  CANCELLED: "bg-gray-100 text-gray-500",
+const STATUS_CLASS: Record<string, string> = {
+  CREATED: "c-status-created",
+  PAID: "c-status-paid",
+  PREPARING: "c-status-preparing",
+  COMPLETED: "c-status-completed",
+  CANCELLED: "c-status-cancelled",
 };
 
 /**
@@ -101,8 +99,9 @@ export default function HistoryPage() {
   return (
     <PageRoot theme="CLASSIC" className="pb-10">
       <View className="px-4 pt-5">
-        <Text className="block text-[44rpx] font-bold">我的订单</Text>
-        <Text className="mt-1 block text-[26rpx] text-[var(--c-muted)]">
+        <Text className="c-eyebrow block">History</Text>
+        <Text className="c-serif mt-1.5 block text-[52rpx] leading-tight">我的订单</Text>
+        <Text className="mt-2 block text-[25rpx] leading-relaxed text-[var(--c-muted)]">
           {`按订单轮次倒序展示，${PLATFORM_TEXT.historyListHint}`}
         </Text>
       </View>
@@ -147,44 +146,39 @@ export default function HistoryPage() {
               <View key={order.orderId} className="c-card p-4">
                 <View className="flex items-start justify-between gap-3">
                   <View className="min-w-0 flex-1">
-                    <Text className="block truncate text-[30rpx] font-semibold">
+                    <Text className="c-serif block truncate text-[32rpx] leading-snug">
                       {order.storeName}
                     </Text>
-                    <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
+                    <Text className="mt-1.5 block text-[23rpx] tracking-[0.02em] text-[var(--c-muted)]">
                       {order.tableNo ? `${order.tableNo} · ` : ""}
                       {formatDateTime(order.createdAt)}
                     </Text>
                   </View>
-                  <Badge
-                    variant="secondary"
-                    className={`shrink-0 px-2.5 py-1 text-[24rpx] font-medium ${
-                      STATUS_STYLE[order.status] ?? "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
-                    }`}
-                  >
-                    {CONSUMER_ORDER_STATUS_LABELS[order.status]}
-                  </Badge>
+                  <View className={`c-status-chip ${STATUS_CLASS[order.status] ?? "c-status-cancelled"}`}>
+                    <Text>{CONSUMER_ORDER_STATUS_LABELS[order.status]}</Text>
+                  </View>
                 </View>
 
-                <View className="mt-3 rounded-2xl bg-[var(--c-surface-2)] px-3 py-2.5">
-                  <Text className="block text-[26rpx] leading-relaxed text-[var(--c-text)]">
+                <View className="mt-3.5 border-l-2 border-[rgba(165,123,69,0.4)] pl-3">
+                  <Text className="block text-[25rpx] leading-relaxed text-[var(--c-text)]">
                     {orderItemsSummary(order.items, order.itemCount)}
                   </Text>
                 </View>
 
-                <View className="mt-3 flex items-end justify-between">
-                  <Text className="text-[24rpx] text-[var(--c-muted)]">
+                <View className="mt-3.5 flex items-end justify-between gap-3 border-t border-[var(--c-border)] pt-3">
+                  <Text className="min-w-0 flex-1 truncate text-[22rpx] tracking-[0.02em] text-[var(--c-muted)]">
                     订单号 {order.orderNo}
                   </Text>
-                  <View className="text-right">
-                    <Text className="block text-[30rpx] font-bold">
+                  <View className="shrink-0 text-right">
+                    <Text className="c-serif block text-[32rpx] font-semibold text-[var(--c-primary)]">
                       {formatMoney(order.netAmount)}
                     </Text>
                     {order.unpaidAmount > 0 && order.status !== "CANCELLED" ? (
-                      <Text className="mt-0.5 block text-[24rpx] text-amber-700">
+                      <Text className="mt-1 block text-[22rpx] text-[#8a5a1e]">
                         待付 {formatMoney(order.unpaidAmount)}
                       </Text>
                     ) : order.paidAmount > 0 ? (
-                      <Text className="mt-0.5 block text-[24rpx] text-emerald-700">
+                      <Text className="mt-1 block text-[22rpx] text-[var(--c-muted)]">
                         已付 {formatMoney(order.paidAmount)}
                       </Text>
                     ) : null}
@@ -195,16 +189,14 @@ export default function HistoryPage() {
           </View>
 
           {ordersQuery.hasNextPage ? (
-            <Button
-              variant="outline"
-              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[26rpx] font-medium shadow-sm"
-              loading={ordersQuery.isFetchingNextPage}
+            <View
+              className={`c-press c-btn-secondary mt-4 ${ordersQuery.isFetchingNextPage ? "opacity-45" : ""}`}
               onClick={() => {
                 if (!ordersQuery.isFetchingNextPage) void ordersQuery.fetchNextPage();
               }}
             >
-              {ordersQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
-            </Button>
+              <Text>{ordersQuery.isFetchingNextPage ? "加载中…" : "加载更多"}</Text>
+            </View>
           ) : (
             <Text className="mt-4 block text-center text-[24rpx] text-[var(--c-muted)]">
               已显示全部订单

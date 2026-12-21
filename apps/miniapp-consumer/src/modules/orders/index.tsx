@@ -24,8 +24,6 @@ import type {
   PaymentMethod,
 } from "@restaurant/shared";
 
-import { Button } from "@restaurant/ui-react";
-
 import { consumerApi, track } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
 import { PageRoot } from "@/shared/ui/page-root";
@@ -33,12 +31,12 @@ import { ErrorView, LoadingView } from "@/shared/ui/states";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
 
-const STATUS_STYLE: Record<string, string> = {
-  CREATED: "bg-amber-50 text-amber-700",
-  PAID: "bg-sky-50 text-sky-700",
-  PREPARING: "bg-violet-50 text-violet-700",
-  COMPLETED: "bg-emerald-50 text-emerald-700",
-  CANCELLED: "bg-gray-100 text-gray-500",
+const STATUS_CLASS: Record<string, string> = {
+  CREATED: "c-status-created",
+  PAID: "c-status-paid",
+  PREPARING: "c-status-preparing",
+  COMPLETED: "c-status-completed",
+  CANCELLED: "c-status-cancelled",
 };
 
 function timeText(iso: string): string {
@@ -184,122 +182,127 @@ export default function OrdersPage() {
 
   return (
     <PageRoot theme={session.store} className="pb-32">
-      {/* 汇总卡片 */}
       <View className="px-4 pt-4">
-        <View
-          className="relative overflow-hidden rounded-[52rpx] p-5"
-          style={{ background: "linear-gradient(150deg, var(--c-hero-from), var(--c-hero-to))" }}
-        >
-          <View className="flex items-center justify-between">
-            <Text className="text-[24rpx] font-medium opacity-70">
+        {/* 本桌账目主视觉 */}
+        <View className="c-hero">
+          <Text className="c-hero-watermark" style={{ right: "20rpx", bottom: "-48rpx", fontSize: "224rpx" }}>
+            账
+          </Text>
+          <View className="relative">
+            <View className="flex items-center justify-between gap-2">
+              <Text className="c-eyebrow" style={{ color: "rgba(251, 246, 236, 0.58)" }}>
+                Table Bill
+              </Text>
+              <View className="rounded-full border border-[rgba(251,246,236,0.35)] px-2.5 py-0.5">
+                <Text className="text-[22rpx] tracking-[0.04em] text-[var(--c-on-primary)]">
+                  {sessionStatusLabel(session.status)}
+                </Text>
+              </View>
+            </View>
+            <Text className="mt-3 block text-[24rpx] tracking-[0.04em] text-[var(--c-on-primary)] opacity-70">
               {session.tableName} 桌 · {session.partySize} 人
             </Text>
-            <Text className="rounded-full bg-white/60 px-2.5 py-0.5 text-[24rpx] font-semibold">
-              {sessionStatusLabel(session.status)}
+            <Text className="mt-1 block text-[22rpx] tracking-[0.1em] text-[var(--c-on-primary)] opacity-55">
+              本桌合计（净额）
             </Text>
-          </View>
-          <Text className="mt-3 block text-[24rpx] opacity-70">本桌合计（净额）</Text>
-          <Text className="mt-0.5 block text-[64rpx] font-bold leading-tight tracking-tight">
-            {formatMoney(session.totals.netAmount)}
-          </Text>
-          <View className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[26rpx]">
-            <Text>
-              已付 <Text className="font-bold">{formatMoney(session.totals.paidAmount)}</Text>
+            <Text className="c-serif mt-1 block text-[68rpx] font-semibold leading-tight tracking-tight text-[var(--c-on-primary)]">
+              {formatMoney(session.totals.netAmount)}
             </Text>
-            <Text>
-              待付 <Text className="font-bold">{formatMoney(session.totals.unpaidAmount)}</Text>
-            </Text>
-            {session.totals.adjustmentAmount > 0 ? (
-              <Text>
-                优惠/退款 <Text className="font-bold">-{formatMoney(session.totals.adjustmentAmount)}</Text>
+            <View className="c-hero-rule my-3" />
+            <View className="flex flex-wrap gap-x-5 gap-y-1 text-[24rpx] text-[var(--c-on-primary)]">
+              <Text className="opacity-75">
+                已付 <Text className="c-serif text-[28rpx] font-semibold opacity-100">{formatMoney(session.totals.paidAmount)}</Text>
               </Text>
-            ) : null}
+              <Text className="opacity-75">
+                待付 <Text className="c-serif text-[28rpx] font-semibold opacity-100">{formatMoney(session.totals.unpaidAmount)}</Text>
+              </Text>
+              {session.totals.adjustmentAmount > 0 ? (
+                <Text className="opacity-75">
+                  优惠/退款 <Text className="c-serif text-[28rpx] font-semibold opacity-100">-{formatMoney(session.totals.adjustmentAmount)}</Text>
+                </Text>
+              ) : null}
+            </View>
           </View>
         </View>
 
         {payNotice ? (
-          <View className="mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-            <Text className="text-[26rpx] leading-relaxed text-amber-800">{payNotice}</Text>
+          <View className="c-notice c-notice-warn mt-3">
+            <Text className="text-[25rpx] leading-relaxed">{payNotice}</Text>
           </View>
         ) : null}
 
-        <View className="mt-3 grid grid-cols-3 gap-2.5">
-          <View className="c-card flex flex-col items-center px-3 py-3">
-            <Text className="text-[38rpx] font-bold">{orders.length}</Text>
-            <Text className="mt-0.5 text-[24rpx] text-[var(--c-muted)]">已下单轮次</Text>
+        <View className="mt-4 grid grid-cols-3 gap-2.5">
+          <View className="c-card flex flex-col items-center px-2 py-3.5">
+            <Text className="c-serif text-[40rpx] font-semibold leading-none">{orders.length}</Text>
+            <Text className="mt-2 text-[22rpx] tracking-[0.03em] text-[var(--c-muted)]">已下单轮次</Text>
           </View>
-          <View className="c-card flex flex-col items-center px-3 py-3">
-            <Text className="text-[38rpx] font-bold">
+          <View className="c-card flex flex-col items-center px-2 py-3.5">
+            <Text className="c-serif text-[40rpx] font-semibold leading-none text-[var(--c-primary)]">
               {statusCounts.active + statusCounts.preparing}
             </Text>
-            <Text className="mt-0.5 text-[24rpx] text-[var(--c-muted)]">待制作 / 制作中</Text>
+            <Text className="mt-2 text-[22rpx] tracking-[0.03em] text-[var(--c-muted)]">待制作 / 制作中</Text>
           </View>
-          <View className="c-card flex flex-col items-center px-3 py-3">
-            <Text className="text-[38rpx] font-bold">{statusCounts.done}</Text>
-            <Text className="mt-0.5 text-[24rpx] text-[var(--c-muted)]">已完成</Text>
+          <View className="c-card flex flex-col items-center px-2 py-3.5">
+            <Text className="c-serif text-[40rpx] font-semibold leading-none">{statusCounts.done}</Text>
+            <Text className="mt-2 text-[22rpx] tracking-[0.03em] text-[var(--c-muted)]">已完成</Text>
           </View>
         </View>
       </View>
 
-      {/* 订单轮次 */}
-      <View className="mt-5 px-4">
-        <View className="mb-3 flex items-center justify-between px-1">
-          <Text className="text-[32rpx] font-bold">订单明细</Text>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[24rpx] font-medium text-muted-foreground shadow-sm"
-            disabled={refreshing}
+      <View className="mt-6 px-4">
+        <View className="mb-3 flex items-center gap-2.5">
+          <Text className="c-menu-section-title">订单明细</Text>
+          <View className="c-menu-section-rule" />
+          <View
+            className={`c-press c-hit px-2 py-1 text-[23rpx] text-[var(--c-muted)] ${
+              refreshing ? "opacity-40" : ""
+            }`}
             onClick={() => {
               if (!refreshing) void refresh();
             }}
           >
-            刷新
-          </Button>
+            <Text>刷新</Text>
+          </View>
         </View>
 
         {orders.length === 0 ? (
-          <View className="c-card flex flex-col items-center px-6 py-12 text-center">
-            <View className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[44rpx] font-bold text-[var(--c-muted)]">
-              <Text>单</Text>
+          <View className="flex flex-col items-center px-6 py-12 text-center">
+            <View className="c-dish-placeholder h-[148rpx] w-[148rpx] rounded-full">
+              <Text className="c-dish-seal relative z-10 text-[56rpx]">单</Text>
             </View>
-            <Text className="mt-3 block text-[30rpx] font-semibold">还没有下单</Text>
-            <Text className="mt-1 block text-[26rpx] text-[var(--c-muted)]">
+            <Text className="c-serif mt-5 block text-[36rpx]">还没有下单</Text>
+            <Text className="mt-2 block text-[24rpx] leading-relaxed tracking-[0.03em] text-[var(--c-muted)]">
               选好菜品并提交后，订单会显示在这里
             </Text>
-            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[28rpx]" onClick={goMenu}>
-              去点菜
-            </Button>
+            <View className="c-press c-btn-primary mt-6 w-[320rpx]" onClick={goMenu}>
+              <Text>去点菜</Text>
+            </View>
           </View>
         ) : (
-          <View className="flex flex-col gap-3">
+          <View className="flex flex-col gap-3.5">
             {[...orders].reverse().map((order) => (
               <View
                 key={order.orderId}
-                className={`c-card overflow-hidden ${order.status === "CANCELLED" ? "opacity-75" : ""}`}
+                className={`c-card overflow-hidden ${order.status === "CANCELLED" ? "opacity-70" : ""}`}
               >
-                <View className="flex items-center justify-between border-b border-[var(--c-border)] px-4 py-3">
-                  <View className="flex items-center gap-2">
-                    <Text className="text-[28rpx] font-bold">第 {order.roundNo} 轮</Text>
+                <View className="flex items-center justify-between gap-2 border-b border-[var(--c-border)] px-4 py-3">
+                  <View className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <Text className="c-serif text-[31rpx] font-semibold">第 {order.roundNo} 轮</Text>
                     {order.isAddOn ? (
-                      <Text className="rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[24rpx] font-medium text-[var(--c-primary)]">
-                        加菜
-                      </Text>
+                      <View className="rounded-[10rpx] border border-[rgba(165,123,69,0.45)] px-2 py-0.5">
+                        <Text className="text-[20rpx] tracking-[0.06em] text-[var(--c-accent)]">加菜</Text>
+                      </View>
                     ) : null}
-                    <Text className="text-[24rpx] text-[var(--c-muted)]">
+                    <Text className="text-[23rpx] text-[var(--c-muted)]">
                       {timeText(order.createdAt)}
                     </Text>
                   </View>
-                  <Text
-                    className={`rounded-full px-2.5 py-1 text-[24rpx] font-semibold ${
-                      STATUS_STYLE[order.status] ?? "bg-gray-100 text-gray-600"
-                    }`}
-                  >
-                    {customerOrderStatusLabel(order, session.settings.orderTiming)}
-                  </Text>
+                  <View className={`c-status-chip ${STATUS_CLASS[order.status] ?? "c-status-cancelled"}`}>
+                    <Text>{customerOrderStatusLabel(order, session.settings.orderTiming)}</Text>
+                  </View>
                 </View>
 
-                <View className="flex flex-col gap-2.5 px-4 py-3">
+                <View className="flex flex-col gap-3 px-4 py-3.5">
                   {order.items.map((item) => {
                     const optionText = [item.skuName, ...item.optionNames]
                       .filter(Boolean)
@@ -308,37 +311,39 @@ export default function OrdersPage() {
                       <View key={item.id} className="flex items-start justify-between gap-3">
                         <View className="min-w-0 flex-1">
                           <Text
-                            className={`block text-[28rpx] font-medium ${
+                            className={`c-serif block text-[29rpx] leading-snug ${
                               item.effectiveQuantity === 0 ? "line-through opacity-50" : ""
                             }`}
                           >
                             {item.goodsName}
                           </Text>
                           {optionText ? (
-                            <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
+                            <Text className="mt-1 block text-[23rpx] leading-relaxed text-[var(--c-muted)]">
                               {optionText}
                             </Text>
                           ) : null}
                           {item.remark ? (
-                            <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
+                            <Text className="mt-1 block text-[23rpx] leading-relaxed text-[var(--c-muted)]">
                               备注：{item.remark}
                             </Text>
                           ) : null}
                           {item.voidedQuantity > 0 ? (
-                            <Text className="mt-0.5 inline-block rounded bg-red-50 px-1.5 py-0.5 text-[24rpx] text-red-600">
-                              {item.effectiveQuantity === 0
-                                ? "已退整行"
-                                : `已退 ${item.voidedQuantity} 份`}
-                            </Text>
+                            <View className="mt-1.5 inline-flex rounded-[8rpx] bg-[#f9e8e3] px-1.5 py-0.5">
+                              <Text className="text-[21rpx] text-[#7c2b20]">
+                                {item.effectiveQuantity === 0
+                                  ? "已退整行"
+                                  : `已退 ${item.voidedQuantity} 份`}
+                              </Text>
+                            </View>
                           ) : null}
                         </View>
                         <View className="shrink-0 text-right">
-                          <Text className="block text-[28rpx] font-semibold">
+                          <Text className="block text-[27rpx] font-semibold text-[var(--c-primary)]">
                             {item.effectiveQuantity > 0
                               ? formatMoney(item.effectiveAmount)
                               : "¥0.00"}
                           </Text>
-                          <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
+                          <Text className="mt-1 block text-[22rpx] text-[var(--c-muted)]">
                             {item.effectiveQuantity > 0
                               ? `×${item.effectiveQuantity}`
                               : "已退"}
@@ -354,7 +359,7 @@ export default function OrdersPage() {
                       {order.adjustments.map((adj, index) => (
                         <View
                           key={index}
-                          className="flex items-center justify-between text-[24rpx] text-red-600"
+                          className="flex items-center justify-between text-[23rpx] text-[#7c2b20]"
                         >
                           <Text>{adjustmentLabel(adj.type)}</Text>
                           <Text>-{formatMoney(adj.amount)}</Text>
@@ -365,42 +370,42 @@ export default function OrdersPage() {
                 </View>
 
                 {orderPaymentHint(order, session.settings.orderTiming) ? (
-                  <View className="border-t border-amber-100 bg-amber-50 px-4 py-2">
-                    <Text className="text-[24rpx] font-medium text-amber-800">
+                  <View className="border-t border-[#e4d2af] bg-[#f7efdd] px-4 py-2.5">
+                    <Text className="text-[23rpx] leading-relaxed text-[#6b4e1c]">
                       {orderPaymentHint(order, session.settings.orderTiming)}
                     </Text>
                   </View>
                 ) : null}
 
-                <View className="flex items-center justify-between border-t border-[var(--c-border)] bg-[var(--c-surface-2)] px-4 py-2.5">
+                <View className="flex items-center justify-between border-t border-[var(--c-border)] bg-[var(--c-surface-2)] px-4 py-3">
                   <View className="min-w-0 flex-1 pr-2">
-                    <Text className="block truncate text-[24rpx] text-[var(--c-muted)]">
+                    <Text className="block truncate text-[22rpx] tracking-[0.02em] text-[var(--c-muted)]">
                       订单号 {order.orderNo.slice(-12)}
                     </Text>
                     {order.remark ? (
-                      <Text className="mt-0.5 block truncate text-[24rpx] text-[var(--c-muted)]">
+                      <Text className="mt-1 block truncate text-[23rpx] text-[var(--c-muted)]">
                         备注：{order.remark}
                       </Text>
                     ) : null}
                   </View>
-                  <View className="shrink-0 text-right">
+                  <View className="flex shrink-0 items-baseline gap-1.5 text-right">
                     {order.status === "CANCELLED" ? (
-                      <Text className="text-[24rpx] text-[var(--c-muted)]">已取消</Text>
+                      <Text className="text-[23rpx] text-[var(--c-muted)]">已取消</Text>
                     ) : order.paidAmount > 0 && order.unpaidAmount <= 0 ? (
                       <>
-                        <Text className="text-[26rpx] font-semibold">
+                        <Text className="c-serif text-[30rpx] font-semibold text-[var(--c-primary)]">
                           {formatMoney(order.netAmount)}
                         </Text>
-                        <Text className="ml-1 text-[24rpx] text-[var(--c-muted)]">
+                        <Text className="text-[22rpx] text-[var(--c-muted)]">
                           已付{order.paymentMethod ? ` · ${paymentLabel(order.paymentMethod)}` : ""}
                         </Text>
                       </>
                     ) : (
                       <>
-                        <Text className="text-[26rpx] font-semibold">
+                        <Text className="c-serif text-[30rpx] font-semibold text-[var(--c-primary)]">
                           {formatMoney(order.netAmount)}
                         </Text>
-                        <Text className="ml-1 text-[24rpx] text-amber-600">
+                        <Text className="text-[22rpx] text-[#8a5a1e]">
                           {orderPaymentHint(order, session.settings.orderTiming)
                             ? "待前台付款"
                             : "待收款"}
@@ -414,45 +419,49 @@ export default function OrdersPage() {
           </View>
         )}
 
-        <View className="mt-4 rounded-2xl bg-[var(--c-surface-2)] px-4 py-3">
-          <Text className="text-[24rpx] leading-relaxed text-[var(--c-muted)]">
+        <View className="mt-5 border-t border-[var(--c-border)] pt-3.5">
+          <Text className="text-[23rpx] leading-[1.8] tracking-[0.02em] text-[var(--c-muted)]">
             请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。
           </Text>
         </View>
       </View>
 
       {/* 底部操作 */}
-      <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 c-safe-bottom pt-3">
+      <View className="c-bottom-bar c-safe-bottom fixed inset-x-0 bottom-0 z-30 px-4 pt-3">
         <View className="flex gap-2.5">
-          <Button
-            variant="outline"
-            className="h-auto shrink-0 border-0 bg-[var(--c-surface)] px-4 py-3.5 text-[26rpx] font-semibold text-[var(--c-primary)] shadow-sm"
-            disabled={callingStaff}
+          <View
+            className={`c-press flex shrink-0 items-center justify-center rounded-[24rpx] border border-[var(--c-primary)] px-4 ${
+              callingStaff ? "opacity-45" : ""
+            }`}
+            style={{ height: "100rpx" }}
             onClick={() => {
               if (!callingStaff) void callStaff();
             }}
           >
-            {callingStaff ? "呼叫中…" : "呼叫服务员"}
-          </Button>
+            <Text className="text-[25rpx] font-semibold text-[var(--c-primary)]">
+              {callingStaff ? "呼叫中…" : "呼叫服务员"}
+            </Text>
+          </View>
           {orderable ? (
-            <Button className="h-auto flex-1 py-3.5 text-[30rpx] shadow-lg" onClick={goMenu}>
-              继续加菜
-            </Button>
+            <View className="c-press c-btn-primary flex-1" onClick={goMenu}>
+              <Text>继续加菜</Text>
+            </View>
           ) : (
-            <Button
-              variant="secondary"
-              className="h-auto flex-1 py-3.5 text-[28rpx] font-semibold"
-              disabled={refreshing}
+            <View
+              className={`c-press c-btn-primary flex-1 ${refreshing ? "opacity-45" : ""}`}
+              style={{ background: "var(--c-surface-2)", color: "var(--c-muted)" }}
               onClick={() => {
                 if (!refreshing) void refresh();
               }}
             >
-              {session.status === "SETTLED"
-                ? "已结账待清台"
-                : session.status === "OPEN"
-                  ? "暂停接单中"
-                  : "本次用餐已结束"}
-            </Button>
+              <Text>
+                {session.status === "SETTLED"
+                  ? "已结账待清台"
+                  : session.status === "OPEN"
+                    ? "暂停接单中"
+                    : "本次用餐已结束"}
+              </Text>
+            </View>
           )}
         </View>
       </View>

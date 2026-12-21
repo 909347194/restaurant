@@ -111,9 +111,9 @@ function onDragCancel(): void {
 <template>
   <Teleport to="body">
     <Transition name="sheet">
-      <div v-if="open" class="fixed inset-0 z-50 flex justify-center bg-black/45" @click.self="close">
+      <div v-if="open" class="fixed inset-0 z-50 flex justify-center bg-[#1a140f]/50" @click.self="close">
         <div
-          class="sheet-panel absolute bottom-0 w-full max-w-[480px] rounded-t-[28px] bg-[var(--c-surface)] shadow-2xl safe-bottom"
+          class="sheet-panel absolute bottom-0 w-full max-w-[480px] rounded-t-[24px] border-t border-[var(--c-border)] bg-[var(--c-surface)] shadow-[0_-20px_50px_-24px_rgba(30,20,10,.4)] safe-bottom"
           :class="{ 'is-dragging': dragging }"
           :style="dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined"
           role="dialog"
@@ -133,13 +133,13 @@ function onDragCancel(): void {
             @keydown.enter.prevent="close"
             @keydown.space.prevent="close"
           >
-            <div class="h-1.5 w-11 rounded-full bg-black/20" />
+            <div class="h-[3px] w-10 rounded-full bg-[var(--c-accent)]/35" />
           </div>
-          <div class="flex min-h-11 items-center justify-between gap-3 px-5 pt-1">
-            <h3 v-if="title" class="min-w-0 truncate text-[17px] font-semibold">{{ title }}</h3>
+          <div class="flex min-h-11 items-center justify-between gap-3 px-5 pb-1 pt-1">
+            <h3 v-if="title" class="type-serif min-w-0 truncate text-[18px] font-semibold">{{ title }}</h3>
             <span v-else />
             <button
-              class="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface-2)]"
+              class="press flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] bg-transparent text-[var(--c-muted)]"
               aria-label="关闭"
               @click="close"
             >

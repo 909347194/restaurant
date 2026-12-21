@@ -16,15 +16,15 @@ export default defineAppConfig({
   ],
   window: {
     backgroundTextStyle: "light",
-    navigationBarBackgroundColor: "#ffffff",
+    navigationBarBackgroundColor: "#f4efe6",
     navigationBarTitleText: "扫码点单",
     navigationBarTextStyle: "black",
   },
   tabBar: {
-    color: "#8c7b72",
-    selectedColor: "#c8452d",
-    backgroundColor: "#ffffff",
-    borderStyle: "white",
+    color: "#6c6155",
+    selectedColor: "#7a3228",
+    backgroundColor: "#fbf8f1",
+    borderStyle: "black",
     list: [
       {
         pagePath: "modules/home/index",

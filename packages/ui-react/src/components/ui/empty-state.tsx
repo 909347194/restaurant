@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { Text, View } from "@tarojs/components";
 
 import { cn } from "../../lib/utils";
-import { Button } from "./button";
 
 export interface EmptyStateProps {
   title: string;
@@ -16,7 +15,7 @@ export interface EmptyStateProps {
   className?: string;
 }
 
-/** 空态 / 错误态共用视图；与小程序原 states.tsx 视觉一致，按钮复用 Button */
+/** 空态 / 错误态共用视图：纸本食单风格的印记占位 + 衬线标题 */
 export function EmptyState({
   title,
   description,
@@ -28,23 +27,27 @@ export function EmptyState({
   className,
 }: EmptyStateProps) {
   return (
-    <View className={cn("flex flex-col items-center px-6 py-14 text-center", className)}>
-      <View className="flex h-16 w-16 items-center justify-center rounded-full bg-secondary text-[48rpx] text-muted-foreground">
-        {typeof icon === "string" || typeof icon === "number" ? <Text>{icon}</Text> : icon}
+    <View className={cn("flex flex-col items-center px-6 py-12 text-center", className)}>
+      <View className="c-dish-placeholder h-[148rpx] w-[148rpx] rounded-full">
+        {typeof icon === "string" || typeof icon === "number" ? (
+          <Text className="c-dish-seal relative z-10 text-[52rpx]">{icon}</Text>
+        ) : (
+          <View className="relative z-10">{icon}</View>
+        )}
       </View>
-      <Text className="mt-4 text-[32rpx] font-semibold text-foreground">{title}</Text>
+      <Text className="c-serif mt-5 text-[34rpx] leading-snug text-foreground">{title}</Text>
       {description ? (
-        <Text className="mt-1.5 text-[26rpx] leading-relaxed text-muted-foreground">{description}</Text>
+        <Text className="mt-2.5 text-[25rpx] leading-[1.8] text-muted-foreground">{description}</Text>
       ) : null}
       {actionLabel && onAction ? (
-        <Button className="mt-6" onClick={onAction}>
-          {actionLabel}
-        </Button>
+        <View className="c-press c-btn-primary mt-6" onClick={onAction}>
+          <Text>{actionLabel}</Text>
+        </View>
       ) : null}
       {secondaryLabel && onSecondary ? (
-        <Button className="mt-3" variant="outline" size="sm" onClick={onSecondary}>
-          {secondaryLabel}
-        </Button>
+        <View className="c-press c-btn-secondary mt-3" onClick={onSecondary}>
+          <Text>{secondaryLabel}</Text>
+        </View>
       ) : null}
     </View>
   );

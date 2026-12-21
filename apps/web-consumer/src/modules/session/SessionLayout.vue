@@ -227,7 +227,7 @@ function goInfo(): void {
       <div class="skeleton mx-auto mt-4 h-5 w-40 rounded" />
       <div class="skeleton mx-auto mt-2 h-3 w-56 rounded" />
       <div class="mt-8 space-y-3">
-        <div v-for="i in 4" :key="i" class="skeleton h-24 rounded-3xl" />
+        <div v-for="i in 4" :key="i" class="skeleton h-24 rounded-2xl" />
       </div>
     </div>
 
@@ -235,107 +235,100 @@ function goInfo(): void {
       v-else-if="sessionQuery.isError.value && !session"
       class="flex min-h-[100dvh] flex-col items-center justify-center px-6 text-center"
     >
-      <div class="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-        <AppIcon name="warning" :size="30" />
+      <div class="flex h-16 w-16 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-primary)]">
+        <AppIcon name="warning" :size="28" />
       </div>
-      <p class="mt-4 text-[17px] font-semibold">暂时无法加载本桌信息</p>
-      <p class="mt-1 text-[13px] text-[var(--c-muted)]">{{ loadErrorMessage }}</p>
-      <div class="mt-6 flex w-full max-w-[260px] flex-col gap-2.5">
-        <button
-          class="press rounded-full bg-[var(--c-primary)] py-3 text-[14px] font-semibold text-[var(--c-on-primary)]"
-          @click="sessionQuery.refetch()"
-        >
-          重试
-        </button>
-        <button
-          class="press rounded-full bg-[var(--c-surface)] py-2.5 text-[14px] font-medium shadow-sm"
-          @click="guest.clearCurrent(); goHome()"
-        >
-          重新扫码
-        </button>
+      <p class="type-serif mt-5 text-[18px] font-semibold">暂时无法加载本桌信息</p>
+      <p class="mt-1.5 text-[13px] text-[var(--c-muted)]">{{ loadErrorMessage }}</p>
+      <div class="mt-7 flex w-full max-w-[260px] flex-col gap-2.5">
+        <button class="btn-primary" @click="sessionQuery.refetch()">重试</button>
+        <button class="btn-secondary" @click="guest.clearCurrent(); goHome()">重新扫码</button>
       </div>
     </div>
 
     <template v-else>
-      <!-- 菜单页顶部栏：两行布局，第一行返回/门店/桌台/订单，第二行人数/同步/呼叫/门店信息 -->
+      <!-- 菜单页顶部栏：门店 / 桌台 / 订单 + 人数 / 同步 / 呼叫 -->
       <header
         v-if="isMenu && session"
         ref="headerRef"
-        class="glass-header sticky top-0 z-30 px-4 pb-3 pt-2.5 safe-top"
+        class="glass-header sticky top-0 z-30 px-4 pb-2.5 pt-2.5 safe-top"
       >
         <div class="flex items-center gap-2.5">
           <button
-            class="press hit-area flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+            class="press hit-area icon-btn h-9 w-9"
             aria-label="返回首页"
             @click="goHome"
           >
-            <AppIcon name="arrow-left" :size="18" />
+            <AppIcon name="arrow-left" :size="17" />
           </button>
-          <div class="flex min-w-0 flex-1 items-center gap-1.5">
+          <div class="flex min-w-0 flex-1 items-center gap-2">
             <img
               v-if="session.store.logoUrl"
               :src="session.store.logoUrl"
               :alt="session.store.name"
-              class="h-5 w-5 shrink-0 rounded-md object-cover"
+              class="h-5 w-5 shrink-0 rounded-[5px] border border-[var(--c-border)] object-cover"
             />
-            <h1 class="truncate text-[15px] font-bold">{{ session.store.name }}</h1>
-            <span class="shrink-0 rounded-full bg-[var(--c-primary)] px-2 py-0.5 text-[12px] font-semibold text-[var(--c-on-primary)]">
+            <h1 class="type-serif truncate text-[16px] leading-none">{{ session.store.name }}</h1>
+            <span
+              class="type-serif shrink-0 rounded-md border border-[var(--c-primary)]/35 px-1.5 py-0.5 text-[12px] font-semibold leading-none text-[var(--c-primary)]"
+            >
               {{ session.tableName }}
             </span>
           </div>
           <button
-            class="press hit-area flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--c-surface)] px-3 shadow-sm"
+            class="press hit-area icon-btn h-9 shrink-0 gap-1.5 whitespace-nowrap px-3"
+            style="width: auto"
             aria-label="本桌订单"
             @click="goOrders"
           >
-            <AppIcon name="receipt" :size="17" />
+            <AppIcon name="receipt" :size="16" />
+            <span class="text-[12px] font-medium tracking-wide">订单</span>
             <span
               v-if="session.orders.length > 0"
-              class="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-primary)] px-1 text-[12px] font-bold text-[var(--c-on-primary)]"
+              class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--c-primary)] px-1 text-[11px] font-semibold leading-none text-[var(--c-on-primary)]"
             >
               {{ session.orders.length }}
             </span>
           </button>
         </div>
-        <div class="mt-2 flex items-center justify-between gap-2">
-          <div class="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--c-muted)]">
+        <div class="mt-2 flex items-center justify-between gap-2 border-t border-[var(--c-border)]/70 pt-2">
+          <div class="flex min-w-0 items-center gap-2.5 text-[12px] text-[var(--c-muted)]">
             <button
               v-if="session.status === 'OPEN'"
-              class="press hit-area inline-flex min-h-8 items-center gap-1 rounded-full bg-[var(--c-surface)] px-2.5 py-1 font-medium text-[var(--c-primary)] shadow-sm"
+              class="press inline-flex min-h-7 items-center font-medium text-[var(--c-primary)] underline decoration-[var(--c-accent)] decoration-dotted underline-offset-4"
               aria-label="修改用餐人数"
               @click="openPartyEdit"
             >
               {{ session.partySize }} 人用餐 · 修改
             </button>
-            <span v-else class="inline-flex min-h-8 items-center rounded-full bg-[var(--c-surface)] px-2.5 py-1">
-              {{ session.partySize }} 人用餐
-            </span>
+            <span v-else class="inline-flex min-h-7 items-center">{{ session.partySize }} 人用餐</span>
+            <span class="h-3 w-px bg-[var(--c-border)]" aria-hidden="true"></span>
             <span
-              class="inline-flex min-h-8 items-center gap-1 rounded-full bg-[var(--c-surface)] px-2.5 py-1"
+              class="inline-flex min-h-7 items-center gap-1.5"
               :title="realtimeStatus === 'connected' ? '实时同步已连接' : '正在重连'"
             >
               <span
                 class="h-1.5 w-1.5 rounded-full"
-                :class="realtimeStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'"
+                :class="realtimeStatus === 'connected' ? 'bg-[var(--c-primary)]' : 'bg-[var(--c-accent)]'"
               />
               同桌实时同步
             </span>
           </div>
           <div class="flex shrink-0 items-center gap-1.5">
             <button
-              class="press hit-area flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] text-[var(--c-primary)] shadow-sm disabled:opacity-50"
-              aria-label="呼叫服务员"
+              class="press flex h-8 items-center gap-1 rounded-full border border-[var(--c-border)] px-2.5 text-[12px] font-medium text-[var(--c-primary)] disabled:opacity-50"
               :disabled="callingStaff"
               @click="callStaff"
             >
-              <AppIcon name="phone" :size="17" />
+              <AppIcon name="phone" :size="13" />
+              {{ callingStaff ? '呼叫中' : '呼叫' }}
             </button>
             <button
-              class="press hit-area flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+              class="press hit-area icon-btn h-8 w-8"
               aria-label="门店信息"
               @click="goInfo"
             >
-              <AppIcon name="info" :size="18" />
+              <AppIcon name="info" :size="15" />
             </button>
           </div>
         </div>
@@ -343,24 +336,18 @@ function goInfo(): void {
 
       <!-- 状态与付款提示放在吸顶栏外，随内容滚动，不长期占用首屏高度 -->
       <div v-if="statusNotice || payNotice" class="space-y-2 px-4 pt-2.5">
-        <div
-          v-if="statusNotice"
-          class="flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
-        >
-          <AppIcon name="warning" :size="15" class="shrink-0" />
+        <div v-if="statusNotice" class="notice notice-warn">
+          <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">{{ statusNotice }}</span>
           <button
-            class="press hit-area shrink-0 rounded-full bg-white/70 px-2.5 py-1 text-[12px] font-semibold text-amber-800 disabled:opacity-50"
+            class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px] disabled:opacity-50"
             :disabled="callingStaff"
             @click="callStaff"
           >
             {{ callingStaff ? '呼叫中…' : '呼叫服务员' }}
           </button>
         </div>
-        <div
-          v-if="payNotice"
-          class="flex items-start gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
-        >
+        <div v-if="payNotice" class="notice notice-warn">
           <AppIcon name="clock" :size="15" class="mt-0.5 shrink-0" />
           <span>{{ payNotice }}</span>
         </div>
@@ -379,11 +366,11 @@ function goInfo(): void {
           <button
             v-for="size in quickPartySizes"
             :key="size"
-            class="press flex h-12 items-center justify-center rounded-2xl text-[15px] font-semibold"
+            class="press type-serif flex h-12 items-center justify-center rounded-xl border text-[16px] font-semibold"
             :class="
               !useCustomParty && partySizeDraft === size
-                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md'
-                : 'bg-[var(--c-surface-2)]'
+                ? 'border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+                : 'border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text)]'
             "
             @click="
               useCustomParty = false;
@@ -393,8 +380,12 @@ function goInfo(): void {
             {{ size }}人
           </button>
           <button
-            class="press col-span-4 flex h-10 items-center justify-center rounded-2xl text-[13px] font-medium"
-            :class="useCustomParty ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]' : 'bg-[var(--c-surface-2)]'"
+            class="press col-span-4 flex h-10 items-center justify-center rounded-xl border text-[13px] font-medium"
+            :class="
+              useCustomParty
+                ? 'border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+                : 'border-[var(--c-border)] bg-[var(--c-surface)]'
+            "
             @click="useCustomParty = true"
           >
             其他人数
@@ -410,27 +401,22 @@ function goInfo(): void {
               :max="TABLE_SESSION_PARTY_SIZE_MAX"
               placeholder="输入人数"
               :aria-invalid="partyCustomInvalid"
-              class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
-              :class="partyCustomInvalid ? 'ring-2 ring-red-300' : ''"
+              class="field"
+              :class="partyCustomInvalid ? 'border-[#b54737] ring-2 ring-[#b54737]/15' : ''"
             />
             <span class="shrink-0 text-[12px] text-[var(--c-muted)]">最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人</span>
           </div>
           <p
             class="mt-1.5 text-[12px]"
-            :class="partyCustomInvalid ? 'text-red-600' : 'text-[var(--c-muted)]'"
+            :class="partyCustomInvalid ? 'text-[#8a3328]' : 'text-[var(--c-muted)]'"
           >
             请输入 1–{{ TABLE_SESSION_PARTY_SIZE_MAX }} 的整数{{ partyCustomInvalid ? '（不能为空、超出范围或非整数）' : '' }}
           </p>
         </div>
         <div class="mt-5 grid grid-cols-2 gap-2.5">
+          <button class="press btn-secondary" @click="partyEditOpen = false">取消</button>
           <button
-            class="press rounded-full bg-[var(--c-surface-2)] py-3 text-[14px] font-medium"
-            @click="partyEditOpen = false"
-          >
-            取消
-          </button>
-          <button
-            class="press rounded-full bg-[var(--c-primary)] py-3 text-[14px] font-semibold text-[var(--c-on-primary)] shadow-md disabled:opacity-50"
+            class="press btn-primary"
             :disabled="partySaving || effectivePartyDraft === null"
             @click="savePartySize"
           >

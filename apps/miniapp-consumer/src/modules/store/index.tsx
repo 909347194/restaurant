@@ -4,14 +4,8 @@ import { Image, Text, View } from "@tarojs/components";
 import Taro, { useRouter } from "@tarojs/taro";
 import { useQuery } from "@tanstack/react-query";
 import { readableOn, themeColor } from "@restaurant/consumer-core";
-import {
-  CONSUMER_TEMPLATE_LABELS,
-  CONSUMER_THEME_PRESET_LABELS,
-} from "@restaurant/shared/constants";
-
-import { Badge, Button } from "@restaurant/ui-react";
-
 import { themeAdapter } from "@/platform/theme";
+import { GlyphIcon } from "@/shared/ui/glyph-icon";
 
 import { consumerApi } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
@@ -37,7 +31,7 @@ export default function StorePreviewPage() {
     themeAdapter.apply({
       navigationBarBackgroundColor: primary,
       navigationBarTextStyle: readableOn(primary) === "#ffffff" ? "white" : "black",
-      backgroundColor: "#f7f4f0",
+      backgroundColor: "#f4efe6",
     });
   }, [store]);
 
@@ -59,7 +53,7 @@ export default function StorePreviewPage() {
   }
 
   return (
-    <PageRoot theme={store ?? "CLASSIC"} className="pb-28">
+    <PageRoot theme={store ?? "CLASSIC"} className="pb-32">
       {storeQuery.isPending ? (
         <LoadingView text="正在加载门店信息…" className="pt-24" />
       ) : storeQuery.isError || !store ? (
@@ -74,140 +68,146 @@ export default function StorePreviewPage() {
       ) : (
         <>
           <View className="px-4 pt-4">
-            <View
-              className="relative min-h-[376rpx] overflow-hidden rounded-[56rpx] p-6"
-              style={{ background: "linear-gradient(150deg, var(--c-hero-from), var(--c-hero-to))" }}
-            >
+            <View className="c-hero relative min-h-[400rpx] overflow-hidden p-6">
               {store.coverUrl ? (
-                <Image
-                  src={store.coverUrl}
-                  mode="aspectFill"
-                  className="absolute inset-0 h-full w-full"
-                />
-              ) : null}
-              {store.coverUrl ? <View className="absolute inset-0 bg-white/55" /> : null}
+                <>
+                  <Image
+                    src={store.coverUrl}
+                    mode="aspectFill"
+                    className="absolute inset-0 h-full w-full"
+                  />
+                  <View
+                    className="absolute inset-0"
+                    style={{
+                      background:
+                        "linear-gradient(160deg, rgba(24,18,14,0.38), rgba(24,18,14,0.72))",
+                    }}
+                  />
+                </>
+              ) : (
+                <Text
+                  className="c-hero-watermark"
+                  style={{ right: "16rpx", bottom: "-56rpx", fontSize: "240rpx" }}
+                >
+                  {store.name.slice(0, 1)}
+                </Text>
+              )}
               <View className="relative flex items-center gap-4">
                 {store.logoUrl ? (
                   <Image
                     src={store.logoUrl}
                     mode="aspectFill"
-                    className="h-16 w-16 shrink-0 rounded-[44rpx] bg-[var(--c-surface)] shadow-lg"
+                    className="h-[128rpx] w-[128rpx] shrink-0 rounded-[32rpx] border-2 border-[rgba(251,246,236,0.35)] bg-[var(--c-surface)]"
                   />
                 ) : (
-                  <View className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[44rpx] bg-[var(--c-primary)] text-[52rpx] font-bold text-[var(--c-on-primary)] shadow-lg">
-                    <Text>{store.name.slice(0, 1)}</Text>
+                  <View className="flex h-[128rpx] w-[128rpx] shrink-0 items-center justify-center rounded-[32rpx] border-2 border-[rgba(251,246,236,0.35)] bg-[rgba(251,246,236,0.08)]">
+                    <Text className="c-serif text-[58rpx] text-[var(--c-on-primary)]">
+                      {store.name.slice(0, 1)}
+                    </Text>
                   </View>
                 )}
-                <View className="min-w-0">
-                  <Text className="block text-[44rpx] font-bold leading-snug">{store.name}</Text>
+                <View className="min-w-0 flex-1">
+                  <Text className="c-eyebrow block" style={{ color: "rgba(251,246,236,0.6)" }}>
+                    Store
+                  </Text>
+                  <Text className="c-serif mt-2 block text-[46rpx] leading-snug text-[var(--c-on-primary)]">
+                    {store.name}
+                  </Text>
                   {store.heroTitle ? (
-                    <Text className="mt-1 block text-[26rpx] font-medium opacity-80">
+                    <Text className="mt-2 block text-[25rpx] leading-relaxed tracking-[0.03em] text-[var(--c-on-primary)] opacity-80">
                       {store.heroTitle}
                     </Text>
                   ) : null}
-                  <View className="mt-2 flex flex-wrap gap-1.5">
-                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[24rpx] font-medium">
-                      {CONSUMER_THEME_PRESET_LABELS[store.themePreset]}风格
-                    </Badge>
-                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[24rpx] font-medium">
-                      {CONSUMER_TEMPLATE_LABELS[store.templateKey]}
-                    </Badge>
-                  </View>
                 </View>
               </View>
             </View>
           </View>
 
           {!store.orderingEnabled ? (
-            <View className="mt-4 px-4">
-              <View className="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[26rpx] leading-relaxed text-amber-800">
-                <Text>!</Text>
-                <Text className="flex-1">
-                  本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。
-                </Text>
-              </View>
+            <View className="c-notice c-notice-warn mx-4 mt-4">
+              <Text className="text-[25rpx] leading-relaxed">
+                本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。
+              </Text>
             </View>
           ) : null}
 
-          <View className="mt-4 px-4">
+          <View className="mt-6 px-4">
+            <View className="mb-3 flex items-center gap-2.5">
+              <Text className="c-serif text-[30rpx] font-semibold tracking-[0.04em]">门店信息</Text>
+              <View className="c-menu-section-rule" />
+            </View>
             <View className="c-card p-4">
-              <Text className="block text-[28rpx] font-semibold">门店信息</Text>
-              <View className="mt-3 flex flex-col gap-2.5 text-[26rpx]">
-                <View className="flex gap-2">
-                  <Text className="w-14 shrink-0 text-[var(--c-muted)]">地址</Text>
-                  <Text className="flex-1">{store.address || "地址待完善"}</Text>
+              <View className="flex flex-col gap-3 text-[26rpx]">
+                <View className="flex gap-3">
+                  <Text className="w-[120rpx] shrink-0 text-[23rpx] tracking-[0.06em] text-[var(--c-muted)]">地址</Text>
+                  <Text className="flex-1 leading-relaxed">{store.address || "地址待完善"}</Text>
                 </View>
                 {store.businessHours ? (
-                  <View className="flex gap-2">
-                    <Text className="w-14 shrink-0 text-[var(--c-muted)]">营业时间</Text>
-                    <Text className="flex-1">{store.businessHours}</Text>
+                  <View className="flex gap-3 border-t border-[var(--c-border)] pt-3">
+                    <Text className="w-[120rpx] shrink-0 text-[23rpx] tracking-[0.06em] text-[var(--c-muted)]">营业时间</Text>
+                    <Text className="flex-1 leading-relaxed">{store.businessHours}</Text>
                   </View>
                 ) : null}
                 {store.phone ? (
-                  <View className="flex gap-2">
-                    <Text className="w-14 shrink-0 text-[var(--c-muted)]">电话</Text>
-                    <Text className="flex-1">{store.phone}</Text>
+                  <View className="flex gap-3 border-t border-[var(--c-border)] pt-3">
+                    <Text className="w-[120rpx] shrink-0 text-[23rpx] tracking-[0.06em] text-[var(--c-muted)]">电话</Text>
+                    <Text className="flex-1 leading-relaxed">{store.phone}</Text>
                   </View>
                 ) : null}
               </View>
               {store.phone ? (
-                <Button
-                  variant="secondary"
-                  className="mt-4 h-auto w-full py-2.5 text-[26rpx] font-semibold"
+                <View
+                  className="c-press c-btn-outline mt-4 h-10"
                   onClick={() => void Taro.makePhoneCall({ phoneNumber: store.phone as string })}
                 >
-                  致电门店
-                </Button>
+                  <Text>致电门店</Text>
+                </View>
               ) : null}
             </View>
           </View>
 
           {store.announcement ? (
-            <View className="mt-4 px-4">
-              <View className="rounded-2xl bg-[var(--c-primary-weak)] px-4 py-3">
-                <Text className="block text-[24rpx] font-semibold text-[var(--c-primary)]">
-                  门店公告
-                </Text>
-                <Text className="mt-1 block text-[26rpx] leading-relaxed text-[var(--c-text)]">
-                  {store.announcement}
-                </Text>
-              </View>
+            <View className="mx-4 mt-5 border-y border-[var(--c-border)] py-4">
+              <Text className="c-eyebrow block">Announcement</Text>
+              <Text className="mt-1.5 block text-[24rpx] font-semibold tracking-[0.04em] text-[var(--c-text)]">
+                门店公告
+              </Text>
+              <Text className="mt-2 block text-[25rpx] leading-[1.85] text-[var(--c-muted)]">
+                {store.announcement}
+              </Text>
             </View>
           ) : null}
 
-          <View className="mt-5 px-4">
-            <View className="rounded-2xl border border-dashed border-[var(--c-border)] px-4 py-4">
-              <Text className="block text-center text-[26rpx] leading-relaxed text-[var(--c-muted)]">
-                到店入座后，扫描桌台上的二维码即可点单。本页仅展示门店信息，不支持远程点单或下单。
-              </Text>
-            </View>
+          <View className="mt-5 px-6">
+            <Text className="block text-center text-[23rpx] leading-[1.8] tracking-[0.02em] text-[var(--c-muted)]">
+              到店入座后，扫描桌台上的二维码即可点单。本页仅展示门店信息，不支持远程点单或下单。
+            </Text>
           </View>
 
           {/* 底部操作条：没有桌台上下文时不能直接进入点单，只能扫码 */}
-          <View className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--c-border)] bg-[var(--c-surface)]/95 px-4 c-safe-bottom pt-3 backdrop-blur">
+          <View className="c-bottom-bar c-safe-bottom fixed inset-x-0 bottom-0 z-30 px-4 pt-3">
             {store.orderingEnabled ? (
-              <Button className="h-auto w-full py-3 text-[30rpx]" onClick={handleScan}>
-                扫码点单 · 扫描桌台二维码
-              </Button>
+              <View className="c-press c-btn-primary" onClick={handleScan}>
+                <GlyphIcon name="scan" className="text-[32rpx]" />
+                <Text>扫码点单 · 扫描桌台二维码</Text>
+              </View>
             ) : (
-              <Button
-                variant="secondary"
-                disabled
-                className="h-auto w-full py-3 text-[28rpx] font-semibold"
+              <View
+                className="c-btn-primary opacity-45"
+                style={{ background: "var(--c-surface-2)", color: "var(--c-muted)" }}
               >
-                本店暂未开放扫码点单
-              </Button>
+                <Text>本店暂未开放扫码点单</Text>
+              </View>
             )}
-            <Button
-              variant="ghost"
-              className="mt-2 h-auto w-full py-1 text-[24rpx] font-normal text-muted-foreground"
+            <View
+              className="c-press mt-2 flex justify-center py-2"
               onClick={() => {
                 if (store.phone) void Taro.makePhoneCall({ phoneNumber: store.phone });
                 else toast("该门店暂未提供联系电话");
               }}
             >
-              联系门店 · 到店咨询
-            </Button>
+              <Text className="text-[23rpx] text-[var(--c-muted)]">联系门店 · 到店咨询</Text>
+            </View>
           </View>
         </>
       )}

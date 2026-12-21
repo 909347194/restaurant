@@ -7,7 +7,7 @@ useGuestStore().hydrateCurrent()
 </script>
 
 <template>
-  <div class="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-[var(--c-bg)] relative overflow-x-clip">
+  <div class="paper-shell relative mx-auto min-h-[100dvh] w-full max-w-[480px] overflow-x-clip bg-[var(--c-bg)]">
     <RouterView v-slot="{ Component }">
       <Transition name="page" mode="out-in">
         <component :is="Component" />

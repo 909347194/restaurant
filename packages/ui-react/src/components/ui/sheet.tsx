@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 const sheetPanelVariants = cva("overflow-hidden border-border bg-card text-card-foreground", {
   variants: {
     side: {
-      bottom: "max-h-[88vh] rounded-t-[56rpx] border-t",
+      bottom: "max-h-[88vh] rounded-t-[48rpx] border-t",
       right: "flex h-full w-[78vw] flex-col rounded-l-[48rpx] border-l",
     },
   },
@@ -54,7 +54,7 @@ export function Sheet({
   return (
     <View
       className={cn(
-        "fixed inset-0 z-50 flex bg-black/45",
+        "fixed inset-0 z-50 flex bg-[rgba(26,20,15,0.5)]",
         side === "right" ? "flex-row justify-end" : "flex-col justify-end",
         className,
       )}
@@ -70,7 +70,7 @@ export function Sheet({
           <View className="min-w-0 flex-1">
             {title ? (
               typeof title === "string" || typeof title === "number" ? (
-                <Text className="text-[32rpx] font-semibold text-card-foreground">{title}</Text>
+                <Text className="c-serif text-[36rpx] font-semibold text-card-foreground">{title}</Text>
               ) : (
                 title
               )
@@ -84,7 +84,7 @@ export function Sheet({
             ) : null}
           </View>
           <View
-            className="c-press c-hit flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary"
+            className="c-press c-hit flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-transparent text-muted-foreground"
             aria-label="关闭"
             onClick={handleClose}
           >
