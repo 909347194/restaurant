@@ -32,9 +32,9 @@
 | 超时扫描          | `POST /print/tasks/scan-timeout`                   | `print:manage`                              | 可由页面「刷新」时顺带触发，或保留 web 定时                                                   |
 | 库存台账          | `GET /stock/inventories`                           | 登录即可 + 数据范围                         |                                                                                               |
 | 库存流水          | `GET /stock/inventory-movements`                   | 登录即可 + 数据范围                         |                                                                                               |
-| 盘点调整          | `POST /stock/inventories/adjust`                   | `stock:adjust:write`（超管 + 店长）         |                                                                                               |
-| 采购单列表 / 详情 | `GET /stock/purchases`、`GET /stock/purchases/:id` | `stock:purchase:read`（超管 + 店长 + 财务） |                                                                                               |
-| 采购建单          | `POST /stock/purchases`                            | `stock:purchase:write`（超管 + 店长）       |                                                                                               |
+| 盘点调整          | `POST /stock/inventories/adjust`                   | `stock:adjust:write`（超管 + 门店管理层）   |                                                                                               |
+| 采购单列表 / 详情 | `GET /stock/purchases`、`GET /stock/purchases/:id` | `stock:purchase:read`（超管 + 门店管理层 + 财务） |                                                                                               |
+| 采购建单          | `POST /stock/purchases`                            | `stock:purchase:write`（超管 + 门店管理层） |                                                                                               |
 | 采购审核          | `POST /stock/purchases/:id/approve`                | `stock:purchase:write`                      |                                                                                               |
 
 > 入参 / 返回体 / 校验：一律复用 `@restaurant/shared` 的 schema 与 `@restaurant/api-client` 的类型（与 web 现有页面同一份，不要在 desktop 另抄一份字段定义）。

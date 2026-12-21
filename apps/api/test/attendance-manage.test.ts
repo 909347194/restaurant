@@ -246,6 +246,22 @@ describe("考勤管理端：权限与数据范围", () => {
     expect(asSuper.status).toBe(200);
   });
 
+  it("经理 / 厨师长 / 副厨师长可管本店考勤（跨店 403）；员工与财务仍 403", async () => {
+    const managerA = await activeEmployee("考勤经理A", ROLE_CODES.MANAGER, storeAId);
+    const chefA = await activeEmployee("考勤厨师长A", ROLE_CODES.HEAD_CHEF, storeAId);
+    const deputyA = await activeEmployee("考勤副厨师长A", ROLE_CODES.DEPUTY_HEAD_CHEF, storeAId);
+    for (const token of [managerA.token, chefA.token, deputyA.token]) {
+      const own = await request(app)
+        .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`)
+        .set(auth(token));
+      expect(own.status).toBe(200);
+      const cross = await request(app)
+        .get(`/api/v1/attendance/manage/board?storeId=${storeBId}&from=${d3}&to=${today}`)
+        .set(auth(token));
+      expect(cross.status).toBe(403);
+    }
+  });
+
   it("入参校验：缺 storeId / 区间超 62 天 / from 晚于 to → 400", async () => {
     const noStore = await request(app)
       .get(`/api/v1/attendance/manage/board?from=${d3}&to=${today}`)

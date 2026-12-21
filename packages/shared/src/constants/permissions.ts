@@ -36,17 +36,17 @@ export const PAGE_ACCESS = {
   ),
   /** 成本分析：店外管理端只读，财务/超管可见（与 PAGE_VISIBILITY.reportCost 一一对应） */
   reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
-  /** 采购入库写（建单/审核）：资金与库存写入口，超管 + 店长；数据范围仍由 store.scope 控制 */
+  /** 采购入库写（建单/审核）：库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）；财务不写；数据范围仍由 store.scope 控制 */
   stockPurchases: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /** 采购入库读（列表/详情）：在写角色基础上放开财务，供成本审计追溯来源；数据范围由 store.scope 控制 */
   stockPurchasesRead: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.FINANCE] as readonly RoleCode[],
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES, ROLE_CODES.FINANCE] as readonly RoleCode[],
   ),
-  /** 库存盘点调整：库存写入口，超管 + 店长（财务只读，不参与盘账调整） */
+  /** 库存盘点调整：库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）；财务只读，不参与盘账调整 */
   stockAdjust: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /** 打印管理（设备配置 + 任务查询/异常确认/补打审批）：店外管理端，超管 + 店长；数据范围由 store.scope 控制 */
   printManagement: Object.freeze(

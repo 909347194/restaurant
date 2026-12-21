@@ -82,7 +82,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/attendance-manage",
     feature: "attendanceManage",
     group: "today",
-    // 与后端 attendance:manage 同口径：店长 / 超管（厨师长未授）
+    // 与后端 attendance:manage 同口径：超管 / 店长 / 经理 / 厨师长（副厨师长继承）
     visible: (user) => hasPermission(user, PERMISSIONS.ATTENDANCE_MANAGE),
   },
   {

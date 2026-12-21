@@ -52,7 +52,7 @@ export const PERMISSIONS = {
   KDS_ACCESS: "kds:access",
   // 排班管理（店长 / 厨师长）：设置本店员工每天的班次与休息（副厨师长经继承获得）
   SCHEDULE_MANAGE: "schedule:manage",
-  // 考勤管理（店长 / 超管）：复核异常打卡（未排班/休息日/未做距离校验）+ 给漏打卡员工补卡
+  // 考勤管理（超管 / 店长 / 经理 / 厨师长；副厨师长继承厨师长）：复核异常打卡（未排班/休息日/未做距离校验）+ 给漏打卡员工补卡
   ATTENDANCE_MANAGE: "attendance:manage",
   // 公告发布（店长 + 总部职能域；Web / App 均可发布，范围由数据范围收口：门店只能发本店）
   ANNOUNCEMENT_PUBLISH: "announcement:publish",
@@ -153,8 +153,14 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
     grant(role, PERMISSIONS.SCHEDULE_MANAGE);
   }
 
-  // 考勤管理（补卡 / 复核）：店长管本店考勤，超管跨店；厨师长不在默认授予内（需要可走账号级权限例外单独开）
-  for (const role of [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as RoleCode[]) {
+  // 考勤管理（补卡 / 复核）：超管跨店；门店由店长 / 经理 / 厨师长管本店
+  // （副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）
+  for (const role of [
+    ROLE_CODES.SUPER_ADMIN,
+    ROLE_CODES.STORE_MANAGER,
+    ROLE_CODES.MANAGER,
+    ROLE_CODES.HEAD_CHEF,
+  ] as RoleCode[]) {
     grant(role, PERMISSIONS.ATTENDANCE_MANAGE);
   }
 

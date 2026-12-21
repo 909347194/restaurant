@@ -35,7 +35,7 @@ export async function listMyRecordsHandler(req: Request, res: Response): Promise
   success(res, await listMyRecords(query));
 }
 
-/* ------------------------------ 管理端（店长 / 超管） ------------------------------ */
+/* ------------------------------ 管理端（超管 / 门店管理层） ------------------------------ */
 
 export async function getManageBoardHandler(req: Request, res: Response): Promise<void> {
   const query = attendanceManageQuerySchema.parse(req.query);

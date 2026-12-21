@@ -181,6 +181,40 @@ describe("RBAC 有效权限集", () => {
     expect(perms.has(PERMISSIONS.STOCK_PURCHASE_WRITE)).toBe(true);
     expect(perms.has(PERMISSIONS.EMPLOYEE_MANAGE)).toBe(false);
   });
+
+  it("考勤复核与采购盘点已下放给经理/厨师长（副厨师长继承）；退款与日结仍只属超管+店长", () => {
+    for (const role of [
+      ROLE_CODES.MANAGER,
+      ROLE_CODES.HEAD_CHEF,
+      ROLE_CODES.DEPUTY_HEAD_CHEF,
+    ] as RoleCode[]) {
+      const perms = effectivePermissionsOf(role);
+      expect(perms.has(PERMISSIONS.ATTENDANCE_MANAGE), `${role} 应有考勤管理`).toBe(true);
+      expect(perms.has(PERMISSIONS.STOCK_PURCHASE_READ), `${role} 应能读采购单`).toBe(true);
+      expect(perms.has(PERMISSIONS.STOCK_PURCHASE_WRITE), `${role} 应能采购建单/审核`).toBe(true);
+      expect(perms.has(PERMISSIONS.STOCK_ADJUST_WRITE), `${role} 应能盘点调整`).toBe(true);
+      // 资金敏感动作不下放：退款/免单、日结锁定/反结仍只属超管 + 店长
+      expect(perms.has(PERMISSIONS.POS_REFUND_WRITE), `${role} 不应有退款免单`).toBe(false);
+      expect(perms.has(PERMISSIONS.POS_DAILY_WRITE), `${role} 不应有日结写`).toBe(false);
+      expect(perms.has(PERMISSIONS.SETTLEMENT_LOCK), `${role} 不应有日结锁定`).toBe(false);
+    }
+    for (const role of [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as RoleCode[]) {
+      const perms = effectivePermissionsOf(role);
+      expect(perms.has(PERMISSIONS.POS_REFUND_WRITE)).toBe(true);
+      expect(perms.has(PERMISSIONS.POS_DAILY_WRITE)).toBe(true);
+      expect(perms.has(PERMISSIONS.SETTLEMENT_LOCK)).toBe(true);
+    }
+    // 员工与财务不因下放获得考勤管理/库存写权限（财务仍只读采购与台账）
+    const staff = effectivePermissionsOf(ROLE_CODES.STAFF);
+    expect(staff.has(PERMISSIONS.ATTENDANCE_MANAGE)).toBe(false);
+    expect(staff.has(PERMISSIONS.STOCK_PURCHASE_WRITE)).toBe(false);
+    expect(staff.has(PERMISSIONS.STOCK_ADJUST_WRITE)).toBe(false);
+    const finance = effectivePermissionsOf(ROLE_CODES.FINANCE);
+    expect(finance.has(PERMISSIONS.ATTENDANCE_MANAGE)).toBe(false);
+    expect(finance.has(PERMISSIONS.STOCK_PURCHASE_WRITE)).toBe(false);
+    expect(finance.has(PERMISSIONS.STOCK_ADJUST_WRITE)).toBe(false);
+    expect(finance.has(PERMISSIONS.STOCK_PURCHASE_READ)).toBe(true);
+  });
 });
 
 describe("P0 越权修复：门店菜品改价功能权限", () => {

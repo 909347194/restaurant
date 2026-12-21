@@ -135,16 +135,16 @@ describe("权限对齐：矩阵内容", () => {
     expect([...PAGE_ACCESS.reportCost]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
     expect([...PAGE_ACCESS.stockPurchases]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
+      ...STORE_MANAGEMENT_ROLES,
     ]);
     expect([...PAGE_ACCESS.stockPurchasesRead]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
+      ...STORE_MANAGEMENT_ROLES,
       ROLE_CODES.FINANCE,
     ]);
     expect([...PAGE_ACCESS.stockAdjust]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
+      ...STORE_MANAGEMENT_ROLES,
     ]);
     expect([...PAGE_ACCESS.printManagement]).toEqual([
       ROLE_CODES.SUPER_ADMIN,

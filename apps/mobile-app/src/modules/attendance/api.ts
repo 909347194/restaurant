@@ -15,7 +15,7 @@ import { http } from "@/src/core/http/client";
  * - today：今日排班 + 打卡记录 + 下一步动作（服务端算好，端上不自己推算状态）；
  * - records：本人区间记录（月历 42 格区间）；
  * - clockIn / clockOut：只上报定位，时间由服务端记录，员工不可改；
- * - manageBoard / manageSummary / managePatch / manageReview：店长/超管视角（attendance:manage），
+ * - manageBoard / manageSummary / managePatch / manageReview：超管/店长/经理/厨师长视角（attendance:manage，副厨师长继承），
  *   按门店看区间看板与工时汇总、补卡、复核异常记录；数据范围由服务端按登录者收口。
  */
 export const attendanceApi = {

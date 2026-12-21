@@ -32,8 +32,8 @@ attendanceRouter.post("/clock-out", clockOutHandler);
 attendanceRouter.get("/me/today", getTodayHandler);
 attendanceRouter.get("/me/records", listMyRecordsHandler);
 
-// 管理端（店长 / 超管）：看板、工时汇总、补卡、复核 —— 需要 attendance:manage，
-// service 内再按门店数据范围（resolveStoreScope）收口：店长只能看/管自己店。
+// 管理端（超管 / 店长 / 经理 / 厨师长；副厨师长继承）：看板、工时汇总、补卡、复核 —— 需要 attendance:manage，
+// service 内再按门店数据范围（resolveStoreScope）收口：门店管理层只能看/管自己店。
 attendanceRouter.get(
   "/manage/board",
   requirePermission(PERMISSIONS.ATTENDANCE_MANAGE),

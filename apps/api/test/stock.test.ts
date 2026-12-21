@@ -193,6 +193,51 @@ describe("采购入库 + 库存台账", () => {
     expect(adjust.status).toBe(403);
   });
 
+  it("经理 / 厨师长 / 副厨师长可本店采购与盘点（跨店 403）；退款与日结仍不归他们", async () => {
+    const managerB = await activeEmployee("库存经理B", [ROLE_CODES.MANAGER], storeBId, "Mgr@123456");
+    const chefB = await activeEmployee("库存厨师长B", [ROLE_CODES.HEAD_CHEF], storeBId, "Mgr@123456");
+    const deputyB = await activeEmployee(
+      "库存副厨师长B",
+      [ROLE_CODES.DEPUTY_HEAD_CHEF],
+      storeBId,
+      "Mgr@123456",
+    );
+    for (const token of [managerB, chefB, deputyB]) {
+      // 本店建单 + 审核 + 盘点：放行
+      const created = await request(app).post("/api/v1/stock/purchases").set(auth(token)).send({
+        storeId: storeBId,
+        items: [{ goodsId: goods1Id, quantity: 1, unitCost: 3 }],
+      });
+      expect(created.status).toBe(201);
+      const orderId = created.body.data.id as string;
+      const approved = await request(app)
+        .post(`/api/v1/stock/purchases/${orderId}/approve`)
+        .set(auth(token));
+      expect(approved.status).toBe(200);
+      const adjust = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(token)).send({
+        storeId: storeBId,
+        goodsId: goods1Id,
+        targetQuantity: 5,
+        reason: "经理/厨师长盘点测试",
+      });
+      expect(adjust.status).toBe(200);
+
+      // 越店写 → 403（功能权限已下放，数据范围仍按本店收口）
+      const crossCreate = await request(app).post("/api/v1/stock/purchases").set(auth(token)).send({
+        storeId: storeAId,
+        items: [{ goodsId: goods1Id, quantity: 1, unitCost: 3 }],
+      });
+      expect(crossCreate.status).toBe(403);
+      const crossAdjust = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(token)).send({
+        storeId: storeAId,
+        goodsId: goods1Id,
+        targetQuantity: 0,
+        reason: "越店盘点测试",
+      });
+      expect(crossAdjust.status).toBe(403);
+    }
+  });
+
   it("采购单列表按门店/状态过滤正确", async () => {
     const all = await request(app).post("/api/v1/stock/purchases").set(auth(superToken)).send({
       storeId: storeBId, items: [{ goodsId: goods2Id, quantity: 2, unitCost: 12.345 }],

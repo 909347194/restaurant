@@ -21,7 +21,7 @@ import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-/** B1/B3：盘点调整为库存写入口，仅超管/店长可见（财务只读） */
+/** B1/B3：盘点调整为库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）可见（财务只读） */
 const canAdjust = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockAdjust))
 
 /** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */

@@ -147,7 +147,7 @@ export const attendanceRecordsResponseSchema = z.object({
 export type AttendanceRecordsResponse = z.infer<typeof attendanceRecordsResponseSchema>;
 
 /* ============================================================================
- * 管理端（店长 / 超管）：考勤看板 + 工时汇总 + 补卡 + 复核
+ * 管理端（超管 / 店长 / 经理 / 厨师长；副厨师长继承）：考勤看板 + 工时汇总 + 补卡 + 复核
  * ========================================================================== */
 
 /** 管理端查询（看板 / 汇总共用）：必须指明门店 + 区间（≤62 天，与本人记录同一口径） */

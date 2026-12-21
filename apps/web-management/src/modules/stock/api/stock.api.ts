@@ -13,7 +13,7 @@ import { http } from '@/api/http'
 
 /** 采购入库 + 库存台账接口（契约类型来自 @restaurant/shared）。 */
 export const stockApi = {
-  // 采购单（超管 + 店长）
+  // 采购单（超管 + 门店管理层；读另含财务）
   purchases: (params: Partial<ListPurchasesQuery>) =>
     http.get<PageData<PurchaseOrder>>('/stock/purchases', { params }),
   purchase: (id: string) => http.get<PurchaseOrder>(`/stock/purchases/${id}`),
