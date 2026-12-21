@@ -69,6 +69,15 @@ export const attendanceRecords = pgTable(
     earlyLeaveMinutes: integer("early_leave_minutes").notNull().default(0),
     geofenceRadius: integer("geofence_radius").notNull().default(100),
     note: varchar("note", { length: 200 }),
+    /** 补卡留痕（店长管理端补卡）：谁补的、什么时候补的、为什么 */
+    patchedBy: uuid("patched_by").references(() => employees.id),
+    patchedByName: varchar("patched_by_name", { length: 32 }),
+    patchedAt: timestamp("patched_at", { withTimezone: true }),
+    patchReason: varchar("patch_reason", { length: 200 }),
+    /** 复核留痕（店长确认异常打卡：未排班/休息日/未做距离校验） */
+    reviewedBy: uuid("reviewed_by").references(() => employees.id),
+    reviewedByName: varchar("reviewed_by_name", { length: 32 }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

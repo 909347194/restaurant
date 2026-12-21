@@ -49,16 +49,16 @@ export function storeDateKey(instant: Date): string {
 }
 
 /** 某天某班次时刻对应的绝对时间（Asia/Shanghai） */
-function instantOf(workDate: string, hhmm: string): Date {
+export function instantOf(workDate: string, hhmm: string): Date {
   return new Date(`${workDate}T${hhmm}:00${STORE_UTC_OFFSET}`);
 }
 
 /** 分钟差（向上取整：迟到 30 秒也算 1 分钟，不少算员工的责任时长） */
-function minutesBetween(later: Date, earlier: Date): number {
+export function minutesBetween(later: Date, earlier: Date): number {
   return Math.max(0, Math.ceil((later.getTime() - earlier.getTime()) / 60_000));
 }
 
-function combineStatus(late: boolean, early: boolean): AttendanceStatus {
+export function combineStatus(late: boolean, early: boolean): AttendanceStatus {
   if (late && early) return "LATE_EARLY_LEAVE";
   if (late) return "LATE";
   if (early) return "EARLY_LEAVE";
@@ -66,7 +66,7 @@ function combineStatus(late: boolean, early: boolean): AttendanceStatus {
 }
 
 /** 记录 → DTO；「缺下班卡且班次已过」在读取时推导为 MISSING（不靠定时任务改库） */
-function toDto(
+export function toDto(
   row: AttendanceRecordRow,
   storeName: string,
   now: Date = new Date(),
@@ -102,6 +102,13 @@ function toDto(
     lateMinutes: row.lateMinutes,
     earlyLeaveMinutes: row.earlyLeaveMinutes,
     geofenceRadiusM: row.geofenceRadius,
+    clockInSource: row.clockInSource as "APP" | "MANUAL",
+    clockOutSource: row.clockOutSource as "APP" | "MANUAL" | null,
+    patchedByName: row.patchedByName,
+    patchedAt: row.patchedAt ? row.patchedAt.toISOString() : null,
+    patchReason: row.patchReason,
+    reviewedByName: row.reviewedByName,
+    reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
   };
 }
 

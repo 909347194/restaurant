@@ -43,6 +43,31 @@ export const attendanceRepo = {
       .orderBy(asc(attendanceRecords.workDate));
   },
 
+  /** 管理端：某门店区间内的全部考勤记录（按员工 + 日期排序，看板/汇总用） */
+  async listByStoreRange(
+    storeId: string,
+    from: string,
+    to: string,
+  ): Promise<AttendanceRecordRow[]> {
+    return db
+      .select()
+      .from(attendanceRecords)
+      .where(
+        and(eq(attendanceRecords.storeId, storeId), between(attendanceRecords.workDate, from, to)),
+      )
+      .orderBy(asc(attendanceRecords.employeeId), asc(attendanceRecords.workDate));
+  },
+
+  /** 管理端：按 id 取一条（复核时校验归属） */
+  async findById(id: string): Promise<AttendanceRecordRow | null> {
+    const rows = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, id))
+      .limit(1);
+    return rows[0] ?? null;
+  },
+
   async insert(row: NewAttendanceRecordRow): Promise<AttendanceRecordRow> {
     const [created] = await db.insert(attendanceRecords).values(row).returning();
     if (!created) throw new Error("写入考勤记录失败");
@@ -50,6 +75,14 @@ export const attendanceRepo = {
   },
 
   async updateClockOut(
+    id: string,
+    patch: Partial<NewAttendanceRecordRow>,
+  ): Promise<AttendanceRecordRow> {
+    return this.updateById(id, patch);
+  },
+
+  /** 通用更新（补卡 / 复核共用）：只更新传入的字段，updated_at 自动刷新 */
+  async updateById(
     id: string,
     patch: Partial<NewAttendanceRecordRow>,
   ): Promise<AttendanceRecordRow> {

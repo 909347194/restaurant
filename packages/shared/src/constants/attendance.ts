@@ -79,6 +79,9 @@ export const ATTENDANCE_STATUS_HINTS: Record<AttendanceStatus, string> = {
 export const ATTENDANCE_NEXT_ACTIONS = ["CLOCK_IN", "CLOCK_OUT", "DONE"] as const;
 export type AttendanceNextAction = (typeof ATTENDANCE_NEXT_ACTIONS)[number];
 
-/** 打卡方式（预留：App / 管理端补卡；本轮只有 APP） */
+/** 打卡来源：APP = 本人在手机端打卡；MANUAL = 店长在管理端补卡 */
 export const ATTENDANCE_CLOCK_SOURCES = ["APP", "MANUAL"] as const;
 export type AttendanceClockSource = (typeof ATTENDANCE_CLOCK_SOURCES)[number];
+
+/** 补卡原因最大长度（与 attendance_records.patch_reason varchar(200) 一致） */
+export const ATTENDANCE_PATCH_REASON_MAX = 100;

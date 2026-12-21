@@ -18,6 +18,7 @@ export const OPERATION_LOG_ACTION_TYPES = [
   "CONSUMER_CONFIG_CHANGE",
   "EMPLOYEE_CHANGE",
   "SCHEDULE_CHANGE",
+  "ATTENDANCE_CHANGE",
   "ANNOUNCEMENT_PUBLISH",
   "ANNOUNCEMENT_REVOKE",
 ] as const;
@@ -37,6 +38,7 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
   CONSUMER_CONFIG_CHANGE: "顾客点单配置变更",
   EMPLOYEE_CHANGE: "员工档案变更",
   SCHEDULE_CHANGE: "排班变更",
+  ATTENDANCE_CHANGE: "考勤变更（补卡/复核）",
   ANNOUNCEMENT_PUBLISH: "发布公告",
   ANNOUNCEMENT_REVOKE: "撤回公告",
 };
@@ -51,6 +53,7 @@ export const OPERATION_LOG_TARGET_TYPES = [
   "STORE",
   "EMPLOYEE",
   "SCHEDULE",
+  "ATTENDANCE",
   "ANNOUNCEMENT",
   "OTHER",
 ] as const;
@@ -65,6 +68,7 @@ export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string>
   STORE: "门店",
   EMPLOYEE: "员工",
   SCHEDULE: "排班",
+  ATTENDANCE: "考勤",
   ANNOUNCEMENT: "公告",
   OTHER: "其他",
 };
