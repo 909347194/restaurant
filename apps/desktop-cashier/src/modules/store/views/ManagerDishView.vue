@@ -161,7 +161,7 @@ onMounted(() => {
     <div>
       <h2 class="text-lg font-semibold">本店菜品经营</h2>
       <p class="text-xs text-muted-foreground">
-        店长工作台 · 仅维护本店经营信息（{{ storeId || '未选择门店' }}）；售价与可售状态以门店业务接口为准。
+        店长工作台 · 仅维护本店经营信息；售价与可售状态以门店业务接口为准。
         品牌层配方/过敏原只读，改动走总部审核。
       </p>
     </div>

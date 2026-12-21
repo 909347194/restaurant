@@ -8,10 +8,11 @@
  * 各页由本壳注入 storeId 与设备 client（managerHttp），不自己取会话。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import { LogOut, Store } from 'lucide-vue-next'
 import { desktop } from '@/shared/bridge'
 import { WORKBENCH_TITLES } from '@ipc/manager-gate'
-import { bootstrapManagerDevice, managerDevice, managerHttp } from '../api/manager.adapter'
+import { bootstrapManagerDevice, managerDevice, managerHttp, managerStoreApi } from '../api/manager.adapter'
 import {
   MANAGER_TABS,
   canWriteAdjust,
@@ -31,6 +32,14 @@ const activeTab = ref<ManagerTabKey | null>(null)
 
 const storeId = computed(() => managerDevice.storeId)
 const operator = computed(() => managerDevice.name || managerDevice.employeeNo)
+/** 顶栏展示门店名而非 UUID；取不到时回退「本店」，不影响工作台可用 */
+const { data: stores } = useQuery({
+  queryKey: computed(() => ['manager-store-info', storeId.value]),
+  queryFn: () => managerStoreApi.stores(),
+  enabled: computed(() => ready.value && !!storeId.value),
+  staleTime: 5 * 60_000,
+})
+const storeName = computed(() => stores.value?.find((s) => s.id === storeId.value)?.name ?? '')
 const tabs = computed(() => visibleManagerTabs(managerDevice.permissions))
 const settlementWritable = computed(() => canWriteSettlement(managerDevice.permissions))
 const purchaseWritable = computed(() => canWritePurchase(managerDevice.permissions))
@@ -81,7 +90,7 @@ onMounted(async () => {
         <div>
           <h1 class="text-sm font-semibold">{{ workbenchTitle }} · {{ activeLabel }}</h1>
           <p class="text-xs text-muted-foreground">
-            {{ ready ? `${operator} · 门店 ${storeId}` : '正在校验门店身份…' }}
+            {{ ready ? `${operator} · ${storeName || '本店'}` : '正在校验门店身份…' }}
           </p>
         </div>
       </div>
