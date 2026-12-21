@@ -9,6 +9,8 @@ import { Text } from "@/components/ui/text";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { TAB_COLORS } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { unreadBadgeText } from "@/src/modules/chat/lib/format";
+import { useChatUnread } from "@/src/modules/chat/hooks";
 
 /**
  * 底部 Tab（5 格：首页 / 门店 / 点单（中央凸起）/ 考勤 / 我），布局节奏参考抖音。
@@ -28,6 +30,8 @@ function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const scheme = useColorScheme();
   const palette = TAB_COLORS[scheme];
+  // 首页 = 门店对讲频道：离开它期间别人发的消息，以未读数角标提示（停在首页时群聊页会即时标已读）
+  const chatUnread = useChatUnread();
 
   return (
     <View
@@ -58,6 +62,8 @@ function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           const focused = state.index === index;
           const label = options?.title ?? route.name;
           const color = focused ? palette.active : palette.inactive;
+
+          const badgeText = route.name === "index" ? unreadBadgeText(chatUnread) : null;
 
           const onPress = () => {
             const event = navigation.emit({
@@ -112,7 +118,17 @@ function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
               onPress={onPress}
               className="h-14 flex-1 items-center justify-center gap-0.5"
             >
-              {options?.tabBarIcon?.({ focused, color, size: 21 })}
+              <View className="relative">
+                {options?.tabBarIcon?.({ focused, color, size: 21 })}
+                {badgeText ? (
+                  <View
+                    accessibilityLabel={`${badgeText} 条未读门店群消息`}
+                    className="bg-destructive absolute -right-2.5 -top-1 min-w-[16px] items-center justify-center rounded-full px-1 py-[1px]"
+                  >
+                    <Text className="text-[9px] font-bold text-white">{badgeText}</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text
                 className={cn(
                   "text-[10px]",

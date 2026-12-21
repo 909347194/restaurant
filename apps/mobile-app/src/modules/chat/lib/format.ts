@@ -47,3 +47,11 @@ export function newClientMsgId(): string {
   const rand = () => Math.random().toString(36).slice(2, 10);
   return `m-${Date.now().toString(36)}-${rand()}${rand()}`;
 }
+
+/** 未读角标文案：0 不显示（null），超过 99 显示 99+（Tab 角标宽度有限，三位数会撑破） */
+export function unreadBadgeText(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const rounded = Math.floor(count);
+  if (rounded <= 0) return null;
+  return rounded > 99 ? "99+" : String(rounded);
+}

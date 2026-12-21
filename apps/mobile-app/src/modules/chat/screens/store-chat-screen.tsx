@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -11,7 +11,8 @@ import {
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutGrid, Radio, Send, Store } from "lucide-react-native";
-import { router } from "expo-router";
+import * as Haptics from "expo-haptics";
+import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   SOCKET_EVENTS,
@@ -30,6 +31,7 @@ import { Screen } from "@/src/core/ui/screen";
 import { connectStaffSocket, type RealtimeStatus } from "@/src/core/realtime/socket";
 import { cn } from "@/lib/utils";
 import { chatApi, chatKeys } from "../api";
+import { useMarkChatRead } from "../hooks";
 import { AnnouncementBanner } from "@/src/modules/announcement/components/announcement-banner";
 import { AnnouncementDetailSheet } from "@/src/modules/announcement/components/announcement-detail-sheet";
 import { ChatMessageBubble } from "../components/message-bubble";
@@ -39,7 +41,7 @@ import { needsTimeDivider, newClientMsgId } from "../lib/format";
 /**
  * 门店全员群（底部「门店」Tab 直达）——对讲机式即时沟通。
  *
- * 刻意不做成复杂 IM：没有群列表、建群、拉人、已读回执、表情面板；
+ * 刻意不做成复杂 IM：没有群列表、建群、拉人、消息级已读回执、表情面板（只有「上次已读时间」算未读）；
  * 一个门店就是一个全员群（按 storeId 自动派生），点进底部「门店」就是本店全员频道：
  * - 顶部：门店名 + 在职人数 + 实时连接状态；
  * - 中间：消息流（文字头像 + 姓名 + 角色角标 + 气泡），新消息经 Socket 毫秒级到达；
@@ -91,6 +93,25 @@ export function StoreChatScreen() {
   const listRef = useRef<FlatList<StoreChatMessage>>(null);
   const stickToBottom = useRef(true);
 
+  // 已读上报：进群即清未读；停在群里收到别人新消息时合并 1 秒内的连发再报一次
+  const { mutate: markChatRead } = useMarkChatRead();
+  const focusedRef = useRef(true);
+  const markReadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      focusedRef.current = true;
+      if (storeId) markChatRead(storeId);
+      return () => {
+        focusedRef.current = false;
+        if (markReadTimer.current) {
+          clearTimeout(markReadTimer.current);
+          markReadTimer.current = null;
+        }
+      };
+    }, [storeId, markChatRead]),
+  );
+
   const messagesKey = chatKeys.messages(storeId ?? "none");
   const groupQuery = useQuery({
     queryKey: chatKeys.group(),
@@ -126,10 +147,24 @@ export function StoreChatScreen() {
           const base = prev ?? { messages: [], hasMore: false };
           return { ...base, messages: upsertMessage(base.messages, message) };
         });
+
+        // 自己发的消息不需要提示/上报（发送成功后本来就在群里看着）
+        if (message.senderId === user?.id) return;
+        if (focusedRef.current) {
+          // 正停在群聊里：把已读推到此刻；连发多条只报一次（尾触发）
+          if (markReadTimer.current) clearTimeout(markReadTimer.current);
+          markReadTimer.current = setTimeout(() => {
+            markReadTimer.current = null;
+            markChatRead(storeId);
+          }, 800);
+        } else {
+          // 停在别的 Tab：给一个轻触感提示，不打断手上操作（新消息已进消息流与未读角标）
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
       },
     });
     return disconnect;
-  }, [storeId, queryClient]);
+  }, [storeId, queryClient, user?.id, markChatRead]);
 
   const sendMutation = useMutation({
     mutationFn: (input: { storeId: string; content: string; clientMsgId: string }) =>

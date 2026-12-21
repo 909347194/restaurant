@@ -4,6 +4,7 @@ import type {
   StoreChatGroup,
   StoreChatMessage,
   StoreChatMessageList,
+  StoreChatUnread,
 } from "@restaurant/shared";
 import { http } from "@/src/core/http/client";
 
@@ -23,10 +24,17 @@ export const chatApi = {
 
   /** 发消息：clientMsgId 幂等，弱网重试不会重复落库 */
   send: (input: SendStoreChatMessageInput) => http.post<StoreChatMessage>("/chat/messages", input),
+
+  /** 本店群未读数（我上次已读之后别人发的消息数；总部账号无门店群时返回 0） */
+  unread: () => http.get<StoreChatUnread>("/chat/unread"),
+
+  /** 标记本店群已读到此刻（服务端时间）：打开群聊 / 停在群聊里收到新消息时调用 */
+  markRead: (storeId: string) => http.post<StoreChatUnread>("/chat/read", { storeId }),
 };
 
 export const chatKeys = {
   all: ["chat"] as const,
   group: () => [...chatKeys.all, "group"] as const,
   messages: (storeId: string) => [...chatKeys.all, "messages", storeId] as const,
+  unread: () => [...chatKeys.all, "unread"] as const,
 };

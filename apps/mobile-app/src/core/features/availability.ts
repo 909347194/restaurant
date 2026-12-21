@@ -75,7 +75,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "门店群",
     app: "ready",
     backend: "ready",
-    note: "对讲机式全员群已上线：按门店自动派生（无群表/成员表），GET /chat/store、GET/POST /chat/messages + Socket STORE_CHAT_MESSAGE 实时直达，消息落库 store_chat_messages。底部「门店」Tab 直达。",
+    note: "对讲机式全员群已上线：按门店自动派生（无群表/成员表），GET /chat/store、GET/POST /chat/messages + Socket STORE_CHAT_MESSAGE 实时直达，消息落库 store_chat_messages。未读（M7）：GET /chat/unread 与 POST /chat/read 按「上次已读时间」现算（store_chat_read_states 一人一店一行，自己的消息不算未读，无已读基线时不报未读）；App 首页 Tab 未读角标、停留群聊即已读并合并连发上报、停在别的 Tab 时新消息轻触感提示。暂无远程推送（需 Dev Build）。",
   },
   posTables: {
     label: "桌台与桌态",
