@@ -12,6 +12,7 @@
  */
 export type FeatureKey =
   | "attendance"
+  | "attendanceManage"
   | "schedule"
   | "shiftRequest"
   | "payroll"
@@ -45,7 +46,13 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "签到打卡",
     app: "ready",
     backend: "ready",
-    note: "打卡已上线（标准版）：**任意门店**100 米内都能签到/签退（借调、跨店支援照常记录，记录归属就近那家门店，今日卡会同时显示打卡门店与所属门店）；expo-location 高精度定位，权限被拒给「去系统设置」引导；时间只认服务端、员工不可改、不能自助补卡；迟到 = 上班卡晚于班次开始 + 5 分钟宽限，早退 = 下班卡早于班次结束 − 宽限，缺卡 = 有排班且班次已过仍无下班卡（读取时推导，不靠定时任务）。接口 GET /attendance/me/today、GET /attendance/me/records?from&to、POST /attendance/clock-in|clock-out。门店位置由管理端「组织与门店」地图选点录入（管理员现场用「用当前定位」落点，围栏 100 米同步可视化）；全公司都没有门店坐标时不做距离校验并在页面明说（不假装通过）。缺：管理端补卡/复核、两头班分段刷卡、工时统计（未做，不造假）。",
+    note: "打卡已上线（标准版）：**任意门店**100 米内都能签到/签退（借调、跨店支援照常记录，记录归属就近那家门店，今日卡会同时显示打卡门店与所属门店）；expo-location 高精度定位，权限被拒给「去系统设置」引导；时间只认服务端、员工不可改、不能自助补卡；迟到 = 上班卡晚于班次开始 + 5 分钟宽限，早退 = 下班卡早于班次结束 − 宽限，缺卡 = 有排班且班次已过仍无下班卡（读取时推导，不靠定时任务）。接口 GET /attendance/me/today、GET /attendance/me/records?from&to、POST /attendance/clock-in|clock-out。门店位置由管理端「组织与门店」地图选点录入（管理员现场用「用当前定位」落点，围栏 100 米同步可视化）；全公司都没有门店坐标时不做距离校验并在页面明说（不假装通过）。管理端补卡/复核/工时统计已上线在「考勤管理」页（工作台入口，attendance:manage）。缺：两头班分段刷卡（未做，不造假）。",
+  },
+  attendanceManage: {
+    label: "考勤管理",
+    app: "ready",
+    backend: "ready",
+    note: "店长视角考勤管理已上线（工作台入口，attendance:manage：默认店长/超管，厨师长未授）：区间快捷（近 7 天/近 14 天/本月/上月，后端上限 62 天）；「工时汇总」GET /attendance/manage/summary 按人看应出勤/实出勤/迟到早退次数与分钟/缺卡/工时；「每日看板」GET /attendance/manage/board 按人逐日看状态与打卡时间，缺卡/整天无记录可「补卡」POST /attendance/manage/patch（HH:mm + 原因必填，按 +08:00 换算提交），未排班/休息日/缺卡/未做距离校验等异常记录可「复核」POST /attendance/manage/review。数据范围由后端按登录者收口；自己打卡与月历仍在「考勤」Tab。",
   },
   schedule: {
     label: "我的排班",

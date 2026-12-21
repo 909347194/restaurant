@@ -3,19 +3,21 @@ import {
   BarChart3,
   CalendarDays,
   ClipboardCheck,
+  ClipboardList,
   Megaphone,
   ScanLine,
   Users,
   Wallet,
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
-import type { AuthUser } from "@restaurant/shared";
+import { PERMISSIONS, type AuthUser } from "@restaurant/shared";
 
 import type { FeatureKey } from "@/src/core/features/availability";
 import {
   canManageSchedule,
   canUsePos,
   canViewSalesReport,
+  hasPermission,
   isHeadquarters,
 } from "@/src/core/permissions/access";
 
@@ -71,6 +73,17 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     feature: "schedule",
     group: "today",
     visible: notHeadquarters,
+  },
+  {
+    key: "attendanceManage",
+    title: "考勤管理",
+    description: "看板、补卡、复核与工时",
+    icon: ClipboardList,
+    href: "/attendance-manage",
+    feature: "attendanceManage",
+    group: "today",
+    // 与后端 attendance:manage 同口径：店长 / 超管（厨师长未授）
+    visible: (user) => hasPermission(user, PERMISSIONS.ATTENDANCE_MANAGE),
   },
   {
     key: "shiftRequest",
