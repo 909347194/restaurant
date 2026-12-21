@@ -3,6 +3,7 @@ import type {
   DiningTable,
   Goods,
   GoodsSku,
+  ListGoodsQuery,
   ListStoreGoodsQuery,
   OptionGroup,
   PageData,
@@ -35,6 +36,9 @@ export function createStoreApi(client: HttpClient = http) {
       client.get<PageData<StoreGoods>>(`/store/stores/${storeId}/goods`, { params }),
     availableGoods: (storeId: string, params: Partial<AvailableGoodsQuery>) =>
       client.get<PageData<Goods>>(`/store/stores/${storeId}/available-goods`, { params }),
+    /** 品牌商品库（只读选品，采购建单用；写仍在 web 菜品管理） */
+    goods: (params: Partial<ListGoodsQuery>) =>
+      client.get<PageData<Goods>>("/store/goods", { params }),
     skus: (goodsId: string) => client.get<GoodsSku[]>(`/store/goods/${goodsId}/skus`),
     optionGroups: (goodsId: string) => client.get<OptionGroup[]>(`/store/goods/${goodsId}/option-groups`),
     /** 切店留痕：确认切换后调用，服务端从身份取操作人并校验两端门店在数据范围内 */

@@ -10,10 +10,18 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { LogOut, Store } from 'lucide-vue-next'
 import { desktop } from '@/shared/bridge'
 import { bootstrapManagerDevice, managerDevice, managerHttp } from '../api/manager.adapter'
-import { MANAGER_TABS, canWriteSettlement, visibleManagerTabs, type ManagerTabKey } from '../manager-tabs'
+import {
+  MANAGER_TABS,
+  canWriteAdjust,
+  canWritePurchase,
+  canWriteSettlement,
+  visibleManagerTabs,
+  type ManagerTabKey,
+} from '../manager-tabs'
 import ManagerDishView from './ManagerDishView.vue'
 import ManagerPrintView from '@/modules/print/views/ManagerPrintView.vue'
 import ManagerSettlementView from '@/modules/settlement/views/ManagerSettlementView.vue'
+import ManagerStockView from '@/modules/stock/views/ManagerStockView.vue'
 
 const ready = ref(false)
 const error = ref('')
@@ -23,6 +31,8 @@ const storeId = computed(() => managerDevice.storeId)
 const operator = computed(() => managerDevice.name || managerDevice.employeeNo)
 const tabs = computed(() => visibleManagerTabs(managerDevice.permissions))
 const settlementWritable = computed(() => canWriteSettlement(managerDevice.permissions))
+const purchaseWritable = computed(() => canWritePurchase(managerDevice.permissions))
+const adjustWritable = computed(() => canWriteAdjust(managerDevice.permissions))
 const activeLabel = computed(
   () => MANAGER_TABS.find((t) => t.key === activeTab.value)?.label ?? '店长工作台',
 )
@@ -118,6 +128,13 @@ onMounted(async () => {
         :store-id="storeId"
         :api-client="managerHttp"
         :can-write="settlementWritable"
+      />
+      <ManagerStockView
+        v-else-if="activeTab === 'stock'"
+        :store-id="storeId"
+        :api-client="managerHttp"
+        :can-write-purchase="purchaseWritable"
+        :can-write-adjust="adjustWritable"
       />
     </main>
   </div>
