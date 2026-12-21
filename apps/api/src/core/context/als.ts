@@ -30,6 +30,12 @@ export interface RequestContext {
   memberId?: string;
   /** 顾客会话渠道（来自会话令牌 channel；旧令牌默认 H5） */
   guestChannel?: ConsumerClientPlatform;
+  /**
+   * 代客员工（员工换票兑换来的游客令牌才有）。
+   * 有值 = 代客单：订单 source=STAFF、created_by=该员工，且免门店「顾客扫码点单」总开关。
+   */
+  guestStaffId?: string;
+  guestStaffName?: string;
 }
 
 export const als = new AsyncLocalStorage<RequestContext>();

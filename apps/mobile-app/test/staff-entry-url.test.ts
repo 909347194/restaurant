@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildStaffEntryUrl,
+  isAllowedOrderingUrl,
+  resolveOrderingUrl,
+} from "@/src/modules/ordering/lib/scan-payload";
+
+const BASE = "http://localhost:5175";
+
+describe("代客点单换票地址拼接", () => {
+  it("把后端下发的站内路径拼到点单页基地址上，原样保留 ticket", () => {
+    const result = buildStaffEntryUrl(BASE, "/entry?ticket=abc.def.ghi");
+    expect(result).toEqual({ ok: true, url: "http://localhost:5175/entry?ticket=abc.def.ghi" });
+  });
+
+  it("基地址带尾斜杠 / 路径缺前斜杠都能拼对（避免 //entry 这种双斜杠）", () => {
+    expect(buildStaffEntryUrl("http://localhost:5175/", "/entry?ticket=x")).toEqual({
+      ok: true,
+      url: "http://localhost:5175/entry?ticket=x",
+    });
+    expect(buildStaffEntryUrl(BASE, "entry?ticket=x")).toEqual({
+      ok: true,
+      url: "http://localhost:5175/entry?ticket=x",
+    });
+  });
+
+  it("路径若指向站外（下发异常/被篡改）一律拒绝，不把 WebView 带出去", () => {
+    expect(buildStaffEntryUrl(BASE, "//evil.example.com/entry")).toMatchObject({ ok: false });
+    expect(buildStaffEntryUrl(BASE, "http://evil.example.com/entry")).toMatchObject({
+      ok: false,
+    });
+    expect(buildStaffEntryUrl(BASE, "/entry?ticket=x").ok).toBe(true);
+  });
+
+  it("拼出来的地址过得了 WebView 白名单（闭环校验）", () => {
+    const result = buildStaffEntryUrl(BASE, "/s/session-1/menu");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(isAllowedOrderingUrl(result.url, BASE)).toBe(true);
+  });
+});
+
+describe("扫码地址解析（既有能力回归）", () => {
+  it("同源桌码被规范化，站外桌码被拒绝", () => {
+    const storeId = "5c1f0a52-0000-4000-8000-000000000001";
+    const tableId = "5c1f0a52-0000-4000-8000-000000000002";
+    const ok = resolveOrderingUrl(
+      `${BASE}/scan?storeId=${storeId}&tableId=${tableId}&sig=deadbeef`,
+      BASE,
+    );
+    expect(ok.ok).toBe(true);
+
+    const offsite = resolveOrderingUrl(
+      `http://evil.example.com/scan?storeId=${storeId}&tableId=${tableId}&sig=deadbeef`,
+      BASE,
+    );
+    expect(offsite.ok).toBe(false);
+  });
+});

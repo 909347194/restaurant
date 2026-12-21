@@ -8,6 +8,7 @@ import type {
   PayOrderInput,
   StoreGoods,
   TableSession,
+  TableSessionEntryTicket,
 } from "@restaurant/shared";
 import { http } from "@/src/core/http/client";
 
@@ -45,6 +46,14 @@ export const posApi = {
 
   /** 收款：服务端算找零、记收款人快照；已收款订单会返回 ORDER_ALREADY_PAID */
   payOrder: (id: string, input: PayOrderInput) => http.post<Order>(`/orders/${id}/pay`, input),
+
+  /**
+   * 代客点单换票：员工令牌 → 一次性 ticket（120 秒、只能兑换一次）。
+   * 票据交给 WebView 打开 H5 `/entry?ticket=…` 换成顾客凭证——员工令牌永远不进 WebView。
+   * 会话须 OPEN（已结账待清台返回 409，需先重新开台）。
+   */
+  entryTicket: (sessionId: string) =>
+    http.post<TableSessionEntryTicket>(`/table-sessions/${sessionId}/entry-ticket`, {}),
 
   /** 结账（会话级）：存在未收款订单时后端拒绝，需逐单收款 */
   settleSession: (id: string) => http.post<TableSession>(`/table-sessions/${id}/settle`),

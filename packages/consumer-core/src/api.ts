@@ -7,6 +7,8 @@ import type {
   ConsumerCart,
   ConsumerCartAddInput,
   ConsumerCartUpdateInput,
+  ConsumerEntryExchangeInput,
+  ConsumerEntryExchangeResult,
   ConsumerLoginInput,
   ConsumerLoginResult,
   ConsumerLogoutResult,
@@ -35,6 +37,11 @@ export interface ConsumerApi {
     input: ConsumerQrResolveInput,
     options?: { memberToken?: string | null },
   ): Promise<ConsumerQrResolveResult>;
+  /**
+   * 员工代客点单：用 App 签发的一次性换票换出游客凭证（公开、无需令牌）。
+   * 换票 120 秒有效且只能兑换一次；失败统一提示「回 App 重新发起代客点单」。
+   */
+  exchangeEntry(input: ConsumerEntryExchangeInput): Promise<ConsumerEntryExchangeResult>;
   getSession(token: string): Promise<ConsumerSession>;
   /** 同桌修改用餐人数（仅 OPEN 会话；成功后返回最新会话读模型） */
   updatePartySize(
@@ -46,7 +53,11 @@ export interface ConsumerApi {
   getMenu(token: string): Promise<ConsumerMenu>;
   getCart(token: string): Promise<ConsumerCart>;
   addCartItem(token: string, input: ConsumerCartAddInput): Promise<ConsumerCart>;
-  updateCartItem(token: string, itemId: string, input: ConsumerCartUpdateInput): Promise<ConsumerCart>;
+  updateCartItem(
+    token: string,
+    itemId: string,
+    input: ConsumerCartUpdateInput,
+  ): Promise<ConsumerCart>;
   removeCartItem(token: string, itemId: string, opId: string): Promise<ConsumerCart>;
   clearCart(token: string, opId: string): Promise<ConsumerCart>;
   submitOrder(token: string, input: ConsumerSubmitOrderInput): Promise<ConsumerSubmitOrderResult>;
@@ -90,6 +101,10 @@ export function createConsumerApi(http: HttpAdapter): ConsumerApi {
       const memberToken = options?.memberToken ?? "";
       auth(memberToken, memberToken ? "member" : null);
       return http.post<ConsumerQrResolveResult>(`${CONSUMER_API_PREFIX}/qr/resolve`, input);
+    },
+    exchangeEntry(input) {
+      auth("", null);
+      return http.post<ConsumerEntryExchangeResult>(`${CONSUMER_API_PREFIX}/entry/exchange`, input);
     },
     getSession(token) {
       auth(token, "guest");
@@ -199,4 +214,3 @@ export function trackConsumerEvent(
 export function cartItemPath(itemId: string): string {
   return `${CONSUMER_API_PREFIX}/cart/items/${encodeURIComponent(itemId)}`;
 }
-

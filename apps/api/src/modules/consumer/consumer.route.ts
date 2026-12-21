@@ -28,6 +28,7 @@ import {
   listConsumerStoresHandler,
   removeConsumerCartItemHandler,
   callConsumerStaffHandler,
+  exchangeConsumerEntryTicketHandler,
   resolveConsumerQrHandler,
   submitConsumerOrderHandler,
   trackConsumerEventsHandler,
@@ -110,6 +111,8 @@ const loginRateLimiter = rateLimit({
 });
 
 consumerRouter.post("/qr/resolve", qrResolveRateLimiter, resolveConsumerQrHandler);
+// 员工换票兑换：公开 + 限流（防暴力试 ticket），必须在 authenticateGuest 之前
+consumerRouter.post("/entry/exchange", qrResolveRateLimiter, exchangeConsumerEntryTicketHandler);
 consumerRouter.get("/stores", qrResolveRateLimiter, listConsumerStoresHandler);
 consumerRouter.get("/stores/:storeId", qrResolveRateLimiter, getConsumerStoreHandler);
 consumerRouter.post("/events", analyticsRateLimiter, trackConsumerEventsHandler);

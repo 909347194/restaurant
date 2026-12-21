@@ -5,6 +5,7 @@ import {
   consumerCallStaffSchema,
   consumerCartAddSchema,
   consumerCartUpdateSchema,
+  consumerEntryExchangeInputSchema,
   consumerLoginSchema,
   consumerMemberOrdersQuerySchema,
   consumerOpIdQuerySchema,
@@ -34,6 +35,7 @@ import {
   updateConsumerCartItem,
 } from "./consumer-cart.service.js";
 import { submitConsumerOrder } from "./consumer-order.service.js";
+import { exchangeConsumerEntryTicket } from "./consumer-entry.service.js";
 import {
   callConsumerStaff,
   trackConsumerEvents,
@@ -45,6 +47,17 @@ import {
   loginConsumerMember,
   logoutConsumerMember,
 } from "./consumer-member.service.js";
+
+/**
+ * 公开接口：员工换票兑换（H5 `/entry` 打开即调）。
+ * 验签 + 一次性消费 + 会话仍 OPEN 后才签发带代客身份的游客凭证；无需任何既有令牌。
+ */
+export async function exchangeConsumerEntryTicketHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  success(res, await exchangeConsumerEntryTicket(consumerEntryExchangeInputSchema.parse(req.body)));
+}
 
 /** 公开接口：扫码解析（无员工/游客鉴权，靠桌码 HMAC 验签 + 门店配置校验） */
 export async function resolveConsumerQrHandler(req: Request, res: Response): Promise<void> {

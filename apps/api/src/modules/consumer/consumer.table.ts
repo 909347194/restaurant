@@ -29,9 +29,7 @@ export const consumerMembers = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
   },
-  (t) => [
-    check("chk_consumer_members_status", sql`${t.status} in ('ACTIVE','DISABLED')`),
-  ],
+  (t) => [check("chk_consumer_members_status", sql`${t.status} in ('ACTIVE','DISABLED')`)],
 );
 
 /** 会员第三方身份：同一微信 openid 唯一；不同平台默认独立，不打通 */
@@ -164,13 +162,22 @@ export const consumerServiceRequests = pgTable(
     status: varchar("status", { length: 16 }).notNull().default("PENDING"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
-    acknowledgedBy: uuid("acknowledged_by").references(() => employees.id, { onDelete: "set null" }),
+    acknowledgedBy: uuid("acknowledged_by").references(() => employees.id, {
+      onDelete: "set null",
+    }),
   },
   (t) => [
-    index("idx_consumer_service_requests_store_status_created").on(t.storeId, t.status, t.createdAt),
+    index("idx_consumer_service_requests_store_status_created").on(
+      t.storeId,
+      t.status,
+      t.createdAt,
+    ),
     index("idx_consumer_service_requests_session_created").on(t.tableSessionId, t.createdAt),
     check("chk_consumer_service_requests_type", sql`${t.requestType} in ('CALL_STAFF')`),
-    check("chk_consumer_service_requests_status", sql`${t.status} in ('PENDING','ACKED','CANCELLED')`),
+    check(
+      "chk_consumer_service_requests_status",
+      sql`${t.status} in ('PENDING','ACKED','CANCELLED')`,
+    ),
   ],
 );
 
@@ -207,3 +214,24 @@ export type SessionCartItemRow = typeof sessionCartItems.$inferSelect;
 export type NewSessionCartItemRow = typeof sessionCartItems.$inferInsert;
 export type ConsumerServiceRequestRow = typeof consumerServiceRequests.$inferSelect;
 export type ConsumerAnalyticsEventRow = typeof consumerAnalyticsEvents.$inferSelect;
+
+/**
+ * 换票一次性消费记录：jti 主键，兑换成功即落一行。
+ *
+ * 用 INSERT ... ON CONFLICT DO NOTHING 的返回行数判「首次/重复」——不需要额外事务锁，
+ * 并发重复兑换时数据库只会让一方插成功。行本身会随时间累积，按 consumed_at 保留即可
+ * （ticket 只有 120 秒有效，过期行不影响判断，只是留痕）。
+ */
+export const consumerEntryTicketUses = pgTable(
+  "consumer_entry_ticket_uses",
+  {
+    jti: varchar("jti", { length: 64 }).primaryKey(),
+    scope: varchar("scope", { length: 16 }).notNull(),
+    staffId: uuid("staff_id").notNull(),
+    staffName: varchar("staff_name", { length: 64 }).notNull(),
+    storeId: uuid("store_id").notNull(),
+    sessionId: uuid("session_id").notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_consumer_entry_ticket_uses_consumed_at").on(t.consumedAt)],
+);

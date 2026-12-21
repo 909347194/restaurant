@@ -306,6 +306,36 @@ export const consumerQrResolveResultSchema = z.discriminatedUnion("needPartySize
 ]);
 export type ConsumerQrResolveResult = z.infer<typeof consumerQrResolveResultSchema>;
 
+// ---------- 员工代客点单：换票兑换 ----------
+
+/**
+ * 兑换员工换票：H5 `/entry?ticket=` 打开后立刻用 ticket 换游客凭证。
+ * ticket 一次性 + 120 秒有效，换完即作废（服务端按 jti 记已用）。
+ */
+export const consumerEntryExchangeInputSchema = z.object({
+  ticket: z.string().min(10, "换票凭证无效"),
+});
+export type ConsumerEntryExchangeInput = z.infer<typeof consumerEntryExchangeInputSchema>;
+
+/**
+ * 兑换结果：拿到与顾客扫码同一套游客凭证，但多了「代客员工」身份。
+ * scope 目前只有 DINE_IN（打包外带是下一步）；H5 据此决定跳到哪个点单路由。
+ */
+export const consumerEntryExchangeResultSchema = z.object({
+  scope: z.literal("DINE_IN"),
+  storeId: z.string(),
+  storeName: z.string(),
+  sessionId: z.string(),
+  /** 代客员工姓名快照（H5 页头可显示「服务员代点 · 张三」） */
+  operatorName: z.string(),
+  guestToken: z.string(),
+  guestId: z.string(),
+  expiresAt: z.string(),
+  /** H5 站内相对路径：兑换成功直接 replace 到这里，App 不解析 H5 路由 */
+  enterPath: z.string(),
+});
+export type ConsumerEntryExchangeResult = z.infer<typeof consumerEntryExchangeResultSchema>;
+
 // ---------- 菜单 ----------
 
 export const consumerMenuSkuSchema = z.object({

@@ -92,15 +92,15 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   posOrdering: {
     label: "代客点单",
-    app: "pending",
+    app: "ready",
     backend: "partial",
-    note: "不另做原生代客点单 UI：员工代客走「换票进入顾客点单 H5」方案（见 docs/design/2026-12-21-顾客点单员工入口与H5外带模式设计.md）。后端缺员工入口 ticket、代客身份归属（目前顾客通道下单固定 CUSTOMER_QR / DINE_IN）。当前 App 只保留说明，不造假单。",
+    note: "堂食已上线（2026-12-21）：选桌/开台 → POST /table-sessions/:id/entry-ticket 换一次性 ticket → WebView 打开 H5 /entry 换顾客凭证 → 同一套菜单/购物车/下单，订单 source=STAFF、created_by=代客员工。不另做原生点单 UI。打包外带仍缺：后端无无桌会话的外带购物车/下单通道，H5 也无 /takeout（见同目录 posTakeoutEntry）。",
   },
   posDineInEntry: {
     label: "堂食点单入口",
-    app: "pending",
-    backend: "partial",
-    note: "点单 Tab 的「堂食点单」入口只做壳：选桌（空闲可开台）→ 员工令牌换短时效一次性 ticket（POST /table-sessions/:id/entry-ticket）→ WebView 打开 H5 /entry?ticket= 换游客凭证后直进 /s/:sessionId/menu。设计已定稿（docs/design/2026-12-21-顾客点单员工入口与H5外带模式设计.md），后端缺换票/兑换接口、H5 缺 /entry 路由；上线前请用右上角扫桌码或让顾客自助扫码。",
+    app: "ready",
+    backend: "ready",
+    note: "已上线（2026-12-21）：点单 Tab「堂食点单」→ 选桌浮层（用餐中直接点单 / 空闲桌填人数开台后点单 / 待清台先清台）→ POST /table-sessions/:id/entry-ticket 换一次性 ticket（120 秒）→ WebView 打开 H5 /entry?ticket=… 换顾客凭证后直进 /s/:sessionId/menu。员工令牌不进 WebView；已结账待清台返回 409 提示先重新开台。",
   },
   posTakeoutEntry: {
     label: "打包外带",

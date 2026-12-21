@@ -19,6 +19,7 @@ import {
   updateTableSession,
 } from "./table-session.service.js";
 import { issueTableQr, openTableSessionByQr } from "./table-qr.service.js";
+import { issueTableSessionEntryTicket } from "./table-session-entry-ticket.service.js";
 
 export async function listTableSessionsHandler(req: Request, res: Response): Promise<void> {
   success(res, await listTableSessions(listTableSessionsQuerySchema.parse(req.query)));
@@ -68,4 +69,12 @@ export async function issueTableQrHandler(req: Request, res: Response): Promise<
 export async function openTableSessionByQrHandler(req: Request, res: Response): Promise<void> {
   const result = await openTableSessionByQr(qrOpenTableSessionSchema.parse(req.body));
   success(res, result, result.created ? 201 : 200);
+}
+
+/** 员工代客点单：签发一次性换票（App 点单 Tab「堂食点单」→ WebView 打开 /entry） */
+export async function issueTableSessionEntryTicketHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  success(res, await issueTableSessionEntryTicket(String(req.params.id)));
 }

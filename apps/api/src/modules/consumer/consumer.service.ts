@@ -24,6 +24,7 @@ import {
 } from "@restaurant/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { signGuestToken } from "../../core/auth/guest-jwt.js";
+import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { adjustmentRepo } from "../order/order-adjustment.repo.js";
@@ -34,7 +35,10 @@ import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js
 import { consumerMemberRepo } from "./consumer-member.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { verifyTableQrSignature } from "../session/table-qr.service.js";
-import { loadStoreConsumerSettings, mapStoreConsumerSettingsRow } from "./consumer.config.service.js";
+import {
+  loadStoreConsumerSettings,
+  mapStoreConsumerSettingsRow,
+} from "./consumer.config.service.js";
 import { storeConsumerSettings } from "./consumer.table.js";
 
 function money(value: number): number {
@@ -82,7 +86,9 @@ export async function listConsumerPublicStores(): Promise<ConsumerStorePublic[]>
     .innerJoin(storeConsumerSettings, eq(storeConsumerSettings.storeId, stores.id))
     .where(and(eq(stores.status, "ACTIVE"), eq(storeConsumerSettings.orderingEnabled, true)))
     .orderBy(asc(stores.name));
-  return rows.map((r) => toConsumerStorePublic(r.store, mapStoreConsumerSettingsRow(r.store.id, r.settings)));
+  return rows.map((r) =>
+    toConsumerStorePublic(r.store, mapStoreConsumerSettingsRow(r.store.id, r.settings)),
+  );
 }
 
 /** 公开门店详情（预览页/切换门店用；未营业/未开启点单也返回基本信息，由前端提示） */
@@ -117,7 +123,9 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     const items: ConsumerOrderItem[] = itemRows.map((it) => {
       const modifiers = (it.modifiersSnapshot ?? []) as ModifierSnapshot[];
       const effectiveQuantity = Math.max(0, it.quantity - (it.voidedQuantity ?? 0));
-      const effectiveAmount = money(Math.max(0, Number(it.lineAmount) - Number(it.voidedAmount ?? 0)));
+      const effectiveAmount = money(
+        Math.max(0, Number(it.lineAmount) - Number(it.voidedAmount ?? 0)),
+      );
       return {
         id: it.id,
         goodsName: it.goodsName,
@@ -142,7 +150,8 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     const totalAmount = money(Number(order.totalAmount));
     const cancelled = order.status === "CANCELLED";
     const netAmount = cancelled ? 0 : money(Math.max(0, totalAmount - adjustmentAmount));
-    const paidAmount = !cancelled && ["PAID", "PREPARING", "COMPLETED"].includes(order.status) ? netAmount : 0;
+    const paidAmount =
+      !cancelled && ["PAID", "PREPARING", "COMPLETED"].includes(order.status) ? netAmount : 0;
     const unpaidAmount = !cancelled && order.status === "CREATED" ? netAmount : 0;
 
     return {
@@ -188,8 +197,11 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     closedAt: session.closedAt ? session.closedAt.toISOString() : null,
     store: toConsumerStorePublic(store, settings),
     settings: {
-      // 总开关关闭时也视为暂停接单：顾客端不能再写入，但可查看已有订单
-      acceptingOrders: settings.orderingEnabled && settings.acceptingOrders,
+      // 总开关关闭时也视为暂停接单：顾客端不能再写入，但可查看已有订单。
+      // 代客模式（员工换票）例外：员工在桌边点单不受「顾客扫码」总开关限制，只受暂停接单影响。
+      acceptingOrders:
+        settings.acceptingOrders &&
+        (settings.orderingEnabled || Boolean(getContext().guestStaffId)),
       announcement: settings.announcement,
       orderTiming: store.kitchenPrintTiming as ConsumerSession["settings"]["orderTiming"],
     },
@@ -348,10 +360,18 @@ export async function resolveConsumerQr(
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在或不属于该门店", 404);
   }
   if (!store || store.status !== "ACTIVE") {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+      "本店暂未开放扫码点单，请联系服务员",
+      409,
+    );
   }
   if (!settings.orderingEnabled) {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+      "本店暂未开放扫码点单，请联系服务员",
+      409,
+    );
   }
   if (table.status !== "ENABLED") {
     throw new BusinessError(ERROR_CODES.CONFLICT, "该桌台已停用，请联系服务员", 409);
@@ -368,7 +388,11 @@ export async function resolveConsumerQr(
   const existing = await sessionRepo.findActiveByTable(input.tableId);
   if (existing) {
     if (existing.status === "SETTLED") {
-      throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
+      throw new BusinessError(
+        ERROR_CODES.TABLE_PENDING_CLEAN,
+        "该桌正在结账清台，请稍候或联系服务员",
+        409,
+      );
     }
     return issueResolvedSession(existing.id, existing.storeId, false, channel, memberId ?? null);
   }
@@ -377,7 +401,11 @@ export async function resolveConsumerQr(
     throw new BusinessError(ERROR_CODES.SELF_OPEN_DISABLED, "请告知服务员开台后再扫码点单", 409);
   }
   if (!settings.acceptingOrders) {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_PAUSED, "本店暂时停止接单，请稍后再试", 409);
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_PAUSED,
+      "本店暂时停止接单，请稍后再试",
+      409,
+    );
   }
   if (!input.partySize) {
     return { needPartySize: true, store: storePublic, table: tablePublic };
@@ -396,7 +424,11 @@ export async function resolveConsumerQr(
       const occupied = await sessionRepo.findActiveByTableInTx(tx, input.tableId);
       if (occupied) {
         if (occupied.status === "SETTLED") {
-          throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
+          throw new BusinessError(
+            ERROR_CODES.TABLE_PENDING_CLEAN,
+            "该桌正在结账清台，请稍候或联系服务员",
+            409,
+          );
         }
         return { sessionId: occupied.id, created: false };
       }
@@ -418,7 +450,11 @@ export async function resolveConsumerQr(
       if (winner?.status === "OPEN") {
         result = { sessionId: winner.id, created: false };
       } else if (winner?.status === "SETTLED") {
-        throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
+        throw new BusinessError(
+          ERROR_CODES.TABLE_PENDING_CLEAN,
+          "该桌正在结账清台，请稍候或联系服务员",
+          409,
+        );
       } else {
         throw err;
       }
@@ -427,7 +463,13 @@ export async function resolveConsumerQr(
     }
   }
 
-  return issueResolvedSession(result.sessionId, input.storeId, result.created, channel, memberId ?? null);
+  return issueResolvedSession(
+    result.sessionId,
+    input.storeId,
+    result.created,
+    channel,
+    memberId ?? null,
+  );
 }
 
 async function issueResolvedSession(

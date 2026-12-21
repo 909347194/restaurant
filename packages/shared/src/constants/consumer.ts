@@ -55,6 +55,14 @@ export const CONSUMER_HERO_TITLE_MAX_LENGTH = 40;
 /** 顾客游客令牌有效期（秒）：覆盖一顿正餐 + 加菜；会话结束由服务端状态校验兜底 */
 export const CONSUMER_GUEST_TOKEN_TTL_SECONDS = 4 * 60 * 60;
 
+/**
+ * 员工换票（entry ticket）有效期（秒）：只够 WebView 打开并兑换一次。
+ *
+ * 为什么这么短：ticket 会进 URL（WebView 历史、可能进日志），有效期压到 2 分钟 + 一次性消费，
+ * 泄漏面最小；兑换出来的 guestToken 才是 4 小时的长凭证，且只在 WebView 的 localStorage 里。
+ */
+export const CONSUMER_ENTRY_TICKET_TTL_SECONDS = 120;
+
 /** 购物车行数与备注上限（与订单行 remark 100 字对齐） */
 export const CONSUMER_CART_REMARK_MAX_LENGTH = 100;
 export const CONSUMER_CART_MAX_QUANTITY = 99;
@@ -116,8 +124,7 @@ export const CONSUMER_DEFAULT_CLIENT_PLATFORM: ConsumerClientPlatform = "H5";
 
 export function isConsumerClientPlatform(value: unknown): value is ConsumerClientPlatform {
   return (
-    typeof value === "string" &&
-    (CONSUMER_CLIENT_PLATFORMS as readonly string[]).includes(value)
+    typeof value === "string" && (CONSUMER_CLIENT_PLATFORMS as readonly string[]).includes(value)
   );
 }
 

@@ -11,6 +11,7 @@ import {
   ERROR_CODES,
   SELF_SERVICE_NAME,
   SOCKET_EVENTS,
+  STORE_CONSUMER_SETTINGS_DEFAULTS,
   type ConsumerSubmitOrderInput,
   type ConsumerSubmitOrderResult,
   type CreateOrderItemInput,
@@ -53,10 +54,12 @@ async function buildResultByOrderId(orderId: string): Promise<ConsumerSubmitOrde
 }
 
 /** 游客提交当前桌购物车 */
-export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Promise<ConsumerSubmitOrderResult> {
+export async function submitConsumerOrder(
+  input: ConsumerSubmitOrderInput,
+): Promise<ConsumerSubmitOrderResult> {
   const guest = requireGuestContext();
-  // 来源只由服务端按会话令牌 channel 推导：H5→CUSTOMER_QR，小程序渠道→CUSTOMER_MINI
-  const orderSource = consumerOrderSourceForChannel(guest.channel);
+  // 来源只由服务端按令牌推导：代客（有 staffId）→STAFF；H5→CUSTOMER_QR；小程序渠道→CUSTOMER_MINI
+  const orderSource = guest.staff ? "STAFF" : consumerOrderSourceForChannel(guest.channel);
 
   // 快速幂等路径：同 opId 已成功落单，直接返回原订单
   const existingQuick = await orderRepo.findByClientRequestId(guest.storeId, input.opId);
@@ -77,7 +80,11 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .where(eq(tableSessions.id, guest.sessionId))
         .for("update");
       if (!session || session.storeId !== guest.storeId) {
-        throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "桌台会话不存在或已失效，请重新扫码", 401);
+        throw new BusinessError(
+          ERROR_CODES.UNAUTHORIZED,
+          "桌台会话不存在或已失效，请重新扫码",
+          401,
+        );
       }
       if (session.status !== "OPEN") {
         throw new BusinessError(
@@ -93,11 +100,25 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .from(storeConsumerSettings)
         .where(eq(storeConsumerSettings.storeId, guest.storeId))
         .limit(1);
-      if (!settingsRow?.orderingEnabled) {
-        throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+      // 未配置门店按默认值处理（默认总开关关闭、默认未暂停），与购物车写锁同一口径
+      const orderingEnabled =
+        settingsRow?.orderingEnabled ?? STORE_CONSUMER_SETTINGS_DEFAULTS.orderingEnabled;
+      const acceptingOrders =
+        settingsRow?.acceptingOrders ?? STORE_CONSUMER_SETTINGS_DEFAULTS.acceptingOrders;
+      // 代客模式免「顾客扫码点单」总开关（员工在桌边代点），但仍尊重「暂停接单」
+      if (!orderingEnabled && !guest.staff) {
+        throw new BusinessError(
+          ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+          "本店暂未开放扫码点单，请联系服务员",
+          409,
+        );
       }
-      if (!settingsRow.acceptingOrders) {
-        throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_PAUSED, "本店暂时停止接单，请稍后再试", 409);
+      if (!acceptingOrders) {
+        throw new BusinessError(
+          ERROR_CODES.CONSUMER_ORDERING_PAUSED,
+          "本店暂时停止接单，请稍后再试",
+          409,
+        );
       }
 
       // 2) 锁内再次查幂等键（覆盖并发重复提交）
@@ -110,7 +131,10 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
       }
 
       // 3) 锁购物车并读行（空车拒绝）
-      await tx.insert(sessionCarts).values({ sessionId: guest.sessionId, storeId: guest.storeId, version: 0 }).onConflictDoNothing();
+      await tx
+        .insert(sessionCarts)
+        .values({ sessionId: guest.sessionId, storeId: guest.storeId, version: 0 })
+        .onConflictDoNothing();
       const [cart] = await tx
         .select()
         .from(sessionCarts)
@@ -147,8 +171,9 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
             remark: input.remark?.trim() || undefined,
           },
           {
-            employeeId: null,
-            operatorName: SELF_SERVICE_NAME,
+            // 代客单归到代客员工名下（操作人可追溯），顾客自助单没有 employeeId
+            employeeId: guest.staff?.id ?? null,
+            operatorName: guest.staff?.name ?? SELF_SERVICE_NAME,
             source: orderSource,
             guestId: guest.guestId,
             memberId: guest.memberId ?? null,
@@ -170,7 +195,11 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .set({ version: cart.version + 1, updatedAt: new Date() })
         .where(eq(sessionCarts.sessionId, guest.sessionId));
 
-      return { orderId: created.orderRow.id, kitchenTaskNo: created.kitchenTaskNo, alreadyExisted: false };
+      return {
+        orderId: created.orderRow.id,
+        kitchenTaskNo: created.kitchenTaskNo,
+        alreadyExisted: false,
+      };
     });
   } catch (err) {
     if (isUniqueViolation(err)) {

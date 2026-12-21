@@ -44,7 +44,10 @@ export function resolveOrderingUrl(raw: string, consumerAppUrl: string): Orderin
   }
 
   const base = consumerAppUrl.replace(/\/+$/, "");
-  return { ok: true, url: `${base}${buildTableQrScanPath(parsed.storeId, parsed.tableId, parsed.signature)}` };
+  return {
+    ok: true,
+    url: `${base}${buildTableQrScanPath(parsed.storeId, parsed.tableId, parsed.signature)}`,
+  };
 }
 
 /** WebView 导航白名单：只放行与点单页同源的地址（初始 about:blank 放行） */
@@ -52,4 +55,26 @@ export function isAllowedOrderingUrl(url: string, consumerAppUrl: string): boole
   if (url === "about:blank") return true;
   const allowed = orderingOrigin(consumerAppUrl);
   return allowed !== null && originOf(url) === allowed;
+}
+
+/**
+ * 代客点单：把后端给的站内路径拼成 WebView 地址。
+ *
+ * 为什么还要校验：entryPath 由服务端下发，正常是 `/entry?ticket=…`；
+ * 但既然要交给 WebView 打开，就必须再确认拼出来的地址与点单页同源——
+ * 这条校验保证「配置写错 / 下发异常」时不会把 WebView 带到站外。
+ */
+export function buildStaffEntryUrl(consumerAppUrl: string, entryPath: string): OrderingScanResult {
+  const trimmed = entryPath.trim();
+  // 绝对地址 / 协议相对地址（`//host`）不是「站内路径」：直接拒绝，比"拼完再校验"更早暴露配置错误
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || trimmed.startsWith("//")) {
+    return { ok: false, reason: "点单页地址配置有误，请联系管理员。" };
+  }
+  const base = consumerAppUrl.replace(/\/+$/, "");
+  const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  const url = `${base}${path}`;
+  if (!isAllowedOrderingUrl(url, consumerAppUrl)) {
+    return { ok: false, reason: "点单页地址配置有误，请联系管理员。" };
+  }
+  return { ok: true, url };
 }

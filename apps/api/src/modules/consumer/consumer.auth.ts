@@ -24,6 +24,8 @@ export interface GuestSessionInfo {
   sessionId: string;
   memberId?: string;
   channel: ConsumerClientPlatform;
+  /** 代客员工（员工换票兑换来的令牌才有）：订单归该员工、免门店扫码总开关 */
+  staff?: { id: string; name: string };
 }
 
 function bearerToken(header: string | undefined): string {
@@ -31,7 +33,9 @@ function bearerToken(header: string | undefined): string {
 }
 
 /** 从 Authorization 解析可选游客令牌（无效/过期返回 null；登录/登出/扫码用） */
-export function optionalGuestClaimsFromAuthorization(header: string | undefined): GuestTokenClaims | null {
+export function optionalGuestClaimsFromAuthorization(
+  header: string | undefined,
+): GuestTokenClaims | null {
   const token = bearerToken(header);
   return token ? verifyGuestToken(token) : null;
 }
@@ -43,7 +47,11 @@ export function optionalMemberIdFromAuthorization(header: string | undefined): s
   return verifyMemberToken(token)?.sub ?? null;
 }
 
-export async function authenticateGuest(req: Request, _res: Response, next: NextFunction): Promise<void> {
+export async function authenticateGuest(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
   const token = bearerToken(req.headers.authorization);
   if (!token) {
     throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "请重新扫码进入", 401);
@@ -67,11 +75,20 @@ export async function authenticateGuest(req: Request, _res: Response, next: Next
   ctx.storeId = session.storeId;
   ctx.memberId = activeMemberId;
   ctx.guestChannel = claims.channel ?? CONSUMER_DEFAULT_CLIENT_PLATFORM;
+  // 代客身份只从令牌取，且必须是 UUID 形状的 staffId（令牌被篡改也过不了验签）
+  if (claims.staffId && claims.staffName) {
+    ctx.guestStaffId = claims.staffId;
+    ctx.guestStaffName = claims.staffName;
+  }
   next();
 }
 
 /** 会员账号令牌鉴权：只用于「我的」「我的订单」，不能用于点单（点单仍走 authenticateGuest） */
-export async function authenticateMember(req: Request, _res: Response, next: NextFunction): Promise<void> {
+export async function authenticateMember(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
   const token = bearerToken(req.headers.authorization);
   if (!token) {
     throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "请先登录", 401);
@@ -106,6 +123,9 @@ export function requireGuestContext(): GuestSessionInfo {
     sessionId: ctx.guestSessionId,
     memberId: ctx.memberId,
     channel: ctx.guestChannel ?? CONSUMER_DEFAULT_CLIENT_PLATFORM,
+    ...(ctx.guestStaffId && ctx.guestStaffName
+      ? { staff: { id: ctx.guestStaffId, name: ctx.guestStaffName } }
+      : {}),
   };
 }
 
