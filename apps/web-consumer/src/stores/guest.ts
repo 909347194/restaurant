@@ -8,6 +8,12 @@ export interface GuestCredential {
   guestId: string
   storeId: string
   expiresAt: string
+  /**
+   * 代客点单（App 选桌 → `/entry` 换票进入）标记：只有员工换票签发的凭证带它。
+   * 顾客自助扫码 / 小程序扫码进来的凭证没有这个字段（或为 false）。
+   * 仅用于收敛顾客专属动作：不显示「呼叫服务员」「重新扫码」，把「请重新扫码」改成「回选桌页」。
+   */
+  staff?: boolean
 }
 
 const KEY_PREFIX = 'consumer_guest:'
@@ -24,6 +30,8 @@ export const useGuestStore = defineStore('guest', () => {
   const guestId = ref<string | null>(null)
   const storeId = ref<string | null>(null)
   const expiresAt = ref<string | null>(null)
+  /** 当前凭证是否来自员工代客点单换票（见 GuestCredential.staff） */
+  const staff = ref(false)
 
   function resetRuntime(): void {
     sessionId.value = null
@@ -31,6 +39,7 @@ export const useGuestStore = defineStore('guest', () => {
     guestId.value = null
     storeId.value = null
     expiresAt.value = null
+    staff.value = false
   }
 
   function hydrate(id: string): boolean {
@@ -78,6 +87,7 @@ export const useGuestStore = defineStore('guest', () => {
       guestId.value = parsed.guestId
       storeId.value = parsed.storeId
       expiresAt.value = parsed.expiresAt
+      staff.value = parsed.staff === true
       storageAdapter.setItem(CURRENT_SESSION_KEY, id)
       return true
     } catch {
@@ -105,6 +115,7 @@ export const useGuestStore = defineStore('guest', () => {
     guestId.value = credential.guestId
     storeId.value = credential.storeId
     expiresAt.value = credential.expiresAt
+    staff.value = credential.staff === true
     storageAdapter.setItem(key(id), JSON.stringify(credential))
     storageAdapter.setItem(CURRENT_SESSION_KEY, id)
   }
@@ -125,6 +136,7 @@ export const useGuestStore = defineStore('guest', () => {
     guestId,
     storeId,
     expiresAt,
+    staff,
     hydrate,
     hydrateCurrent,
     setCredential,

@@ -1,7 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Linking, View } from "react-native";
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { ActivityIndicator, Linking, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { useFocusEffect } from "expo-router";
 import { RefreshCw, RotateCcw, TriangleAlert } from "lucide-react-native";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import { Text } from "@/components/ui/text";
 import { env } from "@/src/core/config/env";
 import {
   isAllowedOrderingUrl,
+  isOutsideSessionPath,
   orderingBootstrapHeaders,
   orderingOrigin,
 } from "../lib/scan-payload";
@@ -19,14 +19,49 @@ import {
  *
  * 万一放行 Cookie 没拿到（打点响应异常 / Cookie 过期），页面会落到 pinggy 的英文警告页——
  * 那页自带全局 `access()`：发一次带 `X-Pinggy-No-Screen-Cookie` 的 XHR 存下 Cookie 再刷新。
- * 这里在加载完成后识别到该页就替用户点一次「Enter site」，不让店员看到英文警告页。
+ * 这里在加载完成后识别到该页就替用户点一次「Enter site」并刷新（60 秒内只尝试一次，防止死循环）。
  */
-const PINGGY_AUTO_ENTER_JS = `(function(){try{var t=(document.body&&document.body.innerText)||"";if(typeof window.access==="function"&&/trust this website/i.test(t)){window.access();}}catch(e){}return true;})();true;`;
+const PINGGY_AUTO_ENTER_JS = `(function(){try{var t=(document.body&&document.body.innerText)||"";if(typeof window.access==="function"&&/trust this website/i.test(t)){var k="__orderingAutoEnterAt";var last=Number(sessionStorage.getItem(k)||0);if(Date.now()-last>60000){sessionStorage.setItem(k,String(Date.now()));try{window.access();}catch(e){}setTimeout(function(){location.reload();},600);}}}catch(e){}return true;})();true;`;
+
+/**
+ * pinggy 免费档的放行 Cookie 只有 10 分钟（Max-Age=600）：过期后 WebView 里页面的接口 XHR
+ * 会被 pinggy 换成警告页 HTML（表现为点着点着「网络异常」）。在页面里每 4 分钟静默打点一次
+ * 续上 Cookie；只有隧道域名才注入，正式域名 / 本机不受影响。
+ */
+const PINGGY_KEEPALIVE_JS = `(function(){try{if(window.__orderingKeepAlive)return true;window.__orderingKeepAlive=true;setInterval(function(){try{fetch(location.origin+"/",{headers:{"X-Pinggy-No-Screen-Cookie":"true"},credentials:"include",cache:"no-store"}).catch(function(){});}catch(e){}},240000);}catch(e){}return true;})();true;`;
+
+/** pinggy 放行打点头只和点单页域名有关，App 生命周期内不变：模块级算一次（避免每次渲染换对象） */
+const BOOTSTRAP_HEADERS = orderingBootstrapHeaders(env.consumerAppUrl);
+/** WebView 白名单：只放行点单页同源 */
+const ORDERING_ORIGIN = orderingOrigin(env.consumerAppUrl);
+/** 注入脚本：兜底自动过警告页；隧道域名再加放行 Cookie 续期 */
+const INJECTED_JS = PINGGY_AUTO_ENTER_JS + (BOOTSTRAP_HEADERS ? PINGGY_KEEPALIVE_JS : "");
+
+/** 换票重试结果：由父级（App）重新向服务端换一张票；失败时带可展示原因 */
+export type RenewEntryResult = { ok: true } | { ok: false; message: string };
+
+export interface OrderingWebViewHandle {
+  /** WebView 还有历史可退时后退一步并返回 true（供原生返回键 / 顶栏返回先消费）；否则 false */
+  goBack: () => boolean;
+}
 
 export interface OrderingWebViewProps {
-  /** 已通过 resolveOrderingUrl 校验并规范化的点单页地址（含 /scan?...） */
+  /** 已通过 resolveOrderingUrl / buildStaffEntryUrl 校验并规范化的点单页地址 */
   url: string;
-  onRescan: () => void;
+  /**
+   * 入口是一次性换票地址（`/entry?ticket=…`，120 秒、只能兑换一次）时由父级提供：
+   * 重试加载且 WebView 仍停在这个入口地址上 → 重新换一张票，避免重放已兑换的旧票。
+   */
+  onRenewEntry?: () => Promise<RenewEntryResult>;
+  /** 错误页上的次要动作：代客点单是「返回选桌」，顾客扫码视角是「重新扫码」 */
+  secondaryLabel: string;
+  onSecondary: () => void;
+  /**
+   * 代客点单专用：H5 跳出本桌会话（落到 /scan、/ 等顾客扫码入口）时由 App 接管退出 WebView。
+   * 顾客扫码视角不传——那本来就要从 /scan 开始。
+   */
+  onLeaveSession?: () => void;
+  ref?: Ref<OrderingWebViewHandle>;
 }
 
 /**
@@ -36,54 +71,94 @@ export interface OrderingWebViewProps {
  * 顾客点单界面只在 web-consumer 实现一次，App 只是它的壳。因此这里**不写任何点单业务**，
  * 只负责边界：
  * 1. 同源白名单：只放行点单页域名；站外链接交给系统浏览器，非 http(s) 一律拦下；
- * 2. 加载/失败态：首屏骨架 + 原生错误页（重试 / 重新扫码），不把白屏甩给店员；
- * 3. 返回栈：Android 硬件返回先在 WebView 历史里退，退无可退才交给路由；
- * 4. 令牌隔离：游客令牌由 H5 存在 WebView 自己的 localStorage，与员工 SecureStore 物理隔离。
+ * 2. 加载/失败态：首屏遮罩 + 原生错误页（重试 / 次要动作），不把白屏甩给店员；
+ * 3. 返回栈由外层统一管：硬件返回 / 顶栏返回先 `goBack()` 退 WebView 历史，退无可退再交给页面；
+ * 4. 令牌隔离：游客令牌由 H5 存在 WebView 自己的 localStorage，与员工 SecureStore 物理隔离；
+ * 5. 一次性换票入口的失效恢复：重试时若还停在 `/entry?ticket=…`，向父级要一张新票（新 URL，
+ *    父级用 key 重建本组件），而不是把已兑换 / 已过期的旧票再请求一遍；
+ * 6. 会话边界：H5 自己跳出 /s/... 与 /entry（清台/凭证过期被踢回 /scan、点了首页入口）时
+ *    回调 `onLeaveSession`，由父级退出 WebView 回选桌页——WebView 里没有相机，扫码首页是死路。
  */
-export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
+export function OrderingWebView({
+  ref,
+  url,
+  onRenewEntry,
+  secondaryLabel,
+  onSecondary,
+  onLeaveSession,
+}: OrderingWebViewProps) {
   const webViewRef = useRef<WebView>(null);
   // 是否还有 WebView 历史可退：react-native-webview 不在 ref 上暴露 canGoBack，
-  // 只能在导航状态回调里记录，再供硬件返回键读取
+  // 只能在导航状态回调里记录，再供外层返回键读取
   const canGoBackRef = useRef(false);
+  // WebView 当前实际停留的地址（H5 内部路由变化会更新，如 /entry → /s/{id}/menu）
+  const liveUrlRef = useRef(url);
+  /** 本次加载是否已经失败（onError / onHttpError 置位，onLoadStart 复位） */
+  const failedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  /** 本次加载是否已经失败（onError / onHttpError 置位，onLoadStart 复位） */
-  const failedRef = useRef(false);
-
-  const origin = orderingOrigin(env.consumerAppUrl);
-  // pinggy 隧道域名才需要先「打点」拿放行 Cookie（详见 scan-payload.ts 的注释）；
-  // 本机 / 正式域名直接进 page 阶段，没有这一次额外请求
-  const bootstrapHeaders = orderingBootstrapHeaders(env.consumerAppUrl);
+  /** 当前要加载的地址：首次进入 = url；重试时若已进到 H5 内部页面则改成那个实际地址 */
+  const [sourceUri, setSourceUri] = useState(url);
+  const [renewing, setRenewing] = useState(false);
+  /** 已经回调过 onLeaveSession：H5 连续多次路由变化也只退出一次 */
+  const leftRef = useRef(false);
   /**
    * 两段式加载：
    * - prime：带 `X-Pinggy-No-Screen-Cookie: true` 请求一次（pinggy 回 200 空体 + Set-Cookie），
-   *   把放行 Cookie 存进 WebView 的 CookieJar；
+   *   把放行 Cookie 存进 WebView 的 CookieJar（这一跳不会到达 H5，不消耗换票）；
    * - page：去掉请求头重新加载真实点单页，文档 / JS / CSS / 接口全凭 Cookie 放行。
    */
-  const [phase, setPhase] = useState<"prime" | "page">(() => (bootstrapHeaders ? "prime" : "page"));
-
-  useFocusEffect(
-    useCallback(() => {
-      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-        if (canGoBackRef.current) {
-          webViewRef.current?.goBack();
-          return true;
-        }
-        return false; // 交给路由：回到上一页（工作台）
-      });
-      return () => subscription.remove();
-    }, []),
+  const [phase, setPhase] = useState<"prime" | "page">(() =>
+    BOOTSTRAP_HEADERS ? "prime" : "page",
   );
 
-  const retry = () => {
+  useImperativeHandle(
+    ref,
+    () => ({
+      goBack: () => {
+        if (!canGoBackRef.current) return false;
+        webViewRef.current?.goBack();
+        return true;
+      },
+    }),
+    [],
+  );
+
+  const retry = useCallback(async () => {
+    if (renewing) return;
     setLoadError(null);
+    // 还停在一次性换票入口页：旧票可能已兑换或已过期，再加载同一地址只会拿到「换票已失效」
+    if (onRenewEntry && liveUrlRef.current === url) {
+      setRenewing(true);
+      try {
+        const result = await onRenewEntry();
+        // 成功时父级会更新 url 并重建本组件，这里不需要再动状态
+        if (!result.ok) setLoadError(result.message);
+      } catch {
+        setLoadError("换票失败，请稍后重试。");
+      } finally {
+        setRenewing(false);
+      }
+      return;
+    }
+    // 已离开入口页（H5 已在 /s/{id}/menu 等稳定地址）：重载当前实际地址即可；
+    // pinggy 放行 Cookie 只有 10 分钟，从打点阶段重来一次
     setLoading(true);
     failedRef.current = false;
-    // Cookie 可能已过期（pinggy 放行 Cookie 只有 10 分钟）：重试时从打点阶段重来
-    setPhase(bootstrapHeaders ? "prime" : "page");
+    setSourceUri(liveUrlRef.current);
+    setPhase(BOOTSTRAP_HEADERS ? "prime" : "page");
     setReloadKey((key) => key + 1);
-  };
+  }, [onRenewEntry, renewing, url]);
+
+  // source 只在「首次挂载 / 打点↔正式切换 / 重试重建」时变：稳定引用避免父级重渲染引发 WebView 重载
+  const source = useMemo(
+    () => ({
+      uri: sourceUri,
+      ...(phase === "prime" && BOOTSTRAP_HEADERS ? { headers: BOOTSTRAP_HEADERS } : {}),
+    }),
+    [phase, sourceUri],
+  );
 
   return (
     <View className="flex-1">
@@ -92,12 +167,9 @@ export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
       <WebView<Record<never, never>>
         key={`${reloadKey}-${phase}`}
         ref={webViewRef}
-        source={{
-          uri: url,
-          ...(phase === "prime" && bootstrapHeaders ? { headers: bootstrapHeaders } : {}),
-        }}
+        source={source}
         style={{ flex: 1 }}
-        originWhitelist={origin ? [origin] : []}
+        originWhitelist={ORDERING_ORIGIN ? [ORDERING_ORIGIN] : []}
         onShouldStartLoadWithRequest={(request) => {
           if (isAllowedOrderingUrl(request.url, env.consumerAppUrl)) return true;
           // 站外 http(s) 链接用系统浏览器打开；tel:/weixin:/自定义 scheme 等一律拦下
@@ -106,8 +178,20 @@ export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
         }}
         onNavigationStateChange={(state) => {
           canGoBackRef.current = state.canGoBack;
+          const nextUrl = state.url;
+          if (!nextUrl || nextUrl === "about:blank") return;
+          liveUrlRef.current = nextUrl;
+          // 代客点单：H5 把人甩回顾客扫码入口（会话结束 / 凭证失效）→ App 接管，回选桌页
+          if (
+            onLeaveSession &&
+            !leftRef.current &&
+            isOutsideSessionPath(nextUrl, env.consumerAppUrl)
+          ) {
+            leftRef.current = true;
+            onLeaveSession();
+          }
         }}
-        injectedJavaScript={PINGGY_AUTO_ENTER_JS}
+        injectedJavaScript={INJECTED_JS}
         onLoadStart={() => {
           setLoading(true);
           setLoadError(null);
@@ -154,13 +238,13 @@ export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
             {loadError}
           </Text>
           <View className="mt-2 flex-row gap-2">
-            <Button onPress={retry}>
+            <Button onPress={() => void retry()} disabled={renewing}>
               <Icon as={RefreshCw} size={16} className="text-primary-foreground" />
-              <Text>重试</Text>
+              <Text>{renewing ? "正在重试…" : "重试"}</Text>
             </Button>
-            <Button variant="outline" onPress={onRescan}>
+            <Button variant="outline" onPress={onSecondary}>
               <Icon as={RotateCcw} size={16} className="text-foreground" />
-              <Text>重新扫码</Text>
+              <Text>{secondaryLabel}</Text>
             </Button>
           </View>
         </View>

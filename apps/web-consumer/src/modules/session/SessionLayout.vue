@@ -26,6 +26,8 @@ const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const guest = useGuestStore()
+/** 代客点单（App 选桌换票进入）时为 true：顾客专属动作（呼叫服务员 / 重新扫码）收敛掉 */
+const staffMode = computed(() => guest.staff)
 const sessionId = computed(() => String(route.params.sessionId ?? ''))
 const { token, sessionQuery, session } = useConsumerQueries(sessionId)
 
@@ -179,8 +181,16 @@ onBeforeUnmount(() => {
 const loadErrorMessage = computed(() => {
   const err = sessionQuery.error.value
   if (err instanceof ConsumerApiError) {
-    if (err.status === 404 || err.status === 403) return '本桌会话不存在或已结束，请重新扫码'
-    if (err.status === 401) return '页面已过期，请重新扫描桌台二维码'
+    if (err.status === 404 || err.status === 403) {
+      return staffMode.value
+        ? '本桌会话不存在或已结束，请返回选桌页重新进入'
+        : '本桌会话不存在或已结束，请重新扫码'
+    }
+    if (err.status === 401) {
+      return staffMode.value
+        ? '本桌点单凭证已过期，请返回选桌页重新进入'
+        : '页面已过期，请重新扫描桌台二维码'
+    }
     if (err.status === 0) return '网络异常，请检查网络后重试'
   }
   return '请检查网络后重试'
@@ -190,8 +200,14 @@ const isMenu = computed(() => route.name === 'menu')
 const statusNotice = computed(() => {
   const s = session.value
   if (!s) return null
-  if (s.status === 'SETTLED') return '本桌已结账，等待服务员清台；如需加菜请联系服务员'
-  if (s.status === 'CLOSED' || s.status === 'ABANDONED') return '本次用餐已结束，请重新扫码开始新的用餐'
+  if (s.status === 'SETTLED') {
+    return staffMode.value
+      ? '本桌已结账待清台；如需加菜请返回选桌页重新开台'
+      : '本桌已结账，等待服务员清台；如需加菜请联系服务员'
+  }
+  if (s.status === 'CLOSED' || s.status === 'ABANDONED') {
+    return staffMode.value ? '本次用餐已结束，请返回选桌页' : '本次用餐已结束，请重新扫码开始新的用餐'
+  }
   if (!s.settings.acceptingOrders) return '本店暂时停止接单，可先浏览菜单和已下单内容'
   return null
 })
@@ -242,7 +258,10 @@ function goInfo(): void {
       <p class="mt-1.5 text-[13px] text-[var(--c-muted)]">{{ loadErrorMessage }}</p>
       <div class="mt-7 flex w-full max-w-[260px] flex-col gap-2.5">
         <button class="btn-primary" @click="sessionQuery.refetch()">重试</button>
-        <button class="btn-secondary" @click="guest.clearCurrent(); goHome()">重新扫码</button>
+        <!-- 代客点单（App WebView）没有相机可扫码：回到首页路由，App 检测到离开会话后退出回选桌页 -->
+        <button class="btn-secondary" @click="guest.clearCurrent(); goHome()">
+          {{ staffMode ? '返回选桌' : '重新扫码' }}
+        </button>
       </div>
     </div>
 
@@ -313,6 +332,7 @@ function goInfo(): void {
           </span>
         </button>
         <button
+          v-if="!staffMode"
           class="press icon-btn h-8 w-8 disabled:opacity-50"
           aria-label="呼叫服务员"
           :disabled="callingStaff"
@@ -327,7 +347,16 @@ function goInfo(): void {
         <div v-if="statusNotice" class="notice notice-warn">
           <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">{{ statusNotice }}</span>
+          <!-- 代客点单（App WebView）：顾客的「呼叫服务员」没意义，换成回选桌页的出口（App 会接管退出 WebView） -->
           <button
+            v-if="staffMode"
+            class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px]"
+            @click="guest.clearCurrent(); goHome()"
+          >
+            返回选桌
+          </button>
+          <button
+            v-else
             class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px] disabled:opacity-50"
             :disabled="callingStaff"
             @click="callStaff"

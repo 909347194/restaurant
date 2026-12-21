@@ -24,6 +24,8 @@ const guest = useGuestStore();
 type Stage = "exchanging" | "error";
 const stage = ref<Stage>("exchanging");
 const errorMessage = ref("");
+/** 能否「再试一次」：网络/服务端异常可重试；换票失效/已使用（401/409）重试必然失败，只能回 App 重新进入 */
+const canRetry = ref(false);
 /** 同步在途标记：自动兑换与「重试」按钮不能并发（ticket 是一次性的，重复请求会互相当成已用） */
 let inFlight = false;
 
@@ -35,6 +37,7 @@ async function exchange(): Promise<void> {
   if (!ticket.value) {
     stage.value = "error";
     errorMessage.value = "缺少换票凭证，请回到 App 重新发起代客点单";
+    canRetry.value = false;
     return;
   }
   inFlight = true;
@@ -48,21 +51,19 @@ async function exchange(): Promise<void> {
       guestId: result.guestId,
       storeId: result.storeId,
       expiresAt: result.expiresAt,
+      // 代客点单凭证：H5 据此收敛顾客专属动作（呼叫服务员 / 重新扫码）
+      staff: true,
     });
     // 服务端给的是站内相对路径（/s/{id}/menu），前端不猜路由
     await router.replace(result.enterPath);
   } catch (err) {
     const apiErr = err instanceof ConsumerApiError ? err : null;
     errorMessage.value = apiErr?.message ?? "换票失败，请回到 App 重新发起代客点单";
+    canRetry.value = !apiErr || apiErr.status >= 500;
     stage.value = "error";
   } finally {
     inFlight = false;
   }
-}
-
-function goHome(): void {
-  applyTheme("CLASSIC");
-  void router.replace("/");
 }
 
 onMounted(() => {
@@ -108,16 +109,14 @@ onMounted(() => {
         {{ errorMessage }}
       </p>
       <button
+        v-if="canRetry"
         class="press mt-8 w-full max-w-[280px] rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg"
         @click="exchange"
       >
         再试一次
       </button>
-      <button class="press mt-3 text-[13px] text-[var(--c-muted)]" @click="goHome">
-        返回门店首页
-      </button>
-      <p class="mt-4 text-[12px] text-[var(--c-muted)]">
-        换票只有 2 分钟有效期，过期请在 App 里重新点一次「堂食点单」
+      <p class="mt-6 text-[13px] leading-relaxed text-[var(--c-muted)]">
+        请点左上角返回到选桌页，重新进入本桌
       </p>
     </div>
   </div>

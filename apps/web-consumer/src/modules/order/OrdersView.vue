@@ -18,11 +18,15 @@ import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaur
 import { consumerApi, track } from '@/shared/api'
 import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import { useGuestStore } from '@/stores/guest'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
+const guest = useGuestStore()
+/** 代客点单（App 选桌换票进入）：不显示「呼叫服务员」，结账文案改成门店口径 */
+const staffMode = computed(() => guest.staff)
 const sessionId = String(route.params.sessionId ?? '')
 const { token, session, sessionQuery } = useConsumerQueries(sessionId)
 
@@ -290,7 +294,7 @@ onMounted(() => {
                 <template v-else>
                   <span class="text-[13px] font-semibold">{{ formatMoney(order.netAmount) }}</span>
                   <span class="ml-1 text-[var(--c-primary)]">
-                    {{ orderPaymentHint(order, session.settings.orderTiming) ? '待前台付款' : '待收款' }}
+                    {{ orderPaymentHint(order, session.settings.orderTiming) && !staffMode ? '待前台付款' : '待收款' }}
                   </span>
                 </template>
               </span>
@@ -300,7 +304,10 @@ onMounted(() => {
 
         <div class="mt-5 flex items-start gap-2.5 border-t border-[var(--c-border)] pt-3.5 text-[11px] leading-relaxed text-[var(--c-muted)]">
           <AppIcon name="info" :size="14" class="mt-0.5 shrink-0 text-[var(--c-accent)]" />
-          <span class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。</span>
+          <span v-if="staffMode" class="flex-1">
+            请以门店结账为准：用餐结束后请回到 App「门店」页收款、结账；退菜、改单也在「门店」页桌卡里操作。
+          </span>
+          <span v-else class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。</span>
         </div>
       </section>
     </template>
@@ -310,8 +317,9 @@ onMounted(() => {
       v-if="session"
       class="bottom-bar fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pt-3 safe-bottom"
     >
-      <div class="grid grid-cols-[auto_1fr] gap-2.5">
+      <div :class="staffMode ? 'grid grid-cols-1' : 'grid grid-cols-[auto_1fr] gap-2.5'">
         <button
+          v-if="!staffMode"
           class="press btn-secondary h-[50px] min-h-[50px] px-4 text-[13px] font-semibold text-[var(--c-primary)] disabled:opacity-50"
           :disabled="callingStaff"
           @click="callStaff"

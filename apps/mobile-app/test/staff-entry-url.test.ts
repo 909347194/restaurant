@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildStaffEntryUrl,
   isAllowedOrderingUrl,
+  isOutsideSessionPath,
   orderingBootstrapHeaders,
   resolveOrderingUrl,
 } from "@/src/modules/ordering/lib/scan-payload";
@@ -78,5 +79,26 @@ describe("扫码地址解析（既有能力回归）", () => {
       BASE,
     );
     expect(offsite.ok).toBe(false);
+  });
+});
+
+describe("代客点单 WebView 的会话边界（H5 跳出本桌会话 → App 接管回选桌）", () => {
+  it("换票入口与本桌会话内地址不算跳出", () => {
+    expect(isOutsideSessionPath(`${BASE}/entry?ticket=abc.def.ghi`, BASE)).toBe(false);
+    expect(isOutsideSessionPath(`${BASE}/s/session-1/menu`, BASE)).toBe(false);
+    expect(isOutsideSessionPath(`${BASE}/s/session-1/orders`, BASE)).toBe(false);
+    expect(isOutsideSessionPath(`${BASE}/s/session-1/info`, BASE)).toBe(false);
+  });
+
+  it("落到顾客扫码入口 / 首页 / 门店预览页算跳出（WebView 里没有相机，扫码首页是死路）", () => {
+    expect(isOutsideSessionPath(`${BASE}/scan?expired=1`, BASE)).toBe(true);
+    expect(isOutsideSessionPath(`${BASE}/scan?storeId=s&tableId=t&sig=x`, BASE)).toBe(true);
+    expect(isOutsideSessionPath(`${BASE}/`, BASE)).toBe(true);
+    expect(isOutsideSessionPath(BASE, BASE)).toBe(true);
+    expect(isOutsideSessionPath(`${BASE}/store/store-1`, BASE)).toBe(true);
+  });
+
+  it("站外地址不归这里管（由导航白名单拦截）", () => {
+    expect(isOutsideSessionPath("https://evil.example.com/s/session-1/menu", BASE)).toBe(false);
   });
 });

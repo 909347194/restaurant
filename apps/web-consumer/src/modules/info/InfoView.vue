@@ -13,6 +13,8 @@ const router = useRouter()
 const guest = useGuestStore()
 const sessionId = String(route.params.sessionId ?? '')
 const { session } = useConsumerQueries(sessionId)
+/** 代客点单（App 选桌换票进入）：App WebView 里没有相机可扫码，不显示「重新扫码」 */
+const staffMode = computed(() => guest.staff)
 
 const openedAtText = computed(() => {
   const iso = session.value?.openedAt
@@ -145,17 +147,22 @@ function rescan(): void {
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <div :class="staffMode ? 'grid grid-cols-1 pt-1' : 'grid grid-cols-2 gap-2.5 pt-1'">
           <button class="press btn-primary" @click="goMenu">
             <AppIcon name="bag" :size="16" />
             返回点单
           </button>
-          <button class="press btn-secondary h-[50px]" @click="rescan">
+          <button v-if="!staffMode" class="press btn-secondary h-[50px]" @click="rescan">
             <AppIcon name="scan" :size="16" />
             重新扫码
           </button>
         </div>
-        <p class="pt-2 text-center text-[11px] tracking-[0.06em] text-[var(--c-muted)]">如需帮助，请直接呼叫店内服务员</p>
+        <p
+          v-if="!staffMode"
+          class="pt-2 text-center text-[11px] tracking-[0.06em] text-[var(--c-muted)]"
+        >
+          如需帮助，请直接呼叫店内服务员
+        </p>
       </section>
     </template>
   </div>

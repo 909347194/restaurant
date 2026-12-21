@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
-import { BackHandler, Pressable, ScrollView, View } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { Alert, BackHandler, Pressable, ScrollView, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
   ChevronRight,
@@ -17,9 +18,11 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { env } from "@/src/core/config/env";
 import { useHideTabBar } from "@/src/core/navigation/tab-bar-visibility";
 import { Screen } from "@/src/core/ui/screen";
+import { posApi, posKeys } from "@/src/modules/pos/api";
+import { readableError } from "@/src/modules/pos/lib/format";
 import { useStoreName } from "@/src/modules/profile/api";
 import { DineInSheet } from "../components/dine-in-sheet";
-import { OrderingWebView } from "../components/ordering-webview";
+import { OrderingWebView, type OrderingWebViewHandle } from "../components/ordering-webview";
 import { QrScanner } from "../components/qr-scanner";
 import { buildStaffEntryUrl, resolveOrderingUrl } from "../lib/scan-payload";
 import { TakeoutScreen } from "./takeout-screen";
@@ -31,9 +34,17 @@ type OrderingStage =
   | { kind: "takeout" }
   | { kind: "ordering"; url: string; context: OrderingContext };
 
-/** 进入点单的方式：决定头部提示语，不影响 H5 内部（都是同一套顾客界面） */
+/** 进入点单的方式：只用于原生顶栏/返回口径，不影响 H5 内部（都是同一套顾客界面） */
 type OrderingContext =
-  { mode: "selfScan" } | { mode: "staffDineIn"; tableName: string; operatorEntry: boolean };
+  | { mode: "selfScan" }
+  | {
+      mode: "staffDineIn";
+      tableName: string;
+      /** 本桌已在用餐中（OPEN）→ 这次进入是加菜，不是首次点单 */
+      addOn: boolean;
+      /** 重试时 App 凭它重新换票（一次票只能用一次） */
+      sessionId: string;
+    };
 
 /** 点单 Tab 首屏的两个入口：堂食（选桌进顾客同一界面）/ 打包外带（无桌会话） */
 type EntryKey = "dineIn" | "takeout";
@@ -132,35 +143,30 @@ function OrderingTopBar({
  * - 打包外带：App 原生极简快单（`TakeoutScreen`）——外带没有桌会话，顾客通道的凭证/购物车/下单
  *   全绑在会话上；直接复用员工已有的 `POST /orders`（dineType=TAKEOUT）最快，零后端改动。
  *   只做固定价菜品（含规格/口味），称重菜去收银台。
+ *
+ * App → WebView 的进入/退出口径（2026-12-22 收敛）：
+ * - 每次进入用 `key={url}` 重建 WebView：换票换桌后加载状态机（打点/遮罩/错误页/历史）不残留；
+ * - 返回（顶栏 ← / Android 硬件返回）先退 WebView 历史，退无可退才退出：代客点单回「选桌」并
+ *   刷新桌态（刚开台 / 刚下过单），自助扫码视角回点单首屏；
+ * - 代客点单的 WebView 顶栏不给「重新扫码」——选桌换票已经确定了这桌，不该把员工切去顾客扫码视角；
+ * - 一次性换票地址加载失败后「重试」：还停在入口页时由 App 重新换一张票再打开，不重放旧票；
+ * - H5 自己跳出本桌会话（清台/会话结束、凭证过期被路由守卫踢回 /scan、点了「重新扫码」等首页入口）
+ *   → App 接管退出 WebView 回选桌页重新换票：WebView 里没有相机，顾客扫码首页在 App 里是死路。
  */
 export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const user = useSessionStore((state) => state.user);
   const storeId = user?.storeId ?? null;
   const storeName = useStoreName(storeId);
+  const queryClient = useQueryClient();
+  const webViewRef = useRef<OrderingWebViewHandle>(null);
 
   const [stage, setStage] = useState<OrderingStage>({ kind: "idle" });
   const [scanError, setScanError] = useState<string | null>(null);
 
   // 子流程（选桌 / 外带快单 / 扫码 / 顾客点单）都是整屏界面：Tab 页里隐藏悬浮底栏，
-  // 否则选桌弹层底部的「刷新桌态 / 开台并点单」动作行会落进底栏背后、紧贴屏幕底部。
+  // 否则选桌弹层底部的动作行会落进底栏背后、紧贴屏幕底部。
   // 栈路由 `/ordering`（工作台入口）本身没有底栏，不需要也不该去动底栏状态。
   useHideTabBar(embedded && stage.kind !== "idle");
-
-  // Android 硬件返回：子流程里先退回点单首屏，而不是直接离开底栏 Tab
-  useFocusEffect(
-    useCallback(() => {
-      const inSubStage =
-        stage.kind === "dineIn" ||
-        stage.kind === "takeout" ||
-        (embedded && stage.kind === "ordering");
-      if (!inSubStage) return undefined;
-      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-        setStage({ kind: "idle" });
-        return true;
-      });
-      return () => subscription.remove();
-    }, [embedded, stage.kind]),
-  );
 
   /** 顶栏返回：Tab 页回点单首屏；栈页（工作台进入）回上一页，退无可退回首页 */
   const backToEntry = useCallback(() => {
@@ -172,6 +178,30 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
     else router.replace("/");
   }, [embedded]);
 
+  /**
+   * 退出 WebView：
+   * - 代客点单：回「选桌」而不是回点单首屏（服务员多半还要接着点下一桌），并让桌态失效重拉
+   *   ——刚开台 / 刚下过单，桌卡状态可能已经变了（设计文档 §3.4-7）；
+   * - 自助扫码视角（顾客自己拿手机扫的桌码，员工代扫）：回点单首屏（栈入口交给路由返回）。
+   */
+  const leaveOrdering = useCallback(() => {
+    if (stage.kind === "ordering" && stage.context.mode === "staffDineIn") {
+      if (storeId) {
+        void queryClient.invalidateQueries({ queryKey: posKeys.tables(storeId) });
+        void queryClient.invalidateQueries({ queryKey: posKeys.sessions(storeId) });
+      }
+      setStage({ kind: "dineIn" });
+      return;
+    }
+    backToEntry();
+  }, [backToEntry, queryClient, stage, storeId]);
+
+  /** WebView 顶栏返回 / 硬件返回：先退 WebView 页面历史，退无可退再退出整个点单子流程 */
+  const handleOrderingBack = useCallback(() => {
+    if (webViewRef.current?.goBack()) return;
+    leaveOrdering();
+  }, [leaveOrdering]);
+
   const openScanner = useCallback(() => {
     setScanError(null);
     setStage({ kind: "scanning" });
@@ -181,6 +211,32 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
     setScanError(null);
     setStage({ kind: "idle" });
   }, []);
+
+  // Android 硬件返回（唯一入口，WebView 不再单独注册 BackHandler——子组件先注册、父组件后注册，
+  // RN 会先调后注册的父级 handler，造成「WebView 有历史却被直接关掉」）
+  useFocusEffect(
+    useCallback(() => {
+      if (stage.kind === "idle") return undefined;
+      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+        switch (stage.kind) {
+          case "scanning":
+            closeScanner();
+            return true;
+          case "dineIn":
+          case "takeout":
+            setStage({ kind: "idle" });
+            return true;
+          case "ordering":
+            if (webViewRef.current?.goBack()) return true;
+            leaveOrdering();
+            return true;
+          default:
+            return false;
+        }
+      });
+      return () => subscription.remove();
+    }, [closeScanner, leaveOrdering, stage.kind]),
+  );
 
   const handleScanned = useCallback((raw: string) => {
     const result = resolveOrderingUrl(raw, env.consumerAppUrl);
@@ -194,20 +250,42 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   }, []);
 
   /** 换票到手：拼 H5 地址 → 同源校验 → 打开 WebView（entryPath 由后端给，App 不解析 H5 路由） */
-  const handleEntryTicket = useCallback((ticket: TableSessionEntryTicket) => {
+  const handleEntryTicket = useCallback((ticket: TableSessionEntryTicket, addOn: boolean) => {
     const target = buildStaffEntryUrl(env.consumerAppUrl, ticket.entryPath);
     if (!target.ok) {
-      setScanError(target.reason);
-      setStage({ kind: "idle" });
+      // 配置/下发异常：留在选桌页并说明原因，不把服务员甩回点单首屏
+      Alert.alert("打不开点单页", target.reason);
       return;
     }
     setScanError(null);
     setStage({
       kind: "ordering",
       url: target.url,
-      context: { mode: "staffDineIn", tableName: ticket.tableName, operatorEntry: true },
+      context: {
+        mode: "staffDineIn",
+        tableName: ticket.tableName,
+        addOn,
+        sessionId: ticket.sessionId,
+      },
     });
   }, []);
+
+  /** WebView 重试入口页加载时：旧票可能已兑换/过期，凭 sessionId 重新换一张新票（新 URL → 重建 WebView） */
+  const renewStaffEntry = useCallback(async () => {
+    if (stage.kind !== "ordering" || stage.context.mode !== "staffDineIn") {
+      return { ok: false as const, message: "换票失败，请返回重试。" };
+    }
+    const context = stage.context;
+    try {
+      const ticket = await posApi.entryTicket(context.sessionId);
+      const target = buildStaffEntryUrl(env.consumerAppUrl, ticket.entryPath);
+      if (!target.ok) return { ok: false as const, message: target.reason };
+      setStage({ kind: "ordering", url: target.url, context });
+      return { ok: true as const };
+    } catch (err) {
+      return { ok: false as const, message: readableError(err, "换票失败，请重试。") };
+    }
+  }, [stage]);
 
   if (stage.kind === "scanning") {
     return <QrScanner errorMessage={scanError} onScanned={handleScanned} onCancel={closeScanner} />;
@@ -254,21 +332,31 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   }
 
   if (stage.kind === "ordering") {
+    const staffContext = stage.context.mode === "staffDineIn" ? stage.context : null;
     return (
       <Screen>
-        {/* 单行顶栏：Tab 页里底栏在子流程中被隐藏，这里必须留一个明确的「返回」出口 */}
+        {/* 单行顶栏：Tab 页里底栏在子流程中被隐藏，这里必须留一个明确的「返回」出口。
+            代客点单不给「重新扫码」：选桌换票已确定这桌，不该把员工切去顾客扫码视角 */}
         <OrderingTopBar
           title={
-            stage.context.mode === "staffDineIn"
-              ? `${stage.context.tableName} · 代客点单`
+            staffContext
+              ? `${staffContext.tableName} · ${staffContext.addOn ? "加菜" : "代客点单"}`
               : "顾客点单"
           }
-          meta={stage.context.mode === "staffDineIn" ? "服务员代点" : "顾客视角"}
-          onBack={backToEntry}
-          onScan={openScanner}
+          onBack={handleOrderingBack}
+          onScan={staffContext ? undefined : openScanner}
           scanLabel="重新扫码"
         />
-        <OrderingWebView url={stage.url} onRescan={openScanner} />
+        {/* key=url：每次换票（新票/换桌）都重建 WebView 的加载状态机，不残留上一张票的打点/错误态 */}
+        <OrderingWebView
+          key={stage.url}
+          ref={webViewRef}
+          url={stage.url}
+          onRenewEntry={staffContext ? renewStaffEntry : undefined}
+          secondaryLabel={staffContext ? "返回选桌" : "重新扫码"}
+          onSecondary={staffContext ? leaveOrdering : openScanner}
+          onLeaveSession={staffContext ? leaveOrdering : undefined}
+        />
       </Screen>
     );
   }

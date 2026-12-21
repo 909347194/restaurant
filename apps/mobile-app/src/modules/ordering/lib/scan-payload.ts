@@ -58,6 +58,24 @@ export function isAllowedOrderingUrl(url: string, consumerAppUrl: string): boole
 }
 
 /**
+ * 代客点单 WebView 里，H5 是否已经跳出「本桌会话」：落到 `/scan`、`/` 等顾客扫码首页 / 门店信息页。
+ *
+ * 为什么 App 要接管：代客点单是 App 选桌换票进入的，没有顾客扫码这一步；WebView 里也没有相机。
+ * 一旦 H5 把人甩回扫码首页（会话已清台/已结束、点了「重新扫码」、凭证过期被路由守卫踢回 /scan），
+ * 留在 WebView 里就是「请扫描桌台二维码」的死路——App 必须退出 WebView 回到选桌页重新换票。
+ * 只认本桌会话内地址：`/entry`（换票入口）与 `/s/...`（菜单/购物车/订单/门店信息）。
+ */
+export function isOutsideSessionPath(url: string, consumerAppUrl: string): boolean {
+  const allowed = orderingOrigin(consumerAppUrl);
+  if (allowed === null || originOf(url) !== allowed) return false;
+  const match = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec(url.trim());
+  const path = match?.[1] ?? "/";
+  if (path === "/entry" || path.startsWith("/entry/")) return false;
+  if (path === "/s" || path.startsWith("/s/")) return false;
+  return true;
+}
+
+/**
  * 代客点单：把后端给的站内路径拼成 WebView 地址。
  *
  * 为什么还要校验：entryPath 由服务端下发，正常是 `/entry?ticket=…`；

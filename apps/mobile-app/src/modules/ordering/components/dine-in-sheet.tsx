@@ -18,17 +18,20 @@ import { readableError } from "@/src/modules/pos/lib/format";
 export interface DineInSheetProps {
   storeId: string;
   onClose: () => void;
-  /** 换票成功：交给父级拼 WebView 地址（父级做同源校验后打开） */
-  onTicket: (ticket: TableSessionEntryTicket) => void;
+  /**
+   * 换票成功：交给父级拼 WebView 地址（父级做同源校验后打开）。
+   * addOn=true 表示选的是「用餐中」的桌：进去是在同一会话续点（加菜），不是首次点单。
+   */
+  onTicket: (ticket: TableSessionEntryTicket, addOn: boolean) => void;
 }
 
-/** 桌位三种情形：可直接点单（用餐中）、空闲可开台、待清台（要先清台） */
+/** 桌位三种情形：可直接点单（用餐中）、空闲可开台、待清台（结账后加菜要先重新开台） */
 type TableState = "OPEN" | "IDLE" | "TO_CLEAR";
 
 const STATE_TEXT: Record<TableState, string> = {
   OPEN: "用餐中 · 可加菜",
   IDLE: "空闲 · 开台后点单",
-  TO_CLEAR: "待清台 · 需先清台",
+  TO_CLEAR: "待清台 · 重开台可加菜",
 };
 
 const STATE_CARD: Record<TableState, string> = {
@@ -50,10 +53,11 @@ const STATE_DOT: Record<TableState, string> = {
  * App 点单只在「顾客不想自己点、让服务员代点」时使用，所以这里必须由服务员**指定桌台**，
  * 而不是像顾客那样靠桌码定位。
  *
- * 三种桌态的处理：
+ * 三种桌态的处理（与设计文档 §3.4 一致）：
  * - 用餐中（OPEN 会话）：直接换票进入本桌，代客点单就是加菜（同一会话新一轮订单，出「加菜」标记）；
  * - 空闲：先开台（默认 2 人，可改）再换票——不额外要求服务员先去收银台开台；
- * - 待清台（SETTLED）：不允许直接点单，提示先清台（清台在「门店」Tab 的桌卡里做）。
+ * - 待清台（SETTLED，顾客结完账还没走又要加菜）：先重新开台（`POST /table-sessions/:id/reopen`，
+ *   SETTLED → OPEN，同会话续点）再换票，加完菜按正常流程重新收款 + 结账。已清台（CLOSED）桌不出现。
  * 停用桌不展示：停用桌本就不该有生意。
  */
 export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
@@ -103,9 +107,14 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
 
   const selected = rows.find((row) => row.table.id === selectedId) ?? null;
 
-  /** 换票（张桌已 OPEN）或 先开台再换票（空闲桌）——一条按钮两种语义，提示语区分清楚 */
+  /** 一条主按钮三种语义：用餐中直接换票 / 空闲先开台再换票 / 待清台先重新开台再换票 */
   const startMutation = useMutation({
     mutationFn: async (row: { table: DiningTable; session?: TableSession; state: TableState }) => {
+      if (row.state === "TO_CLEAR" && row.session) {
+        // 结账后加菜：SETTLED → OPEN（同会话续点，加完重新收款 + 结账）
+        await posApi.reopenSession(row.session.id);
+        return posApi.entryTicket(row.session.id);
+      }
       let sessionId = row.session?.id;
       if (row.state === "IDLE" || !sessionId) {
         const created = await posApi.createSession({ tableId: row.table.id, partySize });
@@ -113,11 +122,17 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
       }
       return posApi.entryTicket(sessionId);
     },
-    onSuccess: (ticket) => {
+    onSuccess: (ticket, row) => {
       setError(null);
-      onTicket(ticket);
+      // 只有空闲桌是新开台首次点单；用餐中 / 重新开台都是同一会话续点（加菜）
+      onTicket(ticket, row.state !== "IDLE");
     },
-    onError: (err) => setError(readableError(err, "换票失败，请重试")),
+    onError: (err) => {
+      setError(readableError(err, "换票失败，请重试"));
+      // 开台 / 重新开台可能已经成功、只是换票失败：立刻刷新桌态。
+      // 否则本地还是旧的「空闲 / 待清台」，再点一次会重复开台（409 同桌已有占用会话）卡死。
+      void Promise.all([tablesQuery.refetch(), sessionsQuery.refetch()]);
+    },
   });
 
   const loading = tablesQuery.isLoading || sessionsQuery.isLoading;
@@ -133,10 +148,6 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
 
   const submit = () => {
     if (!selected) return;
-    if (selected.state === "TO_CLEAR") {
-      setError("这桌已结账待清台：请先到「门店」页清台，或换一张桌。");
-      return;
-    }
     setError(null);
     startMutation.mutate(selected);
   };
@@ -282,17 +293,20 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
 
         {error ? <InlineError message={error} /> : null}
 
-        {/* 底部只留一个主按钮：桌态已在后台静默刷新（见上面的 refetchInterval），不再摆「刷新」按钮 */}
+        {/* 底部只留一个主按钮：桌态已在后台静默刷新（见上面的 refetchInterval），不再摆「刷新」按钮。
+            待清台（已结账未清台）也能直接走「重新开台并加菜」，不用服务员先跑去门店页清台 */}
         <View className="mt-4 flex-row items-center gap-3">
           <Button className="flex-1" onPress={submit} disabled={!selected || pending}>
             <Text>
               {pending
-                ? "正在换票…"
+                ? "正在进入…"
                 : selected?.state === "IDLE"
                   ? `开台 ${partySize} 人并点单`
                   : selected?.state === "OPEN"
                     ? "进入本桌加菜"
-                    : "开始代客点单"}
+                    : selected?.state === "TO_CLEAR"
+                      ? "重新开台并加菜"
+                      : "开始代客点单"}
             </Text>
           </Button>
         </View>
