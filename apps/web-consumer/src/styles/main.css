@@ -1,13 +1,16 @@
 @import 'tailwindcss';
 
 /* ========== 移动端设计令牌（iOS / 微信小程序质感） ========== */
+:root {
+  --consumer-header-height: 98px;
+}
 :root,
 html[data-theme='CLASSIC'] {
   --c-bg: #fff7f2;
   --c-surface: #ffffff;
   --c-surface-2: #fbf3ed;
   --c-text: #2a1e1a;
-  --c-muted: #8c7b72;
+  --c-muted: #7d6d65;
   --c-primary: #c8452d;
   --c-primary-weak: #fce8e2;
   --c-on-primary: #ffffff;
@@ -23,7 +26,7 @@ html[data-theme='TEA'] {
   --c-surface: #fffdf8;
   --c-surface-2: #f0eadc;
   --c-text: #1f2c27;
-  --c-muted: #77837d;
+  --c-muted: #626b66;
   --c-primary: #1c564b;
   --c-primary-weak: #e2eee9;
   --c-on-primary: #fdf8ec;
@@ -39,7 +42,7 @@ html[data-theme='COFFEE'] {
   --c-surface: #ffffff;
   --c-surface-2: #eee9de;
   --c-text: #1e2922;
-  --c-muted: #6f7c74;
+  --c-muted: #616c65;
   --c-primary: #0b6b4b;
   --c-primary-weak: #e1efe8;
   --c-on-primary: #ffffff;
@@ -55,7 +58,7 @@ html[data-theme='BISTRO'] {
   --c-surface: #ffffff;
   --c-surface-2: #efebe5;
   --c-text: #24211e;
-  --c-muted: #7a736c;
+  --c-muted: #6f6962;
   --c-primary: #2b2b2b;
   --c-primary-weak: #ecebe8;
   --c-on-primary: #ffffff;
@@ -72,7 +75,7 @@ html[data-theme='BBQ'] {
   --c-surface: #fffdf9;
   --c-surface-2: #f0e6d8;
   --c-text: #2a211b;
-  --c-muted: #8a7a6d;
+  --c-muted: #73655a;
   --c-primary: #9a3e1f;
   --c-primary-weak: #f6e3d8;
   --c-on-primary: #ffffff;
@@ -88,7 +91,7 @@ html[data-theme='HOTPOT'] {
   --c-surface: #ffffff;
   --c-surface-2: #f9e8e3;
   --c-text: #2d1b18;
-  --c-muted: #94736d;
+  --c-muted: #81645f;
   --c-primary: #b42318;
   --c-primary-weak: #fde4e0;
   --c-on-primary: #ffffff;
@@ -113,6 +116,7 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue',
     'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: none;
 }
@@ -125,6 +129,13 @@ textarea {
 input,
 textarea {
   color: inherit;
+  /* iOS Safari 输入控件字号小于 16px 会自动放大页面，统一 16px 防缩放 */
+  font-size: 16px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--c-muted);
+  opacity: 1;
 }
 
 button {
@@ -139,7 +150,7 @@ img {
 }
 
 .safe-bottom {
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
 }
 .safe-top {
   padding-top: env(safe-area-inset-top);
@@ -165,10 +176,11 @@ img {
   transform: scale(0.96);
 }
 /* 扩大 32px 小图标的触控命中区域，避免移动端误触 */
+/* 扩大 32px 小图标的触控命中区域至至少 44×44，避免移动端误触 */
 .press.hit-area::after {
   content: '';
   position: absolute;
-  inset: -5px;
+  inset: -6px;
 }
 
 .card {

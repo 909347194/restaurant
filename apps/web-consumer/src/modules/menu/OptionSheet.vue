@@ -100,7 +100,7 @@ function submit(): void {
           </p>
           <p class="mt-2 text-[16px] font-bold text-[var(--c-primary)]">
             {{ formatMoney(unitPrice) }}
-            <span class="ml-1 text-[11px] font-normal text-[var(--c-muted)]">/ {{ item.unit }}</span>
+            <span class="ml-1 text-[12px] font-normal text-[var(--c-muted)]">/ {{ item.unit }}</span>
           </p>
         </div>
       </div>
@@ -110,7 +110,7 @@ function submit(): void {
         <div v-if="item.skus.length > 0">
           <div class="mb-2.5 flex items-center gap-1.5">
             <h3 class="text-[14px] font-semibold">规格</h3>
-            <span class="rounded bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[10px] text-[var(--c-primary)]">必选</span>
+            <span class="rounded bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[12px] text-[var(--c-primary)]">必选</span>
           </div>
           <div class="flex flex-wrap gap-2">
             <button
@@ -126,7 +126,7 @@ function submit(): void {
               @click="skuId = sku.id"
             >
               {{ sku.name }}
-              <span v-if="sku.priceAdjust !== 0" class="ml-0.5 text-[11px] opacity-80">
+              <span v-if="sku.priceAdjust !== 0" class="ml-0.5 text-[12px]">
                 {{ sku.priceAdjust > 0 ? '+' : '' }}{{ sku.priceAdjust }}
               </span>
             </button>
@@ -138,7 +138,7 @@ function submit(): void {
           <div class="mb-2.5 flex items-center gap-1.5">
             <h3 class="text-[14px] font-semibold">{{ group.name }}</h3>
             <span
-              class="rounded px-1.5 py-0.5 text-[10px]"
+              class="rounded px-1.5 py-0.5 text-[12px]"
               :class="
                 group.required
                   ? 'bg-[var(--c-primary-weak)] text-[var(--c-primary)]'
@@ -162,7 +162,7 @@ function submit(): void {
               @click="toggleOption(group.id, opt.id)"
             >
               {{ opt.name }}
-              <span v-if="opt.priceAdjust !== 0" class="ml-0.5 text-[11px] opacity-80">
+              <span v-if="opt.priceAdjust !== 0" class="ml-0.5 text-[12px]">
                 {{ opt.priceAdjust > 0 ? '+' : '' }}{{ opt.priceAdjust }}
               </span>
             </button>
@@ -173,7 +173,7 @@ function submit(): void {
         <div>
           <div class="mb-2 flex items-center justify-between">
             <h3 class="text-[14px] font-semibold">口味备注</h3>
-            <span class="text-[11px] text-[var(--c-muted)]">
+            <span class="text-[12px] text-[var(--c-muted)]">
               {{ remark.length }}/{{ CONSUMER_CART_REMARK_MAX_LENGTH }}
             </span>
           </div>
@@ -182,7 +182,7 @@ function submit(): void {
             type="text"
             :maxlength="CONSUMER_CART_REMARK_MAX_LENGTH"
             placeholder="如：少辣、不要香菜（选填）"
-            class="w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[14px] outline-none placeholder:text-[var(--c-muted)]/70"
+            class="w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
           />
         </div>
 

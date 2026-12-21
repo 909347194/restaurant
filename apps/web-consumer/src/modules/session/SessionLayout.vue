@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
@@ -31,6 +31,26 @@ const { token, sessionQuery, session } = useConsumerQueries(sessionId)
 
 const realtimeStatus = ref<'connected' | 'disconnected' | 'reconnecting'>('disconnected')
 let connection: RealtimeConnection | null = null
+const headerRef = ref<HTMLElement | null>(null)
+const headerHeight = ref(98)
+let headerObserver: ResizeObserver | null = null
+
+async function measureHeader(): Promise<void> {
+  await nextTick()
+  const el = headerRef.value
+  if (!el) {
+    headerObserver?.disconnect()
+    headerObserver = null
+    return
+  }
+  headerHeight.value = el.offsetHeight
+  if (!headerObserver) {
+    headerObserver = new ResizeObserver(() => {
+      if (headerRef.value) headerHeight.value = headerRef.value.offsetHeight
+    })
+    headerObserver.observe(el)
+  }
+}
 const callingStaff = ref(false)
 let callStaffInFlight = false
 
@@ -46,6 +66,10 @@ const effectivePartyDraft = computed(() => {
   const n = Number(partyCustom.value)
   if (!Number.isInteger(n) || n < 1 || n > TABLE_SESSION_PARTY_SIZE_MAX) return null
   return n
+})
+const partyCustomInvalid = computed(() => {
+  if (!useCustomParty.value || !partyCustom.value.trim()) return false
+  return effectivePartyDraft.value === null
 })
 
 async function callStaff(): Promise<void> {
@@ -140,11 +164,14 @@ watch([token, sessionId], () => startRealtime())
 onMounted(() => {
   startRealtime()
   document.addEventListener('visibilitychange', onVisibilityChange)
+  void measureHeader()
 })
 
 onBeforeUnmount(() => {
   connection?.disconnect()
   connection = null
+  headerObserver?.disconnect()
+  headerObserver = null
   document.removeEventListener('visibilitychange', onVisibilityChange)
   applyTheme('CLASSIC')
 })
@@ -171,6 +198,9 @@ const statusNotice = computed(() => {
 const payNotice = computed(() =>
   session.value?.status === 'OPEN' ? orderTimingNotice(session.value.settings.orderTiming) : null,
 )
+watch([session, isMenu], () => {
+  void measureHeader()
+})
 
 function goHome(): void {
   applyTheme('CLASSIC')
@@ -187,7 +217,10 @@ function goInfo(): void {
 </script>
 
 <template>
-  <div class="min-h-[100dvh] bg-[var(--c-bg)]">
+  <div
+    class="min-h-[100dvh] bg-[var(--c-bg)]"
+    :style="{ '--consumer-header-height': `${headerHeight}px` }"
+  >
     <!-- 会话加载失败 -->
     <div v-if="sessionQuery.isPending.value && !session" class="px-4 pt-20">
       <div class="skeleton mx-auto h-14 w-14 rounded-2xl" />
@@ -224,90 +257,100 @@ function goInfo(): void {
     </div>
 
     <template v-else>
-      <!-- 菜单页顶部栏 -->
-      <header v-if="isMenu && session" class="glass-header sticky top-0 z-30 px-4 pb-3 pt-2.5 safe-top">
+      <!-- 菜单页顶部栏：两行布局，第一行返回/门店/桌台/订单，第二行人数/同步/呼叫/门店信息 -->
+      <header
+        v-if="isMenu && session"
+        ref="headerRef"
+        class="glass-header sticky top-0 z-30 px-4 pb-3 pt-2.5 safe-top"
+      >
         <div class="flex items-center gap-2.5">
           <button
-            class="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+            class="press hit-area flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
             aria-label="返回首页"
             @click="goHome"
           >
             <AppIcon name="arrow-left" :size="18" />
           </button>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <img
-                v-if="session.store.logoUrl"
-                :src="session.store.logoUrl"
-                :alt="session.store.name"
-                class="h-5 w-5 shrink-0 rounded-md object-cover"
-              />
-              <h1 class="truncate text-[15px] font-bold">{{ session.store.name }}</h1>
-              <span class="shrink-0 rounded-full bg-[var(--c-primary)] px-2 py-0.5 text-[11px] font-semibold text-[var(--c-on-primary)]">
-                {{ session.tableName }}
-              </span>
-            </div>
-            <p class="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-[var(--c-muted)]">
-              <button
-                v-if="session.status === 'OPEN'"
-                class="press inline-flex items-center gap-1 rounded-full bg-[var(--c-surface)] px-2 py-0.5 font-medium text-[var(--c-primary)] shadow-sm"
-                aria-label="修改用餐人数"
-                @click="openPartyEdit"
-              >
-                {{ session.partySize }} 人用餐 · 修改
-              </button>
-              <span v-else>{{ session.partySize }} 人用餐</span>
-              <span>·</span>
-              <span
-                class="inline-flex items-center gap-1"
-                :title="realtimeStatus === 'connected' ? '实时同步已连接' : '正在重连'"
-              >
-                <span
-                  class="h-1.5 w-1.5 rounded-full"
-                  :class="realtimeStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'"
-                />
-                同桌实时同步
-              </span>
-            </p>
+          <div class="flex min-w-0 flex-1 items-center gap-1.5">
+            <img
+              v-if="session.store.logoUrl"
+              :src="session.store.logoUrl"
+              :alt="session.store.name"
+              class="h-5 w-5 shrink-0 rounded-md object-cover"
+            />
+            <h1 class="truncate text-[15px] font-bold">{{ session.store.name }}</h1>
+            <span class="shrink-0 rounded-full bg-[var(--c-primary)] px-2 py-0.5 text-[12px] font-semibold text-[var(--c-on-primary)]">
+              {{ session.tableName }}
+            </span>
           </div>
           <button
-            class="press flex h-9 items-center gap-1.5 rounded-full bg-[var(--c-surface)] pl-3 pr-2 shadow-sm"
+            class="press hit-area flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--c-surface)] px-3 shadow-sm"
             aria-label="本桌订单"
             @click="goOrders"
           >
             <AppIcon name="receipt" :size="17" />
-            <span class="text-[12px] font-medium">订单</span>
             <span
               v-if="session.orders.length > 0"
-              class="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-primary)] px-1 text-[10px] font-bold text-[var(--c-on-primary)]"
+              class="flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-primary)] px-1 text-[12px] font-bold text-[var(--c-on-primary)]"
             >
               {{ session.orders.length }}
             </span>
           </button>
-          <button
-            class="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] text-[var(--c-primary)] shadow-sm disabled:opacity-50"
-            aria-label="呼叫服务员"
-            :disabled="callingStaff"
-            @click="callStaff"
-          >
-            <AppIcon name="phone" :size="17" />
-          </button>
-          <button
-            class="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
-            aria-label="门店信息"
-            @click="goInfo"
-          >
-            <AppIcon name="info" :size="18" />
-          </button>
         </div>
+        <div class="mt-2 flex items-center justify-between gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--c-muted)]">
+            <button
+              v-if="session.status === 'OPEN'"
+              class="press hit-area inline-flex min-h-8 items-center gap-1 rounded-full bg-[var(--c-surface)] px-2.5 py-1 font-medium text-[var(--c-primary)] shadow-sm"
+              aria-label="修改用餐人数"
+              @click="openPartyEdit"
+            >
+              {{ session.partySize }} 人用餐 · 修改
+            </button>
+            <span v-else class="inline-flex min-h-8 items-center rounded-full bg-[var(--c-surface)] px-2.5 py-1">
+              {{ session.partySize }} 人用餐
+            </span>
+            <span
+              class="inline-flex min-h-8 items-center gap-1 rounded-full bg-[var(--c-surface)] px-2.5 py-1"
+              :title="realtimeStatus === 'connected' ? '实时同步已连接' : '正在重连'"
+            >
+              <span
+                class="h-1.5 w-1.5 rounded-full"
+                :class="realtimeStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'"
+              />
+              同桌实时同步
+            </span>
+          </div>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <button
+              class="press hit-area flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] text-[var(--c-primary)] shadow-sm disabled:opacity-50"
+              aria-label="呼叫服务员"
+              :disabled="callingStaff"
+              @click="callStaff"
+            >
+              <AppIcon name="phone" :size="17" />
+            </button>
+            <button
+              class="press hit-area flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+              aria-label="门店信息"
+              @click="goInfo"
+            >
+              <AppIcon name="info" :size="18" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 状态与付款提示放在吸顶栏外，随内容滚动，不长期占用首屏高度 -->
+      <div v-if="statusNotice || payNotice" class="space-y-2 px-4 pt-2.5">
         <div
           v-if="statusNotice"
-          class="mt-2.5 flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
+          class="flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
         >
           <AppIcon name="warning" :size="15" class="shrink-0" />
           <span class="flex-1">{{ statusNotice }}</span>
           <button
-            class="press shrink-0 rounded-full bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-amber-800 disabled:opacity-50"
+            class="press hit-area shrink-0 rounded-full bg-white/70 px-2.5 py-1 text-[12px] font-semibold text-amber-800 disabled:opacity-50"
             :disabled="callingStaff"
             @click="callStaff"
           >
@@ -316,12 +359,12 @@ function goInfo(): void {
         </div>
         <div
           v-if="payNotice"
-          class="mt-2.5 flex items-start gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
+          class="flex items-start gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
         >
           <AppIcon name="clock" :size="15" class="mt-0.5 shrink-0" />
           <span>{{ payNotice }}</span>
         </div>
-      </header>
+      </div>
 
       <RouterView :key="sessionId" />
     </template>
@@ -357,17 +400,27 @@ function goInfo(): void {
             其他人数
           </button>
         </div>
-        <div v-if="useCustomParty" class="mt-3 flex items-center gap-2">
-          <input
-            v-model="partyCustom"
-            type="number"
-            inputmode="numeric"
-            min="1"
-            :max="TABLE_SESSION_PARTY_SIZE_MAX"
-            placeholder="输入人数"
-            class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[15px] outline-none"
-          />
-          <span class="shrink-0 text-[12px] text-[var(--c-muted)]">最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人</span>
+        <div v-if="useCustomParty" class="mt-3">
+          <div class="flex items-center gap-2">
+            <input
+              v-model="partyCustom"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              :max="TABLE_SESSION_PARTY_SIZE_MAX"
+              placeholder="输入人数"
+              :aria-invalid="partyCustomInvalid"
+              class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
+              :class="partyCustomInvalid ? 'ring-2 ring-red-300' : ''"
+            />
+            <span class="shrink-0 text-[12px] text-[var(--c-muted)]">最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人</span>
+          </div>
+          <p
+            class="mt-1.5 text-[12px]"
+            :class="partyCustomInvalid ? 'text-red-600' : 'text-[var(--c-muted)]'"
+          >
+            请输入 1–{{ TABLE_SESSION_PARTY_SIZE_MAX }} 的整数{{ partyCustomInvalid ? '（不能为空、超出范围或非整数）' : '' }}
+          </p>
         </div>
         <div class="mt-5 grid grid-cols-2 gap-2.5">
           <button

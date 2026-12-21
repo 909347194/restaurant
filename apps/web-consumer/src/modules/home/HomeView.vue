@@ -89,14 +89,22 @@ onMounted(() => {
         <span class="text-[12px] text-[var(--c-muted)]">多门店 · 扫码点单</span>
       </div>
 
-      <div class="mt-3 flex items-center gap-2 rounded-2xl bg-[var(--c-surface)] px-3.5 py-2.5 shadow-sm">
+      <div class="mt-3 flex items-center gap-2 rounded-2xl bg-[var(--c-surface)] px-3.5 py-2 shadow-sm">
         <AppIcon name="search" :size="18" class="shrink-0 text-[var(--c-muted)]" />
         <input
           v-model="keyword"
           type="search"
           placeholder="搜索门店名称或地址"
-          class="w-full bg-transparent text-[15px] outline-none placeholder:text-[var(--c-muted)]/70"
+          class="min-w-0 flex-1 bg-transparent py-1 text-[16px] outline-none"
         />
+        <button
+          v-if="keyword"
+          class="press hit-area flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--c-muted)]"
+          aria-label="清空搜索"
+          @click="keyword = ''"
+        >
+          <AppIcon name="close" :size="16" />
+        </button>
       </div>
     </header>
 
@@ -113,7 +121,7 @@ onMounted(() => {
             <AppIcon name="scan" :size="24" />
           </div>
           <h1 class="mt-5 text-[28px] font-bold leading-tight tracking-tight">扫码点单</h1>
-          <p class="mt-2 max-w-[250px] text-[14px] leading-relaxed text-[var(--c-text)]/70">
+          <p class="mt-2 max-w-[250px] text-[14px] leading-relaxed text-[var(--c-text)]">
             选择您所在的门店，或直接扫描桌台上的二维码，开始自助点餐
           </p>
           <button
@@ -217,15 +225,13 @@ onMounted(() => {
             {{ store.name.slice(0, 1) }}
           </div>
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
-              <h3 class="truncate text-[16px] font-semibold">{{ store.name }}</h3>
-              <span
-                class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                :style="{ color: themeColor(store.themePreset), background: `${themeColor(store.themePreset)}18` }"
-              >
-                {{ CONSUMER_THEME_PRESET_LABELS[store.themePreset] }}
-              </span>
-            </div>
+            <h3 class="line-clamp-2 text-[16px] font-semibold leading-snug">{{ store.name }}</h3>
+            <span
+              class="mt-1 inline-block rounded-full px-2 py-0.5 text-[12px] font-medium"
+              :style="{ color: themeColor(store.themePreset), background: `${themeColor(store.themePreset)}18` }"
+            >
+              {{ CONSUMER_THEME_PRESET_LABELS[store.themePreset] }}
+            </span>
             <p class="mt-1 flex items-center gap-1 truncate text-[12px] text-[var(--c-muted)]">
               <AppIcon name="map-pin" :size="13" class="shrink-0" />
               {{ store.address || '地址待完善' }}
@@ -242,6 +248,6 @@ onMounted(() => {
       </div>
     </section>
 
-    <p class="mt-8 text-center text-[12px] text-[var(--c-muted)]/80">同桌多人可同时点单，购物车实时同步</p>
+    <p class="mt-8 text-center text-[12px] text-[var(--c-muted)]">同桌多人可同时点单，购物车实时同步</p>
   </div>
 </template>

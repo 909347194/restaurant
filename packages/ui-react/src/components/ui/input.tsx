@@ -11,7 +11,7 @@ export function Input({ className, ...props }: InputProps) {
     <TaroInput
       {...props}
       className={cn(
-        "h-10 w-full rounded-xl border border-input bg-background px-3 text-[14px] text-foreground",
+        "h-10 w-full rounded-xl border border-input bg-background px-3 text-[32rpx] text-foreground",
         className,
       )}
     />

@@ -127,22 +127,22 @@ function rescan(): void {
         </div>
 
         <div class="card p-4">
-          <h3 class="text-[13.5px] font-semibold">本桌用餐信息</h3>
+          <h3 class="text-[14px] font-semibold">本桌用餐信息</h3>
           <div class="mt-3 grid grid-cols-2 gap-y-3 text-[13px]">
             <div>
-              <p class="text-[11.5px] text-[var(--c-muted)]">桌号</p>
+              <p class="text-[12px] text-[var(--c-muted)]">桌号</p>
               <p class="mt-0.5 font-medium">{{ session.tableName }}{{ session.zone ? `（${session.zone}）` : '' }}</p>
             </div>
             <div>
-              <p class="text-[11.5px] text-[var(--c-muted)]">就餐人数</p>
+              <p class="text-[12px] text-[var(--c-muted)]">就餐人数</p>
               <p class="mt-0.5 font-medium">{{ session.partySize }} 人</p>
             </div>
             <div>
-              <p class="text-[11.5px] text-[var(--c-muted)]">开台时间</p>
+              <p class="text-[12px] text-[var(--c-muted)]">开台时间</p>
               <p class="mt-0.5 font-medium">{{ openedAtText }}</p>
             </div>
             <div>
-              <p class="text-[11.5px] text-[var(--c-muted)]">当前状态</p>
+              <p class="text-[12px] text-[var(--c-muted)]">当前状态</p>
               <p class="mt-0.5 font-medium">{{ sessionStatusLabel(session.status) }}</p>
             </div>
           </div>

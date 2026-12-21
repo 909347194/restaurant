@@ -24,6 +24,7 @@ import type {
   ConsumerCart,
 } from "@restaurant/shared";
 
+import { GlyphIcon } from "@/shared/ui/glyph-icon";
 import { consumerApi, track } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
 import { Badge, Button, Input, QuantityStepper, Sheet } from "@restaurant/ui-react";
@@ -45,6 +46,7 @@ export default function CartPage() {
   const [busyItemIds, setBusyItemIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingRemark, setEditingRemark] = useState("");
+  const [remarkFocused, setRemarkFocused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -304,19 +306,19 @@ export default function CartPage() {
       {/* 提示区 */}
       {!canOrder && session ? (
         <View className="mx-4 mt-3 rounded-2xl bg-amber-50 px-3.5 py-3">
-          <Text className="text-[12.5px] leading-relaxed text-amber-800">{blockReason}</Text>
+          <Text className="text-[26rpx] leading-relaxed text-amber-800">{blockReason}</Text>
         </View>
       ) : null}
 
       <View className="px-4 pt-3">
         {payNotice ? (
           <View className="mb-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-            <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
+            <Text className="text-[26rpx] leading-relaxed text-amber-800">{payNotice}</Text>
           </View>
         ) : null}
         <View className="flex items-center gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5">
           <View className="h-2 w-2 shrink-0 rounded-full bg-[var(--c-primary)]" />
-          <Text className="text-[12px] text-[var(--c-primary)]">
+          <Text className="text-[24rpx] text-[var(--c-primary)]">
             同桌共享购物车，伙伴加入或修改会实时同步
           </Text>
         </View>
@@ -324,12 +326,12 @@ export default function CartPage() {
         {/* 售罄/不可用提示 */}
         {unavailableItems.length > 0 ? (
           <View className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
-            <Text className="block text-[13px] font-semibold text-red-700">
+            <Text className="block text-[26rpx] font-semibold text-red-700">
               以下菜品已售罄或暂不可点，请移除后提交
             </Text>
             <View className="mt-2 flex flex-col gap-1">
               {unavailableItems.map((item) => (
-                <Text key={item.id} className="text-[12px] leading-relaxed text-red-700">
+                <Text key={item.id} className="text-[24rpx] leading-relaxed text-red-700">
                   · {item.goodsName}（{item.unavailableReason || "已售罄"}）
                 </Text>
               ))}
@@ -348,14 +350,14 @@ export default function CartPage() {
           />
         ) : items.length === 0 ? (
           <View className="c-card mt-4 flex flex-col items-center px-6 py-14 text-center">
-            <View className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[24px] font-bold text-[var(--c-muted)]">
-              <Text>袋</Text>
+            <View className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[48rpx] font-bold text-[var(--c-muted)]">
+              <GlyphIcon name="bag" />
             </View>
-            <Text className="mt-4 block text-[16px] font-semibold">购物车还是空的</Text>
-            <Text className="mt-1 block text-[13px] text-[var(--c-muted)]">
+            <Text className="mt-4 block text-[32rpx] font-semibold">购物车还是空的</Text>
+            <Text className="mt-1 block text-[26rpx] text-[var(--c-muted)]">
               去菜单挑几道喜欢的菜吧
             </Text>
-            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[14px]" onClick={goMenu}>
+            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[28rpx]" onClick={goMenu}>
               去点菜
             </Button>
           </View>
@@ -374,20 +376,20 @@ export default function CartPage() {
                     <View className="flex items-start justify-between gap-2">
                       <View className="min-w-0 flex-1">
                         <View className="flex flex-wrap items-center gap-1.5">
-                          <Text className="truncate text-[15px] font-semibold">
+                          <Text className="truncate text-[30rpx] font-semibold">
                             {item.goodsName}
                           </Text>
                           {item.addedBySelf === false ? (
                             <Badge
                               variant="secondary"
-                              className="shrink-0 bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-primary)]"
+                              className="shrink-0 bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[24rpx] font-medium text-[var(--c-primary)]"
                             >
                               同桌加的
                             </Badge>
                           ) : item.addedBySelf === true ? (
                             <Badge
                               variant="secondary"
-                              className="shrink-0 bg-[var(--c-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-muted)]"
+                              className="shrink-0 bg-[var(--c-surface-2)] px-1.5 py-0.5 text-[24rpx] font-medium text-[var(--c-muted)]"
                             >
                               我加的
                             </Badge>
@@ -395,39 +397,39 @@ export default function CartPage() {
                           {!item.available ? (
                             <Badge
                               variant="secondary"
-                              className="shrink-0 bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-600"
+                              className="shrink-0 bg-red-100 px-1.5 py-0.5 text-[24rpx] font-medium text-red-600"
                             >
                               {item.unavailableReason || "不可点"}
                             </Badge>
                           ) : null}
                         </View>
                         {cartItemSummary(item) ? (
-                          <Text className="mt-1 block truncate text-[12px] text-[var(--c-muted)]">
+                          <Text className="mt-1 block truncate text-[24rpx] text-[var(--c-muted)]">
                             {cartItemSummary(item)}
                           </Text>
                         ) : null}
                         {item.remark && editingId !== item.id ? (
-                          <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+                          <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
                             备注：{item.remark}
                           </Text>
                         ) : null}
                       </View>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 shrink-0 text-[15px] text-muted-foreground"
+                        size="sm"
+                        className="c-hit h-auto shrink-0 px-2 py-1.5 text-[24rpx] font-normal text-muted-foreground"
                         disabled={busy}
                         onClick={() => {
                           if (!busy) removeItem(item.id);
                         }}
                       >
-                        🗑
+                        删除
                       </Button>
                     </View>
 
                     {/* 行备注编辑 */}
                     {editingId === item.id ? (
-                      <View className="mt-2.5 flex items-center gap-2">
+                      <View className="mt-2.5">
                         <Input
                           value={editingRemark}
                           maxlength={CONSUMER_CART_REMARK_MAX_LENGTH}
@@ -439,33 +441,49 @@ export default function CartPage() {
                           }
                           onConfirm={() => saveRemark(item.id)}
                           placeholder="口味备注（选填）"
-                          className="h-auto min-w-0 flex-1 rounded-xl border-0 bg-[var(--c-surface-2)] px-3 py-2 text-[13px]"
+                          placeholderClass="c-input-placeholder"
+                          className="h-auto w-full rounded-xl border-0 bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[32rpx]"
                         />
-                        <Button
-                          size="sm"
-                          className="h-auto shrink-0 rounded-xl px-3.5 py-2 text-[12.5px]"
-                          onClick={() => saveRemark(item.id)}
-                        >
-                          保存
-                        </Button>
+                        <View className="mt-1.5 flex items-center justify-between gap-2">
+                          <Text className="text-[24rpx] text-[var(--c-muted)]">
+                            {editingRemark.length}/{CONSUMER_CART_REMARK_MAX_LENGTH}
+                          </Text>
+                          <View className="flex shrink-0 gap-2">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="h-auto rounded-xl px-3.5 py-2 text-[26rpx] font-medium"
+                              onClick={() => setEditingId(null)}
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-auto shrink-0 rounded-xl px-3.5 py-2 text-[26rpx]"
+                              onClick={() => saveRemark(item.id)}
+                            >
+                              保存
+                            </Button>
+                          </View>
+                        </View>
                       </View>
                     ) : null}
 
-                    <View className="mt-3 flex items-center justify-between">
+                    <View className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
                       <View>
-                        <Text className="block text-[15px] font-bold text-[var(--c-primary)]">
+                        <Text className="block text-[30rpx] font-bold text-[var(--c-primary)]">
                           {formatMoney(item.lineAmount)}
                         </Text>
-                        <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
+                        <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                           单价 {formatMoney(item.unitPrice)}
                         </Text>
                       </View>
-                      <View className="flex items-center gap-2">
+                      <View className="ml-auto flex shrink-0 items-center gap-2">
                         {editingId !== item.id ? (
                           <Button
                             variant="secondary"
                             size="sm"
-                            className="h-auto px-2.5 py-1.5 text-[11.5px] font-normal text-muted-foreground"
+                            className="h-auto px-2.5 py-1.5 text-[24rpx] font-normal text-muted-foreground"
                             onClick={() => startEditRemark(item.id, item.remark)}
                           >
                             {item.remark ? "改备注" : "加备注"}
@@ -488,8 +506,8 @@ export default function CartPage() {
             {/* 整单备注 */}
             <View className="c-card mt-3 p-4">
               <View className="flex items-center justify-between">
-                <Text className="text-[13.5px] font-semibold">整单备注</Text>
-                <Text className="text-[11px] text-[var(--c-muted)]">
+                <Text className="text-[28rpx] font-semibold">整单备注</Text>
+                <Text className="text-[24rpx] text-[var(--c-muted)]">
                   {orderRemark.length}/{CONSUMER_ORDER_REMARK_MAX_LENGTH}
                 </Text>
               </View>
@@ -499,15 +517,20 @@ export default function CartPage() {
                 onInput={(event) =>
                   setOrderRemark(event.detail.value.slice(0, CONSUMER_ORDER_REMARK_MAX_LENGTH))
                 }
+                onFocus={() => setRemarkFocused(true)}
+                onBlur={() => setRemarkFocused(false)}
                 placeholder="如：一起上菜、忌口等（选填）"
-                className="mt-2 w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[13.5px]"
-                style={{ width: "100%", height: "64px" }}
+                placeholderClass="c-textarea-placeholder"
+                className={`mt-2 w-full rounded-xl border bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[28rpx] ${
+                  remarkFocused ? "border-[var(--c-primary)]" : "border-transparent"
+                }`}
+                style={{ width: "100%", minHeight: "128rpx" }}
               />
             </View>
 
             <Button
               variant="outline"
-              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-2.5 text-[12.5px] font-medium text-muted-foreground shadow-sm"
+              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-2.5 text-[26rpx] font-medium text-muted-foreground shadow-sm"
               onClick={() => setClearConfirmOpen(true)}
             >
               清空购物车
@@ -518,18 +541,18 @@ export default function CartPage() {
 
       {/* 底部提交栏 */}
       {cart && items.length > 0 ? (
-        <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 pb-5 pt-3">
+        <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 c-safe-bottom pt-3">
           <View className="mb-2 flex items-end justify-between px-1">
-            <Text className="text-[12.5px] text-[var(--c-muted)]">
+            <Text className="text-[26rpx] text-[var(--c-muted)]">
               共 {cart.itemCount} 件{unavailableItems.length > 0 ? " · 含不可点菜品" : ""}
             </Text>
-            <Text className="text-[19px] font-bold text-[var(--c-primary)]">
+            <Text className="text-[38rpx] font-bold text-[var(--c-primary)]">
               合计 {formatMoney(cart.totalAmount)}
             </Text>
           </View>
           <Button
             variant={showSubmitDisabled ? "secondary" : "default"}
-            className="h-auto w-full py-3.5 text-[15px] shadow-lg"
+            className="h-auto w-full py-3.5 text-[30rpx] shadow-lg"
             disabled={showSubmitDisabled}
             onClick={() => {
               if (!showSubmitDisabled) openSubmitConfirm();
@@ -555,40 +578,40 @@ export default function CartPage() {
         <View className="px-5 pb-6 pt-3">
           {payNotice ? (
             <View className="mb-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-              <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
+              <Text className="text-[26rpx] leading-relaxed text-amber-800">{payNotice}</Text>
             </View>
           ) : null}
-          <Text className="block text-[12.5px] leading-relaxed text-[var(--c-muted)]">
+          <Text className="block text-[26rpx] leading-relaxed text-[var(--c-muted)]">
             将提交全桌共享购物车中的全部菜品，同桌伙伴会同步看到这笔订单。
           </Text>
           {unavailableItems.length > 0 ? (
             <View className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5">
-              <Text className="text-[12px] leading-relaxed text-red-700">
+              <Text className="text-[24rpx] leading-relaxed text-red-700">
                 有菜品刚变为不可点（{unavailableItems.map((item) => item.goodsName).join("、")}
                 ），请先返回购物车移除后再提交。
               </Text>
             </View>
           ) : null}
-          <ScrollView scrollY className="mt-3 max-h-[220px] rounded-2xl bg-[var(--c-surface-2)] p-3">
+          <ScrollView scrollY className="mt-3 max-h-[440rpx] rounded-2xl bg-[var(--c-surface-2)] p-3">
             <View className="flex flex-col gap-2">
               {items.map((item) => (
                 <View key={item.id} className="flex items-start justify-between gap-3">
                   <View className="min-w-0 flex-1">
-                    <Text className="block truncate text-[13px] font-medium">
+                    <Text className="block truncate text-[26rpx] font-medium">
                       {item.goodsName} × {item.quantity}
                     </Text>
                     {cartItemSummary(item) ? (
-                      <Text className="mt-0.5 block truncate text-[11px] text-[var(--c-muted)]">
+                      <Text className="mt-0.5 block truncate text-[24rpx] text-[var(--c-muted)]">
                         {cartItemSummary(item)}
                       </Text>
                     ) : null}
                     {item.remark ? (
-                      <Text className="mt-0.5 block truncate text-[11px] text-[var(--c-muted)]">
+                      <Text className="mt-0.5 block truncate text-[24rpx] text-[var(--c-muted)]">
                         备注：{item.remark}
                       </Text>
                     ) : null}
                   </View>
-                  <Text className="shrink-0 text-[13px] font-semibold">
+                  <Text className="shrink-0 text-[26rpx] font-semibold">
                     {formatMoney(item.lineAmount)}
                   </Text>
                 </View>
@@ -596,26 +619,26 @@ export default function CartPage() {
             </View>
           </ScrollView>
           <View className="mt-3 flex items-center justify-between px-1">
-            <Text className="text-[12.5px] text-[var(--c-muted)]">共 {cart?.itemCount ?? 0} 件</Text>
-            <Text className="text-[17px] font-bold text-[var(--c-primary)]">
+            <Text className="text-[26rpx] text-[var(--c-muted)]">共 {cart?.itemCount ?? 0} 件</Text>
+            <Text className="text-[34rpx] font-bold text-[var(--c-primary)]">
               合计 {formatMoney(cart?.totalAmount ?? 0)}
             </Text>
           </View>
           {orderRemark.trim() ? (
-            <Text className="mt-2 block px-1 text-[12px] text-[var(--c-muted)]">
+            <Text className="mt-2 block px-1 text-[24rpx] text-[var(--c-muted)]">
               整单备注：{orderRemark.trim()}
             </Text>
           ) : null}
           <View className="mt-5 grid grid-cols-2 gap-2.5">
             <Button
               variant="secondary"
-              className="h-auto w-full py-3 text-[14px] font-medium"
+              className="h-auto w-full py-3 text-[28rpx] font-medium"
               onClick={() => setSubmitConfirmOpen(false)}
             >
               再检查一下
             </Button>
             <Button
-              className="h-auto w-full py-3 text-[14px] shadow-md"
+              className="h-auto w-full py-3 text-[28rpx] shadow-md"
               disabled={showSubmitDisabled}
               onClick={() => {
                 if (!showSubmitDisabled) void submit();
@@ -634,21 +657,21 @@ export default function CartPage() {
         onClose={() => setClearConfirmOpen(false)}
       >
         <View className="px-5 pb-6 pt-3">
-          <Text className="block text-[13.5px] leading-relaxed text-[var(--c-muted)]">
+          <Text className="block text-[28rpx] leading-relaxed text-[var(--c-muted)]">
             将移除同桌共享购物车里的全部 {items.length} 种菜品（共 {cart?.itemCount ?? 0}{" "}
             件），同行的伙伴也会同步看到清空结果。
           </Text>
           <View className="mt-5 grid grid-cols-2 gap-2.5">
             <Button
               variant="secondary"
-              className="h-auto w-full py-3 text-[14px] font-medium"
+              className="h-auto w-full py-3 text-[28rpx] font-medium"
               onClick={() => setClearConfirmOpen(false)}
             >
               取消
             </Button>
             <Button
               variant="destructive"
-              className="h-auto w-full py-3 text-[14px] shadow-md"
+              className="h-auto w-full py-3 text-[28rpx] shadow-md"
               loading={clearing}
               disabled={clearing}
               onClick={() => {

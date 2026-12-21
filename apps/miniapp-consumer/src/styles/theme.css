@@ -6,6 +6,7 @@
 page {
   background: #fff7f2;
   color: #2a1e1a;
+  font-variant-numeric: tabular-nums;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
 }
 
@@ -14,7 +15,7 @@ page {
   --c-surface: #ffffff;
   --c-surface-2: #fbf3ed;
   --c-text: #2a1e1a;
-  --c-muted: #8c7b72;
+  --c-muted: #7d6d65;
   --c-primary: #c8452d;
   --c-primary-weak: #fce8e2;
   --c-on-primary: #ffffff;
@@ -22,7 +23,7 @@ page {
   --c-border: rgba(42, 30, 26, 0.08);
   --c-hero-from: #f6d8c8;
   --c-hero-to: #fff3e9;
-  --c-shadow: 0 8px 24px rgba(80, 40, 20, 0.08);
+  --c-shadow: 0 16rpx 48rpx rgba(80, 40, 20, 0.08);
 }
 
 .theme-tea {
@@ -30,7 +31,7 @@ page {
   --c-surface: #fffdf8;
   --c-surface-2: #f0eadc;
   --c-text: #1f2c27;
-  --c-muted: #77837d;
+  --c-muted: #626b66;
   --c-primary: #1c564b;
   --c-primary-weak: #e2eee9;
   --c-on-primary: #fdf8ec;
@@ -38,7 +39,7 @@ page {
   --c-border: rgba(31, 44, 39, 0.09);
   --c-hero-from: #d9e8e0;
   --c-hero-to: #f5f1e8;
-  --c-shadow: 0 8px 24px rgba(28, 86, 75, 0.09);
+  --c-shadow: 0 16rpx 48rpx rgba(28, 86, 75, 0.09);
 }
 
 .theme-coffee {
@@ -46,7 +47,7 @@ page {
   --c-surface: #ffffff;
   --c-surface-2: #eee9de;
   --c-text: #1e2922;
-  --c-muted: #6f7c74;
+  --c-muted: #616c65;
   --c-primary: #0b6b4b;
   --c-primary-weak: #e1efe8;
   --c-on-primary: #ffffff;
@@ -54,7 +55,7 @@ page {
   --c-border: rgba(30, 41, 34, 0.09);
   --c-hero-from: #dbe9e1;
   --c-hero-to: #f4f1ea;
-  --c-shadow: 0 8px 24px rgba(11, 107, 75, 0.09);
+  --c-shadow: 0 16rpx 48rpx rgba(11, 107, 75, 0.09);
 }
 
 .theme-bistro {
@@ -62,7 +63,7 @@ page {
   --c-surface: #ffffff;
   --c-surface-2: #efebe5;
   --c-text: #24211e;
-  --c-muted: #7a736c;
+  --c-muted: #6f6962;
   --c-primary: #2b2b2b;
   --c-primary-weak: #ecebe8;
   --c-on-primary: #ffffff;
@@ -70,7 +71,7 @@ page {
   --c-border: rgba(36, 33, 30, 0.09);
   --c-hero-from: #f0e2d5;
   --c-hero-to: #faf7f2;
-  --c-shadow: 0 8px 24px rgba(36, 33, 30, 0.08);
+  --c-shadow: 0 16rpx 48rpx rgba(36, 33, 30, 0.08);
 }
 
 .theme-bbq {
@@ -78,7 +79,7 @@ page {
   --c-surface: #fffdf9;
   --c-surface-2: #f0e6d8;
   --c-text: #2a211b;
-  --c-muted: #8a7a6d;
+  --c-muted: #73655a;
   --c-primary: #9a3e1f;
   --c-primary-weak: #f6e3d8;
   --c-on-primary: #ffffff;
@@ -86,7 +87,7 @@ page {
   --c-border: rgba(42, 33, 27, 0.09);
   --c-hero-from: #edd3b8;
   --c-hero-to: #f8f1e8;
-  --c-shadow: 0 8px 24px rgba(90, 45, 20, 0.09);
+  --c-shadow: 0 16rpx 48rpx rgba(90, 45, 20, 0.09);
 }
 
 .theme-hotpot {
@@ -94,7 +95,7 @@ page {
   --c-surface: #ffffff;
   --c-surface-2: #f9e8e3;
   --c-text: #2d1b18;
-  --c-muted: #94736d;
+  --c-muted: #81645f;
   --c-primary: #b42318;
   --c-primary-weak: #fde4e0;
   --c-on-primary: #ffffff;
@@ -102,19 +103,19 @@ page {
   --c-border: rgba(45, 27, 24, 0.09);
   --c-hero-from: #f7cabf;
   --c-hero-to: #fff0eb;
-  --c-shadow: 0 8px 24px rgba(180, 35, 24, 0.09);
+  --c-shadow: 0 16rpx 48rpx rgba(180, 35, 24, 0.09);
 }
 
 /* 卡片、胶囊按钮等复用的语义类（页面里只写结构与 Tailwind 布局） */
 .c-card {
   background: var(--c-surface);
-  border-radius: 20px;
+  border-radius: 40rpx;
   box-shadow: var(--c-shadow);
 }
 
 .c-glass-header {
   background: var(--c-bg);
-  box-shadow: 0 1px 0 var(--c-border);
+  box-shadow: 0 2rpx 0 var(--c-border);
 }
 
 .c-press {
@@ -170,7 +171,7 @@ page {
   --secondary: #fbf3ed;
   --secondary-foreground: #2a1e1a;
   --muted: #fbf3ed;
-  --muted-foreground: #8c7b72;
+  --muted-foreground: #7d6d65;
   --accent: #fce8e2;
   --accent-foreground: #c8452d;
   --popover: #ffffff;
@@ -193,4 +194,144 @@ label,
 scroll-view,
 image {
   border-color: var(--border);
+}
+
+/* 底部安全区：固定底栏在 iPhone 全面屏上避开 Home Indicator */
+.c-safe-bottom {
+  padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
+}
+
+/* 小于 44px 的图标按钮扩大点击热区（视觉尺寸不变） */
+.c-hit {
+  position: relative;
+}
+.c-hit::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 88rpx;
+  height: 88rpx;
+  transform: translate(-50%, -50%);
+}
+
+/* 小程序 Textarea 占位文案样式（原生 placeholder-class） */
+.c-textarea-placeholder {
+  color: var(--c-muted);
+  font-size: 28rpx;
+  line-height: 1.5;
+}
+.c-input-placeholder {
+  color: var(--c-muted);
+  font-size: 32rpx;
+}
+
+/* 统一线性图标：纯 CSS 绘制，继承 currentColor 与字号，避免混用字符/emoji */
+.glyph-icon {
+  position: relative;
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  vertical-align: middle;
+  color: inherit;
+}
+.glyph-icon::before,
+.glyph-icon::after {
+  content: "";
+  position: absolute;
+  box-sizing: border-box;
+}
+.glyph-close::before,
+.glyph-close::after {
+  top: 50%;
+  left: 50%;
+  width: 0.86em;
+  height: 0.12em;
+  border-radius: 0.06em;
+  background-color: currentColor;
+}
+.glyph-close::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.glyph-close::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+.glyph-chevron-right::before {
+  top: 50%;
+  left: 50%;
+  width: 0.44em;
+  height: 0.44em;
+  border-top: 0.12em solid currentColor;
+  border-right: 0.12em solid currentColor;
+  transform: translate(-60%, -50%) rotate(45deg);
+}
+.glyph-chevron-left::before {
+  top: 50%;
+  left: 50%;
+  width: 0.44em;
+  height: 0.44em;
+  border-bottom: 0.12em solid currentColor;
+  border-left: 0.12em solid currentColor;
+  transform: translate(-40%, -50%) rotate(45deg);
+}
+.glyph-search::before {
+  top: 0.06em;
+  left: 0.06em;
+  width: 0.64em;
+  height: 0.64em;
+  border: 0.12em solid currentColor;
+  border-radius: 50%;
+}
+.glyph-search::after {
+  right: 0.08em;
+  bottom: 0.14em;
+  width: 0.34em;
+  height: 0.12em;
+  border-radius: 0.06em;
+  background-color: currentColor;
+  transform: rotate(45deg);
+  transform-origin: center;
+}
+.glyph-refresh::before {
+  inset: 0.1em;
+  border: 0.12em solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.glyph-refresh::after {
+  top: 0.02em;
+  right: 0.06em;
+  width: 0;
+  height: 0;
+  border-left: 0.15em solid transparent;
+  border-right: 0.15em solid transparent;
+  border-bottom: 0.22em solid currentColor;
+  transform: rotate(42deg);
+}
+.glyph-bag::before {
+  left: 0.16em;
+  bottom: 0.08em;
+  width: 0.68em;
+  height: 0.58em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.12em;
+}
+.glyph-bag::after {
+  top: 0.08em;
+  left: 0.32em;
+  width: 0.36em;
+  height: 0.3em;
+  border: 0.12em solid currentColor;
+  border-bottom-color: transparent;
+  border-radius: 0.2em 0.2em 0 0;
+}
+.glyph-scan::before {
+  top: 0.18em;
+  left: 0.18em;
+  width: 0.24em;
+  height: 0.24em;
+  border-radius: 0.04em;
+  background-color: currentColor;
+  box-shadow: 0.4em 0 0 currentColor, 0 0.4em 0 currentColor, 0.4em 0.4em 0 currentColor;
 }

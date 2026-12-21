@@ -135,9 +135,14 @@ function onDragCancel(): void {
           >
             <div class="h-1.5 w-11 rounded-full bg-black/20" />
           </div>
-          <div v-if="title" class="flex items-center justify-between px-5 pt-1">
-            <h3 class="text-[17px] font-semibold">{{ title }}</h3>
-            <button class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface-2)]" aria-label="关闭" @click="close">
+          <div class="flex min-h-11 items-center justify-between gap-3 px-5 pt-1">
+            <h3 v-if="title" class="min-w-0 truncate text-[17px] font-semibold">{{ title }}</h3>
+            <span v-else />
+            <button
+              class="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface-2)]"
+              aria-label="关闭"
+              @click="close"
+            >
               <AppIcon name="close" :size="18" />
             </button>
           </div>

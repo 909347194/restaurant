@@ -28,13 +28,15 @@ const describe = computed(() => {
 <template>
   <!-- 聚餐模板：大图卡片，突出菜品视觉 -->
   <article v-if="variant === 'tile'" class="card overflow-hidden" :class="{ 'opacity-70': !item.orderable }">
-    <div class="relative h-[124px] w-full overflow-hidden bg-[var(--c-primary-weak)]">
+    <div class="relative h-[112px] w-full overflow-hidden bg-[var(--c-primary-weak)]">
       <img v-if="item.imageUrl" :src="item.imageUrl" :alt="item.name" class="h-full w-full object-cover" loading="lazy" />
       <div
         v-else
-        class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--c-primary-weak)] to-[var(--c-surface-2)] text-[40px] font-bold text-[var(--c-primary)]/70"
+        class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--c-primary-weak)] to-[var(--c-surface-2)]"
       >
-        {{ item.name.slice(0, 1) }}
+        <span class="flex h-12 w-12 items-center justify-center rounded-full bg-white/55 text-[22px] font-bold text-[var(--c-primary)]">
+          {{ item.name.slice(0, 1) }}
+        </span>
       </div>
       <div
         v-if="item.soldOut"
@@ -45,15 +47,15 @@ const describe = computed(() => {
     </div>
     <div class="flex items-end justify-between gap-2 p-3">
       <div class="min-w-0 flex-1">
-        <h3 class="truncate text-[14.5px] font-semibold leading-snug">{{ item.name }}</h3>
-        <p v-if="item.description" class="mt-1 line-clamp-1 text-[11.5px] text-[var(--c-muted)]">
+        <h3 class="truncate text-[15px] font-semibold leading-snug">{{ item.name }}</h3>
+        <p v-if="item.description" class="mt-1 line-clamp-1 text-[12px] text-[var(--c-muted)]">
           {{ item.description }}
         </p>
         <p class="mt-1.5 text-[15px] font-bold text-[var(--c-primary)]">
           {{ formatMoney(menuItemFromPrice(item)) }}
-          <span v-if="item.skus.length > 1" class="text-[10.5px] font-normal text-[var(--c-muted)]">起</span>
+          <span v-if="item.skus.length > 1" class="text-[12px] font-normal text-[var(--c-muted)]">起</span>
         </p>
-        <p v-if="describe" class="mt-0.5 truncate text-[10px] text-[var(--c-muted)]">{{ describe }}</p>
+        <p v-if="describe" class="mt-0.5 truncate text-[12px] text-[var(--c-muted)]">{{ describe }}</p>
       </div>
       <button
         v-if="item.orderable"
@@ -67,7 +69,7 @@ const describe = computed(() => {
       </button>
       <span
         v-else
-        class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2 py-1 text-[10px] font-medium text-[var(--c-muted)]"
+        class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2 py-1 text-[12px] font-medium text-[var(--c-muted)]"
       >
         {{ item.soldOut ? '已售罄' : item.orderableReason || '暂不可点' }}
       </span>
@@ -105,9 +107,9 @@ const describe = computed(() => {
         <div class="min-w-0">
           <p class="text-[16px] font-bold text-[var(--c-primary)]">
             {{ formatMoney(menuItemFromPrice(item)) }}
-            <span v-if="item.skus.length > 1" class="text-[11px] font-normal text-[var(--c-muted)]">起</span>
+            <span v-if="item.skus.length > 1" class="text-[12px] font-normal text-[var(--c-muted)]">起</span>
           </p>
-          <p v-if="describe" class="mt-0.5 truncate text-[10.5px] text-[var(--c-muted)]">
+          <p v-if="describe" class="mt-0.5 truncate text-[12px] text-[var(--c-muted)]">
             {{ describe }}
           </p>
         </div>
@@ -123,7 +125,7 @@ const describe = computed(() => {
         </button>
         <span
           v-else
-          class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--c-muted)]"
+          class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-2.5 py-1 text-[12px] font-medium text-[var(--c-muted)]"
         >
           {{ item.soldOut ? '已售罄' : item.orderableReason || '暂不可点' }}
         </span>

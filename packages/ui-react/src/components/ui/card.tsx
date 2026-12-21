@@ -15,7 +15,7 @@ function withText(children: ReactNode) {
 }
 
 export function Card({ className, ...props }: ViewProps) {
-  return <View {...props} className={cn("rounded-[20px] border border-border bg-card text-card-foreground shadow-sm", className)} />;
+  return <View {...props} className={cn("rounded-[40rpx] border border-border bg-card text-card-foreground shadow-sm", className)} />;
 }
 
 export function CardHeader({ className, ...props }: ViewProps) {
@@ -24,7 +24,7 @@ export function CardHeader({ className, ...props }: ViewProps) {
 
 export function CardTitle({ className, children, ...props }: ViewProps) {
   return (
-    <View {...props} className={cn("text-[16px] font-semibold leading-snug text-card-foreground", className)}>
+    <View {...props} className={cn("text-[32rpx] font-semibold leading-snug text-card-foreground", className)}>
       {withText(children)}
     </View>
   );
@@ -32,7 +32,7 @@ export function CardTitle({ className, children, ...props }: ViewProps) {
 
 export function CardDescription({ className, children, ...props }: ViewProps) {
   return (
-    <View {...props} className={cn("text-[12px] leading-relaxed text-muted-foreground", className)}>
+    <View {...props} className={cn("text-[24rpx] leading-relaxed text-muted-foreground", className)}>
       {withText(children)}
     </View>
   );

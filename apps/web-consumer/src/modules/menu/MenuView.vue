@@ -39,7 +39,7 @@ const sheetSubmitting = ref(false)
 /** 加购幂等键重试缓存：网络超时但服务端已落库时，同配置重试复用 opId，避免重复累加数量 */
 const failedAddOps = new Map<string, string>()
 const announcementDismissed = ref(
-  sessionStorage.getItem(`consumer_announcement:${sessionId}`) === '1',
+  localStorage.getItem(`consumer_announcement:${sessionId}`) === '1',
 )
 
 const menu = computed(() => menuQuery.data.value ?? null)
@@ -76,7 +76,7 @@ function scrollToCategory(id: string): void {
   }
   const target = sectionRefs.get(id)
   if (target) {
-    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - 128)
+    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - 160)
     window.scrollTo({ top, behavior: 'smooth' })
   }
 }
@@ -89,7 +89,7 @@ function updateActiveCategoryFromScroll(): void {
     if (activeCategory.value !== 'all') activeCategory.value = 'all'
     return
   }
-  const threshold = 138
+  const threshold = 170
   let current = 'all'
   for (const group of groups.value) {
     const el = sectionRefs.get(group.id)
@@ -146,7 +146,7 @@ watch(menu, (next) => {
 
 function dismissAnnouncement(): void {
   announcementDismissed.value = true
-  sessionStorage.setItem(`consumer_announcement:${sessionId}`, '1')
+  localStorage.setItem(`consumer_announcement:${sessionId}`, '1')
 }
 
 function setCartCache(next: ConsumerCart): void {
@@ -276,11 +276,11 @@ function goOrders(): void {
     <!-- 公告 -->
     <div
       v-if="session?.settings.announcement && !announcementDismissed"
-      class="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]"
+      class="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--c-primary)]"
     >
       <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
-      <p class="flex-1">{{ session.settings.announcement }}</p>
-      <button class="press shrink-0 opacity-60" aria-label="关闭公告" @click="dismissAnnouncement">
+      <p class="line-clamp-2 flex-1">{{ session.settings.announcement }}</p>
+      <button class="press hit-area shrink-0" aria-label="关闭公告" @click="dismissAnnouncement">
         <AppIcon name="close" :size="15" />
       </button>
     </div>
@@ -300,7 +300,7 @@ function goOrders(): void {
         <span class="block text-[13px] font-semibold">
           已下单 {{ session.orders.length }} 轮 · 最新：{{ customerOrderStatusLabel(session.orders[session.orders.length - 1]!, session.settings.orderTiming) }}
         </span>
-        <span class="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
+        <span class="mt-0.5 block text-[12px] text-[var(--c-muted)]">
           待付 {{ formatMoney(session.totals.unpaidAmount) }} · 查看本桌订单
         </span>
       </span>
@@ -359,17 +359,17 @@ function goOrders(): void {
         </span>
         <div class="min-w-0">
           <p class="truncate text-[15px] font-bold">{{ storeHeroTitle || template.bannerTitle }}</p>
-          <p class="mt-0.5 text-[11.5px] opacity-80">左侧选分类，右侧看菜品 · 同桌购物车实时同步</p>
+          <p class="mt-0.5 text-[12px]">左侧选分类，右侧看菜品 · 同桌购物车实时同步</p>
         </div>
       </div>
 
       <!-- 聚餐模板：左侧分类栏 + 大图菜品卡 -->
       <div v-if="isGroupTemplate" class="flex items-start gap-2.5 px-3 pt-3">
         <nav
-          class="no-scrollbar sticky top-[calc(60px+env(safe-area-inset-top))] z-20 flex max-h-[calc(100dvh-150px)] w-[74px] shrink-0 flex-col gap-1.5 overflow-y-auto"
+          class="no-scrollbar sticky top-[var(--consumer-header-height)] z-20 flex max-h-[calc(100dvh-150px)] w-[84px] shrink-0 flex-col gap-1.5 overflow-y-auto"
         >
           <button
-            class="press shrink-0 rounded-2xl px-2 py-2.5 text-[12px] font-medium leading-tight"
+            class="press line-clamp-2 shrink-0 break-words rounded-2xl px-2 py-2.5 text-[13px] font-medium leading-[1.35]"
             :aria-pressed="activeCategory === 'all'"
             :class="
               activeCategory === 'all'
@@ -383,7 +383,7 @@ function goOrders(): void {
           <button
             v-for="group in groups"
             :key="group.id"
-            class="press shrink-0 rounded-2xl px-2 py-2.5 text-[12px] font-medium leading-tight"
+            class="press line-clamp-2 shrink-0 break-words rounded-2xl px-2 py-2.5 text-[13px] font-medium leading-[1.35]"
             :aria-pressed="activeCategory === group.id"
             :class="
               activeCategory === group.id
@@ -400,7 +400,7 @@ function goOrders(): void {
           <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
             <div class="mb-2 flex items-center gap-2 px-0.5">
               <h2 class="text-[15px] font-bold">{{ group.name }}</h2>
-              <span class="text-[11px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
+              <span class="text-[12px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
             </div>
             <div class="space-y-2.5">
               <MenuItemCard
@@ -414,7 +414,7 @@ function goOrders(): void {
               />
             </div>
           </section>
-          <p class="pb-4 text-center text-[11px] text-[var(--c-muted)]/70">
+          <p class="pb-4 text-center text-[12px] text-[var(--c-muted)]">
             菜品价格以提交订单时为准 · 如有疑问请联系服务员
           </p>
         </div>
@@ -422,7 +422,7 @@ function goOrders(): void {
 
       <!-- 快捷点单：横向分类锚点 + 横向图文卡 -->
       <template v-else>
-        <nav class="no-scrollbar glass-header sticky top-[calc(60px+env(safe-area-inset-top))] z-20 mt-2 flex gap-2 overflow-x-auto px-4 py-2.5">
+        <nav class="no-scrollbar glass-header sticky top-[var(--consumer-header-height)] z-20 mt-2 flex gap-2 overflow-x-auto px-4 py-2.5">
           <button
             class="press shrink-0 rounded-full px-7 py-2 text-[13px] font-medium"
             :aria-pressed="activeCategory === 'all'"
@@ -455,7 +455,7 @@ function goOrders(): void {
           <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
             <div class="mb-2.5 flex items-center gap-2 px-1">
               <h2 class="text-[16px] font-bold">{{ group.name }}</h2>
-              <span class="text-[11.5px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
+              <span class="text-[12px] text-[var(--c-muted)]">{{ group.items.length }} 道</span>
             </div>
             <div class="space-y-2.5">
               <MenuItemCard
@@ -470,7 +470,7 @@ function goOrders(): void {
             </div>
           </section>
 
-          <p class="pb-4 text-center text-[11.5px] text-[var(--c-muted)]/70">
+          <p class="pb-4 text-center text-[12px] text-[var(--c-muted)]">
             菜品价格以提交订单时为准 · 如有疑问请联系服务员
           </p>
         </div>
@@ -492,13 +492,13 @@ function goOrders(): void {
             <span class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)]">
               <AppIcon name="bag" :size="21" />
             </span>
-            <span class="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-accent)] px-1 text-[10px] font-bold text-white">
+            <span class="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--c-accent)] px-1 text-[12px] font-bold text-white">
               {{ displayCart.itemCount }}
             </span>
           </div>
           <div class="min-w-0 flex-1 text-left">
             <p class="text-[16px] font-bold leading-none">{{ formatMoney(displayCart.totalAmount) }}</p>
-            <p class="mt-1 truncate text-[11px] text-[var(--c-muted)]">
+            <p class="mt-1 truncate text-[12px] text-[var(--c-muted)]">
               <template v-if="displayCart.hasUnavailable">有菜品售罄，请到购物车调整</template>
               <template v-else-if="!canOrder">{{ cartDisabledReason }}</template>
               <template v-else>同桌共享购物车 · {{ displayCart.itemCount }} 件</template>
@@ -516,11 +516,10 @@ function goOrders(): void {
             <AppIcon name="chevron-right" :size="15" />
           </span>
         </button>
-        <div
-          v-else
-          class="flex items-center justify-center rounded-full bg-[var(--c-surface)]/95 px-4 py-3 text-[12px] text-[var(--c-muted)] shadow-lg ring-1 ring-black/5 backdrop-blur"
-        >
-          {{ canOrder ? '选好菜品后，点击「去购物车」提交订单' : cartDisabledReason }}
+        <div v-else class="flex justify-center">
+          <p class="rounded-full bg-[var(--c-bg)]/85 px-3 py-1.5 text-[12px] text-[var(--c-muted)] backdrop-blur">
+            {{ canOrder ? '选好菜品后，点击「去购物车」提交订单' : cartDisabledReason }}
+          </p>
         </div>
       </div>
     </div>

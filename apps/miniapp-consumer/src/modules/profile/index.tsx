@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isCredentialExpired } from "@restaurant/consumer-core";
 import { Button } from "@restaurant/ui-react";
 
+import { GlyphIcon } from "@/shared/ui/glyph-icon";
 import defaultAvatar from "@/assets/avatar-default.png";
 
 import { PLATFORM_TEXT } from "@/shared/config/env";
@@ -96,10 +97,10 @@ export default function ProfilePage() {
             />
           )}
           <View className="min-w-0 flex-1">
-            <Text className="block truncate text-[19px] font-bold">
+            <Text className="block truncate text-[38rpx] font-bold">
               {validMember?.nickname || PLATFORM_TEXT.defaultUserName}
             </Text>
-            <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+            <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
               {validMember ? "已登录 · 可查看跨桌历史订单" : "游客模式 · 无需登录即可扫码点单"}
             </Text>
           </View>
@@ -107,7 +108,7 @@ export default function ProfilePage() {
             <Button
               variant="secondary"
               size="sm"
-              className="h-auto shrink-0 px-3.5 py-2 text-[12px] font-medium text-muted-foreground"
+              className="h-auto shrink-0 px-3.5 py-2 text-[24rpx] font-medium text-muted-foreground"
               loading={busy === "logout"}
               onClick={handleLogout}
             >
@@ -116,7 +117,7 @@ export default function ProfilePage() {
           ) : (
             <Button
               size="sm"
-              className="h-auto shrink-0 px-4 py-2 text-[12.5px]"
+              className="h-auto shrink-0 px-4 py-2 text-[26rpx]"
               loading={busy === "login"}
               onClick={handleLogin}
             >
@@ -128,15 +129,15 @@ export default function ProfilePage() {
 
       {/* 当前桌会话 */}
       <View className="mt-4 px-4">
-        <Text className="mb-2 block px-1 text-[14px] font-bold">当前桌台</Text>
+        <Text className="mb-2 block px-1 text-[28rpx] font-bold">当前桌台</Text>
         {hasCurrentSession ? (
           <View className="c-card p-4">
             <View className="flex items-center justify-between gap-3">
               <View className="min-w-0 flex-1">
-                <Text className="block truncate text-[15px] font-semibold">
+                <Text className="block truncate text-[30rpx] font-semibold">
                   {session ? session.store.name : "已连接本桌会话"}
                 </Text>
-                <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+                <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
                   {session
                     ? `${session.tableName}${session.zone ? ` · ${session.zone}` : ""} · ${session.partySize} 人`
                     : "可继续点单或查看本桌订单"}
@@ -145,7 +146,7 @@ export default function ProfilePage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-auto shrink-0 border-0 bg-[var(--c-primary-weak)] px-3 py-1.5 text-[12px] text-[var(--c-primary)]"
+                className="h-auto shrink-0 border-0 bg-[var(--c-primary-weak)] px-3 py-1.5 text-[24rpx] text-[var(--c-primary)]"
                 onClick={() =>
                   void Taro.navigateTo({
                     url: `/modules/menu/index?sessionId=${currentSessionId}`,
@@ -159,7 +160,7 @@ export default function ProfilePage() {
               <Button
                 variant="secondary"
                 size="sm"
-                className="h-auto flex-1 py-2.5 text-[13px] font-medium"
+                className="h-auto flex-1 py-2.5 text-[26rpx] font-medium"
                 onClick={() =>
                   void Taro.navigateTo({
                     url: `/modules/cart/index?sessionId=${currentSessionId}`,
@@ -171,7 +172,7 @@ export default function ProfilePage() {
               <Button
                 variant="secondary"
                 size="sm"
-                className="h-auto flex-1 py-2.5 text-[13px] font-medium"
+                className="h-auto flex-1 py-2.5 text-[26rpx] font-medium"
                 onClick={() =>
                   void Taro.navigateTo({
                     url: `/modules/orders/index?sessionId=${currentSessionId}`,
@@ -185,14 +186,14 @@ export default function ProfilePage() {
         ) : (
           <View className="c-card flex items-center justify-between gap-3 p-4">
             <View className="min-w-0 flex-1">
-              <Text className="block text-[14px] font-semibold">尚未连接桌台</Text>
-              <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+              <Text className="block text-[28rpx] font-semibold">尚未连接桌台</Text>
+              <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
                 到店后扫描桌上二维码即可开始点单
               </Text>
             </View>
             <Button
               size="sm"
-              className="h-auto shrink-0 px-4 py-2 text-[12.5px]"
+              className="h-auto shrink-0 px-4 py-2 text-[26rpx]"
               onClick={() => void Taro.navigateTo({ url: "/modules/scan/index" })}
             >
               去扫码
@@ -209,17 +210,17 @@ export default function ProfilePage() {
             onClick={handleHistory}
           >
             <View className="flex items-center gap-2.5">
-              <View className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--c-primary-weak)] text-[13px] font-bold text-[var(--c-primary)]">
+              <View className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--c-primary-weak)] text-[26rpx] font-bold text-[var(--c-primary)]">
                 <Text>单</Text>
               </View>
               <View>
-                <Text className="block text-[14px] font-medium">我的订单</Text>
-                <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
+                <Text className="block text-[28rpx] font-medium">我的订单</Text>
+                <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                   {validMember ? "查看跨桌历史订单" : PLATFORM_TEXT.profileHistoryHint}
                 </Text>
               </View>
             </View>
-            <Text className="text-[15px] text-[var(--c-muted)]">›</Text>
+            <GlyphIcon name="chevron-right" className="text-[30rpx] text-[var(--c-muted)]" />
           </View>
 
           <View className="mx-4 h-px bg-[var(--c-border)]" />
@@ -229,17 +230,17 @@ export default function ProfilePage() {
             onClick={() => void Taro.navigateTo({ url: "/modules/scan/index" })}
           >
             <View className="flex items-center gap-2.5">
-              <View className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--c-primary-weak)] text-[14px] font-bold text-[var(--c-primary)]">
-                <Text>⌗</Text>
+              <View className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--c-primary-weak)] text-[28rpx] font-bold text-[var(--c-primary)]">
+                <GlyphIcon name="scan" />
               </View>
               <View>
-                <Text className="block text-[14px] font-medium">扫码点单</Text>
-                <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
+                <Text className="block text-[28rpx] font-medium">扫码点单</Text>
+                <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                   扫描桌台二维码开始点餐
                 </Text>
               </View>
             </View>
-            <Text className="text-[15px] text-[var(--c-muted)]">›</Text>
+            <GlyphIcon name="chevron-right" className="text-[30rpx] text-[var(--c-muted)]" />
           </View>
 
           <View className="mx-4 h-px bg-[var(--c-border)]" />
@@ -249,22 +250,22 @@ export default function ProfilePage() {
             onClick={handleClearGuest}
           >
             <View className="flex items-center gap-2.5">
-              <View className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--c-surface-2)] text-[13px] font-bold text-[var(--c-muted)]">
+              <View className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--c-surface-2)] text-[26rpx] font-bold text-[var(--c-muted)]">
                 <Text>清</Text>
               </View>
               <View>
-                <Text className="block text-[14px] font-medium">清除本地游客数据</Text>
-                <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
+                <Text className="block text-[28rpx] font-medium">清除本地游客数据</Text>
+                <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                   清除本机保存的桌台凭证与缓存
                 </Text>
               </View>
             </View>
-            <Text className="text-[15px] text-[var(--c-muted)]">›</Text>
+            <GlyphIcon name="chevron-right" className="text-[30rpx] text-[var(--c-muted)]" />
           </View>
         </View>
       </View>
 
-      <Text className="mt-6 block px-6 text-center text-[11px] leading-relaxed text-[var(--c-muted)]">
+      <Text className="mt-6 block px-6 text-center text-[24rpx] leading-relaxed text-[var(--c-muted)]">
         本小程序仅提供扫码点单与订单查看，不提供会员折扣、积分或储值功能；如需帮助请联系门店服务员。
       </Text>
     </PageRoot>

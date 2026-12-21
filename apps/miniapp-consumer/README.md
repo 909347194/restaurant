@@ -109,6 +109,14 @@ apps/miniapp-consumer
 - 还需在 `mini.compile.include` 纳入 `packages/shared/src` 与 `packages/consumer-core/src`，否则 webpack 会把共享包的 `.ts` 当普通 JS 解析报 `ModuleParseError`。
 - `@restaurant/shared` 已提供 `/constants` 纯常量子入口；小程序与 `consumer-core`/H5 运行时只从 `@restaurant/shared/constants` 导入，schema/zod 仅用于类型推导（编译后擦除），小程序 `vendors.js` 由 133KB 降至 76KB、`common.js` 由 104KB 降至 54KB，产物中不再包含 zod。
 
+
+## 样式单位与图标约定
+
+- 小程序 `designWidth: 750` 且开启 `pxtransform`：标准 Tailwind spacing 由 weapp-tailwindcss 的 `rem2rpx` 输出 `--spacing: 8rpx`，但 Tailwind 任意 `px` 类会被 1:1 转成 `rpx`（在 375 宽屏缩水一半）。**禁止写 `text-[14px]` 这类任意 px 类**；需要任意值时按 2 倍写 `rpx`（如 `text-[28rpx]`），`calc()` 内的 px 同样要换算。
+- 固定底栏统一用 `.c-safe-bottom`（`calc(40rpx + env(safe-area-inset-bottom))`），不要只写 `pb-*`。
+- 小程序线性图标统一用 `src/shared/ui/glyph-icon.tsx`（`.glyph-*` 纯 CSS 绘制，继承 `currentColor` 和字号），不要混用 `⌗`、`↻`、`袋` 等字符或 emoji。
+- 触控热区：共享 `Button size="icon"` 与 `QuantityStepper` 已带 `.c-hit`（88rpx 伪元素热区），自定义小按钮可加 `c-hit`/`c-press`；输入框字号用 `32rpx` 并通过 `placeholderClass="c-input-placeholder"` / `c-textarea-placeholder` 统一样式。
+
 ## 当前状态
 
 - ✅ 工程目录、Taro 4 webpack5、Tailwind CSS 4 + weapp-tailwindcss、平台适配层、zustand 壳层 store
@@ -120,4 +128,5 @@ apps/miniapp-consumer
 - ✅ M5 组件与视觉资源：全部交互组件迁移 `@restaurant/ui-react`；Tab 图标与默认头像资源就绪
 - ✅ 顾客端 P0/P1 体验优化（与 H5 同源）：默认 2 人开台且可同桌改人数；同桌购物车/订单/人数实时协同轻提示与「我加的/同桌加的」归属；提交前全桌确认单；`ON_PAY` 持续付款引导与顾客状态映射；呼叫服务员（落库 + 桌面提醒 + 30 秒去重）；最小埋点（扫码/看菜单/加购/提交/呼叫/改人数）。未来项：在线支付适配器契约、外带/自取、订单菜品归属、等待时间、门店短公告、员工 ACK 等见预留文档
 - ✅ 多端预留：支付宝/抖音平台插件与构建脚本就绪，`build:alipay` / `build:tt` / `build:weapp` 均通过；登录/扫码/存储/主题/实时适配器统一基于 Taro 跨端 API，平台文案与渠道由 `TARO_ENV` 映射
+- ✅ 顾客端 UI/交互审查修复：小程序任意 px→2x rpx、安全区、H5 输入 16px、对比度/等宽数字、两行会话头、触控热区、弹层关闭、搜索清空、人数校验、Textarea 与 `GlyphIcon` 图标体系；详细记录见 `docs/design/2026-12-21-顾客端P0P1体验优化与预留.md` §五
 - ⏳ 待下一阶段：6 套主题视觉走查、隐私合规/合法域名配置、真机与开发者工具联调验收；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与 request/socket 合法域名

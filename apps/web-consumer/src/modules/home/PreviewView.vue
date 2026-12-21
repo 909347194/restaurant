@@ -81,7 +81,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="min-h-[100dvh] bg-[var(--c-bg)] pb-24">
     <!-- 预览提示条 -->
-    <div class="flex items-center justify-between bg-[var(--c-text)] px-4 py-2 text-[11px] font-medium text-[var(--c-bg)]">
+    <div class="flex items-center justify-between bg-[var(--c-text)] px-4 py-2 text-[12px] font-medium text-[var(--c-bg)]">
       <span class="inline-flex items-center gap-1.5">
         <AppIcon name="eye" :size="13" />
         门店风格预览
@@ -141,10 +141,10 @@ onBeforeUnmount(() => {
                   {{ preview.heroTitle || '欢迎光临，扫码点单' }}
                 </p>
                 <div class="mt-2 flex flex-wrap gap-1.5">
-                  <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
+                  <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[12px] font-medium">
                     {{ CONSUMER_THEME_PRESET_LABELS[preview.themePreset] }}
                   </span>
-                  <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
+                  <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[12px] font-medium">
                     {{ CONSUMER_TEMPLATE_LABELS[preview.templateKey] }}
                   </span>
                 </div>
@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-if="preview.announcement" class="mt-4 px-4">
-        <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]">
+        <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--c-primary)]">
           <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
           <p>{{ preview.announcement }}</p>
         </div>
@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
           </span>
           <div class="min-w-0">
             <p class="truncate text-[15px] font-bold">{{ preview.heroTitle || '多人聚餐 · 同桌共享购物车' }}</p>
-            <p class="mt-0.5 text-[11.5px] opacity-80">左侧选分类，右侧看菜品 · 同桌购物车实时同步</p>
+            <p class="mt-0.5 text-[12px] opacity-80">左侧选分类，右侧看菜品 · 同桌购物车实时同步</p>
           </div>
         </div>
 
@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
           <div class="min-w-0 flex-1 space-y-2.5">
             <div class="flex items-center gap-2 px-0.5">
               <h2 class="text-[15px] font-bold">招牌推荐</h2>
-              <span class="text-[11px] text-[var(--c-muted)]">3 道</span>
+              <span class="text-[12px] text-[var(--c-muted)]">3 道</span>
             </div>
             <article v-for="item in sampleItems" :key="item.name" class="card overflow-hidden">
               <div class="relative flex h-[124px] items-center justify-center bg-gradient-to-br" :class="item.tone">
@@ -191,8 +191,8 @@ onBeforeUnmount(() => {
               </div>
               <div class="flex items-end justify-between gap-2 p-3">
                 <div class="min-w-0">
-                  <h3 class="truncate text-[14.5px] font-semibold">{{ item.name }}</h3>
-                  <p class="mt-1 truncate text-[11.5px] text-[var(--c-muted)]">{{ item.desc }}</p>
+                  <h3 class="truncate text-[15px] font-semibold">{{ item.name }}</h3>
+                  <p class="mt-1 truncate text-[12px] text-[var(--c-muted)]">{{ item.desc }}</p>
                   <p class="mt-1.5 text-[15px] font-bold text-[var(--c-primary)]">{{ item.price }}</p>
                 </div>
                 <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md">
@@ -215,7 +215,7 @@ onBeforeUnmount(() => {
         <section class="mt-3 space-y-2.5 px-4">
           <div class="mb-2 flex items-center gap-2 px-1">
             <h2 class="text-[16px] font-bold">招牌推荐</h2>
-            <span class="text-[11.5px] text-[var(--c-muted)]">3 道</span>
+            <span class="text-[12px] text-[var(--c-muted)]">3 道</span>
           </div>
           <article v-for="item in sampleItems" :key="item.name" class="card flex gap-3 p-3">
             <div class="flex h-[88px] w-[88px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br" :class="item.tone">
@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
         </section>
       </template>
 
-      <p class="mt-5 pb-4 text-center text-[11.5px] text-[var(--c-muted)]/70">
+      <p class="mt-5 pb-4 text-center text-[12px] text-[var(--c-muted)]/70">
         示例菜品仅用于预览门店视觉与布局 · 实际菜单以门店上架商品为准
       </p>
     </template>
@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
         </span>
         <div class="min-w-0 flex-1">
           <p class="text-[16px] font-bold leading-none">¥0.00</p>
-          <p class="mt-1 truncate text-[11px] text-[var(--c-muted)]">同桌共享购物车 · 0 件</p>
+          <p class="mt-1 truncate text-[12px] text-[var(--c-muted)]">同桌共享购物车 · 0 件</p>
         </div>
         <span class="flex h-11 shrink-0 items-center rounded-full bg-[var(--c-surface-2)] px-5 text-[14px] font-semibold text-[var(--c-muted)]">
           去购物车

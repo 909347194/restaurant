@@ -101,8 +101,8 @@ export default function HistoryPage() {
   return (
     <PageRoot theme="CLASSIC" className="pb-10">
       <View className="px-4 pt-5">
-        <Text className="block text-[22px] font-bold">我的订单</Text>
-        <Text className="mt-1 block text-[13px] text-[var(--c-muted)]">
+        <Text className="block text-[44rpx] font-bold">我的订单</Text>
+        <Text className="mt-1 block text-[26rpx] text-[var(--c-muted)]">
           {`按订单轮次倒序展示，${PLATFORM_TEXT.historyListHint}`}
         </Text>
       </View>
@@ -147,17 +147,17 @@ export default function HistoryPage() {
               <View key={order.orderId} className="c-card p-4">
                 <View className="flex items-start justify-between gap-3">
                   <View className="min-w-0 flex-1">
-                    <Text className="block truncate text-[15px] font-semibold">
+                    <Text className="block truncate text-[30rpx] font-semibold">
                       {order.storeName}
                     </Text>
-                    <Text className="mt-1 block text-[12px] text-[var(--c-muted)]">
+                    <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">
                       {order.tableNo ? `${order.tableNo} · ` : ""}
                       {formatDateTime(order.createdAt)}
                     </Text>
                   </View>
                   <Badge
                     variant="secondary"
-                    className={`shrink-0 px-2.5 py-1 text-[11px] font-medium ${
+                    className={`shrink-0 px-2.5 py-1 text-[24rpx] font-medium ${
                       STATUS_STYLE[order.status] ?? "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
                     }`}
                   >
@@ -166,25 +166,25 @@ export default function HistoryPage() {
                 </View>
 
                 <View className="mt-3 rounded-2xl bg-[var(--c-surface-2)] px-3 py-2.5">
-                  <Text className="block text-[12.5px] leading-relaxed text-[var(--c-text)]">
+                  <Text className="block text-[26rpx] leading-relaxed text-[var(--c-text)]">
                     {orderItemsSummary(order.items, order.itemCount)}
                   </Text>
                 </View>
 
                 <View className="mt-3 flex items-end justify-between">
-                  <Text className="text-[11px] text-[var(--c-muted)]">
+                  <Text className="text-[24rpx] text-[var(--c-muted)]">
                     订单号 {order.orderNo}
                   </Text>
                   <View className="text-right">
-                    <Text className="block text-[15px] font-bold">
+                    <Text className="block text-[30rpx] font-bold">
                       {formatMoney(order.netAmount)}
                     </Text>
                     {order.unpaidAmount > 0 && order.status !== "CANCELLED" ? (
-                      <Text className="mt-0.5 block text-[11px] text-amber-700">
+                      <Text className="mt-0.5 block text-[24rpx] text-amber-700">
                         待付 {formatMoney(order.unpaidAmount)}
                       </Text>
                     ) : order.paidAmount > 0 ? (
-                      <Text className="mt-0.5 block text-[11px] text-emerald-700">
+                      <Text className="mt-0.5 block text-[24rpx] text-emerald-700">
                         已付 {formatMoney(order.paidAmount)}
                       </Text>
                     ) : null}
@@ -197,7 +197,7 @@ export default function HistoryPage() {
           {ordersQuery.hasNextPage ? (
             <Button
               variant="outline"
-              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[13px] font-medium shadow-sm"
+              className="mt-4 h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[26rpx] font-medium shadow-sm"
               loading={ordersQuery.isFetchingNextPage}
               onClick={() => {
                 if (!ordersQuery.isFetchingNextPage) void ordersQuery.fetchNextPage();
@@ -206,7 +206,7 @@ export default function HistoryPage() {
               {ordersQuery.isFetchingNextPage ? "加载中…" : "加载更多"}
             </Button>
           ) : (
-            <Text className="mt-4 block text-center text-[11px] text-[var(--c-muted)]">
+            <Text className="mt-4 block text-center text-[24rpx] text-[var(--c-muted)]">
               已显示全部订单
             </Text>
           )}

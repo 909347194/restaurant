@@ -187,22 +187,22 @@ export default function OrdersPage() {
       {/* 汇总卡片 */}
       <View className="px-4 pt-4">
         <View
-          className="relative overflow-hidden rounded-[26px] p-5"
+          className="relative overflow-hidden rounded-[52rpx] p-5"
           style={{ background: "linear-gradient(150deg, var(--c-hero-from), var(--c-hero-to))" }}
         >
           <View className="flex items-center justify-between">
-            <Text className="text-[12px] font-medium opacity-70">
+            <Text className="text-[24rpx] font-medium opacity-70">
               {session.tableName} 桌 · {session.partySize} 人
             </Text>
-            <Text className="rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-semibold">
+            <Text className="rounded-full bg-white/60 px-2.5 py-0.5 text-[24rpx] font-semibold">
               {sessionStatusLabel(session.status)}
             </Text>
           </View>
-          <Text className="mt-3 block text-[12px] opacity-70">本桌合计（净额）</Text>
-          <Text className="mt-0.5 block text-[32px] font-bold leading-tight tracking-tight">
+          <Text className="mt-3 block text-[24rpx] opacity-70">本桌合计（净额）</Text>
+          <Text className="mt-0.5 block text-[64rpx] font-bold leading-tight tracking-tight">
             {formatMoney(session.totals.netAmount)}
           </Text>
-          <View className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px]">
+          <View className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[26rpx]">
             <Text>
               已付 <Text className="font-bold">{formatMoney(session.totals.paidAmount)}</Text>
             </Text>
@@ -219,24 +219,24 @@ export default function OrdersPage() {
 
         {payNotice ? (
           <View className="mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-            <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
+            <Text className="text-[26rpx] leading-relaxed text-amber-800">{payNotice}</Text>
           </View>
         ) : null}
 
         <View className="mt-3 grid grid-cols-3 gap-2.5">
           <View className="c-card flex flex-col items-center px-3 py-3">
-            <Text className="text-[19px] font-bold">{orders.length}</Text>
-            <Text className="mt-0.5 text-[11px] text-[var(--c-muted)]">已下单轮次</Text>
+            <Text className="text-[38rpx] font-bold">{orders.length}</Text>
+            <Text className="mt-0.5 text-[24rpx] text-[var(--c-muted)]">已下单轮次</Text>
           </View>
           <View className="c-card flex flex-col items-center px-3 py-3">
-            <Text className="text-[19px] font-bold">
+            <Text className="text-[38rpx] font-bold">
               {statusCounts.active + statusCounts.preparing}
             </Text>
-            <Text className="mt-0.5 text-[11px] text-[var(--c-muted)]">待制作 / 制作中</Text>
+            <Text className="mt-0.5 text-[24rpx] text-[var(--c-muted)]">待制作 / 制作中</Text>
           </View>
           <View className="c-card flex flex-col items-center px-3 py-3">
-            <Text className="text-[19px] font-bold">{statusCounts.done}</Text>
-            <Text className="mt-0.5 text-[11px] text-[var(--c-muted)]">已完成</Text>
+            <Text className="text-[38rpx] font-bold">{statusCounts.done}</Text>
+            <Text className="mt-0.5 text-[24rpx] text-[var(--c-muted)]">已完成</Text>
           </View>
         </View>
       </View>
@@ -244,11 +244,11 @@ export default function OrdersPage() {
       {/* 订单轮次 */}
       <View className="mt-5 px-4">
         <View className="mb-3 flex items-center justify-between px-1">
-          <Text className="text-[16px] font-bold">订单明细</Text>
+          <Text className="text-[32rpx] font-bold">订单明细</Text>
           <Button
             variant="outline"
             size="sm"
-            className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[12px] font-medium text-muted-foreground shadow-sm"
+            className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[24rpx] font-medium text-muted-foreground shadow-sm"
             disabled={refreshing}
             onClick={() => {
               if (!refreshing) void refresh();
@@ -260,14 +260,14 @@ export default function OrdersPage() {
 
         {orders.length === 0 ? (
           <View className="c-card flex flex-col items-center px-6 py-12 text-center">
-            <View className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[22px] font-bold text-[var(--c-muted)]">
+            <View className="flex h-14 w-14 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[44rpx] font-bold text-[var(--c-muted)]">
               <Text>单</Text>
             </View>
-            <Text className="mt-3 block text-[15px] font-semibold">还没有下单</Text>
-            <Text className="mt-1 block text-[13px] text-[var(--c-muted)]">
+            <Text className="mt-3 block text-[30rpx] font-semibold">还没有下单</Text>
+            <Text className="mt-1 block text-[26rpx] text-[var(--c-muted)]">
               选好菜品并提交后，订单会显示在这里
             </Text>
-            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[14px]" onClick={goMenu}>
+            <Button size="sm" className="mt-5 h-auto px-6 py-2.5 text-[28rpx]" onClick={goMenu}>
               去点菜
             </Button>
           </View>
@@ -280,18 +280,18 @@ export default function OrdersPage() {
               >
                 <View className="flex items-center justify-between border-b border-[var(--c-border)] px-4 py-3">
                   <View className="flex items-center gap-2">
-                    <Text className="text-[14px] font-bold">第 {order.roundNo} 轮</Text>
+                    <Text className="text-[28rpx] font-bold">第 {order.roundNo} 轮</Text>
                     {order.isAddOn ? (
-                      <Text className="rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[10px] font-medium text-[var(--c-primary)]">
+                      <Text className="rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[24rpx] font-medium text-[var(--c-primary)]">
                         加菜
                       </Text>
                     ) : null}
-                    <Text className="text-[11.5px] text-[var(--c-muted)]">
+                    <Text className="text-[24rpx] text-[var(--c-muted)]">
                       {timeText(order.createdAt)}
                     </Text>
                   </View>
                   <Text
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                    className={`rounded-full px-2.5 py-1 text-[24rpx] font-semibold ${
                       STATUS_STYLE[order.status] ?? "bg-gray-100 text-gray-600"
                     }`}
                   >
@@ -308,24 +308,24 @@ export default function OrdersPage() {
                       <View key={item.id} className="flex items-start justify-between gap-3">
                         <View className="min-w-0 flex-1">
                           <Text
-                            className={`block text-[14px] font-medium ${
+                            className={`block text-[28rpx] font-medium ${
                               item.effectiveQuantity === 0 ? "line-through opacity-50" : ""
                             }`}
                           >
                             {item.goodsName}
                           </Text>
                           {optionText ? (
-                            <Text className="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
+                            <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                               {optionText}
                             </Text>
                           ) : null}
                           {item.remark ? (
-                            <Text className="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
+                            <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                               备注：{item.remark}
                             </Text>
                           ) : null}
                           {item.voidedQuantity > 0 ? (
-                            <Text className="mt-0.5 inline-block rounded bg-red-50 px-1.5 py-0.5 text-[10.5px] text-red-600">
+                            <Text className="mt-0.5 inline-block rounded bg-red-50 px-1.5 py-0.5 text-[24rpx] text-red-600">
                               {item.effectiveQuantity === 0
                                 ? "已退整行"
                                 : `已退 ${item.voidedQuantity} 份`}
@@ -333,12 +333,12 @@ export default function OrdersPage() {
                           ) : null}
                         </View>
                         <View className="shrink-0 text-right">
-                          <Text className="block text-[13.5px] font-semibold">
+                          <Text className="block text-[28rpx] font-semibold">
                             {item.effectiveQuantity > 0
                               ? formatMoney(item.effectiveAmount)
                               : "¥0.00"}
                           </Text>
-                          <Text className="mt-0.5 block text-[11px] text-[var(--c-muted)]">
+                          <Text className="mt-0.5 block text-[24rpx] text-[var(--c-muted)]">
                             {item.effectiveQuantity > 0
                               ? `×${item.effectiveQuantity}`
                               : "已退"}
@@ -354,7 +354,7 @@ export default function OrdersPage() {
                       {order.adjustments.map((adj, index) => (
                         <View
                           key={index}
-                          className="flex items-center justify-between text-[12px] text-red-600"
+                          className="flex items-center justify-between text-[24rpx] text-red-600"
                         >
                           <Text>{adjustmentLabel(adj.type)}</Text>
                           <Text>-{formatMoney(adj.amount)}</Text>
@@ -366,7 +366,7 @@ export default function OrdersPage() {
 
                 {orderPaymentHint(order, session.settings.orderTiming) ? (
                   <View className="border-t border-amber-100 bg-amber-50 px-4 py-2">
-                    <Text className="text-[12px] font-medium text-amber-800">
+                    <Text className="text-[24rpx] font-medium text-amber-800">
                       {orderPaymentHint(order, session.settings.orderTiming)}
                     </Text>
                   </View>
@@ -374,33 +374,33 @@ export default function OrdersPage() {
 
                 <View className="flex items-center justify-between border-t border-[var(--c-border)] bg-[var(--c-surface-2)] px-4 py-2.5">
                   <View className="min-w-0 flex-1 pr-2">
-                    <Text className="block truncate text-[12px] text-[var(--c-muted)]">
+                    <Text className="block truncate text-[24rpx] text-[var(--c-muted)]">
                       订单号 {order.orderNo.slice(-12)}
                     </Text>
                     {order.remark ? (
-                      <Text className="mt-0.5 block truncate text-[12px] text-[var(--c-muted)]">
+                      <Text className="mt-0.5 block truncate text-[24rpx] text-[var(--c-muted)]">
                         备注：{order.remark}
                       </Text>
                     ) : null}
                   </View>
                   <View className="shrink-0 text-right">
                     {order.status === "CANCELLED" ? (
-                      <Text className="text-[12px] text-[var(--c-muted)]">已取消</Text>
+                      <Text className="text-[24rpx] text-[var(--c-muted)]">已取消</Text>
                     ) : order.paidAmount > 0 && order.unpaidAmount <= 0 ? (
                       <>
-                        <Text className="text-[12.5px] font-semibold">
+                        <Text className="text-[26rpx] font-semibold">
                           {formatMoney(order.netAmount)}
                         </Text>
-                        <Text className="ml-1 text-[12px] text-[var(--c-muted)]">
+                        <Text className="ml-1 text-[24rpx] text-[var(--c-muted)]">
                           已付{order.paymentMethod ? ` · ${paymentLabel(order.paymentMethod)}` : ""}
                         </Text>
                       </>
                     ) : (
                       <>
-                        <Text className="text-[12.5px] font-semibold">
+                        <Text className="text-[26rpx] font-semibold">
                           {formatMoney(order.netAmount)}
                         </Text>
-                        <Text className="ml-1 text-[12px] text-amber-600">
+                        <Text className="ml-1 text-[24rpx] text-amber-600">
                           {orderPaymentHint(order, session.settings.orderTiming)
                             ? "待前台付款"
                             : "待收款"}
@@ -415,18 +415,18 @@ export default function OrdersPage() {
         )}
 
         <View className="mt-4 rounded-2xl bg-[var(--c-surface-2)] px-4 py-3">
-          <Text className="text-[12px] leading-relaxed text-[var(--c-muted)]">
+          <Text className="text-[24rpx] leading-relaxed text-[var(--c-muted)]">
             请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。
           </Text>
         </View>
       </View>
 
       {/* 底部操作 */}
-      <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 pb-5 pt-3">
+      <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 c-safe-bottom pt-3">
         <View className="flex gap-2.5">
           <Button
             variant="outline"
-            className="h-auto shrink-0 border-0 bg-[var(--c-surface)] px-4 py-3.5 text-[13px] font-semibold text-[var(--c-primary)] shadow-sm"
+            className="h-auto shrink-0 border-0 bg-[var(--c-surface)] px-4 py-3.5 text-[26rpx] font-semibold text-[var(--c-primary)] shadow-sm"
             disabled={callingStaff}
             onClick={() => {
               if (!callingStaff) void callStaff();
@@ -435,13 +435,13 @@ export default function OrdersPage() {
             {callingStaff ? "呼叫中…" : "呼叫服务员"}
           </Button>
           {orderable ? (
-            <Button className="h-auto flex-1 py-3.5 text-[15px] shadow-lg" onClick={goMenu}>
+            <Button className="h-auto flex-1 py-3.5 text-[30rpx] shadow-lg" onClick={goMenu}>
               继续加菜
             </Button>
           ) : (
             <Button
               variant="secondary"
-              className="h-auto flex-1 py-3.5 text-[14px] font-semibold"
+              className="h-auto flex-1 py-3.5 text-[28rpx] font-semibold"
               disabled={refreshing}
               onClick={() => {
                 if (!refreshing) void refresh();

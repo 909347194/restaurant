@@ -15,6 +15,7 @@ import type {
 
 import { Button, Input } from "@restaurant/ui-react";
 
+import { GlyphIcon } from "@/shared/ui/glyph-icon";
 import { isScanCancelError, scanAdapter } from "@/platform/scan";
 import { themeAdapter } from "@/platform/theme";
 
@@ -74,6 +75,8 @@ export default function ScanPage() {
     return value;
   })();
   const effectivePartySize = useCustomParty ? customPartyNumber : partySize;
+  const customPartyInvalid =
+    useCustomParty && customParty.trim() !== "" && customPartyNumber === null;
 
   const applyStoreTheme = useCallback((store: ConsumerStorePublic) => {
     const primary = store.accentColor ?? themeColor(store.themePreset);
@@ -191,61 +194,61 @@ export default function ScanPage() {
         <Button
           variant="secondary"
           size="icon"
-          className="h-9 w-9 bg-[var(--c-surface)] text-[17px] shadow-sm"
+          className="h-9 w-9 bg-[var(--c-surface)] text-[34rpx] shadow-sm"
           onClick={goHome}
         >
-          ‹
+          <GlyphIcon name="chevron-left" />
         </Button>
-        <Text className="text-[15px] font-semibold">扫码点单</Text>
+        <Text className="text-[30rpx] font-semibold">扫码点单</Text>
         <View className="h-9 w-9" />
       </View>
 
       {showGuide ? (
         <View className="flex flex-1 flex-col items-center justify-center text-center">
-          <View className="flex h-28 w-28 items-center justify-center rounded-[32px] bg-[var(--c-primary-weak)] text-[44px] text-[var(--c-primary)]">
-            <Text>⌗</Text>
+          <View className="flex h-28 w-28 items-center justify-center rounded-[64rpx] bg-[var(--c-primary-weak)] text-[88rpx] text-[var(--c-primary)]">
+            <GlyphIcon name="scan" />
           </View>
-          <Text className="mt-6 text-[21px] font-bold">
+          <Text className="mt-6 text-[42rpx] font-bold">
             {expired ? "页面已过期" : "请扫描桌台二维码"}
           </Text>
-          <Text className="mt-2 max-w-[270px] text-[13.5px] leading-relaxed text-[var(--c-muted)]">
+          <Text className="mt-2 max-w-[540rpx] text-[28rpx] leading-relaxed text-[var(--c-muted)]">
             {expired
               ? "本次用餐凭证已失效，请重新扫描桌上二维码进入点单。"
               : PLATFORM_TEXT.scanHint}
           </Text>
           <Button
-            className="mt-7 h-auto w-full max-w-[280px] py-3.5 text-[15px] shadow-lg"
+            className="mt-7 h-auto w-full max-w-[560rpx] py-3.5 text-[30rpx] shadow-lg"
             onClick={() => void handleScan()}
           >
             扫桌台二维码
           </Button>
           <Button
             variant="outline"
-            className="mt-3 h-auto w-full max-w-[280px] border-0 bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm"
+            className="mt-3 h-auto w-full max-w-[560rpx] border-0 bg-[var(--c-surface)] py-3 text-[28rpx] font-medium shadow-sm"
             onClick={goHome}
           >
             返回选择门店
           </Button>
-          <Text className="mt-4 text-[12px] text-[var(--c-muted)]">遇到问题请联系门店服务员</Text>
+          <Text className="mt-4 text-[24rpx] text-[var(--c-muted)]">遇到问题请联系门店服务员</Text>
         </View>
       ) : stage === "resolving" || stage === "idle" ? (
         <View className="flex flex-1 flex-col items-center justify-center text-center">
-          <View className="flex h-20 w-20 items-center justify-center rounded-full bg-[var(--c-primary)] text-[30px] text-[var(--c-on-primary)] shadow-lg">
-            <Text>⌗</Text>
+          <View className="flex h-20 w-20 items-center justify-center rounded-full bg-[var(--c-primary)] text-[60rpx] text-[var(--c-on-primary)] shadow-lg">
+            <GlyphIcon name="scan" />
           </View>
-          <Text className="mt-6 text-[17px] font-semibold">正在识别桌台…</Text>
-          <Text className="mt-1.5 text-[13px] text-[var(--c-muted)]">马上为您打开本桌菜单</Text>
+          <Text className="mt-6 text-[34rpx] font-semibold">正在识别桌台…</Text>
+          <Text className="mt-1.5 text-[26rpx] text-[var(--c-muted)]">马上为您打开本桌菜单</Text>
         </View>
       ) : stage === "party" ? (
         <View className="flex flex-1 flex-col pt-4">
           <View className="c-card p-5">
             <View className="flex items-center gap-3">
-              <View className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--c-primary)] text-[20px] font-bold text-[var(--c-on-primary)]">
+              <View className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--c-primary)] text-[40rpx] font-bold text-[var(--c-on-primary)]">
                 <Text>{previewStore?.name.slice(0, 1) ?? "店"}</Text>
               </View>
               <View className="min-w-0">
-                <Text className="block truncate text-[17px] font-bold">{previewStore?.name}</Text>
-                <Text className="mt-0.5 block text-[12.5px] text-[var(--c-muted)]">
+                <Text className="block truncate text-[34rpx] font-bold">{previewStore?.name}</Text>
+                <Text className="mt-0.5 block text-[26rpx] text-[var(--c-muted)]">
                   {previewTable?.name ? `${previewTable.name} 桌` : "桌台"}
                   {previewTable?.zone ? ` · ${previewTable.zone}` : ""}
                   {previewTable?.capacity ? ` · 建议 ${previewTable.capacity} 人桌` : ""}
@@ -254,8 +257,8 @@ export default function ScanPage() {
             </View>
           </View>
 
-          <Text className="mt-7 block text-[20px] font-bold">请选择就餐人数</Text>
-          <Text className="mt-1.5 block text-[13px] text-[var(--c-muted)]">
+          <Text className="mt-7 block text-[40rpx] font-bold">请选择就餐人数</Text>
+          <Text className="mt-1.5 block text-[26rpx] text-[var(--c-muted)]">
             方便后厨与服务员为您准备餐具
           </Text>
 
@@ -266,7 +269,7 @@ export default function ScanPage() {
                 <Button
                   key={size}
                   variant={selected ? "default" : "outline"}
-                  className={`h-14 rounded-2xl px-0 text-[16px] font-semibold ${
+                  className={`h-14 rounded-2xl px-0 text-[32rpx] font-semibold ${
                     selected ? "shadow-md" : "border-0 bg-[var(--c-surface)] shadow-sm"
                   }`}
                   onClick={() => {
@@ -280,7 +283,7 @@ export default function ScanPage() {
             })}
             <Button
               variant={useCustomParty ? "default" : "outline"}
-              className={`col-span-4 h-12 rounded-2xl text-[14px] font-medium ${
+              className={`col-span-4 h-12 rounded-2xl text-[28rpx] font-medium ${
                 useCustomParty ? "" : "border-0 bg-[var(--c-surface)] shadow-sm"
               }`}
               onClick={() => setUseCustomParty(true)}
@@ -290,23 +293,36 @@ export default function ScanPage() {
           </View>
 
           {useCustomParty ? (
-            <View className="mt-3 flex items-center gap-3 rounded-2xl bg-[var(--c-surface)] p-3 shadow-sm">
-              <Input
-                type="number"
-                value={customParty}
-                onInput={(event) => setCustomParty(event.detail.value)}
-                placeholder="输入人数"
-                className="h-auto w-full rounded-xl border-0 bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px]"
-              />
-              <Text className="shrink-0 pr-1 text-[13px] text-[var(--c-muted)]">
-                人（最多 {TABLE_SESSION_PARTY_SIZE_MAX} 人）
+            <View className="mt-3 rounded-2xl bg-[var(--c-surface)] p-3 shadow-sm">
+              <View className="flex items-center gap-3">
+                <Input
+                  type="number"
+                  value={customParty}
+                  onInput={(event) => setCustomParty(event.detail.value)}
+                  placeholder="输入人数"
+                  placeholderClass="c-input-placeholder"
+                  className={`h-auto min-w-0 flex-1 rounded-xl border-0 bg-[var(--c-surface-2)] px-4 py-2.5 text-[32rpx] ${
+                    customPartyInvalid ? "ring-2 ring-red-300" : ""
+                  }`}
+                />
+                <Text className="shrink-0 pr-1 text-[26rpx] text-[var(--c-muted)]">
+                  人（最多 {TABLE_SESSION_PARTY_SIZE_MAX} 人）
+                </Text>
+              </View>
+              <Text
+                className={`mt-1.5 block text-[24rpx] ${
+                  customPartyInvalid ? "text-red-600" : "text-[var(--c-muted)]"
+                }`}
+              >
+                请输入 1–{TABLE_SESSION_PARTY_SIZE_MAX} 的整数
+                {customPartyInvalid ? "（不能为空、超出范围或非整数）" : ""}
               </Text>
             </View>
           ) : null}
 
-          <View className="mt-auto pt-8 pb-4">
+          <View className="mt-auto pt-8 c-safe-bottom">
             <Button
-              className="h-auto w-full py-3.5 text-[15px] shadow-lg"
+              className="h-auto w-full py-3.5 text-[30rpx] shadow-lg"
               disabled={submitting || effectivePartySize === null}
               onClick={confirmParty}
             >
@@ -316,21 +332,21 @@ export default function ScanPage() {
         </View>
       ) : (
         <View className="flex flex-1 flex-col items-center justify-center text-center">
-          <View className="flex h-20 w-20 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[30px] text-[var(--c-primary)]">
+          <View className="flex h-20 w-20 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[60rpx] text-[var(--c-primary)]">
             <Text>!</Text>
           </View>
-          <Text className="mt-5 text-[20px] font-bold">{errorTone.title}</Text>
-          <Text className="mt-2 max-w-[280px] text-[13.5px] leading-relaxed text-[var(--c-muted)]">
+          <Text className="mt-5 text-[40rpx] font-bold">{errorTone.title}</Text>
+          <Text className="mt-2 max-w-[560rpx] text-[28rpx] leading-relaxed text-[var(--c-muted)]">
             {errorMessage || errorTone.hint}
           </Text>
           {errorMessage && errorMessage !== errorTone.hint ? (
-            <Text className="mt-1 text-[12px] text-[var(--c-muted)] opacity-80">
+            <Text className="mt-1 text-[24rpx] text-[var(--c-muted)] opacity-80">
               {errorTone.hint}
             </Text>
           ) : null}
-          <View className="mt-8 flex w-full max-w-[280px] flex-col gap-2.5">
+          <View className="mt-8 flex w-full max-w-[560rpx] flex-col gap-2.5">
             <Button
-              className="h-auto w-full py-3.5 text-[15px] shadow-lg"
+              className="h-auto w-full py-3.5 text-[30rpx] shadow-lg"
               disabled={submitting}
               onClick={() => {
                 if (qrParams) void resolve(qrParams, lastPartySizeRef.current ?? CONSUMER_DEFAULT_PARTY_SIZE);
@@ -341,14 +357,14 @@ export default function ScanPage() {
             </Button>
             <Button
               variant="outline"
-              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm"
+              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[28rpx] font-medium shadow-sm"
               onClick={() => void handleScan()}
             >
               重新扫码
             </Button>
             <Button
               variant="outline"
-              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[14px] font-medium shadow-sm"
+              className="h-auto w-full border-0 bg-[var(--c-surface)] py-3 text-[28rpx] font-medium shadow-sm"
               onClick={goHome}
             >
               返回首页

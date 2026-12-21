@@ -46,6 +46,10 @@ const effectivePartySize = computed(() => {
   if (!Number.isInteger(n) || n < 1 || n > TABLE_SESSION_PARTY_SIZE_MAX) return null
   return n
 })
+const customPartyInvalid = computed(() => {
+  if (!useCustomParty.value || !customParty.value.trim()) return false
+  return effectivePartySize.value === null
+})
 
 function applyResolved(result: Extract<ConsumerQrResolveResult, { needPartySize: false }>): void {
   applyTheme(result.session.store)
@@ -142,7 +146,7 @@ onMounted(() => {
   <div class="flex min-h-[100dvh] flex-col px-5 pb-10 safe-top">
     <header class="flex h-14 items-center justify-between">
       <button
-        class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
+        class="press hit-area flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
         aria-label="返回首页"
         @click="goHome"
       >
@@ -242,17 +246,27 @@ onMounted(() => {
         </button>
       </div>
 
-      <div v-if="useCustomParty" class="mt-3 flex items-center gap-3 rounded-2xl bg-[var(--c-surface)] p-3 shadow-sm">
-        <input
-          v-model="customParty"
-          type="number"
-          inputmode="numeric"
-          min="1"
-          :max="TABLE_SESSION_PARTY_SIZE_MAX"
-          placeholder="输入人数"
-          class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px] outline-none"
-        />
-        <span class="shrink-0 pr-1 text-[13px] text-[var(--c-muted)]">人（最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人）</span>
+      <div v-if="useCustomParty" class="mt-3 rounded-2xl bg-[var(--c-surface)] p-3 shadow-sm">
+        <div class="flex items-center gap-3">
+          <input
+            v-model="customParty"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            :max="TABLE_SESSION_PARTY_SIZE_MAX"
+            placeholder="输入人数"
+            :aria-invalid="customPartyInvalid"
+            class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
+            :class="customPartyInvalid ? 'ring-2 ring-red-300' : ''"
+          />
+          <span class="shrink-0 pr-1 text-[13px] text-[var(--c-muted)]">人（最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人）</span>
+        </div>
+        <p
+          class="mt-1.5 text-[12px]"
+          :class="customPartyInvalid ? 'text-red-600' : 'text-[var(--c-muted)]'"
+        >
+          请输入 1–{{ TABLE_SESSION_PARTY_SIZE_MAX }} 的整数{{ customPartyInvalid ? '（不能为空、超出范围或非整数）' : '' }}
+        </p>
       </div>
 
       <div class="mt-auto pt-8 safe-bottom">
@@ -276,7 +290,7 @@ onMounted(() => {
       <p class="mt-2 max-w-[280px] text-[14px] leading-relaxed text-[var(--c-muted)]">
         {{ errorMessage || errorTone.hint }}
       </p>
-      <p v-if="errorMessage && errorMessage !== errorTone.hint" class="mt-1 text-[12px] text-[var(--c-muted)]/80">
+      <p v-if="errorMessage && errorMessage !== errorTone.hint" class="mt-1 text-[12px] text-[var(--c-muted)]">
         {{ errorTone.hint }}
       </p>
       <div class="mt-8 flex w-full max-w-[280px] flex-col gap-2.5">

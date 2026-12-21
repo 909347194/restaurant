@@ -101,10 +101,10 @@ onBeforeUnmount(() => {
                 {{ store.heroTitle }}
               </p>
               <div class="mt-1.5 flex flex-wrap gap-1.5">
-                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
+                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[12px] font-medium">
                   {{ CONSUMER_THEME_PRESET_LABELS[store.themePreset] }}风格
                 </span>
-                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
+                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[12px] font-medium">
                   {{ CONSUMER_TEMPLATE_LABELS[store.templateKey] }}
                 </span>
               </div>
@@ -114,14 +114,14 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-if="!store.orderingEnabled" class="mt-4 px-4">
-        <div class="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-amber-800">
+        <div class="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[13px] leading-relaxed text-amber-800">
           <AppIcon name="warning" :size="16" class="mt-0.5 shrink-0" />
           <p>本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。</p>
         </div>
       </section>
 
       <section v-if="store.announcement" class="mt-4 px-4">
-        <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]">
+        <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--c-primary)]">
           <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
           <p>{{ store.announcement }}</p>
         </div>

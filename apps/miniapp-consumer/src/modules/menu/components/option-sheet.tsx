@@ -98,23 +98,23 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
               {item.imageUrl ? (
                 <Image src={item.imageUrl} mode="aspectFill" className="h-full w-full" />
               ) : (
-                <View className="flex h-full w-full items-center justify-center text-[28px] font-bold text-[var(--c-primary)]">
+                <View className="flex h-full w-full items-center justify-center text-[56rpx] font-bold text-[var(--c-primary)]">
                   <Text>{item.name.slice(0, 1)}</Text>
                 </View>
               )}
             </View>
             <View className="min-w-0 flex-1 pt-1">
-              <Text className="block text-[19px] font-bold leading-snug">{item.name}</Text>
+              <Text className="block text-[38rpx] font-bold leading-snug">{item.name}</Text>
               {item.description ? (
-                <Text className="mt-1 block text-[12px] leading-relaxed text-[var(--c-muted)]">
+                <Text className="mt-1 block text-[24rpx] leading-relaxed text-[var(--c-muted)]">
                   {item.description}
                 </Text>
               ) : null}
               <View className="mt-2 flex items-baseline gap-1">
-                <Text className="text-[16px] font-bold text-[var(--c-primary)]">
+                <Text className="text-[32rpx] font-bold text-[var(--c-primary)]">
                   {formatMoney(unitPrice)}
                 </Text>
-                <Text className="text-[11px] text-[var(--c-muted)]">/ {item.unit}</Text>
+                <Text className="text-[24rpx] text-[var(--c-muted)]">/ {item.unit}</Text>
               </View>
             </View>
           </View>
@@ -124,8 +124,8 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             {item.skus.length > 1 ? (
               <View>
                 <View className="mb-2.5 flex items-center gap-1.5">
-                  <Text className="text-[14px] font-semibold">规格</Text>
-                  <Text className="rounded bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[10px] text-[var(--c-primary)]">
+                  <Text className="text-[28rpx] font-semibold">规格</Text>
+                  <Text className="rounded bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[24rpx] text-[var(--c-primary)]">
                     必选
                   </Text>
                 </View>
@@ -142,7 +142,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                         }`}
                         onClick={() => setSkuId(sku.id)}
                       >
-                        <Text className="text-[13px] font-medium">
+                        <Text className="text-[26rpx] font-medium">
                           {sku.name}
                           {sku.priceAdjust !== 0
                             ? ` ${sku.priceAdjust > 0 ? "+" : ""}${sku.priceAdjust}`
@@ -159,9 +159,9 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             {item.optionGroups.map((group) => (
               <View key={group.id}>
                 <View className="mb-2.5 flex items-center gap-1.5">
-                  <Text className="text-[14px] font-semibold">{group.name}</Text>
+                  <Text className="text-[28rpx] font-semibold">{group.name}</Text>
                   <Text
-                    className={`rounded px-1.5 py-0.5 text-[10px] ${
+                    className={`rounded px-1.5 py-0.5 text-[24rpx] ${
                       group.required
                         ? "bg-[var(--c-primary-weak)] text-[var(--c-primary)]"
                         : "bg-[var(--c-surface-2)] text-[var(--c-muted)]"
@@ -184,7 +184,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                         }`}
                         onClick={() => handleToggleOption(group.id, option.id)}
                       >
-                        <Text className="text-[13px] font-medium">
+                        <Text className="text-[26rpx] font-medium">
                           {option.name}
                           {option.priceAdjust !== 0
                             ? ` ${option.priceAdjust > 0 ? "+" : ""}${option.priceAdjust}`
@@ -200,8 +200,8 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
             {/* 口味备注 */}
             <View>
               <View className="mb-2 flex items-center justify-between">
-                <Text className="text-[14px] font-semibold">口味备注</Text>
-                <Text className="text-[11px] text-[var(--c-muted)]">
+                <Text className="text-[28rpx] font-semibold">口味备注</Text>
+                <Text className="text-[24rpx] text-[var(--c-muted)]">
                   {remark.length}/{CONSUMER_CART_REMARK_MAX_LENGTH}
                 </Text>
               </View>
@@ -210,14 +210,15 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                 maxlength={CONSUMER_CART_REMARK_MAX_LENGTH}
                 onInput={(event) => setRemark(event.detail.value.slice(0, CONSUMER_CART_REMARK_MAX_LENGTH))}
                 placeholder="如：少辣、不要香菜（选填）"
-                className="w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[14px]"
+                placeholderClass="c-input-placeholder"
+                className="w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[32rpx]"
               />
             </View>
 
             <View className="flex items-center justify-between pt-1">
               <View>
-                <Text className="block text-[12px] text-[var(--c-muted)]">数量</Text>
-                <Text className="mt-0.5 block text-[18px] font-bold text-[var(--c-primary)]">
+                <Text className="block text-[24rpx] text-[var(--c-muted)]">数量</Text>
+                <Text className="mt-0.5 block text-[36rpx] font-bold text-[var(--c-primary)]">
                   {formatMoney(subtotal)}
                 </Text>
               </View>
@@ -232,7 +233,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
           </View>
 
           <Button
-            className="mt-6 h-auto w-full py-3.5 text-[15px] shadow-lg"
+            className="mt-6 h-auto w-full py-3.5 text-[30rpx] shadow-lg"
             disabled={submitting || missingRequired || unavailable}
             onClick={handleSubmit}
           >
@@ -245,7 +246,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                   : `加入购物车 · ${formatMoney(subtotal)}`}
           </Button>
           {unavailable ? (
-            <Text className="mt-2 block text-center text-[12px] text-amber-700">
+            <Text className="mt-2 block text-center text-[24rpx] text-amber-700">
               {item.soldOut
                 ? "该菜品刚刚售罄，请刷新菜单后选择其他菜品"
                 : "该菜品暂不可自助下单，请联系服务员"}

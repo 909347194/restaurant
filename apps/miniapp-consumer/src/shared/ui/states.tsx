@@ -10,7 +10,7 @@ export function LoadingView({ text = "加载中…", className = "" }: LoadingVi
   return (
     <View className={`flex flex-col items-center justify-center px-4 py-16 text-center ${className}`}>
       <Spinner />
-      <Text className="mt-4 text-[13px] text-muted-foreground">{text}</Text>
+      <Text className="mt-4 text-[26rpx] text-muted-foreground">{text}</Text>
     </View>
   );
 }

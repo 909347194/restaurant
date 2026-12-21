@@ -75,7 +75,7 @@ export default function StorePreviewPage() {
         <>
           <View className="px-4 pt-4">
             <View
-              className="relative min-h-[188px] overflow-hidden rounded-[28px] p-6"
+              className="relative min-h-[376rpx] overflow-hidden rounded-[56rpx] p-6"
               style={{ background: "linear-gradient(150deg, var(--c-hero-from), var(--c-hero-to))" }}
             >
               {store.coverUrl ? (
@@ -91,25 +91,25 @@ export default function StorePreviewPage() {
                   <Image
                     src={store.logoUrl}
                     mode="aspectFill"
-                    className="h-16 w-16 shrink-0 rounded-[22px] bg-[var(--c-surface)] shadow-lg"
+                    className="h-16 w-16 shrink-0 rounded-[44rpx] bg-[var(--c-surface)] shadow-lg"
                   />
                 ) : (
-                  <View className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[22px] bg-[var(--c-primary)] text-[26px] font-bold text-[var(--c-on-primary)] shadow-lg">
+                  <View className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[44rpx] bg-[var(--c-primary)] text-[52rpx] font-bold text-[var(--c-on-primary)] shadow-lg">
                     <Text>{store.name.slice(0, 1)}</Text>
                   </View>
                 )}
                 <View className="min-w-0">
-                  <Text className="block text-[22px] font-bold leading-snug">{store.name}</Text>
+                  <Text className="block text-[44rpx] font-bold leading-snug">{store.name}</Text>
                   {store.heroTitle ? (
-                    <Text className="mt-1 block text-[13px] font-medium opacity-80">
+                    <Text className="mt-1 block text-[26rpx] font-medium opacity-80">
                       {store.heroTitle}
                     </Text>
                   ) : null}
                   <View className="mt-2 flex flex-wrap gap-1.5">
-                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[11px] font-medium">
+                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[24rpx] font-medium">
                       {CONSUMER_THEME_PRESET_LABELS[store.themePreset]}风格
                     </Badge>
-                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[11px] font-medium">
+                    <Badge variant="secondary" className="bg-white/70 px-2.5 py-0.5 text-[24rpx] font-medium">
                       {CONSUMER_TEMPLATE_LABELS[store.templateKey]}
                     </Badge>
                   </View>
@@ -120,7 +120,7 @@ export default function StorePreviewPage() {
 
           {!store.orderingEnabled ? (
             <View className="mt-4 px-4">
-              <View className="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-amber-800">
+              <View className="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[26rpx] leading-relaxed text-amber-800">
                 <Text>!</Text>
                 <Text className="flex-1">
                   本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。
@@ -131,8 +131,8 @@ export default function StorePreviewPage() {
 
           <View className="mt-4 px-4">
             <View className="c-card p-4">
-              <Text className="block text-[14px] font-semibold">门店信息</Text>
-              <View className="mt-3 flex flex-col gap-2.5 text-[13px]">
+              <Text className="block text-[28rpx] font-semibold">门店信息</Text>
+              <View className="mt-3 flex flex-col gap-2.5 text-[26rpx]">
                 <View className="flex gap-2">
                   <Text className="w-14 shrink-0 text-[var(--c-muted)]">地址</Text>
                   <Text className="flex-1">{store.address || "地址待完善"}</Text>
@@ -153,7 +153,7 @@ export default function StorePreviewPage() {
               {store.phone ? (
                 <Button
                   variant="secondary"
-                  className="mt-4 h-auto w-full py-2.5 text-[13px] font-semibold"
+                  className="mt-4 h-auto w-full py-2.5 text-[26rpx] font-semibold"
                   onClick={() => void Taro.makePhoneCall({ phoneNumber: store.phone as string })}
                 >
                   致电门店
@@ -165,10 +165,10 @@ export default function StorePreviewPage() {
           {store.announcement ? (
             <View className="mt-4 px-4">
               <View className="rounded-2xl bg-[var(--c-primary-weak)] px-4 py-3">
-                <Text className="block text-[12px] font-semibold text-[var(--c-primary)]">
+                <Text className="block text-[24rpx] font-semibold text-[var(--c-primary)]">
                   门店公告
                 </Text>
-                <Text className="mt-1 block text-[13px] leading-relaxed text-[var(--c-text)]">
+                <Text className="mt-1 block text-[26rpx] leading-relaxed text-[var(--c-text)]">
                   {store.announcement}
                 </Text>
               </View>
@@ -177,30 +177,30 @@ export default function StorePreviewPage() {
 
           <View className="mt-5 px-4">
             <View className="rounded-2xl border border-dashed border-[var(--c-border)] px-4 py-4">
-              <Text className="block text-center text-[13px] leading-relaxed text-[var(--c-muted)]">
+              <Text className="block text-center text-[26rpx] leading-relaxed text-[var(--c-muted)]">
                 到店入座后，扫描桌台上的二维码即可点单。本页仅展示门店信息，不支持远程点单或下单。
               </Text>
             </View>
           </View>
 
           {/* 底部操作条：没有桌台上下文时不能直接进入点单，只能扫码 */}
-          <View className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--c-border)] bg-[var(--c-surface)]/95 px-4 pb-5 pt-3 backdrop-blur">
+          <View className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--c-border)] bg-[var(--c-surface)]/95 px-4 c-safe-bottom pt-3 backdrop-blur">
             {store.orderingEnabled ? (
-              <Button className="h-auto w-full py-3 text-[15px]" onClick={handleScan}>
+              <Button className="h-auto w-full py-3 text-[30rpx]" onClick={handleScan}>
                 扫码点单 · 扫描桌台二维码
               </Button>
             ) : (
               <Button
                 variant="secondary"
                 disabled
-                className="h-auto w-full py-3 text-[14px] font-semibold"
+                className="h-auto w-full py-3 text-[28rpx] font-semibold"
               >
                 本店暂未开放扫码点单
               </Button>
             )}
             <Button
               variant="ghost"
-              className="mt-2 h-auto w-full py-1 text-[12px] font-normal text-muted-foreground"
+              className="mt-2 h-auto w-full py-1 text-[24rpx] font-normal text-muted-foreground"
               onClick={() => {
                 if (store.phone) void Taro.makePhoneCall({ phoneNumber: store.phone });
                 else toast("该门店暂未提供联系电话");

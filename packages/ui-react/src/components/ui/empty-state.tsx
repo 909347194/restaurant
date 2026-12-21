@@ -29,12 +29,12 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <View className={cn("flex flex-col items-center px-6 py-14 text-center", className)}>
-      <View className="flex h-16 w-16 items-center justify-center rounded-full bg-secondary text-[24px] text-muted-foreground">
+      <View className="flex h-16 w-16 items-center justify-center rounded-full bg-secondary text-[48rpx] text-muted-foreground">
         {typeof icon === "string" || typeof icon === "number" ? <Text>{icon}</Text> : icon}
       </View>
-      <Text className="mt-4 text-[16px] font-semibold text-foreground">{title}</Text>
+      <Text className="mt-4 text-[32rpx] font-semibold text-foreground">{title}</Text>
       {description ? (
-        <Text className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{description}</Text>
+        <Text className="mt-1.5 text-[26rpx] leading-relaxed text-muted-foreground">{description}</Text>
       ) : null}
       {actionLabel && onAction ? (
         <Button className="mt-6" onClick={onAction}>

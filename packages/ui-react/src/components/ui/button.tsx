@@ -6,7 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
 export const buttonVariants = cva(
-  "c-press inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-[14px] font-semibold leading-none transition-colors active:opacity-80",
+  "c-press inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-[28rpx] font-semibold leading-none transition-colors active:opacity-80",
   {
     variants: {
       variant: {
@@ -18,9 +18,9 @@ export const buttonVariants = cva(
         link: "bg-transparent text-primary underline underline-offset-4",
       },
       size: {
-        sm: "h-8 px-3.5 text-[12px]",
+        sm: "h-8 px-3.5 text-[24rpx]",
         default: "h-10 px-5",
-        lg: "h-11 px-6 text-[15px]",
+        lg: "h-11 px-6 text-[30rpx]",
         icon: "h-9 w-9 p-0",
       },
     },
@@ -55,7 +55,7 @@ export function Button({
   return (
     <View
       {...props}
-      className={cn(buttonVariants({ variant, size }), inactive && "pointer-events-none opacity-50", className)}
+      className={cn(buttonVariants({ variant, size }), size === "icon" && "c-hit", inactive && "pointer-events-none opacity-50", className)}
       onClick={(event) => {
         if (inactive) return;
         onClick?.(event);

@@ -203,7 +203,7 @@ function goMenu(): void {
       </div>
       <button
         v-if="items.length > 0"
-        class="press rounded-full px-3 py-1.5 text-[12.5px] font-medium text-[var(--c-muted)] disabled:opacity-40"
+        class="press rounded-full px-3 py-1.5 text-[13px] font-medium text-[var(--c-muted)] disabled:opacity-40"
         :disabled="clearing"
         @click="clearConfirmOpen = true"
       >
@@ -214,7 +214,7 @@ function goMenu(): void {
     <!-- 非可下单态提示 -->
     <div
       v-if="!canOrder && session"
-      class="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-amber-800"
+      class="mx-4 mt-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[13px] leading-relaxed text-amber-800"
     >
       <AppIcon name="warning" :size="16" class="mt-0.5 shrink-0" />
       <span>{{ blockReason }}</span>
@@ -223,7 +223,7 @@ function goMenu(): void {
     <div class="px-4 pt-3">
       <div
         v-if="payNotice"
-        class="mb-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-amber-800"
+        class="mb-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-amber-800"
       >
         <AppIcon name="clock" :size="16" class="mt-0.5 shrink-0" />
         <span>{{ payNotice }}</span>
@@ -286,19 +286,19 @@ function goMenu(): void {
                   <h3 class="truncate text-[15px] font-semibold">{{ item.goodsName }}</h3>
                   <span
                     v-if="item.addedBySelf === false"
-                    class="shrink-0 rounded-full bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-primary)]"
+                    class="shrink-0 rounded-full bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--c-primary)]"
                   >
                     同桌加的
                   </span>
                   <span
                     v-else-if="item.addedBySelf === true"
-                    class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-muted)]"
+                    class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--c-muted)]"
                   >
                     我加的
                   </span>
                   <span
                     v-if="!item.available"
-                    class="shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-600"
+                    class="shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[12px] font-medium text-red-600"
                   >
                     {{ item.unavailableReason || '不可点' }}
                   </span>
@@ -321,32 +321,45 @@ function goMenu(): void {
             </div>
 
             <!-- 行备注编辑 -->
-            <div v-if="editingId === item.id" class="mt-2.5 flex gap-2">
+            <div v-if="editingId === item.id" class="mt-2.5">
               <input
                 v-model="editingRemark"
                 type="text"
                 :maxlength="CONSUMER_CART_REMARK_MAX_LENGTH"
                 placeholder="口味备注（选填）"
-                class="min-w-0 flex-1 rounded-xl bg-[var(--c-surface-2)] px-3 py-2 text-[13px] outline-none"
+                class="w-full rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
                 @keyup.enter="saveRemark(item.id)"
               />
-              <button
-                class="press shrink-0 rounded-xl bg-[var(--c-primary)] px-3.5 text-[12.5px] font-semibold text-[var(--c-on-primary)]"
-                @click="saveRemark(item.id)"
-              >
-                保存
-              </button>
+              <div class="mt-1.5 flex items-center justify-between gap-2">
+                <span class="text-[12px] text-[var(--c-muted)]">
+                  {{ editingRemark.length }}/{{ CONSUMER_CART_REMARK_MAX_LENGTH }}
+                </span>
+                <div class="flex shrink-0 gap-2">
+                  <button
+                    class="press rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2 text-[13px] font-medium"
+                    @click="editingId = null"
+                  >
+                    取消
+                  </button>
+                  <button
+                    class="press rounded-xl bg-[var(--c-primary)] px-3.5 py-2 text-[13px] font-semibold text-[var(--c-on-primary)]"
+                    @click="saveRemark(item.id)"
+                  >
+                    保存
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div class="mt-3 flex items-center justify-between">
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
               <div>
                 <p class="text-[15px] font-bold text-[var(--c-primary)]">{{ formatMoney(item.lineAmount) }}</p>
-                <p class="mt-0.5 text-[11px] text-[var(--c-muted)]">单价 {{ formatMoney(item.unitPrice) }}</p>
+                <p class="mt-0.5 text-[12px] text-[var(--c-muted)]">单价 {{ formatMoney(item.unitPrice) }}</p>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="ml-auto flex shrink-0 items-center gap-2">
                 <button
                   v-if="editingId !== item.id"
-                  class="press rounded-full bg-[var(--c-surface-2)] px-2.5 py-1.5 text-[11.5px] text-[var(--c-muted)]"
+                  class="press rounded-full bg-[var(--c-surface-2)] px-2.5 py-1.5 text-[12px] text-[var(--c-muted)]"
                   @click="startEditRemark(item.id, item.remark)"
                 >
                   {{ item.remark ? '改备注' : '加备注' }}
@@ -366,8 +379,8 @@ function goMenu(): void {
         <!-- 整单备注 -->
         <div class="card mt-3 p-4">
           <div class="flex items-center justify-between">
-            <label for="order-remark" class="text-[13.5px] font-semibold">整单备注</label>
-            <span class="text-[11px] text-[var(--c-muted)]">
+            <label for="order-remark" class="text-[14px] font-semibold">整单备注</label>
+            <span class="text-[12px] text-[var(--c-muted)]">
               {{ orderRemark.length }}/{{ CONSUMER_ORDER_REMARK_MAX_LENGTH }}
             </span>
           </div>
@@ -377,7 +390,7 @@ function goMenu(): void {
             rows="2"
             :maxlength="CONSUMER_ORDER_REMARK_MAX_LENGTH"
             placeholder="如：一起上菜、忌口等（选填）"
-            class="mt-2 w-full resize-none rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[13.5px] outline-none placeholder:text-[var(--c-muted)]/70"
+            class="mt-2 w-full resize-none rounded-xl bg-[var(--c-surface-2)] px-3.5 py-2.5 text-[16px] outline-none focus:ring-2 focus:ring-[var(--c-primary)]/25"
           />
         </div>
       </template>
@@ -389,7 +402,7 @@ function goMenu(): void {
       class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 glass-header px-4 pt-3 safe-bottom"
     >
       <div class="mb-2 flex items-end justify-between px-1">
-        <span class="text-[12.5px] text-[var(--c-muted)]">
+        <span class="text-[13px] text-[var(--c-muted)]">
           共 {{ cart.itemCount }} 件
           <template v-if="unavailableItems.length > 0"> · 含不可点菜品</template>
         </span>
@@ -425,12 +438,12 @@ function goMenu(): void {
       <div class="px-5 pb-5 pt-3">
         <div
           v-if="payNotice"
-          class="mb-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-amber-800"
+          class="mb-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-amber-800"
         >
           <AppIcon name="clock" :size="16" class="mt-0.5 shrink-0" />
           <span>{{ payNotice }}</span>
         </div>
-        <p class="text-[12.5px] leading-relaxed text-[var(--c-muted)]">
+        <p class="text-[13px] leading-relaxed text-[var(--c-muted)]">
           将提交全桌共享购物车中的全部菜品，同桌伙伴会同步看到这笔订单。
         </p>
         <div
@@ -447,10 +460,10 @@ function goMenu(): void {
           >
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{{ item.goodsName }} × {{ item.quantity }}</p>
-              <p v-if="cartItemSummary(item)" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
+              <p v-if="cartItemSummary(item)" class="mt-0.5 truncate text-[12px] text-[var(--c-muted)]">
                 {{ cartItemSummary(item) }}
               </p>
-              <p v-if="item.remark" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
+              <p v-if="item.remark" class="mt-0.5 truncate text-[12px] text-[var(--c-muted)]">
                 备注：{{ item.remark }}
               </p>
             </div>
@@ -458,7 +471,7 @@ function goMenu(): void {
           </div>
         </div>
         <div class="mt-3 flex items-center justify-between px-1">
-          <span class="text-[12.5px] text-[var(--c-muted)]">共 {{ cart?.itemCount ?? 0 }} 件</span>
+          <span class="text-[13px] text-[var(--c-muted)]">共 {{ cart?.itemCount ?? 0 }} 件</span>
           <span class="text-[17px] font-bold text-[var(--c-primary)]">
             合计 {{ formatMoney(cart?.totalAmount ?? 0) }}
           </span>
@@ -488,7 +501,7 @@ function goMenu(): void {
     <!-- 清空确认：同桌共享购物车，误触会影响整桌 -->
     <BottomSheet :open="clearConfirmOpen" title="清空购物车？" @close="clearConfirmOpen = false">
       <div class="px-5 pb-5 pt-3">
-        <p class="text-[13.5px] leading-relaxed text-[var(--c-muted)]">
+        <p class="text-[14px] leading-relaxed text-[var(--c-muted)]">
           将移除同桌共享购物车里的全部 {{ items.length }} 种菜品（共 {{ cart?.itemCount ?? 0 }} 件），同行的伙伴也会同步看到清空结果。
         </p>
         <div class="mt-5 grid grid-cols-2 gap-2.5">

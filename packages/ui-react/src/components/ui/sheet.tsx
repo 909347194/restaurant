@@ -8,8 +8,8 @@ import { cn } from "../../lib/utils";
 const sheetPanelVariants = cva("overflow-hidden border-border bg-card text-card-foreground", {
   variants: {
     side: {
-      bottom: "max-h-[88vh] rounded-t-[28px] border-t",
-      right: "flex h-full w-[78vw] flex-col rounded-l-[24px] border-l",
+      bottom: "max-h-[88vh] rounded-t-[56rpx] border-t",
+      right: "flex h-full w-[78vw] flex-col rounded-l-[48rpx] border-l",
     },
   },
   defaultVariants: {
@@ -66,35 +66,43 @@ export function Sheet({
           event.stopPropagation?.();
         }}
       >
-        {title ? (
-          <SheetHeader>
-            <View className="min-w-0 flex-1">
-              {typeof title === "string" || typeof title === "number" ? (
-                <Text className="text-[16px] font-semibold text-card-foreground">{title}</Text>
+        <SheetHeader>
+          <View className="min-w-0 flex-1">
+            {title ? (
+              typeof title === "string" || typeof title === "number" ? (
+                <Text className="text-[32rpx] font-semibold text-card-foreground">{title}</Text>
               ) : (
                 title
-              )}
-              {description ? (
-                typeof description === "string" || typeof description === "number" ? (
-                  <Text className="mt-1 block text-[12px] text-muted-foreground">{description}</Text>
-                ) : (
-                  description
-                )
-              ) : null}
-            </View>
-            <View
-              className="c-press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary"
-              onClick={handleClose}
-            >
-              <Text className="text-[16px] text-muted-foreground">×</Text>
-            </View>
-          </SheetHeader>
-        ) : null}
-        <ScrollView scrollY className={cn(side === "right" ? "min-h-0 flex-1" : "max-h-[80vh]", contentClassName)}>
+              )
+            ) : null}
+            {description ? (
+              typeof description === "string" || typeof description === "number" ? (
+                <Text className="mt-1 block text-[24rpx] text-muted-foreground">{description}</Text>
+              ) : (
+                description
+              )
+            ) : null}
+          </View>
+          <View
+            className="c-press c-hit flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary"
+            aria-label="关闭"
+            onClick={handleClose}
+          >
+            <Text className="text-[32rpx] leading-none text-muted-foreground">×</Text>
+          </View>
+        </SheetHeader>
+        <ScrollView
+          scrollY
+          className={cn(
+            side === "right" ? "min-h-0 flex-1" : "max-h-[80vh]",
+            side !== "right" && !footer && "c-safe-bottom",
+            contentClassName,
+          )}
+        >
           {children}
         </ScrollView>
         {footer ? (
-          <View className="border-t border-border px-5 py-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
+          <View className="border-t border-border px-5 py-3 pb-[calc(24rpx+env(safe-area-inset-bottom))]">
             {footer}
           </View>
         ) : null}
@@ -113,7 +121,7 @@ export function SheetHeader({ className, ...props }: SheetHeaderProps) {
 
 export function SheetTitle({ className, children, ...props }: ViewProps) {
   return (
-    <View {...props} className={cn("text-[16px] font-semibold text-card-foreground", className)}>
+    <View {...props} className={cn("text-[32rpx] font-semibold text-card-foreground", className)}>
       {typeof children === "string" || typeof children === "number" ? <Text>{children}</Text> : children}
     </View>
   );
@@ -121,12 +129,12 @@ export function SheetTitle({ className, children, ...props }: ViewProps) {
 
 export function SheetDescription({ className, children, ...props }: ViewProps) {
   return (
-    <View {...props} className={cn("mt-1 text-[12px] text-muted-foreground", className)}>
+    <View {...props} className={cn("mt-1 text-[24rpx] text-muted-foreground", className)}>
       {typeof children === "string" || typeof children === "number" ? <Text>{children}</Text> : children}
     </View>
   );
 }
 
 export function SheetFooter({ className, ...props }: ViewProps) {
-  return <View {...props} className={cn("border-t border-border px-5 py-3 pb-[calc(12px+env(safe-area-inset-bottom))]", className)} />;
+  return <View {...props} className={cn("border-t border-border px-5 py-3 pb-[calc(24rpx+env(safe-area-inset-bottom))]", className)} />;
 }

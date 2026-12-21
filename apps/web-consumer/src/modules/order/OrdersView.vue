@@ -156,7 +156,7 @@ onMounted(() => {
               <span class="text-[12px] font-medium opacity-70">
                 {{ session.tableName }} 桌 · {{ session.partySize }} 人
               </span>
-              <span class="rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-semibold">
+              <span class="rounded-full bg-white/60 px-2.5 py-0.5 text-[12px] font-semibold">
                 {{ sessionStatusLabel(session.status) }}
               </span>
             </div>
@@ -164,7 +164,7 @@ onMounted(() => {
             <p class="mt-0.5 text-[32px] font-bold leading-tight tracking-tight">
               {{ formatMoney(session.totals.netAmount) }}
             </p>
-            <div class="mt-3 flex gap-4 text-[12.5px]">
+            <div class="mt-3 flex gap-4 text-[13px]">
               <span>已付 <b>{{ formatMoney(session.totals.paidAmount) }}</b></span>
               <span>待付 <b>{{ formatMoney(session.totals.unpaidAmount) }}</b></span>
               <span v-if="session.totals.adjustmentAmount > 0">
@@ -176,7 +176,7 @@ onMounted(() => {
 
         <div
           v-if="payNotice"
-          class="mt-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-amber-800"
+          class="mt-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-amber-800"
         >
           <AppIcon name="clock" :size="16" class="mt-0.5 shrink-0" />
           <span>{{ payNotice }}</span>
@@ -185,15 +185,15 @@ onMounted(() => {
         <div class="mt-3 grid grid-cols-3 gap-2.5">
           <div class="card px-3 py-3 text-center">
             <p class="text-[19px] font-bold">{{ orders.length }}</p>
-            <p class="mt-0.5 text-[11px] text-[var(--c-muted)]">已下单轮次</p>
+            <p class="mt-0.5 text-[12px] text-[var(--c-muted)]">已下单轮次</p>
           </div>
           <div class="card px-3 py-3 text-center">
             <p class="text-[19px] font-bold">{{ statusCounts.preparing + statusCounts.active }}</p>
-            <p class="mt-0.5 text-[11px] text-[var(--c-muted)]">待制作 / 制作中</p>
+            <p class="mt-0.5 text-[12px] text-[var(--c-muted)]">待制作 / 制作中</p>
           </div>
           <div class="card px-3 py-3 text-center">
             <p class="text-[19px] font-bold">{{ statusCounts.done }}</p>
-            <p class="mt-0.5 text-[11px] text-[var(--c-muted)]">已完成</p>
+            <p class="mt-0.5 text-[12px] text-[var(--c-muted)]">已完成</p>
           </div>
         </div>
       </section>
@@ -228,14 +228,14 @@ onMounted(() => {
                 <span class="text-[14px] font-bold">第 {{ order.roundNo }} 轮</span>
                 <span
                   v-if="order.isAddOn"
-                  class="rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[10px] font-medium text-[var(--c-primary)]"
+                  class="rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[12px] font-medium text-[var(--c-primary)]"
                 >
                   加菜
                 </span>
-                <span class="text-[11.5px] text-[var(--c-muted)]">{{ timeText(order.createdAt) }}</span>
+                <span class="text-[12px] text-[var(--c-muted)]">{{ timeText(order.createdAt) }}</span>
               </div>
               <span
-                class="rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                class="rounded-full px-2.5 py-1 text-[12px] font-semibold"
                 :class="statusStyle[order.status] ?? 'bg-gray-100 text-gray-600'"
               >
                 {{ customerOrderStatusLabel(order, session.settings.orderTiming) }}
@@ -248,19 +248,19 @@ onMounted(() => {
                   <p class="text-[14px] font-medium" :class="{ 'line-through opacity-50': item.effectiveQuantity === 0 }">
                     {{ item.goodsName }}
                   </p>
-                  <p v-if="item.skuName || item.optionNames.length" class="mt-0.5 text-[11.5px] text-[var(--c-muted)]">
+                  <p v-if="item.skuName || item.optionNames.length" class="mt-0.5 text-[12px] text-[var(--c-muted)]">
                     {{ [item.skuName, ...item.optionNames].filter(Boolean).join(' / ') }}
                   </p>
-                  <p v-if="item.remark" class="mt-0.5 text-[11.5px] text-[var(--c-muted)]">备注：{{ item.remark }}</p>
-                  <p v-if="item.voidedQuantity > 0" class="mt-0.5 inline-block rounded bg-red-50 px-1.5 py-0.5 text-[10.5px] text-red-600">
+                  <p v-if="item.remark" class="mt-0.5 text-[12px] text-[var(--c-muted)]">备注：{{ item.remark }}</p>
+                  <p v-if="item.voidedQuantity > 0" class="mt-0.5 inline-block rounded bg-red-50 px-1.5 py-0.5 text-[12px] text-red-600">
                     {{ item.effectiveQuantity === 0 ? '已退整行' : `已退 ${item.voidedQuantity} 份` }}
                   </p>
                 </div>
                 <div class="shrink-0 text-right">
-                  <p class="text-[13.5px] font-semibold">
+                  <p class="text-[14px] font-semibold">
                     {{ item.effectiveQuantity > 0 ? formatMoney(item.effectiveAmount) : '¥0.00' }}
                   </p>
-                  <p class="mt-0.5 text-[11px] text-[var(--c-muted)]">
+                  <p class="mt-0.5 text-[12px] text-[var(--c-muted)]">
                     {{ item.effectiveQuantity > 0 ? `×${item.effectiveQuantity}` : '已退' }}
                   </p>
                 </div>
@@ -313,7 +313,7 @@ onMounted(() => {
           <AppIcon name="info" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。</span>
           <button
-            class="press shrink-0 self-center rounded-full bg-[var(--c-surface)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--c-primary)] shadow-sm disabled:opacity-50"
+            class="press shrink-0 self-center rounded-full bg-[var(--c-surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--c-primary)] shadow-sm disabled:opacity-50"
             :disabled="callingStaff"
             @click="callStaff"
           >
