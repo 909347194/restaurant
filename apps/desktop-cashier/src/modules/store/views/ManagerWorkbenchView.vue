@@ -3,23 +3,40 @@
  * 店长工作台 · 独立窗口顶层壳。
  *
  * 不进 PosLayout、不读收银台 Pinia 会话：身份由主进程 auth:bootstrap 短期凭证注入，
- * 门店锁为设备身份门店；业务表格复用 ManagerDishView（由本壳注入 storeId 与设备 client）。
+ * 门店锁为设备身份门店；二级页签按权限码显隐（本店菜品 / 日结 / 打印 / 库存），
+ * 各页由本壳注入 storeId 与设备 client（managerHttp），不自己取会话。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { LogOut, Store } from 'lucide-vue-next'
 import { desktop } from '@/shared/bridge'
-import {
-  bootstrapManagerDevice,
-  managerDevice,
-  managerHttp,
-} from '../api/manager.adapter'
+import { bootstrapManagerDevice, managerDevice, managerHttp } from '../api/manager.adapter'
+import { MANAGER_TABS, visibleManagerTabs, type ManagerTabKey } from '../manager-tabs'
 import ManagerDishView from './ManagerDishView.vue'
 
 const ready = ref(false)
 const error = ref('')
+const activeTab = ref<ManagerTabKey | null>(null)
 
 const storeId = computed(() => managerDevice.storeId)
 const operator = computed(() => managerDevice.name || managerDevice.employeeNo)
+const tabs = computed(() => visibleManagerTabs(managerDevice.permissions))
+const activeLabel = computed(
+  () => MANAGER_TABS.find((t) => t.key === activeTab.value)?.label ?? '店长工作台',
+)
+
+function ensureActiveTab(): void {
+  if (!activeTab.value || !tabs.value.some((t) => t.key === activeTab.value)) {
+    activeTab.value = tabs.value[0]?.key ?? null
+  }
+}
+
+watch(
+  () => managerDevice.permissions.slice().join(','),
+  () => {
+    ensureActiveTab()
+  },
+  { immediate: true },
+)
 
 onMounted(async () => {
   try {
@@ -28,6 +45,7 @@ onMounted(async () => {
       error.value = result.reason ?? '身份校验失败，请重新打开窗口'
       return
     }
+    ensureActiveTab()
     ready.value = true
   } catch (err) {
     error.value = err instanceof Error ? err.message : '身份校验失败，请重新打开窗口'
@@ -43,7 +61,7 @@ onMounted(async () => {
           <Store class="size-4" />
         </span>
         <div>
-          <h1 class="text-sm font-semibold">店长工作台 · 本店菜品经营</h1>
+          <h1 class="text-sm font-semibold">店长工作台 · {{ activeLabel }}</h1>
           <p class="text-xs text-muted-foreground">
             {{ ready ? `${operator} · 门店 ${storeId}` : '正在校验店长身份…' }}
           </p>
@@ -59,6 +77,27 @@ onMounted(async () => {
       </button>
     </header>
 
+    <nav
+      v-if="ready && tabs.length > 0"
+      class="flex shrink-0 items-center gap-1 border-b bg-card px-5"
+      aria-label="店长工作台页签"
+    >
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        class="relative px-3 py-2.5 text-xs font-medium transition-colors"
+        :class="tab.key === activeTab ? 'text-primary' : 'text-muted-foreground hover:text-foreground'"
+        :aria-current="tab.key === activeTab ? 'page' : undefined"
+        @click="activeTab = tab.key"
+      >
+        {{ tab.label }}
+        <span
+          v-if="tab.key === activeTab"
+          class="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary"
+        />
+      </button>
+    </nav>
+
     <main class="min-h-0 flex-1 overflow-auto p-5">
       <div v-if="error" class="mx-auto mt-24 max-w-lg rounded-lg border border-amber-200 bg-amber-50 p-6 text-center">
         <p class="text-sm font-medium text-amber-900">无法打开店长工作台</p>
@@ -66,7 +105,10 @@ onMounted(async () => {
         <p class="mt-3 text-xs text-amber-700">请先在收银台用店长工号登录，并确认账号具备门店菜品维护权限。</p>
       </div>
       <div v-else-if="!ready" class="py-24 text-center text-sm text-muted-foreground">正在校验店长身份…</div>
-      <ManagerDishView v-else :store-id="storeId" :api-client="managerHttp" />
+      <div v-else-if="activeTab === null" class="py-24 text-center text-sm text-muted-foreground">
+        当前账号没有可用的店长工作台页签，请联系总部确认权限配置。
+      </div>
+      <ManagerDishView v-else-if="activeTab === 'dish'" :store-id="storeId" :api-client="managerHttp" />
     </main>
   </div>
 </template>
