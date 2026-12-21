@@ -4,8 +4,9 @@
  *
  * 口径（2026-12-22）：
  * - 管理端不写入、不介入考勤——本页没有补卡、复核入口；补卡与复核由店长 / 经理 / 厨师长在员工 App「考勤管理」完成；
- * - 总部职能域（超管 / 财务 / 未来总部角色）持 attendance:read 只读查看；门店管理层持 attendance:manage 也可进入（同样只读）；
- * - 数据范围由后端 resolveStoreScope 收口（财务白名单外的门店选不到也查不到）；
+ * - 总部职能域（超管 / 财务 / 未来总部角色）持 attendance:read 只读查看（财务白名单外的门店选不到也查不到）；
+ *   门店管理层持 attendance:manage 也可进入，同样只读；
+ * - 数据范围由后端 resolveStoreScope 收口；
  * - 单店型页面：门店取顶栏「当前门店」上下文（requireStore），在顶栏或本页切店，其他运营页一并跟随。
  */
 import { computed, ref, watch } from "vue";
@@ -15,7 +16,9 @@ import {
   ATTENDANCE_STATUS_LABELS,
   ATTENDANCE_STATUSES,
   SCHEDULE_SHIFT_LABELS,
+  isAttendanceRecordPendingReview,
   type AttendanceBoardRow,
+  type AttendanceRecord,
   type AttendanceStatus,
   type AttendanceSummaryItem,
   type ScheduleShiftCode,
@@ -25,12 +28,17 @@ import { attendanceApi } from "../api/attendance.api";
 
 const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true });
 
+/** 日历日一律按 Asia/Shanghai 算（en-CA 输出 YYYY-MM-DD），不受浏览器时区影响 */
+const DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 function toDateInput(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return DATE_FMT.format(d);
 }
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 
 const fromDate = ref(toDateInput(new Date(Date.now() - 6 * 86_400_000)));
 const toDate = ref(toDateInput(new Date()));
@@ -63,13 +71,15 @@ const boardQuery = useQuery({
 const summaryRows = computed<AttendanceSummaryItem[]>(() => summaryQuery.data.value?.items ?? []);
 const boardRows = computed<AttendanceBoardRow[]>(() => boardQuery.data.value?.rows ?? []);
 
-/** 看板筛选：员工选项只列本区间看板里出现过的人；状态按综合判定筛 */
+/** 看板筛选：员工选项只列本区间看板里出现过的人；状态按综合判定筛（按工号排序，稳定不跳） */
 const boardEmployees = computed(() => {
-  const seen = new Map<string, string>();
+  const seen = new Map<string, { label: string; no: string }>();
   for (const row of boardRows.value) {
-    seen.set(row.employeeId, `${row.employeeName}（${row.employeeNo}）`);
+    seen.set(row.employeeId, { label: `${row.employeeName}（${row.employeeNo}）`, no: row.employeeNo });
   }
-  return [...seen.entries()].map(([id, label]) => ({ id, label }));
+  return [...seen.entries()]
+    .sort((a, b) => a[1].no.localeCompare(b[1].no))
+    .map(([id, v]) => ({ id, label: v.label }));
 });
 const filteredBoard = computed(() =>
   boardRows.value
@@ -82,11 +92,15 @@ const filteredBoard = computed(() =>
         : b.workDate.localeCompare(a.workDate),
     ),
 );
+const boardFiltered = computed(() => Boolean(boardEmployeeId.value || boardStatus.value));
+function clearBoardFilters(): void {
+  boardEmployeeId.value = "";
+  boardStatus.value = "";
+}
 
 /** 切店 / 换区间：清掉看板筛选（避免拿着 A 店的员工去筛 B 店） */
 watch([storeId, fromDate, toDate], () => {
-  boardEmployeeId.value = "";
-  boardStatus.value = "";
+  clearBoardFilters();
 });
 
 const activeQuery = computed(() => (view.value === "summary" ? summaryQuery : boardQuery));
@@ -97,18 +111,22 @@ const errorText = computed(() => {
   const err = activeQuery.value.error.value;
   return err instanceof Error ? err.message : "请稍后重试";
 });
-const rowCount = computed(() =>
-  view.value === "summary" ? summaryRows.value.length : filteredBoard.value.length,
-);
 
 function formatTime(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleTimeString("zh-CN", {
-    hour12: false,
+    hourCycle: "h23",
     hour: "2-digit",
     minute: "2-digit",
     timeZone: "Asia/Shanghai",
   });
+}
+
+/** 12-21 周一（完整日期放 title）。按日历日取星期，不能用 +08:00 解析后的 getUTCDay（会差一天） */
+function dateLabel(workDate: string): string {
+  const [y, m, d] = workDate.split("-").map(Number);
+  const weekday = WEEKDAYS[new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).getUTCDay()] ?? "";
+  return `${workDate.slice(5)} ${weekday}`;
 }
 
 function shiftText(row: AttendanceBoardRow): string {
@@ -137,6 +155,24 @@ function statusClass(status: AttendanceStatus | null): string {
   }
 }
 
+/** 状态副行：迟到 / 早退分钟（有记录才可能有） */
+function durationHint(record: AttendanceRecord | null): string {
+  if (!record) return "";
+  const parts: string[] = [];
+  if (record.lateMinutes > 0) parts.push(`迟到 ${record.lateMinutes} 分`);
+  if (record.earlyLeaveMinutes > 0) parts.push(`早退 ${record.earlyLeaveMinutes} 分`);
+  return parts.join(" · ");
+}
+
+/** 复核副行：异常记录看「待复核 / 已复核 · 姓名」（判定复用 shared，与 App 端同口径） */
+function reviewHint(row: AttendanceBoardRow): { text: string; pending: boolean } | null {
+  const record = row.record;
+  if (!record) return null;
+  if (isAttendanceRecordPendingReview(record)) return { text: "待门店复核", pending: true };
+  if (record.reviewedByName) return { text: `已复核 · ${record.reviewedByName}`, pending: false };
+  return null;
+}
+
 function duration(minutes: number): string {
   if (minutes <= 0) return "—";
   const h = Math.floor(minutes / 60);
@@ -155,7 +191,7 @@ function countText(count: number, minutes = 0): string {
     <div>
       <h2 class="text-lg font-semibold">考勤查询</h2>
       <p class="mt-1 max-w-3xl text-xs text-muted-foreground">
-        管理端只读：查看门店的工时汇总与每日看板，不补卡、不复核；补卡与复核由店长 / 经理 / 厨师长在员工 App「考勤管理」完成。
+        只读查询：门店的工时汇总与每日看板；补卡、复核由店长 / 经理 / 厨师长在员工 App「考勤管理」完成。
       </p>
     </div>
 
@@ -174,11 +210,10 @@ function countText(count: number, minutes = 0): string {
         <span class="text-muted-foreground">至</span>
         <input v-model="toDate" type="date" class="h-9 rounded-md border bg-background px-2 text-sm" />
       </label>
-      <div class="ml-auto flex items-center gap-1 rounded-md border p-0.5 text-sm" role="tablist" aria-label="查看口径">
+      <div class="ml-auto flex items-center gap-1 rounded-md border p-0.5 text-sm" role="group" aria-label="查看口径">
         <button
           type="button"
-          role="tab"
-          :aria-selected="view === 'summary'"
+          :aria-pressed="view === 'summary'"
           class="h-8 rounded px-3"
           :class="view === 'summary' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'"
           @click="view = 'summary'"
@@ -187,8 +222,7 @@ function countText(count: number, minutes = 0): string {
         </button>
         <button
           type="button"
-          role="tab"
-          :aria-selected="view === 'board'"
+          :aria-pressed="view === 'board'"
           class="h-8 rounded px-3"
           :class="view === 'board' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'"
           @click="view = 'board'"
@@ -214,6 +248,14 @@ function countText(count: number, minutes = 0): string {
           <option v-for="s in ATTENDANCE_STATUSES" :key="s" :value="s">{{ ATTENDANCE_STATUS_LABELS[s] }}</option>
         </select>
       </label>
+      <button
+        v-if="boardFiltered"
+        type="button"
+        class="h-9 rounded-md border px-3 text-sm text-muted-foreground"
+        @click="clearBoardFilters"
+      >
+        清空筛选
+      </button>
     </div>
 
     <p v-if="!storeId" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
@@ -232,8 +274,23 @@ function countText(count: number, minutes = 0): string {
       读取失败：{{ errorText }}
       <button type="button" class="ml-2 underline" @click="activeQuery.refetch()">重试</button>
     </div>
-    <p v-else-if="rowCount === 0" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
-      {{ view === "summary" ? "该区间暂无考勤汇总数据" : "该区间暂无考勤看板数据" }}
+    <p
+      v-else-if="view === 'summary' && summaryRows.length === 0"
+      class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground"
+    >
+      该区间暂无考勤汇总数据
+    </p>
+    <p
+      v-else-if="view === 'board' && boardRows.length === 0"
+      class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground"
+    >
+      该区间暂无考勤看板数据
+    </p>
+    <p
+      v-else-if="view === 'board' && filteredBoard.length === 0"
+      class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground"
+    >
+      当前筛选下没有记录
     </p>
 
     <div v-else-if="view === 'summary'" class="overflow-x-auto rounded-lg border bg-card">
@@ -313,7 +370,9 @@ function countText(count: number, minutes = 0): string {
             :key="`${row.employeeId}:${row.workDate}`"
             class="border-b last:border-b-0"
           >
-            <td class="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{{ row.workDate }}</td>
+            <td class="whitespace-nowrap px-3 py-2 text-xs tabular-nums" :title="row.workDate">
+              {{ dateLabel(row.workDate) }}
+            </td>
             <td class="px-3 py-2">
               <p class="font-medium">{{ row.employeeName }}</p>
               <p class="text-xs text-muted-foreground">{{ row.employeeNo }}</p>
@@ -335,15 +394,25 @@ function countText(count: number, minutes = 0): string {
                 >补卡</span
               >
             </td>
-            <td class="px-3 py-2">
+            <td class="whitespace-nowrap px-3 py-2">
               <span
                 v-if="row.status"
-                class="rounded border px-1.5 py-0.5 text-xs"
+                class="inline-block rounded border px-1.5 py-0.5 text-xs"
                 :class="statusClass(row.status)"
               >
                 {{ ATTENDANCE_STATUS_LABELS[row.status] }}
               </span>
               <span v-else class="text-xs text-muted-foreground">—</span>
+              <p v-if="durationHint(row.record)" class="mt-0.5 text-[11px] text-muted-foreground">
+                {{ durationHint(row.record) }}
+              </p>
+              <p
+                v-if="reviewHint(row)"
+                class="mt-0.5 text-[11px]"
+                :class="reviewHint(row)?.pending ? 'text-amber-700' : 'text-muted-foreground'"
+              >
+                {{ reviewHint(row)?.text }}
+              </p>
             </td>
           </tr>
         </tbody>

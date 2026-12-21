@@ -85,9 +85,10 @@ async function currentOperator(): Promise<Operator> {
 
 /** 看板 / 汇总共用（只读）：校验查看权限（门店 manage 或 总部只读 read）+ 门店在数据范围内 + 门店存在 */
 async function resolveManageStore(storeId: string): Promise<StoreRow> {
+  // 先判功能权限（失败即 403「无考勤查看权限」，不白跑 scope 查询），再判门店在不在数据范围内
+  assertPermission(READ_PERMISSION_MESSAGE, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_READ);
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, storeId);
-  assertPermission(READ_PERMISSION_MESSAGE, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_READ);
   const store = await storeRepo.findById(storeId);
   if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
   return store;

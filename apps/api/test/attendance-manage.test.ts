@@ -79,6 +79,7 @@ async function activeEmployee(
   name: string,
   role: string,
   storeId: string | null,
+  scopeStoreIds?: string[],
 ): Promise<{ token: string; id: string }> {
   const phone = `136${String(Date.now()).slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
   const created = await request(app)
@@ -89,6 +90,7 @@ async function activeEmployee(
       phone,
       roles: [role],
       ...(storeId ? { storeId } : {}),
+      ...(scopeStoreIds ? { scopeStoreIds } : {}),
       hireDate: "2026-01-01",
       monthlySalary: 8000,
       initialPassword: "Init@123456",
@@ -216,7 +218,7 @@ afterAll(async () => {
 });
 
 describe("考勤管理端：权限与数据范围", () => {
-  it("未登录 401；店员 / 财务没有 attendance:manage → 403", async () => {
+  it("未登录 401；店员没有考勤权限（读 / 写都 403）", async () => {
     const anon = await request(app).get(
       `/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`,
     );
@@ -264,6 +266,25 @@ describe("考勤管理端：权限与数据范围", () => {
     }
   });
 
+  it("财务白名单只读：白名单内门店可查，白名单外门店 403（写仍 403）", async () => {
+    const scopedFinance = await activeEmployee("考勤财务A店", ROLE_CODES.FINANCE, null, [storeAId]);
+    const own = await request(app)
+      .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`)
+      .set(auth(scopedFinance.token));
+    expect(own.status).toBe(200);
+    for (const url of ["board", "summary"]) {
+      const cross = await request(app)
+        .get(`/api/v1/attendance/manage/${url}?storeId=${storeBId}&from=${d3}&to=${today}`)
+        .set(auth(scopedFinance.token));
+      expect(cross.status).toBe(403);
+    }
+    const patch = await request(app)
+      .post("/api/v1/attendance/manage/patch")
+      .set(auth(scopedFinance.token))
+      .send({ employeeId: staffAId, workDate: d1, clockInAt: at(d1, "09:30"), reason: "白名单财务越权补卡" });
+    expect(patch.status).toBe(403);
+  });
+
   it("店长只能看自己店：A 店店长查 B 店 403；超管可跨店", async () => {
     const cross = await request(app)
       .get(`/api/v1/attendance/manage/board?storeId=${storeBId}&from=${d3}&to=${today}`)
@@ -281,7 +302,7 @@ describe("考勤管理端：权限与数据范围", () => {
     expect(asSuper.status).toBe(200);
   });
 
-  it("经理 / 厨师长 / 副厨师长可管本店考勤（跨店 403）；员工与财务仍 403", async () => {
+  it("经理 / 厨师长 / 副厨师长可管本店考勤（跨店 403）", async () => {
     const managerA = await activeEmployee("考勤经理A", ROLE_CODES.MANAGER, storeAId);
     const chefA = await activeEmployee("考勤厨师长A", ROLE_CODES.HEAD_CHEF, storeAId);
     const deputyA = await activeEmployee("考勤副厨师长A", ROLE_CODES.DEPUTY_HEAD_CHEF, storeAId);
