@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Armchair, RefreshCw, Users, X } from "lucide-react-native";
+import { Armchair, Users, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
@@ -63,16 +63,21 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   const [partySize, setPartySize] = useState(2);
   const [error, setError] = useState<string | null>(null);
 
+  // 桌态静默自动更新：每 10 秒在后台刷一次（弹层卸载即停，App 退后台时 react-query 自动暂停），
+  // 不摆「刷新」按钮让服务员分心——看到的就是当下桌态，选桌期间桌被开台/结账也会自己跟上
+  const AUTO_REFRESH_MS = 10_000;
   const tablesQuery = useQuery({
     queryKey: posKeys.tables(storeId),
     queryFn: () => posApi.tables(storeId),
     staleTime: 30_000,
+    refetchInterval: AUTO_REFRESH_MS,
   });
 
   const sessionsQuery = useQuery({
     queryKey: posKeys.sessions(storeId),
     queryFn: () => posApi.sessions({ storeId }),
     staleTime: 10_000,
+    refetchInterval: AUTO_REFRESH_MS,
   });
 
   const rows = useMemo(() => {
@@ -116,8 +121,15 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   });
 
   const loading = tablesQuery.isLoading || sessionsQuery.isLoading;
-  const loadError = tablesQuery.error ?? sessionsQuery.error;
+  // 静默轮询出错时不把已经拿到的桌台列表换成错误页；只有「一份数据都没有 + 报错」才算加载失败
+  const loadError =
+    (tablesQuery.data === undefined ? tablesQuery.error : null) ??
+    (sessionsQuery.data === undefined ? sessionsQuery.error : null);
   const pending = startMutation.isPending;
+  const retry = () => {
+    setError(null);
+    void Promise.all([tablesQuery.refetch(), sessionsQuery.refetch()]);
+  };
 
   const submit = () => {
     if (!selected) return;
@@ -127,11 +139,6 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
     }
     setError(null);
     startMutation.mutate(selected);
-  };
-
-  const refresh = () => {
-    setError(null);
-    void Promise.all([tablesQuery.refetch(), sessionsQuery.refetch()]);
   };
 
   return (
@@ -155,7 +162,7 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
           <View className="flex-1 pr-3">
             <Text className="text-foreground text-[17px] font-bold">堂食点单 · 选桌</Text>
             <Text className="text-muted-foreground mt-1 text-[12px] leading-4">
-              顾客自己会扫就让他扫；这里给「顾客不想自己点」时用：选一张桌，直接进顾客那套点单界面。
+              顾客自己会扫就让他扫；这里给「顾客不想自己点」时用：选一张桌，直接进顾客那套点单界面。桌态自动更新。
             </Text>
           </View>
           <Pressable
@@ -176,7 +183,7 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
         ) : loadError ? (
           <View className="gap-3 py-6">
             <InlineError message={readableError(loadError, "桌台加载失败")} />
-            <Button variant="outline" onPress={refresh}>
+            <Button variant="outline" onPress={retry}>
               <Text>重试</Text>
             </Button>
           </View>
@@ -275,11 +282,8 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
 
         {error ? <InlineError message={error} /> : null}
 
+        {/* 底部只留一个主按钮：桌态已在后台静默刷新（见上面的 refetchInterval），不再摆「刷新」按钮 */}
         <View className="mt-4 flex-row items-center gap-3">
-          <Button variant="outline" onPress={refresh} disabled={pending}>
-            <Icon as={RefreshCw} size={15} className="text-foreground" />
-            <Text>刷新桌态</Text>
-          </Button>
           <Button className="flex-1" onPress={submit} disabled={!selected || pending}>
             <Text>
               {pending

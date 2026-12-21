@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildStaffEntryUrl,
   isAllowedOrderingUrl,
-  orderingRequestHeaders,
+  orderingBootstrapHeaders,
   resolveOrderingUrl,
 } from "@/src/modules/ordering/lib/scan-payload";
 
@@ -41,21 +41,25 @@ describe("代客点单换票地址拼接", () => {
   });
 });
 
-describe("WebView 首屏请求头（跳过 pinggy 免费隧道警告页）", () => {
-  it("点单页是 pinggy 隧道域名时带 X-Pinggy-No-Screen", () => {
-    expect(orderingRequestHeaders("https://wwdgx-101-126-53-222.free.pinggy.net")).toEqual({
-      "X-Pinggy-No-Screen": "1",
+describe("WebView 放行打点头（pinggy 免费隧道免警告页）", () => {
+  it("点单页是 pinggy 隧道域名时带 X-Pinggy-No-Screen-Cookie（换放行 Cookie，不是一次性的 X-Pinggy-No-Screen）", () => {
+    expect(orderingBootstrapHeaders("https://wwdgx-101-126-53-222.free.pinggy.net")).toEqual({
+      "X-Pinggy-No-Screen-Cookie": "true",
     });
-    expect(orderingRequestHeaders("https://abc.pinggy-free.link")).toEqual({
-      "X-Pinggy-No-Screen": "1",
+    expect(orderingBootstrapHeaders("https://abc.pinggy-free.link")).toEqual({
+      "X-Pinggy-No-Screen-Cookie": "true",
     });
+    // 用错头会让子资源（JS/CSS）被 pinggy 插警告页 → 真机白屏，这里锁死口径
+    expect(orderingBootstrapHeaders("https://abc.pinggy.io")).not.toHaveProperty(
+      "X-Pinggy-No-Screen",
+    );
   });
 
   it("本机 / 正式域名不带陌生头；非法地址返回 undefined", () => {
-    expect(orderingRequestHeaders("http://localhost:5175")).toBeUndefined();
-    expect(orderingRequestHeaders("https://order.example.com")).toBeUndefined();
-    expect(orderingRequestHeaders("https://notpinggy.net")).toBeUndefined();
-    expect(orderingRequestHeaders("not a url")).toBeUndefined();
+    expect(orderingBootstrapHeaders("http://localhost:5175")).toBeUndefined();
+    expect(orderingBootstrapHeaders("https://order.example.com")).toBeUndefined();
+    expect(orderingBootstrapHeaders("https://notpinggy.net")).toBeUndefined();
+    expect(orderingBootstrapHeaders("not a url")).toBeUndefined();
   });
 });
 

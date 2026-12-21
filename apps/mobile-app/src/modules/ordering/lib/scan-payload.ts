@@ -80,19 +80,26 @@ export function buildStaffEntryUrl(consumerAppUrl: string, entryPath: string): O
 }
 
 /**
- * WebView 首屏请求要带的额外请求头（没有就是 undefined）。
+ * WebView 打开点单页前的「放行打点」请求头（没有就是 undefined）。
  *
- * 为什么需要：云主机真机调试走 pinggy 免费隧道时，pinggy 会对**浏览器文档请求**插一页英文警告
- * （「Caution: Make sure you trust this website before entering / Enter site」），WebView 首次打开
- * 点单页会先看到它、点一下 Enter site 才继续。pinggy 官方给的跳过方式就是带
- * `X-Pinggy-No-Screen: 任意值`。该页只拦文档导航、不拦接口请求，所以只需给 WebView 的 source 带。
+ * 为什么是打点而不是一次带过：云主机真机调试走 pinggy 免费隧道时，pinggy 会对浏览器类请求
+ * 插一页英文警告（「Caution … Enter site / Go back」）。实测（curl 逐头对照）：
+ * - 带 `X-Pinggy-No-Screen: 1` 只让**主文档那一跳**拿到真页面；页面自己再发起的 JS/CSS 子请求
+ *   不带这个头（Android WebView 的 `loadUrl(url, headers)` 只作用于主文档）→ 子资源又被插
+ *   警告页（HTTP 200 + text/html，约 15KB）→ 脚本根本不执行 → 真机点单页整页空白；
+ * - 带 `X-Pinggy-No-Screen-Cookie: true` 的那次请求，pinggy 回 **200 空体 + Set-Cookie**
+ *   （`PinggyFreeValidationCookie_…`，10 分钟），此后该域名的所有请求（文档 / JS / CSS / XHR）
+ *   凭这个 Cookie 直接放行（与在警告页上点一次 Enter site 的机制完全相同）。
+ * 所以真机流程是：先带这个头打点一次，把放行 Cookie 存进 WebView 的 CookieJar，再加载真实点单页。
  *
  * 只在点单页是 pinggy 隧道域名时才带：正式域名不带这个陌生头。
  */
-export function orderingRequestHeaders(consumerAppUrl: string): Record<string, string> | undefined {
+export function orderingBootstrapHeaders(
+  consumerAppUrl: string,
+): Record<string, string> | undefined {
   const origin = orderingOrigin(consumerAppUrl);
   if (!origin) return undefined;
   const host = origin.replace(/^https?:\/\//, "");
   const isPinggy = /(^|\.)pinggy\.(io|net)$/.test(host) || /(^|\.)pinggy-free\.link$/.test(host);
-  return isPinggy ? { "X-Pinggy-No-Screen": "1" } : undefined;
+  return isPinggy ? { "X-Pinggy-No-Screen-Cookie": "true" } : undefined;
 }

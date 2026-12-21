@@ -4,6 +4,7 @@
 # 用法（在仓库任意位置执行）：
 #   bash scripts/dev/expo-tunnel.sh              # 拉起/刷新全部链路 + 生成二维码（默认复用 Metro 缓存，约 15~40 秒）
 #   bash scripts/dev/expo-tunnel.sh --clear      # 强制清 Metro 缓存重建（改了依赖/原生模块/expo 配置结构时用，约 2~3 分钟）
+#   bash scripts/dev/expo-tunnel.sh --metro-only # 只重启 Metro（改了移动端代码要看效果时用）：沿用现有三条隧道，exp:// 与二维码不变
 #   bash scripts/dev/expo-tunnel.sh --status     # 查看当前链路状态、URL 与隧道剩余时间
 #   bash scripts/dev/expo-tunnel.sh --stop       # 停掉隧道、Metro 与 8083 代理（不动 API / H5）
 # 可选：--qr-out <path>（默认写到仓库上一级目录的 expo-go-qr.png）
@@ -33,15 +34,17 @@ QR_OUT="$(cd "$ROOT/.." && pwd)/expo-go-qr.png"
 MODE="up"
 CLEAR=0
 DEMO_SEED=1
+METRO_ONLY="${METRO_ONLY:-0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --clear) CLEAR=1 ;;
+    --metro-only) METRO_ONLY=1 ;;
     --no-demo) DEMO_SEED=0 ;;
     --stop) MODE="stop" ;;
     --status) MODE="status" ;;
     --qr-out) QR_OUT="${2:?--qr-out 需要路径}"; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "未知参数：$1（-h 查看用法）" >&2; exit 2 ;;
   esac
   shift
@@ -180,6 +183,63 @@ show_status() {
   [[ -f "$QR_OUT" ]] && echo "二维码：$QR_OUT" || echo "二维码：未生成"
 }
 
+# 用当前 API_TUNNEL / H5_TUNNEL / METRO_TUNNEL 重启 Metro（默认复用缓存，CLEAR=1 才 --clear）。
+# 隧道地址通过环境变量注入清单 extra（app.config.ts 读取），所以换隧道必须重启 Metro，但不需要 --clear。
+restart_metro() {
+  log "停止旧 Metro 并启动（API=${API_TUNNEL} / H5=${H5_TUNNEL} / Metro=${METRO_TUNNEL}）…"
+  if [[ -f "$STATE_DIR/metro.pid" ]]; then kill_pidfile "$STATE_DIR/metro.pid"; fi
+  pkill -f "expo start --port ${METRO_PORT}" 2>/dev/null || true
+  kill_port_listener "$METRO_PORT"
+  local clear_arg=""
+  if (( CLEAR == 1 )); then clear_arg="--clear"; fi
+  # shellcheck disable=SC2086
+  launch_daemon "$STATE_DIR/metro.pid" "$STATE_DIR/expo.log" "$ROOT/apps/mobile-app" \
+    env \
+    CI=1 \
+    NODE_OPTIONS="${METRO_NODE_OPTIONS:---max-old-space-size=2560}" \
+    APP_VARIANT=development \
+    EXPO_NO_TELEMETRY=1 \
+    EXPO_PUBLIC_API_URL="${API_TUNNEL}/api/v1" \
+    EXPO_PUBLIC_SOCKET_URL="${API_TUNNEL}" \
+    EXPO_PUBLIC_CONSUMER_APP_URL="${H5_TUNNEL}" \
+    EXPO_PACKAGER_PROXY_URL="${METRO_TUNNEL}" \
+    npx expo start --port "$METRO_PORT" $clear_arg >/dev/null
+}
+
+# 清单就绪后的收尾：校验注入地址 → 后台预热 Android bundle。
+verify_manifest_and_prewarm() { # verify_manifest_and_prewarm <manifest_ok 变量名>
+  local __okvar="$1" manifest_file="$STATE_DIR/manifest.json" ok=0 attempt bundle_path
+  log "校验 Expo 清单注入的地址 …"
+  for attempt in 1 2 3; do
+    if grep -q "${API_TUNNEL#https://}" "$manifest_file" && grep -q "${H5_TUNNEL#https://}" "$manifest_file"; then
+      ok=1
+      break
+    fi
+    curl -s -m 60 -H "expo-platform: android" -H "expo-protocol-version: 1" \
+      -H "Accept: application/expo+json,application/json" \
+      -o "$manifest_file" "http://127.0.0.1:${PROXY_PORT}/" || true
+    sleep 2
+  done
+  (( ok == 1 )) || warn "清单校验未通过（Metro 仍指向旧隧道，可执行 --status 复查或重跑本脚本）"
+  if [[ "$ok" == "1" ]]; then
+    bundle_path="$(python3 - "$manifest_file" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+url = m.get("launchAsset", {}).get("url", "")
+print("/" + url.split("/", 3)[3] if url.startswith("http") else "/" + url.lstrip("/"))
+PY
+)"
+    if [[ -n "$bundle_path" && "$bundle_path" != "/" ]]; then
+      launch_daemon "$STATE_DIR/prewarm.pid" "$STATE_DIR/prewarm.log" "$ROOT" \
+        curl -s -m 560 --compressed -o /dev/null \
+        -w 'prewarm: %{http_code} %{time_total}s size=%{size_download}\n' \
+        "http://127.0.0.1:${PROXY_PORT}${bundle_path}" >/dev/null
+      log "已在后台预热 Android bundle（日志：$STATE_DIR/prewarm.log）"
+    fi
+  fi
+  printf -v "$__okvar" '%s' "$ok"
+}
+
 stop_all() {
   log "停止 Metro / 8083 代理 / 三条隧道 …"
   if [[ -f "$STATE_DIR/metro.pid" ]]; then kill_pidfile "$STATE_DIR/metro.pid"; fi
@@ -199,6 +259,28 @@ if [[ "$MODE" == "status" ]]; then
 fi
 if [[ "$MODE" == "stop" ]]; then
   stop_all
+  exit 0
+fi
+
+# --metro-only：改完移动端代码只想看效果时用（不碰数据库/API/H5/隧道/二维码）。
+# 复用现有三条隧道地址 → exp:// 与二维码都不变，只需重打一次 bundle（冷构建约 3~6 分钟）。
+if (( METRO_ONLY == 1 )); then
+  API_TUNNEL="$(tunnel_url "$STATE_DIR/tunnel-api.log")"
+  H5_TUNNEL="$(tunnel_url "$STATE_DIR/tunnel-h5.log")"
+  METRO_TUNNEL="$(tunnel_url "$STATE_DIR/tunnel-metro.log")"
+  [[ -n "$API_TUNNEL" && -n "$H5_TUNNEL" && -n "$METRO_TUNNEL" ]] \
+    || die "缺少现成隧道地址（先跑一次完整脚本：bash scripts/dev/expo-tunnel.sh）"
+  port_listening "$PROXY_PORT" || die "8083 代理未运行（先跑一次完整脚本）"
+  log "只重启 Metro，沿用现有隧道（exp://${METRO_TUNNEL#https://}，二维码不变）"
+  restart_metro
+  log "等待 Metro 首次响应清单（云主机冷启动约 1~5 分钟，最长等 10 分钟）…"
+  wait_manifest 600 90 || { tr '\r' '\n' < "$STATE_DIR/expo.log" | tail -10 >&2; die "Metro 长时间未响应清单，请看 $STATE_DIR/expo.log"; }
+  manifest_ok=0
+  verify_manifest_and_prewarm manifest_ok
+  echo
+  echo "==================== Metro 已重启（隧道未变） ===================="
+  printf '  Expo Go 输入  : exp://%s\n' "${METRO_TUNNEL#https://}"
+  printf '  二维码        : %s（无需重扫）\n' "$QR_OUT"
   exit 0
 fi
 
@@ -339,49 +421,16 @@ log "Metro 隧道：$METRO_TUNNEL"
 # ─────────────────────────────────────────────────────────────
 # 4. 用新隧道地址重启 Metro（默认复用缓存；--clear 才清缓存）
 # ─────────────────────────────────────────────────────────────
-log "停止旧 Metro 并用新隧道地址启动 …"
-if [[ -f "$STATE_DIR/metro.pid" ]]; then kill_pidfile "$STATE_DIR/metro.pid"; fi
-pkill -f "expo start --port ${METRO_PORT}" 2>/dev/null || true
-sleep 1
-# 清掉可能残留占着 8082 的进程
-kill_port_listener "$METRO_PORT"
-
-CLEAR_ARG=""
-if (( CLEAR == 1 )); then CLEAR_ARG="--clear"; fi
-# 隧道地址通过环境变量注入清单 extra（app.config.ts 读取），所以换隧道必须重启 Metro，但不需要 --clear
-# shellcheck disable=SC2086
-launch_daemon "$STATE_DIR/metro.pid" "$STATE_DIR/expo.log" "$ROOT/apps/mobile-app" \
-  env \
-  CI=1 \
-  NODE_OPTIONS="${METRO_NODE_OPTIONS:---max-old-space-size=2560}" \
-  APP_VARIANT=development \
-  EXPO_NO_TELEMETRY=1 \
-  EXPO_PUBLIC_API_URL="${API_TUNNEL}/api/v1" \
-  EXPO_PUBLIC_SOCKET_URL="${API_TUNNEL}" \
-  EXPO_PUBLIC_CONSUMER_APP_URL="${H5_TUNNEL}" \
-  EXPO_PACKAGER_PROXY_URL="${METRO_TUNNEL}" \
-  npx expo start --port "$METRO_PORT" $CLEAR_ARG >/dev/null
+restart_metro
 
 log "等待 Metro 首次响应清单（云主机冷启动约 1~5 分钟，最长等 10 分钟）…"
 wait_manifest 600 90 || { tr '\r' '\n' < "$STATE_DIR/expo.log" | tail -10 >&2; die "Metro 长时间未响应清单，请看 $STATE_DIR/expo.log"; }
 
 # ─────────────────────────────────────────────────────────────
-# 5. 校验清单 extra 里的地址已换成本次新隧道
+# 5. 校验清单 extra 里的地址已换成本次新隧道 + 后台预热 Android bundle
 # ─────────────────────────────────────────────────────────────
-log "校验 Expo 清单注入的新地址 …"
-MANIFEST_FILE="$STATE_DIR/manifest.json"
 manifest_ok=0
-for attempt in 1 2 3; do
-  if grep -q "${API_TUNNEL#https://}" "$MANIFEST_FILE" && grep -q "${H5_TUNNEL#https://}" "$MANIFEST_FILE"; then
-    manifest_ok=1
-    break
-  fi
-  curl -s -m 60 -H "expo-platform: android" -H "expo-protocol-version: 1" \
-    -H "Accept: application/expo+json,application/json" \
-    -o "$MANIFEST_FILE" "http://127.0.0.1:${PROXY_PORT}/" || true
-  sleep 2
-done
-(( manifest_ok == 1 )) || warn "清单校验未通过（Metro 仍指向旧隧道，可执行 --status 复查或重跑本脚本）"
+verify_manifest_and_prewarm manifest_ok
 
 # ─────────────────────────────────────────────────────────────
 # 6. 生成 exp:// 二维码
@@ -404,27 +453,7 @@ else
 fi
 
 # ─────────────────────────────────────────────────────────────
-# 7. 后台预热 Android bundle（不阻塞脚本返回；真机首次打开会快很多）
-# ─────────────────────────────────────────────────────────────
-if [[ "$manifest_ok" == "1" ]]; then
-  BUNDLE_PATH="$(python3 - "$MANIFEST_FILE" <<'PY'
-import json, sys
-m = json.load(open(sys.argv[1]))
-url = m.get("launchAsset", {}).get("url", "")
-print("/" + url.split("/", 3)[3] if url.startswith("http") else "/" + url.lstrip("/"))
-PY
-)"
-  if [[ -n "$BUNDLE_PATH" && "$BUNDLE_PATH" != "/" ]]; then
-    launch_daemon "$STATE_DIR/prewarm.pid" "$STATE_DIR/prewarm.log" "$ROOT" \
-      curl -s -m 560 --compressed -o /dev/null \
-      -w 'prewarm: %{http_code} %{time_total}s size=%{size_download}\n' \
-      "http://127.0.0.1:${PROXY_PORT}${BUNDLE_PATH}" >/dev/null
-    log "已在后台预热 Android bundle（日志：$STATE_DIR/prewarm.log；真机首次加载稍等片刻即可）"
-  fi
-fi
-
-# ─────────────────────────────────────────────────────────────
-# 8. 输出结果
+# 7. 输出结果
 # ─────────────────────────────────────────────────────────────
 EXPIRE_AT="$(date -d "@$(( $(stat -c %Y "$STATE_DIR/tunnel-metro.log") + PINGGY_EXPIRE_MINUTES * 60 ))" '+%H:%M' 2>/dev/null || echo '?')"
 echo
