@@ -5,12 +5,14 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   connectConsumerRealtime,
   consumerQueryKeys,
+  consumerRealtimeNotice,
   type ConsumerRealtimeScope,
   type RealtimeConnection,
   type RealtimeStatus,
 } from "@restaurant/consumer-core";
 
 import { realtimeAdapter } from "@/platform";
+import { toast } from "@/shared/lib/toast";
 
 /**
  * 当前桌会话实时通道（引用计数共享连接）：
@@ -26,6 +28,7 @@ interface SharedRealtimeEntry {
   status: RealtimeStatus;
   listeners: Set<(status: RealtimeStatus) => void>;
   refs: number;
+  ownGuestId: string | null;
 }
 
 const sharedEntries = new Map<string, SharedRealtimeEntry>();
@@ -53,11 +56,13 @@ function invalidateScopes(
 function acquireEntry(
   sessionId: string,
   token: string,
+  ownGuestId: string | null,
   queryClient: QueryClient,
 ): { key: string; entry: SharedRealtimeEntry } {
   const key = realtimeKey(sessionId, token);
   const existing = sharedEntries.get(key);
   if (existing) {
+    if (ownGuestId) existing.ownGuestId = ownGuestId;
     existing.refs += 1;
     return { key, entry: existing };
   }
@@ -68,10 +73,13 @@ function acquireEntry(
     status: "disconnected",
     listeners: new Set(),
     refs: 1,
+    ownGuestId,
   };
   entry.connection = connectConsumerRealtime(realtimeAdapter, token, {
-    onInvalidate(scopes) {
+    onInvalidate(scopes, event, payload) {
       invalidateScopes(queryClient, sessionId, scopes);
+      const notice = consumerRealtimeNotice(event, payload, entry.ownGuestId);
+      if (notice) toast(notice);
     },
     onStatus(next) {
       entry.status = next;
@@ -92,7 +100,11 @@ function releaseEntry(key: string, entry: SharedRealtimeEntry): void {
   sharedEntries.delete(key);
 }
 
-export function useSessionRealtime(sessionId: string, token: string): RealtimeStatus {
+export function useSessionRealtime(
+  sessionId: string,
+  token: string,
+  ownGuestId?: string | null,
+): RealtimeStatus {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<RealtimeStatus>("disconnected");
 
@@ -102,7 +114,7 @@ export function useSessionRealtime(sessionId: string, token: string): RealtimeSt
       return;
     }
 
-    const { key, entry } = acquireEntry(sessionId, token, queryClient);
+    const { key, entry } = acquireEntry(sessionId, token, ownGuestId ?? null, queryClient);
     const listener = (next: RealtimeStatus) => setStatus(next);
     entry.listeners.add(listener);
     setStatus(entry.status);
@@ -111,7 +123,7 @@ export function useSessionRealtime(sessionId: string, token: string): RealtimeSt
       entry.listeners.delete(listener);
       releaseEntry(key, entry);
     };
-  }, [sessionId, token, queryClient]);
+  }, [sessionId, token, ownGuestId, queryClient]);
 
   return status;
 }

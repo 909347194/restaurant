@@ -8,21 +8,23 @@ import {
   canSubmitCart,
   consumerErrorMessage,
   consumerQueryKeys,
+  customerOrderStatusLabel,
   formatMoney,
   groupConsumerMenu,
   needsOptionSheet,
   newOpId,
-  orderStatusLabel,
+  orderTimingNotice,
   resolveTemplate,
   sessionOrderBlockReason,
 } from "@restaurant/consumer-core";
+import { TABLE_SESSION_PARTY_SIZE_MAX } from "@restaurant/shared/constants";
 import type { ConsumerCart, ConsumerMenuItem } from "@restaurant/shared";
 
-import { Button } from "@restaurant/ui-react";
+import { Button, Input, Sheet } from "@restaurant/ui-react";
 
 import { storageAdapter } from "@/platform/storage";
 
-import { consumerApi } from "@/shared/api";
+import { consumerApi, track } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
 import { PageRoot } from "@/shared/ui/page-root";
 import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
@@ -32,6 +34,7 @@ import { OptionSheet, type OptionSheetAddPayload } from "./components/option-she
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
 
 const ANNOUNCEMENT_STORAGE_PREFIX = "consumer_miniapp:announcement:";
+const QUICK_PARTY_SIZES = [1, 2, 3, 4, 5, 6, 8, 10, 12];
 
 export default function MenuPage() {
   const { params } = useRouter();
@@ -50,6 +53,21 @@ export default function MenuPage() {
   const [announcementDismissed, setAnnouncementDismissed] = useState(() =>
     Boolean(storageAdapter.getItem(`${ANNOUNCEMENT_STORAGE_PREFIX}${sessionId}`)),
   );
+  const [callingStaff, setCallingStaff] = useState(false);
+  const callingStaffRef = useRef(false);
+  const [partyEditOpen, setPartyEditOpen] = useState(false);
+  const [partyDraft, setPartyDraft] = useState(2);
+  const [partyCustom, setPartyCustom] = useState("");
+  const [useCustomParty, setUseCustomParty] = useState(false);
+  const [partySaving, setPartySaving] = useState(false);
+  const partySavingRef = useRef(false);
+  const menuViewedRef = useRef(false);
+  const effectivePartyDraft = (() => {
+    if (!useCustomParty) return partyDraft;
+    const value = Number(partyCustom);
+    if (!Number.isInteger(value) || value < 1 || value > TABLE_SESSION_PARTY_SIZE_MAX) return null;
+    return value;
+  })();
 
   const manualLockUntilRef = useRef(0);
   const lastSpyAtRef = useRef(0);
@@ -87,6 +105,12 @@ export default function MenuPage() {
       setSheetItem(null);
     }
   }, [menu]);
+
+  useEffect(() => {
+    if (!menu || menuViewedRef.current) return;
+    menuViewedRef.current = true;
+    track("menu_viewed", { itemCount: menu.items.length }, token);
+  }, [menu, token]);
 
   const storeName = session?.store.name ?? "";
   const tableName = session?.tableName ?? "";
@@ -215,6 +239,7 @@ export default function MenuPage() {
       });
       markAddSucceeded(opKey);
       setCartCache(next);
+      track("cart_item_added", { storeGoodsId: item.storeGoodsId, quantity: 1, hasOptions: false }, token);
       toast("已加入购物车", "success");
     } catch (error) {
       toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
@@ -251,6 +276,11 @@ export default function MenuPage() {
       markAddSucceeded(opKey);
       setCartCache(next);
       setSheetItem(null);
+      track(
+        "cart_item_added",
+        { storeGoodsId: item.storeGoodsId, quantity: payload.quantity, hasOptions: true },
+        token,
+      );
       toast("已加入购物车", "success");
     } catch (error) {
       toast(error instanceof Error ? error.message : "加入购物车失败");
@@ -259,6 +289,49 @@ export default function MenuPage() {
     } finally {
       sheetSubmittingRef.current = false;
       setSheetSubmitting(false);
+    }
+  }
+
+  async function callStaff(): Promise<void> {
+    if (callingStaffRef.current || !token || !sessionId) return;
+    callingStaffRef.current = true;
+    setCallingStaff(true);
+    try {
+      const result = await consumerApi.callStaff(token, {});
+      toast(result.deduped ? "已提醒过服务员，请稍候" : "已通知服务员，请稍候", "success");
+      track("call_staff", { deduped: result.deduped }, token);
+    } catch (error) {
+      toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
+    } finally {
+      callingStaffRef.current = false;
+      setCallingStaff(false);
+    }
+  }
+
+  function openPartyEdit(): void {
+    if (!session || session.status !== "OPEN") return;
+    setPartyDraft(session.partySize);
+    setPartyCustom("");
+    setUseCustomParty(false);
+    setPartyEditOpen(true);
+  }
+
+  async function savePartySize(): Promise<void> {
+    if (partySavingRef.current || effectivePartyDraft === null || !token) return;
+    partySavingRef.current = true;
+    setPartySaving(true);
+    try {
+      const next = await consumerApi.updatePartySize(token, { partySize: effectivePartyDraft });
+      queryClient.setQueryData(consumerQueryKeys.session(sessionId), next);
+      setPartyEditOpen(false);
+      toast("用餐人数已更新", "success");
+      track("party_size_updated", { partySize: effectivePartyDraft }, token);
+    } catch (error) {
+      toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
+      void sessionQuery.refetch();
+    } finally {
+      partySavingRef.current = false;
+      setPartySaving(false);
     }
   }
 
@@ -373,6 +446,8 @@ export default function MenuPage() {
   const latestOrder = session.orders.length
     ? session.orders[session.orders.length - 1]
     : undefined;
+  const payNotice =
+    session.status === "OPEN" ? orderTimingNotice(session.settings.orderTiming) : null;
 
   return (
     <PageRoot theme={session.store} className="pb-36">
@@ -383,7 +458,20 @@ export default function MenuPage() {
           <View className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <Text className="text-[12px] text-[var(--c-muted)]">
               {session.tableName}
-              {session.zone ? ` · ${session.zone}` : ""} · {session.partySize}人 ·{" "}
+              {session.zone ? ` · ${session.zone}` : ""} ·{" "}
+            </Text>
+            {session.status === "OPEN" ? (
+              <Text
+                className="c-press rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5 text-[11px] font-medium text-[var(--c-primary)]"
+                onClick={openPartyEdit}
+              >
+                {session.partySize}人 · 修改
+              </Text>
+            ) : (
+              <Text className="text-[12px] text-[var(--c-muted)]">{session.partySize}人</Text>
+            )}
+            <Text className="text-[12px] text-[var(--c-muted)]">
+              ·{" "}
               {session.status === "OPEN" && session.settings.acceptingOrders
                 ? "可点单"
                 : cartDisabledReason || "暂不可点单"}
@@ -405,7 +493,18 @@ export default function MenuPage() {
             className="h-auto border-0 bg-[var(--c-surface)] px-3 py-1.5 text-[12px] font-semibold shadow-sm"
             onClick={goOrders}
           >
-            本桌订单{session.orders.length > 0 ? ` ${session.orders.length}` : ""}
+            订单{session.orders.length > 0 ? ` ${session.orders.length}` : ""}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-auto border-0 bg-[var(--c-surface)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--c-primary)] shadow-sm"
+            disabled={callingStaff}
+            onClick={() => {
+              if (!callingStaff) void callStaff();
+            }}
+          >
+            {callingStaff ? "呼叫中" : "呼叫"}
           </Button>
           <Button
             variant="outline"
@@ -420,9 +519,26 @@ export default function MenuPage() {
 
       {!orderable ? (
         <View className="mx-4 mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
-          <Text className="text-[12.5px] leading-relaxed text-amber-800">
-            当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜请联系服务员。
+          <Text className="block text-[12.5px] leading-relaxed text-amber-800">
+            当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜或帮助可呼叫服务员。
           </Text>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2 h-auto border-0 bg-white/70 px-3 py-1.5 text-[11.5px] font-semibold text-amber-800"
+            disabled={callingStaff}
+            onClick={() => {
+              if (!callingStaff) void callStaff();
+            }}
+          >
+            {callingStaff ? "呼叫中…" : "呼叫服务员"}
+          </Button>
+        </View>
+      ) : null}
+
+      {payNotice ? (
+        <View className="mx-4 mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
+          <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
         </View>
       ) : null}
 
@@ -450,7 +566,8 @@ export default function MenuPage() {
           </View>
           <View className="min-w-0 flex-1">
             <Text className="block truncate text-[13px] font-semibold">
-              已下单 {session.orders.length} 轮 · 最新：{orderStatusLabel(latestOrder.status)}
+              已下单 {session.orders.length} 轮 · 最新：
+              {customerOrderStatusLabel(latestOrder, session.settings.orderTiming)}
             </Text>
             <Text className="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
               待付 {formatMoney(session.totals.unpaidAmount)} · 查看本桌订单
@@ -642,6 +759,73 @@ export default function MenuPage() {
           </View>
         )}
       </View>
+
+      <Sheet open={partyEditOpen} title="修改用餐人数" onClose={() => setPartyEditOpen(false)}>
+        <View className="px-5 pb-6 pt-3">
+          <Text className="block text-[13px] leading-relaxed text-[var(--c-muted)]">
+            人数用于门店准备餐具，修改后同桌伙伴会实时看到。
+          </Text>
+          <View className="mt-4 grid grid-cols-4 gap-2.5">
+            {QUICK_PARTY_SIZES.map((size) => {
+              const selected = !useCustomParty && partyDraft === size;
+              return (
+                <Button
+                  key={size}
+                  variant={selected ? "default" : "secondary"}
+                  className={`h-12 rounded-2xl px-0 text-[15px] font-semibold ${
+                    selected ? "shadow-md" : ""
+                  }`}
+                  onClick={() => {
+                    setUseCustomParty(false);
+                    setPartyDraft(size);
+                  }}
+                >
+                  {size}人
+                </Button>
+              );
+            })}
+            <Button
+              variant={useCustomParty ? "default" : "secondary"}
+              className="col-span-4 h-10 rounded-2xl text-[13px] font-medium"
+              onClick={() => setUseCustomParty(true)}
+            >
+              其他人数
+            </Button>
+          </View>
+          {useCustomParty ? (
+            <View className="mt-3 flex items-center gap-2">
+              <Input
+                type="number"
+                value={partyCustom}
+                onInput={(event) => setPartyCustom(event.detail.value)}
+                placeholder="输入人数"
+                className="h-auto min-w-0 flex-1 rounded-xl border-0 bg-[var(--c-surface-2)] px-4 py-2.5 text-[15px]"
+              />
+              <Text className="shrink-0 text-[12px] text-[var(--c-muted)]">
+                最多 {TABLE_SESSION_PARTY_SIZE_MAX} 人
+              </Text>
+            </View>
+          ) : null}
+          <View className="mt-5 grid grid-cols-2 gap-2.5">
+            <Button
+              variant="secondary"
+              className="h-auto w-full py-3 text-[14px] font-medium"
+              onClick={() => setPartyEditOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              className="h-auto w-full py-3 text-[14px] shadow-md"
+              disabled={partySaving || effectivePartyDraft === null}
+              onClick={() => {
+                if (!partySaving) void savePartySize();
+              }}
+            >
+              {partySaving ? "保存中…" : "保存人数"}
+            </Button>
+          </View>
+        </View>
+      </Sheet>
 
       <OptionSheet
         open={!!sheetItem}

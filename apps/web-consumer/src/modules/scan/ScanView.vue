@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ERROR_CODES, TABLE_SESSION_PARTY_SIZE_MAX } from '@restaurant/shared/constants'
+import { CONSUMER_DEFAULT_PARTY_SIZE, ERROR_CODES, TABLE_SESSION_PARTY_SIZE_MAX } from '@restaurant/shared/constants'
 import type { ConsumerQrResolveResult, ConsumerStorePublic, ConsumerTablePublic } from '@restaurant/shared'
 import { ConsumerApiError, qrResolveErrorCopy } from '@restaurant/consumer-core'
-import { consumerApi } from '@/shared/api'
+import { consumerApi, track } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import { useGuestStore } from '@/stores/guest'
 import AppIcon from '@/shared/ui/AppIcon.vue'
@@ -77,12 +77,18 @@ async function resolve(party?: number): Promise<void> {
       applyTheme(result.store)
       stage.value = 'party'
     } else {
+      track(
+        'scan_resolve_success',
+        { created: result.created, partySize: party ?? null },
+        result.guestToken,
+      )
       applyResolved(result)
     }
   } catch (err) {
     const apiErr = err instanceof ConsumerApiError ? err : null
     errorMessage.value = apiErr?.message ?? '进入桌台失败，请重试'
     errorCode.value = apiErr?.code ?? null
+    track('scan_resolve_fail', { code: apiErr?.code ?? 0, status: apiErr?.status ?? 0 })
     stage.value = 'error'
   } finally {
     submitting.value = false
@@ -97,7 +103,7 @@ function confirmParty(): void {
 }
 
 function retry(): void {
-  void resolve(lastPartySize.value)
+  void resolve(lastPartySize.value ?? CONSUMER_DEFAULT_PARTY_SIZE)
 }
 
 function goHome(): void {
@@ -127,7 +133,8 @@ const errorTone = computed(() => {
 
 onMounted(() => {
   applyTheme('CLASSIC')
-  if (params.value) void resolve()
+  // 无会话时默认按 2 人开台，避免人数弹窗挡在菜单前；进入菜单后可随时修改人数
+  if (params.value) void resolve(CONSUMER_DEFAULT_PARTY_SIZE)
 })
 </script>
 

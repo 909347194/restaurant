@@ -4,17 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
+  ConsumerApiError,
   canSubmitCart,
   cartItemSummary,
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
   newOpId,
+  orderTimingNotice,
   sessionOrderBlockReason,
 } from '@restaurant/consumer-core'
 import { CONSUMER_CART_MAX_QUANTITY, CONSUMER_CART_REMARK_MAX_LENGTH, CONSUMER_ORDER_REMARK_MAX_LENGTH } from '@restaurant/shared/constants'
 import type { ConsumerCart } from '@restaurant/shared'
-import { consumerApi } from '@/shared/api'
+import { consumerApi, track } from '@/shared/api'
 import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import Stepper from '@/shared/ui/QuantityStepper.vue'
@@ -34,6 +36,7 @@ const editingRemark = ref('')
 const submitting = ref(false)
 const clearing = ref(false)
 const clearConfirmOpen = ref(false)
+const submitConfirmOpen = ref(false)
 let pendingOrderOpId: string | null = null
 
 const cart = computed(() => cartQuery.data.value ?? null)
@@ -43,6 +46,7 @@ const canOrder = computed(() => orderable.value)
 const blockReason = computed(() =>
   session.value ? sessionOrderBlockReason(session.value, 'detail') : '',
 )
+const payNotice = computed(() => orderTimingNotice(session.value?.settings.orderTiming))
 
 function setCart(next: ConsumerCart): void {
   queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next)
@@ -104,11 +108,27 @@ async function clearCart(): Promise<void> {
   }
 }
 
+function openSubmitConfirm(): void {
+  const current = cart.value
+  if (submitting.value || !current || !canSubmitCart(current)) return
+  if (!canOrder.value) {
+    toast(blockReason.value || '当前暂不可下单')
+    return
+  }
+  submitConfirmOpen.value = true
+}
+
 async function submit(): Promise<void> {
   if (submitting.value) return
   const current = cart.value
-  if (!current || !canSubmitCart(current)) return
+  if (!current || !canSubmitCart(current)) {
+    submitConfirmOpen.value = false
+    toast('同桌刚更新了购物车，请确认最新菜品后再提交', 'error')
+    void cartQuery.refetch()
+    return
+  }
   if (!canOrder.value) {
+    submitConfirmOpen.value = false
     toast(blockReason.value || '当前暂不可下单')
     return
   }
@@ -120,15 +140,31 @@ async function submit(): Promise<void> {
       ...(orderRemark.value.trim() ? { remark: orderRemark.value.trim() } : {}),
     })
     pendingOrderOpId = null
+    submitConfirmOpen.value = false
     queryClient.setQueryData(consumerQueryKeys.session(sessionId), result.session)
     void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) })
     void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId) })
     void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId) })
     const payLater = result.session.settings.orderTiming === 'ON_PAY'
-    toast(payLater ? '订单已提交，请到收银台付款' : '下单成功，后厨已收到', 'success')
+    track(
+      'order_submitted',
+      {
+        itemCount: current.itemCount,
+        totalAmount: current.totalAmount,
+        orderTiming: result.session.settings.orderTiming,
+      },
+      token.value,
+    )
+    toast(
+      payLater ? '订单已提交，请到前台付款，付款后开始制作' : '下单成功，后厨已收到',
+      'success',
+    )
     void router.replace({ path: `/s/${sessionId}/orders`, query: { submitted: '1' } })
   } catch (err) {
+    submitConfirmOpen.value = false
     const message = consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined)
+    const code = err instanceof ConsumerApiError ? err.code : 0
+    track('order_submit_failed', { code }, token.value)
     toast(message, 'error')
     // 失败原因可能是菜品售罄/改价/下架或桌会话状态变化：购物车、菜单、会话都立即对齐服务端最新状态
     void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) })
@@ -177,6 +213,13 @@ function goMenu(): void {
     </div>
 
     <div class="px-4 pt-3">
+      <div
+        v-if="payNotice"
+        class="mb-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-amber-800"
+      >
+        <AppIcon name="clock" :size="16" class="mt-0.5 shrink-0" />
+        <span>{{ payNotice }}</span>
+      </div>
       <div class="flex items-center gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12px] text-[var(--c-primary)]">
         <span class="relative flex h-2 w-2">
           <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--c-primary)] opacity-50" />
@@ -231,8 +274,20 @@ function goMenu(): void {
           >
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5">
+                <div class="flex flex-wrap items-center gap-1.5">
                   <h3 class="truncate text-[15px] font-semibold">{{ item.goodsName }}</h3>
+                  <span
+                    v-if="item.addedBySelf === false"
+                    class="shrink-0 rounded-full bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-primary)]"
+                  >
+                    同桌加的
+                  </span>
+                  <span
+                    v-else-if="item.addedBySelf === true"
+                    class="shrink-0 rounded-full bg-[var(--c-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-muted)]"
+                  >
+                    我加的
+                  </span>
                   <span
                     v-if="!item.available"
                     class="shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-600"
@@ -342,7 +397,7 @@ function goMenu(): void {
             : 'bg-[var(--c-surface-2)] text-[var(--c-muted)]'
         "
         :disabled="submitting || !canSubmitCart(cart) || !canOrder"
-        @click="submit"
+        @click="openSubmitConfirm"
       >
         <span v-if="submitting" class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
         {{
@@ -356,6 +411,65 @@ function goMenu(): void {
         }}
       </button>
     </div>
+
+    <!-- 提交确认：同桌共享购物车，提交前核对全桌清单、付款时机与不可点项 -->
+    <BottomSheet :open="submitConfirmOpen" title="确认提交本桌订单" @close="submitConfirmOpen = false">
+      <div class="px-5 pb-5 pt-3">
+        <div
+          v-if="payNotice"
+          class="mb-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-amber-800"
+        >
+          <AppIcon name="clock" :size="16" class="mt-0.5 shrink-0" />
+          <span>{{ payNotice }}</span>
+        </div>
+        <p class="text-[12.5px] leading-relaxed text-[var(--c-muted)]">
+          将提交全桌共享购物车中的全部菜品，同桌伙伴会同步看到这笔订单。
+        </p>
+        <div class="mt-3 max-h-[220px] space-y-2 overflow-y-auto rounded-2xl bg-[var(--c-surface-2)] p-3">
+          <div
+            v-for="item in items"
+            :key="item.id"
+            class="flex items-start justify-between gap-3 text-[13px]"
+          >
+            <div class="min-w-0 flex-1">
+              <p class="truncate font-medium">{{ item.goodsName }} × {{ item.quantity }}</p>
+              <p v-if="cartItemSummary(item)" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
+                {{ cartItemSummary(item) }}
+              </p>
+              <p v-if="item.remark" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
+                备注：{{ item.remark }}
+              </p>
+            </div>
+            <span class="shrink-0 font-semibold">{{ formatMoney(item.lineAmount) }}</span>
+          </div>
+        </div>
+        <div class="mt-3 flex items-center justify-between px-1">
+          <span class="text-[12.5px] text-[var(--c-muted)]">共 {{ cart?.itemCount ?? 0 }} 件</span>
+          <span class="text-[17px] font-bold text-[var(--c-primary)]">
+            合计 {{ formatMoney(cart?.totalAmount ?? 0) }}
+          </span>
+        </div>
+        <p v-if="orderRemark.trim()" class="mt-2 px-1 text-[12px] text-[var(--c-muted)]">
+          整单备注：{{ orderRemark.trim() }}
+        </p>
+        <div class="mt-5 grid grid-cols-2 gap-2.5">
+          <button
+            class="press rounded-full bg-[var(--c-surface-2)] py-3 text-[14px] font-medium"
+            @click="submitConfirmOpen = false"
+          >
+            再检查一下
+          </button>
+          <button
+            class="press flex items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] py-3 text-[14px] font-semibold text-[var(--c-on-primary)] shadow-md disabled:opacity-50"
+            :disabled="submitting || !cart || !canSubmitCart(cart) || !canOrder"
+            @click="submit"
+          >
+            <span v-if="submitting" class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+            {{ submitting ? '正在提交…' : payNotice ? '确认提交，去前台付款' : '确认提交' }}
+          </button>
+        </div>
+      </div>
+    </BottomSheet>
 
     <!-- 清空确认：同桌共享购物车，误触会影响整桌 -->
     <BottomSheet :open="clearConfirmOpen" title="清空购物车？" @close="clearConfirmOpen = false">

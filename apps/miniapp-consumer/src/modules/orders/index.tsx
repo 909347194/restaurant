@@ -5,10 +5,13 @@ import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@taroj
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
+  consumerErrorMessage,
   consumerQueryKeys,
   countConsumerOrderStatuses,
+  customerOrderStatusLabel,
   formatMoney,
-  orderStatusLabel,
+  orderPaymentHint,
+  orderTimingNotice,
   sessionStatusLabel,
 } from "@restaurant/consumer-core";
 import {
@@ -23,6 +26,8 @@ import type {
 
 import { Button } from "@restaurant/ui-react";
 
+import { consumerApi, track } from "@/shared/api";
+import { toast } from "@/shared/lib/toast";
 import { PageRoot } from "@/shared/ui/page-root";
 import { ErrorView, LoadingView } from "@/shared/ui/states";
 
@@ -58,6 +63,8 @@ export default function OrdersPage() {
 
   const { hydrated, token, sessionQuery, session, orderable } = useSessionQueries(sessionId);
   const [refreshing, setRefreshing] = useState(false);
+  const [callingStaff, setCallingStaff] = useState(false);
+  const callingStaffRef = useRef(false);
   const submittedHandledRef = useRef(false);
 
   useInvalidateOnShow(sessionId, true);
@@ -87,6 +94,22 @@ export default function OrdersPage() {
       await sessionQuery.refetch();
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function callStaff(): Promise<void> {
+    if (callingStaffRef.current || !token || !sessionId) return;
+    callingStaffRef.current = true;
+    setCallingStaff(true);
+    try {
+      const result = await consumerApi.callStaff(token, {});
+      toast(result.deduped ? "已提醒过服务员，请稍候" : "已通知服务员，请稍候", "success");
+      track("call_staff", { deduped: result.deduped }, token);
+    } catch (error) {
+      toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
+    } finally {
+      callingStaffRef.current = false;
+      setCallingStaff(false);
     }
   }
 
@@ -156,6 +179,8 @@ export default function OrdersPage() {
 
   const orders: ConsumerOrder[] = session.orders;
   const statusCounts = countConsumerOrderStatuses(orders);
+  const payNotice =
+    session.totals.unpaidAmount > 0 ? orderTimingNotice(session.settings.orderTiming) : null;
 
   return (
     <PageRoot theme={session.store} className="pb-32">
@@ -191,6 +216,12 @@ export default function OrdersPage() {
             ) : null}
           </View>
         </View>
+
+        {payNotice ? (
+          <View className="mt-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
+            <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
+          </View>
+        ) : null}
 
         <View className="mt-3 grid grid-cols-3 gap-2.5">
           <View className="c-card flex flex-col items-center px-3 py-3">
@@ -264,7 +295,7 @@ export default function OrdersPage() {
                       STATUS_STYLE[order.status] ?? "bg-gray-100 text-gray-600"
                     }`}
                   >
-                    {orderStatusLabel(order.status)}
+                    {customerOrderStatusLabel(order, session.settings.orderTiming)}
                   </Text>
                 </View>
 
@@ -333,6 +364,14 @@ export default function OrdersPage() {
                   ) : null}
                 </View>
 
+                {orderPaymentHint(order, session.settings.orderTiming) ? (
+                  <View className="border-t border-amber-100 bg-amber-50 px-4 py-2">
+                    <Text className="text-[12px] font-medium text-amber-800">
+                      {orderPaymentHint(order, session.settings.orderTiming)}
+                    </Text>
+                  </View>
+                ) : null}
+
                 <View className="flex items-center justify-between border-t border-[var(--c-border)] bg-[var(--c-surface-2)] px-4 py-2.5">
                   <View className="min-w-0 flex-1 pr-2">
                     <Text className="block truncate text-[12px] text-[var(--c-muted)]">
@@ -361,7 +400,11 @@ export default function OrdersPage() {
                         <Text className="text-[12.5px] font-semibold">
                           {formatMoney(order.netAmount)}
                         </Text>
-                        <Text className="ml-1 text-[12px] text-amber-600">待收款</Text>
+                        <Text className="ml-1 text-[12px] text-amber-600">
+                          {orderPaymentHint(order, session.settings.orderTiming)
+                            ? "待前台付款"
+                            : "待收款"}
+                        </Text>
                       </>
                     )}
                   </View>
@@ -373,33 +416,45 @@ export default function OrdersPage() {
 
         <View className="mt-4 rounded-2xl bg-[var(--c-surface-2)] px-4 py-3">
           <Text className="text-[12px] leading-relaxed text-[var(--c-muted)]">
-            请以门店结账为准：用餐结束后请联系服务员收款；如需退菜或帮助，请直接呼叫服务员。
+            请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。
           </Text>
         </View>
       </View>
 
       {/* 底部操作 */}
       <View className="c-glass-header fixed inset-x-0 bottom-0 z-30 px-4 pb-5 pt-3">
-        {orderable ? (
-          <Button className="h-auto w-full py-3.5 text-[15px] shadow-lg" onClick={goMenu}>
-            继续加菜
-          </Button>
-        ) : (
+        <View className="flex gap-2.5">
           <Button
-            variant="secondary"
-            className="h-auto w-full py-3.5 text-[14px] font-semibold"
-            disabled={refreshing}
+            variant="outline"
+            className="h-auto shrink-0 border-0 bg-[var(--c-surface)] px-4 py-3.5 text-[13px] font-semibold text-[var(--c-primary)] shadow-sm"
+            disabled={callingStaff}
             onClick={() => {
-              if (!refreshing) void refresh();
+              if (!callingStaff) void callStaff();
             }}
           >
-            {session.status === "SETTLED"
-              ? "已结账待清台"
-              : session.status === "OPEN"
-                ? "暂停接单中"
-                : "本次用餐已结束"}
+            {callingStaff ? "呼叫中…" : "呼叫服务员"}
           </Button>
-        )}
+          {orderable ? (
+            <Button className="h-auto flex-1 py-3.5 text-[15px] shadow-lg" onClick={goMenu}>
+              继续加菜
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              className="h-auto flex-1 py-3.5 text-[14px] font-semibold"
+              disabled={refreshing}
+              onClick={() => {
+                if (!refreshing) void refresh();
+              }}
+            >
+              {session.status === "SETTLED"
+                ? "已结账待清台"
+                : session.status === "OPEN"
+                  ? "暂停接单中"
+                  : "本次用餐已结束"}
+            </Button>
+          )}
+        </View>
       </View>
     </PageRoot>
   );

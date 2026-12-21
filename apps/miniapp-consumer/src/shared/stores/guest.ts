@@ -13,6 +13,8 @@ import { CURRENT_SESSION_ID_STORAGE_KEY, guestStorageKey } from "@/shared/consta
 export interface GuestCredential {
   sessionId: string;
   sessionToken: string;
+  /** 游客标识：用于区分实时事件里的「我」与「同桌」（旧凭据缺失也不影响点单） */
+  guestId?: string;
   expiresAt?: string;
 }
 
@@ -42,6 +44,7 @@ function parseCredential(raw: string | null): GuestCredential | null {
       return {
         sessionId: parsed.sessionId,
         sessionToken: parsed.sessionToken,
+        ...(typeof parsed.guestId === "string" && parsed.guestId ? { guestId: parsed.guestId } : {}),
         expiresAt: typeof parsed.expiresAt === "string" ? parsed.expiresAt : undefined,
       };
     }

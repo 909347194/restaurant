@@ -4,14 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
+  consumerErrorMessage,
   consumerQueryKeys,
   countConsumerOrderStatuses,
+  customerOrderStatusLabel,
   formatMoney,
-  orderStatusLabel,
+  orderPaymentHint,
+  orderTimingNotice,
   sessionStatusLabel,
 } from '@restaurant/consumer-core'
 import { ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
 import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaurant/shared'
+import { consumerApi, track } from '@/shared/api'
+import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
@@ -19,13 +24,20 @@ const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const sessionId = String(route.params.sessionId ?? '')
-const { session, sessionQuery } = useConsumerQueries(sessionId)
+const { token, session, sessionQuery } = useConsumerQueries(sessionId)
 
 const orders = computed<ConsumerOrder[]>(() => session.value?.orders ?? [])
 const statusCounts = computed(() => countConsumerOrderStatuses(orders.value))
+const payNotice = computed(() =>
+  session.value && session.value.totals.unpaidAmount > 0
+    ? orderTimingNotice(session.value.settings.orderTiming)
+    : null,
+)
 
 const isSubmitted = computed(() => route.query.submitted === '1')
 const refreshing = ref(false)
+const callingStaff = ref(false)
+let callStaffInFlight = false
 
 const statusStyle: Record<string, string> = {
   CREATED: 'bg-amber-50 text-amber-700',
@@ -55,6 +67,22 @@ function goMenu(): void {
 
 function goInfo(): void {
   void router.push(`/s/${sessionId}/info`)
+}
+
+async function callStaff(): Promise<void> {
+  if (callStaffInFlight || !token.value || !sessionId) return
+  callStaffInFlight = true
+  callingStaff.value = true
+  try {
+    const result = await consumerApi.callStaff(token.value, {})
+    toast(result.deduped ? '已提醒过服务员，请稍候' : '已通知服务员，请稍候', 'success')
+    track('call_staff', { deduped: result.deduped }, token.value)
+  } catch (err) {
+    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
+  } finally {
+    callStaffInFlight = false
+    callingStaff.value = false
+  }
 }
 
 async function refresh(): Promise<void> {
@@ -146,6 +174,14 @@ onMounted(() => {
           </div>
         </div>
 
+        <div
+          v-if="payNotice"
+          class="mt-3 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-amber-800"
+        >
+          <AppIcon name="clock" :size="16" class="mt-0.5 shrink-0" />
+          <span>{{ payNotice }}</span>
+        </div>
+
         <div class="mt-3 grid grid-cols-3 gap-2.5">
           <div class="card px-3 py-3 text-center">
             <p class="text-[19px] font-bold">{{ orders.length }}</p>
@@ -202,7 +238,7 @@ onMounted(() => {
                 class="rounded-full px-2.5 py-1 text-[11px] font-semibold"
                 :class="statusStyle[order.status] ?? 'bg-gray-100 text-gray-600'"
               >
-                {{ orderStatusLabel(order.status) }}
+                {{ customerOrderStatusLabel(order, session.settings.orderTiming) }}
               </span>
             </div>
 
@@ -239,6 +275,14 @@ onMounted(() => {
               </template>
             </div>
 
+            <div
+              v-if="orderPaymentHint(order, session.settings.orderTiming)"
+              class="flex items-center gap-1.5 border-t border-amber-100 bg-amber-50 px-4 py-2 text-[12px] font-medium text-amber-800"
+            >
+              <AppIcon name="clock" :size="14" class="shrink-0" />
+              <span>{{ orderPaymentHint(order, session.settings.orderTiming) }}</span>
+            </div>
+
             <div class="flex items-center justify-between border-t border-[var(--c-border)] bg-[var(--c-surface-2)]/50 px-4 py-2.5 text-[12px]">
               <span class="min-w-0 flex-1 pr-2 text-[var(--c-muted)]">
                 <span class="block truncate">订单号 {{ order.orderNo.slice(-12) }}</span>
@@ -256,16 +300,25 @@ onMounted(() => {
                 </template>
                 <template v-else>
                   <span class="font-semibold">{{ formatMoney(order.netAmount) }}</span>
-                  <span class="ml-1 text-amber-600">待收款</span>
+                  <span class="ml-1 text-amber-600">
+                    {{ orderPaymentHint(order, session.settings.orderTiming) ? '待前台付款' : '待收款' }}
+                  </span>
                 </template>
               </span>
             </div>
           </article>
         </div>
 
-        <div class="mt-4 flex items-start gap-2 rounded-2xl bg-[var(--c-surface-2)] px-4 py-3 text-[12px] leading-relaxed text-[var(--c-muted)]">
+        <div class="mt-4 flex items-start gap-3 rounded-2xl bg-[var(--c-surface-2)] px-4 py-3 text-[12px] leading-relaxed text-[var(--c-muted)]">
           <AppIcon name="info" :size="15" class="mt-0.5 shrink-0" />
-          <span>请以门店结账为准：用餐结束后请联系服务员收款；如需退菜或帮助，请直接呼叫服务员。</span>
+          <span class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。</span>
+          <button
+            class="press shrink-0 self-center rounded-full bg-[var(--c-surface)] px-3 py-1.5 text-[11.5px] font-semibold text-[var(--c-primary)] shadow-sm disabled:opacity-50"
+            :disabled="callingStaff"
+            @click="callStaff"
+          >
+            {{ callingStaff ? '呼叫中…' : '呼叫服务员' }}
+          </button>
         </div>
       </section>
     </template>
@@ -275,25 +328,33 @@ onMounted(() => {
       v-if="session"
       class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 glass-header px-4 pt-3 safe-bottom"
     >
-      <template v-if="session.status === 'OPEN' && session.settings.acceptingOrders">
+      <div class="flex gap-2.5">
         <button
-          class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg"
+          class="press flex h-[50px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--c-surface)] px-4 text-[13px] font-semibold text-[var(--c-primary)] shadow-sm ring-1 ring-black/5 disabled:opacity-50"
+          :disabled="callingStaff"
+          @click="callStaff"
+        >
+          <AppIcon name="phone" :size="16" />
+          {{ callingStaff ? '呼叫中…' : '呼叫服务员' }}
+        </button>
+        <button
+          v-if="session.status === 'OPEN' && session.settings.acceptingOrders"
+          class="press flex h-[50px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg"
           @click="goMenu"
         >
           <AppIcon name="plus" :size="18" />
           继续加菜
         </button>
-      </template>
-      <template v-else>
         <button
-          class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-surface-2)] py-3.5 text-[14px] font-semibold text-[var(--c-muted)] disabled:opacity-60"
+          v-else
+          class="press flex h-[50px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--c-surface-2)] text-[14px] font-semibold text-[var(--c-muted)] disabled:opacity-60"
           :disabled="refreshing"
           @click="refresh"
         >
           <AppIcon name="refresh" :size="17" :class="{ 'animate-spin': refreshing }" />
           {{ session.status === 'SETTLED' ? '已结账待清台' : session.status === 'OPEN' ? '暂停接单中' : '本次用餐已结束' }}
         </button>
-      </template>
+      </div>
     </div>
   </div>
 </template>

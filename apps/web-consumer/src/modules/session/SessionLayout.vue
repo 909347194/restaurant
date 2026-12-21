@@ -5,14 +5,21 @@ import { useQueryClient } from '@tanstack/vue-query'
 import {
   ConsumerApiError,
   connectConsumerRealtime,
+  consumerErrorMessage,
   consumerQueryKeys,
+  consumerRealtimeNotice,
+  orderTimingNotice,
   type ConsumerRealtimeScope,
   type RealtimeConnection,
 } from '@restaurant/consumer-core'
+import { TABLE_SESSION_PARTY_SIZE_MAX } from '@restaurant/shared/constants'
+import { consumerApi, track } from '@/shared/api'
 import { socketAdapter } from '@/shared/adapters/socket'
 import { applyTheme } from '@/shared/theme'
+import { toast } from '@/shared/ui/toast'
 import { useGuestStore } from '@/stores/guest'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import { useConsumerQueries } from './useSession'
 
 const route = useRoute()
@@ -24,6 +31,66 @@ const { token, sessionQuery, session } = useConsumerQueries(sessionId)
 
 const realtimeStatus = ref<'connected' | 'disconnected' | 'reconnecting'>('disconnected')
 let connection: RealtimeConnection | null = null
+const callingStaff = ref(false)
+let callStaffInFlight = false
+
+const partyEditOpen = ref(false)
+const partySizeDraft = ref(2)
+const partyCustom = ref('')
+const useCustomParty = ref(false)
+const partySaving = ref(false)
+let partySavingInFlight = false
+const quickPartySizes = [1, 2, 3, 4, 5, 6, 8, 10, 12]
+const effectivePartyDraft = computed(() => {
+  if (!useCustomParty.value) return partySizeDraft.value
+  const n = Number(partyCustom.value)
+  if (!Number.isInteger(n) || n < 1 || n > TABLE_SESSION_PARTY_SIZE_MAX) return null
+  return n
+})
+
+async function callStaff(): Promise<void> {
+  if (callStaffInFlight || !token.value || !sessionId.value) return
+  callStaffInFlight = true
+  callingStaff.value = true
+  try {
+    const result = await consumerApi.callStaff(token.value, {})
+    toast(result.deduped ? '已提醒过服务员，请稍候' : '已通知服务员，请稍候', 'success')
+    track('call_staff', { deduped: result.deduped }, token.value)
+  } catch (err) {
+    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
+  } finally {
+    callStaffInFlight = false
+    callingStaff.value = false
+  }
+}
+
+function openPartyEdit(): void {
+  if (!session.value || session.value.status !== 'OPEN') return
+  partySizeDraft.value = session.value.partySize
+  partyCustom.value = ''
+  useCustomParty.value = false
+  partyEditOpen.value = true
+}
+
+async function savePartySize(): Promise<void> {
+  const size = effectivePartyDraft.value
+  if (!size || partySavingInFlight || !token.value || !sessionId.value) return
+  partySavingInFlight = true
+  partySaving.value = true
+  try {
+    const next = await consumerApi.updatePartySize(token.value, { partySize: size })
+    queryClient.setQueryData(consumerQueryKeys.session(sessionId.value), next)
+    partyEditOpen.value = false
+    toast('用餐人数已更新', 'success')
+    track('party_size_updated', { partySize: size }, token.value)
+  } catch (err) {
+    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
+    void sessionQuery.refetch()
+  } finally {
+    partySavingInFlight = false
+    partySaving.value = false
+  }
+}
 
 function startRealtime(): void {
   connection?.disconnect()
@@ -31,7 +98,7 @@ function startRealtime(): void {
   realtimeStatus.value = 'disconnected'
   if (!token.value || !sessionId.value) return
   connection = connectConsumerRealtime(socketAdapter, token.value, {
-    onInvalidate(scopes: ConsumerRealtimeScope[]) {
+    onInvalidate(scopes: ConsumerRealtimeScope[], event: string, payload: unknown) {
       for (const scope of scopes) {
         if (scope === 'menu') {
           void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId.value) })
@@ -41,6 +108,8 @@ function startRealtime(): void {
           void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId.value) })
         }
       }
+      const notice = consumerRealtimeNotice(event, payload, guest.guestId)
+      if (notice) toast(notice)
     },
     onStatus(status) {
       realtimeStatus.value = status
@@ -99,6 +168,9 @@ const statusNotice = computed(() => {
   if (!s.settings.acceptingOrders) return '本店暂时停止接单，可先浏览菜单和已下单内容'
   return null
 })
+const payNotice = computed(() =>
+  session.value?.status === 'OPEN' ? orderTimingNotice(session.value.settings.orderTiming) : null,
+)
 
 function goHome(): void {
   applyTheme('CLASSIC')
@@ -175,8 +247,16 @@ function goInfo(): void {
                 {{ session.tableName }}
               </span>
             </div>
-            <p class="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--c-muted)]">
-              <span>{{ session.partySize }} 人用餐</span>
+            <p class="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-[var(--c-muted)]">
+              <button
+                v-if="session.status === 'OPEN'"
+                class="press inline-flex items-center gap-1 rounded-full bg-[var(--c-surface)] px-2 py-0.5 font-medium text-[var(--c-primary)] shadow-sm"
+                aria-label="修改用餐人数"
+                @click="openPartyEdit"
+              >
+                {{ session.partySize }} 人用餐 · 修改
+              </button>
+              <span v-else>{{ session.partySize }} 人用餐</span>
               <span>·</span>
               <span
                 class="inline-flex items-center gap-1"
@@ -205,6 +285,14 @@ function goInfo(): void {
             </span>
           </button>
           <button
+            class="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] text-[var(--c-primary)] shadow-sm disabled:opacity-50"
+            aria-label="呼叫服务员"
+            :disabled="callingStaff"
+            @click="callStaff"
+          >
+            <AppIcon name="phone" :size="17" />
+          </button>
+          <button
             class="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
             aria-label="门店信息"
             @click="goInfo"
@@ -214,14 +302,89 @@ function goInfo(): void {
         </div>
         <div
           v-if="statusNotice"
+          class="mt-2.5 flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
+        >
+          <AppIcon name="warning" :size="15" class="shrink-0" />
+          <span class="flex-1">{{ statusNotice }}</span>
+          <button
+            class="press shrink-0 rounded-full bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-amber-800 disabled:opacity-50"
+            :disabled="callingStaff"
+            @click="callStaff"
+          >
+            {{ callingStaff ? '呼叫中…' : '呼叫服务员' }}
+          </button>
+        </div>
+        <div
+          v-if="payNotice"
           class="mt-2.5 flex items-start gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-800"
         >
-          <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
-          <span>{{ statusNotice }}</span>
+          <AppIcon name="clock" :size="15" class="mt-0.5 shrink-0" />
+          <span>{{ payNotice }}</span>
         </div>
       </header>
 
       <RouterView :key="sessionId" />
     </template>
+
+    <!-- 修改用餐人数（同桌共享，修改后同步给同桌所有人） -->
+    <BottomSheet :open="partyEditOpen" title="修改用餐人数" @close="partyEditOpen = false">
+      <div class="px-5 pb-5 pt-3">
+        <p class="text-[13px] leading-relaxed text-[var(--c-muted)]">
+          人数用于门店准备餐具，修改后同桌伙伴会实时看到。
+        </p>
+        <div class="mt-4 grid grid-cols-4 gap-2.5">
+          <button
+            v-for="size in quickPartySizes"
+            :key="size"
+            class="press flex h-12 items-center justify-center rounded-2xl text-[15px] font-semibold"
+            :class="
+              !useCustomParty && partySizeDraft === size
+                ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)] shadow-md'
+                : 'bg-[var(--c-surface-2)]'
+            "
+            @click="
+              useCustomParty = false;
+              partySizeDraft = size
+            "
+          >
+            {{ size }}人
+          </button>
+          <button
+            class="press col-span-4 flex h-10 items-center justify-center rounded-2xl text-[13px] font-medium"
+            :class="useCustomParty ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]' : 'bg-[var(--c-surface-2)]'"
+            @click="useCustomParty = true"
+          >
+            其他人数
+          </button>
+        </div>
+        <div v-if="useCustomParty" class="mt-3 flex items-center gap-2">
+          <input
+            v-model="partyCustom"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            :max="TABLE_SESSION_PARTY_SIZE_MAX"
+            placeholder="输入人数"
+            class="w-full rounded-xl bg-[var(--c-surface-2)] px-4 py-2.5 text-[15px] outline-none"
+          />
+          <span class="shrink-0 text-[12px] text-[var(--c-muted)]">最多 {{ TABLE_SESSION_PARTY_SIZE_MAX }} 人</span>
+        </div>
+        <div class="mt-5 grid grid-cols-2 gap-2.5">
+          <button
+            class="press rounded-full bg-[var(--c-surface-2)] py-3 text-[14px] font-medium"
+            @click="partyEditOpen = false"
+          >
+            取消
+          </button>
+          <button
+            class="press rounded-full bg-[var(--c-primary)] py-3 text-[14px] font-semibold text-[var(--c-on-primary)] shadow-md disabled:opacity-50"
+            :disabled="partySaving || effectivePartyDraft === null"
+            @click="savePartySize"
+          >
+            {{ partySaving ? '保存中…' : '保存人数' }}
+          </button>
+        </div>
+      </div>
+    </BottomSheet>
   </div>
 </template>

@@ -1,16 +1,18 @@
 import { useRef, useState } from "react";
 
-import { Text, Textarea, View } from "@tarojs/components";
+import { ScrollView, Text, Textarea, View } from "@tarojs/components";
 import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@tarojs/taro";
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
+  ConsumerApiError,
   canSubmitCart,
   cartItemSummary,
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
   newOpId,
+  orderTimingNotice,
   sessionOrderBlockReason,
 } from "@restaurant/consumer-core";
 import {
@@ -22,7 +24,7 @@ import type {
   ConsumerCart,
 } from "@restaurant/shared";
 
-import { consumerApi } from "@/shared/api";
+import { consumerApi, track } from "@/shared/api";
 import { toast } from "@/shared/lib/toast";
 import { Badge, Button, Input, QuantityStepper, Sheet } from "@restaurant/ui-react";
 
@@ -46,6 +48,7 @@ export default function CartPage() {
   const [submitting, setSubmitting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const pendingOrderOpIdRef = useRef<string | null>(null);
   // 同步在途锁：React state 更新前的连续点击也要挡住
   const busyItemIdsRef = useRef<Set<string>>(new Set());
@@ -69,6 +72,7 @@ export default function CartPage() {
   const unavailableItems = items.filter((item) => !item.available);
   const canOrder = orderable;
   const blockReason = session ? sessionOrderBlockReason(session, "detail") : "";
+  const payNotice = orderTimingNotice(session?.settings.orderTiming);
 
   function setCart(next: ConsumerCart): void {
     queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next);
@@ -138,11 +142,27 @@ export default function CartPage() {
     }
   }
 
+  function openSubmitConfirm(): void {
+    const current = cart;
+    if (submittingRef.current || !current || !canSubmitCart(current)) return;
+    if (!canOrder) {
+      toast(blockReason || "当前暂不可下单");
+      return;
+    }
+    setSubmitConfirmOpen(true);
+  }
+
   async function submit(): Promise<void> {
     if (submittingRef.current) return;
     const current = cart;
-    if (!current || !canSubmitCart(current)) return;
+    if (!current || !canSubmitCart(current)) {
+      setSubmitConfirmOpen(false);
+      toast("同桌刚更新了购物车，请确认最新菜品后再提交");
+      void cartQuery.refetch();
+      return;
+    }
     if (!canOrder) {
+      setSubmitConfirmOpen(false);
       toast(blockReason || "当前暂不可下单");
       return;
     }
@@ -156,19 +176,38 @@ export default function CartPage() {
         ...(remark ? { remark } : {}),
       });
       pendingOrderOpIdRef.current = null;
+      setSubmitConfirmOpen(false);
       queryClient.setQueryData(consumerQueryKeys.session(sessionId), result.session);
       void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) });
       void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId) });
       void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId) });
       const payLater = result.session.settings.orderTiming === "ON_PAY";
-      toast(payLater ? "订单已提交，请到收银台付款" : "下单成功，后厨已收到", "success");
+      track(
+        "order_submitted",
+        {
+          itemCount: current.itemCount,
+          totalAmount: current.totalAmount,
+          orderTiming: result.session.settings.orderTiming,
+        },
+        token,
+      );
+      toast(
+        payLater ? "订单已提交，请到前台付款，付款后开始制作" : "下单成功，后厨已收到",
+        "success",
+      );
       void Taro.redirectTo({
         url: `/modules/orders/index?sessionId=${sessionId}&submitted=1`,
       });
     } catch (error) {
+      setSubmitConfirmOpen(false);
       const message = consumerErrorMessage(
         undefined,
         error instanceof Error ? error.message : undefined,
+      );
+      track(
+        "order_submit_failed",
+        { code: error instanceof ConsumerApiError ? error.code : 0 },
+        token,
       );
       toast(message);
       if (
@@ -261,6 +300,11 @@ export default function CartPage() {
       ) : null}
 
       <View className="px-4 pt-3">
+        {payNotice ? (
+          <View className="mb-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
+            <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
+          </View>
+        ) : null}
         <View className="flex items-center gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5">
           <View className="h-2 w-2 shrink-0 rounded-full bg-[var(--c-primary)]" />
           <Text className="text-[12px] text-[var(--c-primary)]">
@@ -320,10 +364,25 @@ export default function CartPage() {
                   >
                     <View className="flex items-start justify-between gap-2">
                       <View className="min-w-0 flex-1">
-                        <View className="flex items-center gap-1.5">
+                        <View className="flex flex-wrap items-center gap-1.5">
                           <Text className="truncate text-[15px] font-semibold">
                             {item.goodsName}
                           </Text>
+                          {item.addedBySelf === false ? (
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 bg-[var(--c-primary-weak)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-primary)]"
+                            >
+                              同桌加的
+                            </Badge>
+                          ) : item.addedBySelf === true ? (
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 bg-[var(--c-surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--c-muted)]"
+                            >
+                              我加的
+                            </Badge>
+                          ) : null}
                           {!item.available ? (
                             <Badge
                               variant="secondary"
@@ -464,7 +523,7 @@ export default function CartPage() {
             className="h-auto w-full py-3.5 text-[15px] shadow-lg"
             disabled={showSubmitDisabled}
             onClick={() => {
-              if (!showSubmitDisabled) void submit();
+              if (!showSubmitDisabled) openSubmitConfirm();
             }}
           >
             {submitting
@@ -477,6 +536,79 @@ export default function CartPage() {
           </Button>
         </View>
       ) : null}
+
+      {/* 提交确认：同桌共享购物车，提交前核对全桌清单、付款时机与不可点项 */}
+      <Sheet
+        open={submitConfirmOpen}
+        title="确认提交本桌订单"
+        onClose={() => setSubmitConfirmOpen(false)}
+      >
+        <View className="px-5 pb-6 pt-3">
+          {payNotice ? (
+            <View className="mb-3 rounded-2xl bg-amber-50 px-3.5 py-2.5">
+              <Text className="text-[12.5px] leading-relaxed text-amber-800">{payNotice}</Text>
+            </View>
+          ) : null}
+          <Text className="block text-[12.5px] leading-relaxed text-[var(--c-muted)]">
+            将提交全桌共享购物车中的全部菜品，同桌伙伴会同步看到这笔订单。
+          </Text>
+          <ScrollView scrollY className="mt-3 max-h-[220px] rounded-2xl bg-[var(--c-surface-2)] p-3">
+            <View className="flex flex-col gap-2">
+              {items.map((item) => (
+                <View key={item.id} className="flex items-start justify-between gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className="block truncate text-[13px] font-medium">
+                      {item.goodsName} × {item.quantity}
+                    </Text>
+                    {cartItemSummary(item) ? (
+                      <Text className="mt-0.5 block truncate text-[11px] text-[var(--c-muted)]">
+                        {cartItemSummary(item)}
+                      </Text>
+                    ) : null}
+                    {item.remark ? (
+                      <Text className="mt-0.5 block truncate text-[11px] text-[var(--c-muted)]">
+                        备注：{item.remark}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text className="shrink-0 text-[13px] font-semibold">
+                    {formatMoney(item.lineAmount)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+          <View className="mt-3 flex items-center justify-between px-1">
+            <Text className="text-[12.5px] text-[var(--c-muted)]">共 {cart?.itemCount ?? 0} 件</Text>
+            <Text className="text-[17px] font-bold text-[var(--c-primary)]">
+              合计 {formatMoney(cart?.totalAmount ?? 0)}
+            </Text>
+          </View>
+          {orderRemark.trim() ? (
+            <Text className="mt-2 block px-1 text-[12px] text-[var(--c-muted)]">
+              整单备注：{orderRemark.trim()}
+            </Text>
+          ) : null}
+          <View className="mt-5 grid grid-cols-2 gap-2.5">
+            <Button
+              variant="secondary"
+              className="h-auto w-full py-3 text-[14px] font-medium"
+              onClick={() => setSubmitConfirmOpen(false)}
+            >
+              再检查一下
+            </Button>
+            <Button
+              className="h-auto w-full py-3 text-[14px] shadow-md"
+              disabled={showSubmitDisabled}
+              onClick={() => {
+                if (!showSubmitDisabled) void submit();
+              }}
+            >
+              {submitting ? "正在提交…" : payNotice ? "确认提交，去前台付款" : "确认提交"}
+            </Button>
+          </View>
+        </View>
+      </Sheet>
 
       {/* 清空确认 */}
       <Sheet

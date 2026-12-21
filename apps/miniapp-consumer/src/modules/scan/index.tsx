@@ -4,6 +4,7 @@ import { Text, View } from "@tarojs/components";
 import Taro, { useRouter } from "@tarojs/taro";
 import { ConsumerApiError, qrResolveErrorCopy, readableOn, themeColor } from "@restaurant/consumer-core";
 import {
+  CONSUMER_DEFAULT_PARTY_SIZE,
   TABLE_SESSION_PARTY_SIZE_MAX,
 } from "@restaurant/shared/constants";
 import type {
@@ -17,7 +18,7 @@ import { Button, Input } from "@restaurant/ui-react";
 import { isScanCancelError, scanAdapter } from "@/platform/scan";
 import { themeAdapter } from "@/platform/theme";
 
-import { consumerApi } from "@/shared/api";
+import { consumerApi, track } from "@/shared/api";
 import { decodeOnce } from "@/shared/lib/format";
 import { parseQrContent, type TableQrParams } from "@/shared/lib/scan";
 import { toast } from "@/shared/lib/toast";
@@ -92,7 +93,8 @@ export default function ScanPage() {
       setSubmitting(true);
       setErrorMessage("");
       setErrorCode(null);
-      if (party !== undefined) lastPartySizeRef.current = party;
+      const size = party ?? lastPartySizeRef.current ?? CONSUMER_DEFAULT_PARTY_SIZE;
+      lastPartySizeRef.current = size;
       setStage((current) => (current === "party" ? current : "resolving"));
       try {
         const member = useMemberStore.getState().session;
@@ -100,7 +102,7 @@ export default function ScanPage() {
         const result: ConsumerQrResolveResult = await consumerApi.resolveQr(
           {
             ...target,
-            ...(party ? { partySize: party } : {}),
+            partySize: size,
             clientPlatform: CLIENT_PLATFORM,
           },
           { memberToken },
@@ -111,10 +113,16 @@ export default function ScanPage() {
           applyStoreTheme(result.store);
           setStage("party");
         } else {
+          track(
+            "scan_resolve_success",
+            { created: result.created, partySize: size },
+            result.guestToken,
+          );
           applyStoreTheme(result.session.store);
           useGuestStore.getState().save({
             sessionId: result.session.id,
             sessionToken: result.guestToken,
+            guestId: result.guestId,
             expiresAt: result.expiresAt,
           });
           void Taro.redirectTo({ url: `/modules/menu/index?sessionId=${result.session.id}` });
@@ -123,6 +131,7 @@ export default function ScanPage() {
         const apiError = error instanceof ConsumerApiError ? error : null;
         setErrorMessage(apiError?.message ?? "进入桌台失败，请重试");
         setErrorCode(apiError?.code ?? null);
+        track("scan_resolve_fail", { code: apiError?.code ?? 0, status: apiError?.status ?? 0 });
         setStage("error");
       } finally {
         resolvingRef.current = false;
@@ -132,11 +141,11 @@ export default function ScanPage() {
     [applyStoreTheme],
   );
 
-  // 带参数进入（公众号菜单/普通链接二维码/扫一扫直接打开）自动解析一次
+  // 带参数进入自动按默认人数开台，避免人数弹窗挡在菜单前；进入菜单后可随时修改人数
   useEffect(() => {
     if (!initialQrParams || startedRef.current) return;
     startedRef.current = true;
-    void resolve(initialQrParams);
+    void resolve(initialQrParams, CONSUMER_DEFAULT_PARTY_SIZE);
   }, [initialQrParams, resolve]);
 
   async function handleScan(): Promise<void> {
@@ -148,7 +157,7 @@ export default function ScanPage() {
         return;
       }
       startedRef.current = true;
-      await resolve(parsed, lastPartySizeRef.current);
+      await resolve(parsed, lastPartySizeRef.current ?? CONSUMER_DEFAULT_PARTY_SIZE);
     } catch (error) {
       toast(isScanCancelError(error) ? "已取消扫码" : "扫码失败，请重试");
     }
@@ -324,7 +333,7 @@ export default function ScanPage() {
               className="h-auto w-full py-3.5 text-[15px] shadow-lg"
               disabled={submitting}
               onClick={() => {
-                if (qrParams) void resolve(qrParams, lastPartySizeRef.current);
+                if (qrParams) void resolve(qrParams, lastPartySizeRef.current ?? CONSUMER_DEFAULT_PARTY_SIZE);
                 else void handleScan();
               }}
             >

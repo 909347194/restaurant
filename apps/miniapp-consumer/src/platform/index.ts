@@ -14,3 +14,4 @@ export { isScanCancelError, scanAdapter, type ScanAdapter } from "./scan";
 export { storageAdapter } from "./storage";
 export { realtimeAdapter } from "./realtime";
 export { themeAdapter, type PlatformTheme, type ThemeAdapter } from "./theme";
+export { onlinePaymentAdapter } from "./payment";

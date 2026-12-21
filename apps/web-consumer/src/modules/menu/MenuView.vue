@@ -6,15 +6,15 @@ import {
   canSubmitCart,
   consumerErrorMessage,
   consumerQueryKeys,
+  customerOrderStatusLabel,
   formatMoney,
   groupConsumerMenu,
   needsOptionSheet,
   newOpId,
-  orderStatusLabel,
   sessionOrderBlockReason,
 } from '@restaurant/consumer-core'
 import type { ConsumerCart, ConsumerMenuItem } from '@restaurant/shared'
-import { consumerApi } from '@/shared/api'
+import { consumerApi, track } from '@/shared/api'
 import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import { resolveTemplate } from '@/shared/templates'
@@ -124,6 +124,18 @@ onBeforeUnmount(() => {
   if (manualScrollTimer) window.clearTimeout(manualScrollTimer)
 })
 
+/** 菜单首次加载成功记一次浏览埋点；后续实时刷新不重复记 */
+let menuViewedTracked = false
+watch(
+  menu,
+  (next) => {
+    if (!next || menuViewedTracked) return
+    menuViewedTracked = true
+    track('menu_viewed', { itemCount: next.items.length }, token.value)
+  },
+  { immediate: true },
+)
+
 /** 菜单实时刷新后，同步弹层里的菜品（沽清/改名/改价能即时反映） */
 watch(menu, (next) => {
   const opened = sheetItem.value
@@ -198,6 +210,7 @@ async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
     })
     markAddSucceeded(opKey)
     setCartCache(next)
+    track('cart_item_added', { storeGoodsId: item.storeGoodsId, quantity: 1, hasOptions: false }, token.value)
     toast('已加入购物车', 'success')
   } catch (err) {
     toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
@@ -233,6 +246,11 @@ async function handleSheetAdd(payload: {
     markAddSucceeded(opKey)
     setCartCache(next)
     sheetItem.value = null
+    track(
+      'cart_item_added',
+      { storeGoodsId: item.storeGoodsId, quantity: payload.quantity, hasOptions: true },
+      token.value,
+    )
     toast('已加入购物车', 'success')
   } catch (err) {
     toast(err instanceof Error ? err.message : '加入购物车失败', 'error')
@@ -280,7 +298,7 @@ function goOrders(): void {
       </span>
       <span class="min-w-0 flex-1">
         <span class="block text-[13px] font-semibold">
-          已下单 {{ session.orders.length }} 轮 · 最新：{{ orderStatusLabel(session.orders[session.orders.length - 1]!.status) }}
+          已下单 {{ session.orders.length }} 轮 · 最新：{{ customerOrderStatusLabel(session.orders[session.orders.length - 1]!, session.settings.orderTiming) }}
         </span>
         <span class="mt-0.5 block text-[11.5px] text-[var(--c-muted)]">
           待付 {{ formatMoney(session.totals.unpaidAmount) }} · 查看本桌订单

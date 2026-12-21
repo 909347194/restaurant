@@ -78,7 +78,7 @@ export function useSessionQueries(sessionId: string) {
   const sessionQuery = useQuery({ ...options.session, enabled });
   const menuQuery = useQuery({ ...options.menu, enabled });
   const cartQuery = useQuery({ ...options.cart, enabled });
-  const realtimeStatus = useSessionRealtime(sessionId, token);
+  const realtimeStatus = useSessionRealtime(sessionId, token, credential?.guestId ?? null);
 
   const session = sessionQuery.data ?? null;
   const orderable = session ? isSessionOrderable(session) : false;
