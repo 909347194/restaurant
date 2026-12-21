@@ -19,7 +19,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { REFRESH_TOKEN_TTL_MS } from "../../core/auth/refresh-token.cookie.js";
-import { ACCESS_TOKEN_SOURCE, signAccessToken } from "../../core/auth/jwt.js";
+import { ACCESS_TOKEN_SOURCE, signAccessToken, type AccessTokenSource } from "../../core/auth/jwt.js";
 import { verifyPassword } from "../../core/auth/password.js";
 import { generateRefreshToken, hashRefreshToken } from "../../core/auth/refresh-token.js";
 import {
@@ -40,6 +40,20 @@ function invalidRefresh(): BusinessError {
   return new BusinessError(ERROR_CODES.REFRESH_TOKEN_INVALID, "登录已失效，请重新登录", 401);
 }
 
+/** 登录客户端归一：只认已登记的来源客户端，其余一律按 web（无来源标记） */
+function normalizeLoginClient(raw: string | undefined): LoginClient {
+  if (raw === LOGIN_CLIENT.DESKTOP_CASHIER) return LOGIN_CLIENT.DESKTOP_CASHIER;
+  if (raw === LOGIN_CLIENT.MOBILE_APP) return LOGIN_CLIENT.MOBILE_APP;
+  return LOGIN_CLIENT.WEB;
+}
+
+/** 会话家族来源 → access token 来源声明：web 家族不带 src（返回 undefined） */
+function accessTokenSourceOf(client: LoginClient): AccessTokenSource | undefined {
+  if (client === LOGIN_CLIENT.DESKTOP_CASHIER) return ACCESS_TOKEN_SOURCE.DESKTOP_WORKBENCH;
+  if (client === LOGIN_CLIENT.MOBILE_APP) return ACCESS_TOKEN_SOURCE.MOBILE_APP;
+  return undefined;
+}
+
 /**
  * 签发一对令牌：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie。
  * familyId 用于重放检测——同一会话家族的 token 由登录签发、刷新时沿用。
@@ -54,14 +68,10 @@ async function issueSession(
   refreshToken: string;
 }> {
   // 来源标记只由服务端按会话家族来源写入：桌面端家族（desktop-cashier）带 desktop-workbench，
-  // web 家族不写 src（载荷保持原样）；刷新沿用家族来源，不能在中途被客户端改写。
-  const accessToken = signAccessToken(
-    employeeId,
-    tokenVersion,
-    client === LOGIN_CLIENT.DESKTOP_CASHIER
-      ? { source: ACCESS_TOKEN_SOURCE.DESKTOP_WORKBENCH }
-      : undefined,
-  );
+  // 员工 App 家族（mobile-app）带 mobile-app；web 家族不写 src（载荷保持原样）；
+  // 刷新沿用家族来源，不能在中途被客户端改写。
+  const source = accessTokenSourceOf(client);
+  const accessToken = signAccessToken(employeeId, tokenVersion, source ? { source } : undefined);
   const refreshToken = generateRefreshToken();
   await authRepo.insertToken({
     employeeId,
@@ -94,9 +104,7 @@ export async function login(input: LoginInput): Promise<IssuedSession> {
   const authState = await getAuthState(account.id);
   if (!authState) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "账号状态异常", 401);
 
-  const client: LoginClient = input.client === LOGIN_CLIENT.DESKTOP_CASHIER
-    ? LOGIN_CLIENT.DESKTOP_CASHIER
-    : LOGIN_CLIENT.WEB;
+  const client: LoginClient = normalizeLoginClient(input.client);
   const tokens = await issueSession(account.id, authState.tokenVersion, undefined, client);
   // 下发有效权限集供前端渲染菜单/守卫；后端鉴权仍以 ctx.permissions 为准（此字段仅展示用）
   const user = {
@@ -134,9 +142,7 @@ export async function refresh(rawRefreshToken: string | null): Promise<{
 
   // 正常轮换：旧 token 失效，新 token 沿用同一家族（含家族来源 client）
   await authRepo.revokeById(row.id);
-  const client: LoginClient = row.client === LOGIN_CLIENT.DESKTOP_CASHIER
-    ? LOGIN_CLIENT.DESKTOP_CASHIER
-    : LOGIN_CLIENT.WEB;
+  const client: LoginClient = normalizeLoginClient(row.client);
   return issueSession(row.employeeId, authState.tokenVersion, row.familyId, client);
 }
 

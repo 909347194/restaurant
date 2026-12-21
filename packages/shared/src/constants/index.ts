@@ -21,4 +21,5 @@ export * from "./dish.js";
 export * from "./schedule.js";
 export * from "./payroll.js";
 export * from "./announcement.js";
+export * from "./source.js";
 export * from "./attendance.js";

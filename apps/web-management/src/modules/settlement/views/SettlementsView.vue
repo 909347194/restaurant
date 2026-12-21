@@ -20,6 +20,7 @@ import {
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { settlementApi } from '../api/settlement.api'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -253,7 +254,10 @@ async function doUnlock(): Promise<void> {
                   <span class="text-xs text-muted-foreground">{{ fmt(e.createdAt) }}</span>
                 </div>
                 <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
-                <p v-if="e.actorName" class="text-xs text-muted-foreground">操作：{{ e.actorName }}</p>
+                <p v-if="e.actorName || e.source" class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span v-if="e.actorName">操作：{{ e.actorName }}</span>
+                  <WriteSourceBadge :source="e.source" />
+                </p>
               </li>
               <li v-if="(detailData?.events ?? []).length === 0" class="text-sm text-muted-foreground">暂无审计记录</li>
             </ol>

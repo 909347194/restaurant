@@ -270,6 +270,22 @@ function onConfigConfirm(payload: { skuId: string | null; optionIds: string[]; w
 
 // ---------- 落单 ----------
 const submitting = ref(false);
+/**
+ * 落单幂等键：同一份「提交意图」（桌台会话 + 明细 + 备注）在弱网重试时复用同一个 clientRequestId，
+ * 后端按 (门店, clientRequestId) 去重——第一次其实已成功但响应丢失时，重试返回原单而不是再落一单。
+ * 提交成功或购物车/备注变化后即换新键；不依赖它防连点（submitting 仍兜住界面连点）。
+ */
+let submitIntent: { sig: string; key: string } | null = null;
+function resolveRequestKey(sig: string): string {
+  if (!submitIntent || submitIntent.sig !== sig) {
+    const key =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    submitIntent = { sig, key };
+  }
+  return submitIntent.key;
+}
 
 async function submitOrder(remark: string) {
   const current = session.value;
@@ -285,14 +301,16 @@ async function submitOrder(remark: string) {
   }
   submitting.value = true;
   try {
-    const order = await orderApi.create({
+    const payload = {
       storeId: current.storeId,
       tableSessionId: current.id,
       tableNo: current.tableName,
-      dineType: "DINE_IN",
+      dineType: "DINE_IN" as const,
       items,
       ...(remark.trim() ? { remark: remark.trim() } : {}),
-    });
+    };
+    const order = await orderApi.create({ ...payload, clientRequestId: resolveRequestKey(JSON.stringify(payload)) });
+    submitIntent = null;
     toast.success(
       kitchenPrintTiming.value === "ON_ORDER"
         ? `已落单 ${order.orderNo}，后厨单已交打印`

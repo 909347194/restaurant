@@ -29,6 +29,10 @@ export const purchaseOrders = pgTable(
     approvedBy: uuid("approved_by").references(() => employees.id),
     approvedByName: varchar("approved_by_name", { length: 32 }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
+    /** 建单来源端（迁移 0044） */
+    source: varchar("source", { length: 24 }).notNull().default("unknown"),
+    /** 审核入库来源端：谁在哪个端把货入的账（未审核为空） */
+    approvedSource: varchar("approved_source", { length: 24 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -97,6 +101,8 @@ export const inventoryMovements = pgTable(
     reason: varchar("reason", { length: 200 }),
     operatorId: uuid("operator_id").notNull().references(() => employees.id),
     operatorName: varchar("operator_name", { length: 32 }).notNull(),
+    /** 写操作来源端（迁移 0044）：desktop-workbench / web / system 自动扣减冲回 */
+    source: varchar("source", { length: 24 }).notNull().default("unknown"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

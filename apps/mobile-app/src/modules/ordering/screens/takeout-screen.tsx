@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Minus, Plus, Receipt, Trash2, X } from "lucide-react-native";
@@ -138,9 +138,23 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
     }
   };
 
+  // 落单幂等键：同一份「提交意图」（明细 + 备注）弱网重试复用同一个 clientRequestId，
+  // 后端按 (门店, clientRequestId) 去重，第一次已成功但响应丢失时重试返回原单，不重复落单/出单。
+  const submitIntentRef = useRef<{ sig: string; key: string } | null>(null);
   const submitMutation = useMutation({
-    mutationFn: () => posApi.createOrder(buildTakeoutOrderInput(storeId, cart, remark)),
+    mutationFn: () => {
+      const input = buildTakeoutOrderInput(storeId, cart, remark);
+      const sig = JSON.stringify(input);
+      if (!submitIntentRef.current || submitIntentRef.current.sig !== sig) {
+        submitIntentRef.current = {
+          sig,
+          key: `tk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+        };
+      }
+      return posApi.createOrder({ ...input, clientRequestId: submitIntentRef.current.key });
+    },
     onSuccess: (order) => {
+      submitIntentRef.current = null;
       setSubmitError(null);
       setCart([]);
       setRemark("");

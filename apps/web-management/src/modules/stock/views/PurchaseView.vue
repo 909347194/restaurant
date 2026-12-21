@@ -16,6 +16,7 @@ import {
   type PurchaseOrderStatus,
 } from '@restaurant/shared'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { storeApi } from '@/modules/store/api/store.api'
 import { useStoreContext } from '@/modules/store/store-context'
@@ -221,12 +222,13 @@ async function submitCreate(): Promise<void> {
             <th class="px-3 py-2 font-medium">金额</th>
             <th class="px-3 py-2 font-medium">状态</th>
             <th class="px-3 py-2 font-medium">操作人</th>
+            <th class="px-3 py-2 font-medium">来源端</th>
             <th class="px-3 py-2 font-medium">操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-if="isPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
-          <tr v-else-if="rows.length === 0"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无采购单</td></tr>
+          <tr v-if="isPending"><td colspan="8" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="rows.length === 0"><td colspan="8" class="px-3 py-8 text-center text-muted-foreground">暂无采购单</td></tr>
           <tr v-for="row in rows" :key="row.id" class="border-b last:border-b-0">
             <td class="px-3 py-2 font-mono text-xs">{{ row.orderNo }}</td>
             <td class="px-3 py-2">{{ row.storeName ?? '—' }}</td>
@@ -238,6 +240,7 @@ async function submitCreate(): Promise<void> {
               </span>
             </td>
             <td class="px-3 py-2 text-xs">{{ row.operatorName }}</td>
+            <td class="px-3 py-2"><WriteSourceBadge :source="row.source" /></td>
             <td class="px-3 py-2">
               <div class="flex gap-1 text-xs">
                 <button class="rounded border px-2 py-1" @click="openDetail(row)">详情</button>
@@ -321,8 +324,12 @@ async function submitCreate(): Promise<void> {
         <div class="mb-4 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
           <span>状态：{{ PURCHASE_ORDER_STATUS_LABELS[detail.status] }}</span>
           <span>金额：{{ formatMoney(detail.totalAmount) }}</span>
-          <span>操作人：{{ detail.operatorName }}</span>
+          <span class="flex items-center gap-1.5">建单人：{{ detail.operatorName }} <WriteSourceBadge :source="detail.source" /></span>
           <span>供应商：{{ detail.supplierName ?? '—' }}</span>
+          <span v-if="detail.approvedByName" class="flex items-center gap-1.5">
+            审核入库：{{ detail.approvedByName }} <WriteSourceBadge :source="detail.approvedSource" />
+          </span>
+          <span v-if="detail.approvedAt">审核时间：{{ new Date(detail.approvedAt).toLocaleString('zh-CN') }}</span>
         </div>
         <div class="flex-1 overflow-y-auto rounded-md border">
           <table class="w-full text-left text-sm">

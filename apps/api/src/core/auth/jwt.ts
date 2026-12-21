@@ -8,14 +8,16 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "../config/env.js";
 
 /**
- * access token 来源标记（硬拦 web 写门店菜品用）：
- * - 仅「桌面端登录会话家族」（登录时 client=desktop-cashier：收银台 POS / 店长工作台 / 后厨屏共用）
+ * access token 来源标记（门店菜品写接口硬拦 + 多端写操作来源审计）：
+ * - 「桌面端登录会话家族」（登录时 client=desktop-cashier：收银台 POS / 店长工作台 / 后厨屏共用）
  *   签发的 access token 带 `src: "desktop-workbench"`；
- * - web 登录、刷新得到的 access token 不带该声明（保持载荷不变）；
+ * - 「员工 App 登录会话家族」（client=mobile-app）签发的 access token 带 `src: "mobile-app"`；
+ * - web 登录、刷新得到的 access token 不带该声明（保持载荷不变，写操作来源记 web）；
  * - 来源由服务端按 refresh_tokens.client 写入令牌，客户端无法自行声明。
  */
 export const ACCESS_TOKEN_SOURCE = Object.freeze({
   DESKTOP_WORKBENCH: "desktop-workbench",
+  MOBILE_APP: "mobile-app",
 } as const);
 export type AccessTokenSource = (typeof ACCESS_TOKEN_SOURCE)[keyof typeof ACCESS_TOKEN_SOURCE];
 

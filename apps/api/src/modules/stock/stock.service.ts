@@ -14,8 +14,10 @@ import {
   type ListInventoryQuery,
   type ListPurchasesQuery,
   type PurchaseOrder,
+  type WriteSource,
 } from "@restaurant/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { currentWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -89,6 +91,8 @@ function toPurchase(row: PurchaseOrderRow, storeName?: string, items?: PurchaseO
     operatorName: row.operatorName,
     approvedByName: row.approvedByName,
     approvedAt: row.approvedAt ? row.approvedAt.toISOString() : null,
+    source: row.source as PurchaseOrder["source"],
+    approvedSource: (row.approvedSource as WriteSource | null) ?? null,
     createdAt: row.createdAt.toISOString(),
     ...(items !== undefined ? { items } : {}),
   };
@@ -176,6 +180,7 @@ export async function createPurchase(input: CreatePurchaseInput): Promise<Purcha
         note: input.note ?? null,
         operatorId: operator.id,
         operatorName: operator.name,
+        source: currentWriteSource(),
       })
       .returning();
     if (!order) throw new Error("创建采购单失败");
@@ -280,7 +285,9 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
       refId: string;
       operatorId: string;
       operatorName: string;
+      source: WriteSource;
     }> = [];
+    const writeSource = currentWriteSource();
 
     for (const item of items) {
       const inQty = item.quantity; // DB numeric 字符串，原样传 PG 参与 numeric 运算
@@ -317,6 +324,7 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
         refId: locked.id,
         operatorId: operator.id,
         operatorName: operator.name,
+        source: writeSource,
       });
     }
 
@@ -328,6 +336,7 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
         approvedBy: operator.id,
         approvedByName: operator.name,
         approvedAt,
+        approvedSource: writeSource,
         updatedAt: approvedAt,
       })
       .where(eq(purchaseOrders.id, id))
@@ -381,6 +390,7 @@ export async function listInventoryMovements(
       type: r.type as InventoryMovement["type"],
       qtyDelta: Number(r.qtyDelta),
       avgCostAfter: Number(r.avgCostAfter),
+      source: r.source as InventoryMovement["source"],
       refType: r.refType,
       refId: r.refId,
       reason: r.reason,
@@ -451,6 +461,7 @@ export async function adjustInventory(input: AdjustInventoryInput): Promise<Inve
         reason: input.reason,
         operatorId: operator.id,
         operatorName: operator.name,
+        source: currentWriteSource(),
       });
       return updated!;
     }
@@ -483,6 +494,8 @@ export interface StockMutationInput {
   operatorId: string;
   operatorName: string;
   lines: StockMutationLine[];
+  /** 写操作来源端：缺省按当前请求上下文推导（POS 收款 = desktop-workbench；顾客自助 = system） */
+  source?: WriteSource;
 }
 
 /**
@@ -528,6 +541,7 @@ export async function deductForOrderTx(tx: StockTx, input: StockMutationInput): 
       refId: input.refId,
       operatorId: input.operatorId,
       operatorName: input.operatorName,
+      source: input.source ?? currentWriteSource(),
     });
   }
 }
@@ -560,6 +574,7 @@ export async function restockForAdjustmentTx(tx: StockTx, input: StockMutationIn
       refId: input.refId,
       operatorId: input.operatorId,
       operatorName: input.operatorName,
+      source: input.source ?? currentWriteSource(),
     });
   }
 }

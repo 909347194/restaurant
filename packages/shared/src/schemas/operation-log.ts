@@ -4,6 +4,7 @@ import {
   OPERATION_LOG_TARGET_TYPES,
 } from "../constants/operation-log.js";
 import { pageQuerySchema } from "./api.js";
+import { writeSourceSchema } from "./source.js";
 
 /**
  * 操作日志输出：一条关键动作的完整留痕。
@@ -31,6 +32,8 @@ export const operationLogSchema = z.object({
   /** 资金复核人（退款/免单双人留痕）；普通动作为空 */
   approverId: z.string().nullable(),
   approverName: z.string().nullable(),
+  /** 写操作来源端：web / desktop-workbench / mobile-app / system（unknown=历史数据） */
+  source: writeSourceSchema,
   createdAt: z.string(),
 });
 export type OperationLog = z.infer<typeof operationLogSchema>;
@@ -41,6 +44,8 @@ export const listOperationLogsQuerySchema = pageQuerySchema.extend({
   action: z.enum(OPERATION_LOG_ACTION_TYPES).optional(),
   targetType: z.enum(OPERATION_LOG_TARGET_TYPES).optional(),
   targetId: z.string().uuid("对象 ID 须为 UUID").optional(),
+  /** 写操作来源端过滤（追查「这次改动来自哪一端」） */
+  source: writeSourceSchema.optional(),
   /** ISO 日期（YYYY-MM-DD），按北京时间自然日过滤 */
   from: z.string().date().optional(),
   to: z.string().date().optional(),

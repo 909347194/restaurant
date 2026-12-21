@@ -4,7 +4,9 @@
  * - 只登记关键动作：改价 / 免单 / 退款 / 退菜 / 取消订单 / 沽清售罄 / 权限配置变更。全接口流水不做（噪音大、查询无重点）；
  * - 审计是旁路：调用方接住异常只告警，绝不因日志失败回滚业务。
  */
-import type { OperationLogActionType, OperationLogTargetType } from "@restaurant/shared";
+import type { OperationLogActionType, OperationLogTargetType, WriteSource } from "@restaurant/shared";
+import { WRITE_SOURCE } from "@restaurant/shared";
+import { currentWriteSource } from "../../core/auth/token-source.js";
 import { db } from "../../infra/db/client.js";
 import { operationLogs } from "./operation-log.table.js";
 
@@ -25,6 +27,8 @@ export interface OperationLogEntry {
   /** 资金复核人（退款/免单必填，双人留痕）；其余动作不传 */
   approverId?: string | null;
   approverName?: string | null;
+  /** 写操作来源端：缺省由服务端从令牌/上下文推导（currentWriteSource），调用方仅在系统代办场景显式覆盖 */
+  source?: WriteSource;
 }
 
 function toRow(entry: OperationLogEntry) {
@@ -41,6 +45,8 @@ function toRow(entry: OperationLogEntry) {
     operatorName: entry.operatorName,
     approverId: entry.approverId ?? null,
     approverName: entry.approverName ?? null,
+    // 来源端统一在门面收口：所有调用点自动带上「这次写来自哪一端」，不依赖各业务点各自传
+    source: entry.source ?? currentWriteSource() ?? WRITE_SOURCE.UNKNOWN,
   };
 }
 

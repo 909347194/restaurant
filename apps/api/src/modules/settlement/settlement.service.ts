@@ -20,6 +20,7 @@ import {
   type UnlockSettlementInput,
 } from "@restaurant/shared";
 import { and, eq } from "drizzle-orm";
+import { currentWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
@@ -48,6 +49,7 @@ function toEvent(row: SettlementEventRow): SettlementEvent {
     reason: row.reason,
     actorId: row.actorId,
     actorName: row.actorName,
+    source: row.source as SettlementEvent["source"],
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -189,6 +191,8 @@ export async function lockSettlement(input: LockSettlementInput): Promise<Settle
       reason: input.note ?? null,
       actorId: operator.id,
       actorName: operator.name,
+      // 来源端：桌面店长工作台 = desktop-workbench，网页总部/财务兜底 = web（同表留痕，按来源端可查）
+      source: currentWriteSource(),
     });
     return toSettlement(row);
   });
@@ -237,6 +241,7 @@ export async function unlockSettlement(
       reason: input.reason,
       actorId: operator.id,
       actorName: operator.name,
+      source: currentWriteSource(),
     });
     return toSettlement(updated!);
   });

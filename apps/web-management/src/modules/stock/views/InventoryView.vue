@@ -17,6 +17,7 @@ import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
 import { exportExcel } from '@/shared/utils/export-excel'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -240,11 +241,12 @@ async function submitAdjust(): Promise<void> {
                 <th class="px-3 py-2 font-medium">变动后成本</th>
                 <th class="px-3 py-2 font-medium">原因</th>
                 <th class="px-3 py-2 font-medium">操作人</th>
+                <th class="px-3 py-2 font-medium">来源端</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="movementPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
-              <tr v-else-if="movementRows.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无流水</td></tr>
+              <tr v-if="movementPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+              <tr v-else-if="movementRows.length === 0"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无流水</td></tr>
               <tr v-for="m in movementRows" :key="m.id" class="border-b last:border-b-0">
                 <td class="px-3 py-2 text-xs">{{ new Date(m.createdAt).toLocaleString('zh-CN') }}</td>
                 <td class="px-3 py-2 text-xs">{{ INVENTORY_MOVEMENT_TYPE_LABELS[m.type] }}</td>
@@ -252,6 +254,7 @@ async function submitAdjust(): Promise<void> {
                 <td class="px-3 py-2">{{ formatMoney(m.avgCostAfter) }}</td>
                 <td class="px-3 py-2 text-xs">{{ m.reason ?? '—' }}</td>
                 <td class="px-3 py-2 text-xs">{{ m.operatorName }}</td>
+                <td class="px-3 py-2"><WriteSourceBadge :source="m.source" /></td>
               </tr>
             </tbody>
           </table>

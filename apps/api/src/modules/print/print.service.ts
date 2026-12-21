@@ -18,6 +18,7 @@ import {
   PRINT_BIZ_ROUTING,
   PRINT_RESOLVE_DECISION,
   PRINT_TASK_STATUS,
+  WRITE_SOURCE,
   canTransitionPrintTask,
   type CreatePrintTaskInput,
   type CreatePrinterInput,
@@ -32,8 +33,10 @@ import {
   type PrintTaskStatus,
   type ResolveTaskInput,
   type UpdatePrinterInput,
+  type WriteSource,
 } from "@restaurant/shared";
 import { and, asc, eq, sql } from "drizzle-orm";
+import { currentWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -95,6 +98,7 @@ function toEvent(row: PrintTaskEventRow): PrintTaskEvent {
     toStatus: row.toStatus as PrintTaskStatus,
     reason: row.reason,
     actor: row.actor,
+    source: row.source as PrintTaskEvent["source"],
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -155,6 +159,8 @@ async function transitionTx(
   opts: {
     reason?: string;
     actor?: string;
+    /** 来源端：缺省按当前请求上下文推导（HTTP 人工操作 = 对应端；无员工上下文 = system） */
+    source?: WriteSource;
     patch?: Partial<typeof printTasks.$inferInsert>;
   } = {},
 ): Promise<PrintTaskRow> {
@@ -176,6 +182,7 @@ async function transitionTx(
     toStatus: to,
     reason: opts.reason ?? null,
     actor: opts.actor ?? null,
+    source: opts.source ?? currentWriteSource(),
   });
   return updated!;
 }
@@ -310,6 +317,7 @@ export async function createPrintTask(
       toStatus: PRINT_TASK_STATUS.PENDING,
       reason: "任务创建",
       actor: operator!.name,
+      source: currentWriteSource(),
     });
     return created!;
   });
@@ -374,6 +382,8 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
     toStatus: PRINT_TASK_STATUS.PENDING,
     reason: "业务事件自动建单",
     actor: input.operatorName ?? "system",
+    // 员工在 POS 落单/收款触发 = 该端来源；顾客自助等无员工上下文 = system
+    source: currentWriteSource(),
   });
   return created!.taskNo;
 }
@@ -446,6 +456,7 @@ export async function dispatchPending(
       await transitionTx(tx, task, PRINT_TASK_STATUS.SENT, {
         reason: "下发门店",
         actor: "socket-gateway",
+        source: WRITE_SOURCE.SYSTEM,
         patch: { dispatchedAt: new Date() },
       });
       payloads.push({
@@ -497,6 +508,7 @@ export async function handlePrintAck(payload: PrintAckPayload): Promise<PrintTas
       return transitionTx(tx, task, PRINT_TASK_STATUS.PRINTED, {
         reason: payload.reason ?? "门店回执：已打印",
         actor: "desktop-ack",
+          source: WRITE_SOURCE.SYSTEM,
         patch: { ackAt: new Date(), printedAt: new Date(), lastError: null },
       });
     }
@@ -506,12 +518,14 @@ export async function handlePrintAck(payload: PrintAckPayload): Promise<PrintTas
         return transitionTx(tx, task, PRINT_TASK_STATUS.PENDING, {
           reason: payload.reason ?? "发出前失败，自动重试",
           actor: "desktop-ack",
+          source: WRITE_SOURCE.SYSTEM,
           patch: { retryCount: task.retryCount + 1, lastError: payload.reason ?? null, dispatchedAt: null },
         });
       }
       return transitionTx(tx, task, PRINT_TASK_STATUS.FAILED, {
         reason: payload.reason ?? "重试次数耗尽",
         actor: "desktop-ack",
+          source: WRITE_SOURCE.SYSTEM,
         patch: { ackAt: new Date(), lastError: payload.reason ?? "重试次数耗尽" },
       });
     }
@@ -519,6 +533,7 @@ export async function handlePrintAck(payload: PrintAckPayload): Promise<PrintTas
     return transitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
       reason: payload.reason ?? "数据已发出但无出纸回执，转人工确认",
       actor: "desktop-ack",
+          source: WRITE_SOURCE.SYSTEM,
       patch: { ackAt: new Date(), lastError: payload.reason ?? null },
     });
   });
@@ -540,6 +555,7 @@ export async function markStaleSentAsUnknown(): Promise<string[]> {
       await transitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
         reason: "下发后超时无回执，转人工确认（禁止自动重试）",
         actor: "timeout-scanner",
+        source: WRITE_SOURCE.SYSTEM,
         patch: { lastError: "下发后超时无回执" },
       });
       changed.push(task.taskNo);
@@ -629,6 +645,7 @@ export async function reprintTask(
       toStatus: PRINT_TASK_STATUS.PENDING,
       reason: `补打自 ${source.taskNo}${input.note ? `：${input.note}` : ""}`,
       actor: operator!.name,
+      source: currentWriteSource(),
     });
     // 源任务也留一条补打去向审计
     await tx.insert(printTaskEvents).values({
@@ -637,6 +654,7 @@ export async function reprintTask(
       toStatus: source.status,
       reason: `已发起补打，新任务 ${taskNo}`,
       actor: operator!.name,
+      source: currentWriteSource(),
     });
     return created!;
   });

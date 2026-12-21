@@ -38,7 +38,8 @@ export async function bootstrapSession(): Promise<void> {
 export async function signIn(input: LoginInput): Promise<boolean> {
   setState({ submitting: true, error: null });
   try {
-    const result = await loginRequest(input);
+    // 登录来源固定上报 mobile-app：后端据此把该会话的写操作来源端记为「员工 App」
+    const result = await loginRequest({ ...input, client: "mobile-app" });
     await saveAccessToken(result.accessToken);
     queryClient.clear();
     setState({

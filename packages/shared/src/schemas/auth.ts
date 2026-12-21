@@ -3,14 +3,17 @@ import { EMPLOYEE_STATUSES } from "../constants/employee.js";
 import { employeeNoSchema, roleCodeSchema } from "./employee.js";
 
 /**
- * 登录客户端来源：决定这次登录签发的会话家族（refresh token 家族）来源标记。
- * - web（缺省）：浏览器 / 管理端 / App，access token 不带来源标记；
+ * 登录客户端来源：决定这次登录签发的会话家族（refresh token 家族）来源标记（refresh_tokens.client）。
+ * - web（缺省）：浏览器 / 管理端，access token 不带来源标记（写操作来源记 web）；
  * - desktop-cashier：收银台桌面端（POS 主窗口、店长工作台、后厨屏共用同一登录会话），
- *   该家族签发的 access token 带 `src: "desktop-workbench"` 声明，后端据此硬拦门店菜品写接口。
+ *   该家族签发的 access token 带 `src: "desktop-workbench"` 声明（后端据此硬拦门店菜品写接口，
+ *   并把写操作来源端记为 desktop-workbench）；
+ * - mobile-app：员工 App，access token 带 `src: "mobile-app"`（写操作来源端记为 mobile-app）。
  */
 export const LOGIN_CLIENT = Object.freeze({
   WEB: "web",
   DESKTOP_CASHIER: "desktop-cashier",
+  MOBILE_APP: "mobile-app",
 } as const);
 export type LoginClient = (typeof LOGIN_CLIENT)[keyof typeof LOGIN_CLIENT];
 
@@ -21,8 +24,8 @@ export type LoginClient = (typeof LOGIN_CLIENT)[keyof typeof LOGIN_CLIENT];
 export const loginSchema = z.object({
   employeeNo: employeeNoSchema,
   password: z.string().min(1, "请输入密码").max(64),
-  /** 登录来源客户端；缺省 web。仅 desktop-cashier 的会话会签发带来源标记的 access token */
-  client: z.enum(["web", "desktop-cashier"]).optional(),
+  /** 登录来源客户端；缺省 web。desktop-cashier / mobile-app 的会话会签发带来源标记的 access token */
+  client: z.enum([LOGIN_CLIENT.WEB, LOGIN_CLIENT.DESKTOP_CASHIER, LOGIN_CLIENT.MOBILE_APP]).optional(),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 

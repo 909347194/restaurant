@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SETTLEMENT_ACTION, SETTLEMENT_STATUS } from "../constants/settlement.js";
 import { pageQuerySchema } from "./api.js";
+import { writeSourceSchema } from "./source.js";
 
 /** 真实日历日校验：与报表日报同口径（挡 2026-02-30 这类被 JS 规整的伪日期）。 */
 export const bizDateSchema = z
@@ -21,6 +22,8 @@ export const settlementEventSchema = z.object({
   reason: z.string().nullable(),
   actorId: z.string().nullable(),
   actorName: z.string().nullable(),
+  /** 写操作来源端（web 店外兜底 / desktop-workbench 店内主写 / system） */
+  source: writeSourceSchema,
   createdAt: z.string(),
 });
 export type SettlementEvent = z.infer<typeof settlementEventSchema>;

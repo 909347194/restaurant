@@ -52,6 +52,8 @@ export const settlementEvents = pgTable(
     reason: varchar("reason", { length: 300 }),
     actorId: uuid("actor_id").references(() => employees.id),
     actorName: varchar("actor_name", { length: 32 }),
+    /** 写操作来源端（迁移 0044）：web 店外兜底 / desktop-workbench 店内主写 / system */
+    source: varchar("source", { length: 24 }).notNull().default("unknown"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

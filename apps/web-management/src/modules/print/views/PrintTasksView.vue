@@ -20,6 +20,7 @@ import {
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -254,7 +255,10 @@ function canReprint(row: PrintTask): boolean {
                 <span class="text-xs text-muted-foreground">{{ formatTime(e.createdAt) }}</span>
               </div>
               <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
-              <p v-if="e.actor" class="text-xs text-muted-foreground">操作：{{ e.actor }}</p>
+              <p v-if="e.actor || e.source" class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span v-if="e.actor">操作：{{ e.actor }}</span>
+                <WriteSourceBadge :source="e.source" />
+              </p>
             </li>
           </ol>
         </div>

@@ -9,7 +9,7 @@
  *   `src: "desktop-workbench"` 令牌）；
  * - web 登录令牌（不带 src）一律 403。
  */
-import { ERROR_CODES, ROLE_CODES } from "@restaurant/shared";
+import { ERROR_CODES, ROLE_CODES, WRITE_SOURCE, type WriteSource } from "@restaurant/shared";
 import { getContext } from "../context/als.js";
 import { BusinessError } from "../errors/business.error.js";
 import { ACCESS_TOKEN_SOURCE } from "./jwt.js";
@@ -35,4 +35,17 @@ export function assertStoreMenuWriteSource(): void {
   if (!canWriteStoreMenuBySource()) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, STORE_MENU_WRITE_SOURCE_DENIED_MESSAGE, 403);
   }
+}
+
+/**
+ * 当前写操作的来源端（审计落库用）：只认服务端上下文，不接受任何客户端入参。
+ * - 员工会话：desktop-workbench / mobile-app 令牌按 src 归类，其余（网页管理端登录）记 web；
+ * - 非员工会话（顾客自助/代客游客、定时任务、无请求上下文的后台流转）记 system。
+ */
+export function currentWriteSource(): WriteSource {
+  const ctx = getContext();
+  if (ctx.identityType !== "employee") return WRITE_SOURCE.SYSTEM;
+  if (ctx.tokenSource === ACCESS_TOKEN_SOURCE.DESKTOP_WORKBENCH) return WRITE_SOURCE.DESKTOP_WORKBENCH;
+  if (ctx.tokenSource === ACCESS_TOKEN_SOURCE.MOBILE_APP) return WRITE_SOURCE.MOBILE_APP;
+  return WRITE_SOURCE.WEB;
 }

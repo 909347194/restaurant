@@ -11,8 +11,11 @@ import {
   OPERATION_LOG_ACTION_TYPES,
   OPERATION_LOG_SCOPE_NOTE,
   OPERATION_LOG_TARGET_LABELS,
+  WRITE_SOURCE_LABELS,
+  WRITE_SOURCES,
   type OperationLog,
   type OperationLogActionType,
+  type WriteSource,
 } from '@restaurant/shared'
 import { storeApi } from '@/modules/store/api/store.api'
 import { operationLogApi } from '../api/operation-log.api'
@@ -27,6 +30,8 @@ const storeName = (id: string | null): string =>
 
 const filterStoreId = ref('')
 const filterAction = ref<'' | OperationLogActionType>('')
+/** 来源端筛选：追查「这次改动/这笔操作来自哪一端」（网页 / 收银台桌面端 / 员工 App / 系统自动） */
+const filterSource = ref<'' | WriteSource>('')
 const filterFrom = ref('')
 const filterTo = ref('')
 const page = ref(1)
@@ -37,6 +42,7 @@ const params = computed(() => ({
   pageSize,
   storeId: filterStoreId.value || undefined,
   action: filterAction.value || undefined,
+  source: filterSource.value || undefined,
   from: filterFrom.value || undefined,
   to: filterTo.value || undefined,
 }))
@@ -75,6 +81,17 @@ function describeChange(log: OperationLog): string {
   return log.after ?? '—'
 }
 
+/** 来源端徽标配色：人工端（网页/桌面/App）用中性色区分，系统自动用灰色，历史未标注用虚线 */
+function sourceClass(source: WriteSource): string {
+  switch (source) {
+    case 'desktop-workbench': return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
+    case 'mobile-app': return 'border-sky-500/40 bg-sky-500/10 text-sky-700'
+    case 'web': return 'border-indigo-500/40 bg-indigo-500/10 text-indigo-700'
+    case 'system': return 'border bg-muted text-muted-foreground'
+    default: return 'border border-dashed text-muted-foreground'
+  }
+}
+
 function actionClass(action: OperationLogActionType): string {
   switch (action) {
     case 'PRICE_CHANGE': return 'border-blue-500/40 bg-blue-500/10 text-blue-700'
@@ -88,6 +105,7 @@ function actionClass(action: OperationLogActionType): string {
 function resetFilters(): void {
   filterStoreId.value = ''
   filterAction.value = ''
+  filterSource.value = ''
   filterFrom.value = ''
   filterTo.value = ''
   page.value = 1
@@ -119,6 +137,13 @@ function resetFilters(): void {
         </select>
       </label>
       <label class="flex flex-col gap-1 text-xs">
+        <span>来源端</span>
+        <select v-model="filterSource" class="h-9 w-36 rounded-md border bg-background px-2 text-sm" aria-label="来源端筛选" @change="page = 1">
+          <option value="">全部来源</option>
+          <option v-for="s in WRITE_SOURCES" :key="s" :value="s">{{ WRITE_SOURCE_LABELS[s] }}</option>
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-xs">
         <span>起始日</span>
         <input v-model="filterFrom" type="date" class="h-9 rounded-md border px-2 text-sm" @change="page = 1" />
       </label>
@@ -139,20 +164,21 @@ function resetFilters(): void {
             <th class="px-3 py-2 font-medium">变更</th>
             <th class="px-3 py-2 font-medium">原因</th>
             <th class="px-3 py-2 font-medium">操作人</th>
+            <th class="px-3 py-2 font-medium">来源端</th>
             <th class="px-3 py-2 font-medium">门店</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="isPending">
-            <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+            <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
           </tr>
           <tr v-else-if="isError">
-            <td colspan="7" class="px-3 py-8 text-center text-destructive">
+            <td colspan="8" class="px-3 py-8 text-center text-destructive">
               读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
             </td>
           </tr>
           <tr v-else-if="rows.length === 0">
-            <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无符合条件的操作日志</td>
+            <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">暂无符合条件的操作日志</td>
           </tr>
           <tr v-for="log in rows" :key="log.id" class="border-b last:border-b-0">
             <td class="whitespace-nowrap px-3 py-2 text-xs">{{ formatTime(log.createdAt) }}</td>
@@ -170,6 +196,11 @@ function resetFilters(): void {
             <td class="px-3 py-2 text-xs">{{ describeChange(log) }}</td>
             <td class="max-w-48 px-3 py-2 text-xs text-muted-foreground">{{ log.reason ?? '—' }}</td>
             <td class="whitespace-nowrap px-3 py-2 text-xs">{{ log.operatorName }}</td>
+            <td class="whitespace-nowrap px-3 py-2">
+              <span class="rounded border px-1.5 py-0.5 text-xs" :class="sourceClass(log.source)">
+                {{ WRITE_SOURCE_LABELS[log.source] ?? log.source }}
+              </span>
+            </td>
             <td class="whitespace-nowrap px-3 py-2 text-xs">{{ storeName(log.storeId) }}</td>
           </tr>
         </tbody>

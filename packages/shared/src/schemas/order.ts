@@ -39,6 +39,11 @@ export const createOrderSchema = z.object({
   /** 挂接的桌台会话（堂食点单/加菜必传；校验会话 OPEN 且同店） */
   tableSessionId: z.string().uuid("桌台会话 ID 须为 UUID").optional(),
   remark: z.string().trim().max(200).optional(),
+  /**
+   * 提交幂等键（可选，≤64 字符）：同一门店内唯一，重复提交返回原订单（不重复落单/扣库存/出单）。
+   * 由客户端为「一次提交意图」生成并在重试时复用；顾客扫码下单的 opId 已复用同一列。
+   */
+  clientRequestId: z.string().trim().min(1).max(64).optional(),
 });
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 

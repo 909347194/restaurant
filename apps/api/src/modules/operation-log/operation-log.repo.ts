@@ -30,6 +30,7 @@ export const operationLogRepo = {
     if (query.action) conditions.push(eq(operationLogs.action, query.action));
     if (query.targetType) conditions.push(eq(operationLogs.targetType, query.targetType));
     if (query.targetId) conditions.push(eq(operationLogs.targetId, query.targetId));
+    if (query.source) conditions.push(eq(operationLogs.source, query.source));
     if (query.from) conditions.push(gte(operationLogs.createdAt, new Date(`${query.from}T00:00:00+08:00`)));
     if (query.to) conditions.push(lte(operationLogs.createdAt, new Date(`${query.to}T23:59:59.999+08:00`)));
     const where = and(...conditions)!;

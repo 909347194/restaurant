@@ -35,6 +35,7 @@ function toOperationLog(row: OperationLogRow, storeName?: string | null): Operat
     operatorName: row.operatorName,
     approverId: row.approverId ?? null,
     approverName: row.approverName ?? null,
+    source: row.source as OperationLog["source"],
     createdAt: row.createdAt.toISOString(),
   };
 }

@@ -3,6 +3,7 @@ import {
   INVENTORY_MOVEMENT_TYPES,
   PURCHASE_ORDER_STATUSES,
 } from "../constants/stock.js";
+import { writeSourceSchema } from "./source.js";
 import { pageQuerySchema } from "./api.js";
 
 /**
@@ -75,6 +76,10 @@ export const purchaseOrderSchema = z.object({
   operatorName: z.string(),
   approvedByName: z.string().nullable(),
   approvedAt: z.string().nullable(),
+  /** 建单来源端 */
+  source: writeSourceSchema,
+  /** 审核（入库）来源端；未审核为空。据此分辨「谁在哪个端把货入的账」 */
+  approvedSource: writeSourceSchema.nullable(),
   createdAt: z.string(),
   items: z.array(purchaseItemSchema).optional(),
 });
@@ -124,6 +129,8 @@ export const inventoryMovementSchema = z.object({
   reason: z.string().nullable().optional(),
   operatorId: z.string(),
   operatorName: z.string(),
+  /** 写操作来源端（desktop-workbench 门店主写 / web 总部兜底 / system 自动扣减冲回） */
+  source: writeSourceSchema,
   createdAt: z.string(),
 });
 export type InventoryMovement = z.infer<typeof inventoryMovementSchema>;
