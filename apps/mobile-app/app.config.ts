@@ -115,7 +115,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: meta.displayName,
   slug: APP_IDENTITY.slug,
   version: "1.0.0",
-  orientation: "portrait",
+  // 横屏适配：允许随系统自动旋转（竖屏仍是默认体验，宽屏档布局见 src/core/ui/responsive.ts）。
+  // 锁 "portrait" 会让横屏看销售趋势 / 把手机摆桌上扫码点单的场景直接不可用。
+  orientation: "default",
   scheme: APP_IDENTITY.scheme,
   userInterfaceStyle: "automatic",
   icon: "./assets/images/icon.png",
@@ -148,6 +150,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     "expo-router",
     "expo-font",
+    // SDK 58 起 expo-status-bar 需要显式登记插件（npx expo install --fix 的提示）
+    "expo-status-bar",
     [
       "expo-splash-screen",
       {

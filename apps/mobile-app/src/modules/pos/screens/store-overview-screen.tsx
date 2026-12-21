@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Armchair, RefreshCw, Users } from "lucide-react-native";
 
@@ -8,6 +8,7 @@ import { Text } from "@/components/ui/text";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { gridTileWidth } from "@/src/core/ui/responsive";
 import { PendingFeature } from "@/src/core/ui/pending-feature";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
@@ -51,6 +52,9 @@ const OCCUPANCY_DOT: Record<Occupancy, string> = {
  */
 export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const user = useSessionStore((state) => state.user);
+  // 桌台宫格随视口列数变化（竖屏 2 列 → 横屏 / 宽屏 3~4 列）
+  const { width: windowWidth } = useWindowDimensions();
+  const { width: tableTileWidth } = gridTileWidth(windowWidth);
   const storeId = user?.storeId ?? null;
   const storeName = useStoreName(storeId);
   const allowed = Boolean(storeId) && canUsePos(user, "floor");
@@ -263,7 +267,7 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
                   </Text>
                 </View>
 
-                <View className="flex-row flex-wrap justify-between gap-y-3">
+                <View className="flex-row flex-wrap gap-2.5">
                   {items.map((item) => {
                     const occupancy = occupancyOf(item.session);
                     const session = item.session;
@@ -273,7 +277,8 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
                         accessibilityRole="button"
                         accessibilityLabel={`${item.name} ${OCCUPANCY_TEXT[occupancy]}`}
                         onPress={() => setSelectedTableId(item.id)}
-                        className={`w-[48.5%] rounded-2xl border p-3.5 active:opacity-85 ${OCCUPANCY_CARD[occupancy]}`}
+                        style={{ width: tableTileWidth }}
+                        className={`rounded-2xl border p-3.5 active:opacity-85 ${OCCUPANCY_CARD[occupancy]}`}
                       >
                         <View className="flex-row items-center justify-between">
                           <Text className="text-foreground text-[15px] font-bold">{item.name}</Text>

@@ -12,6 +12,8 @@ import {
 } from "@restaurant/shared";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
+
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
@@ -194,6 +196,7 @@ export function TableDetailSheet({
   onClose,
 }: TableDetailSheetProps) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const user = useSessionStore((state) => state.user);
   const queryClient = useQueryClient();
   const canFloor = canUsePos(user, "floor");
@@ -391,7 +394,10 @@ export function TableDetailSheet({
           onPress={handleClose}
         />
 
-        <View className="bg-card max-h-[90%] rounded-t-3xl" style={{ paddingBottom: bottomPad }}>
+        <View
+          className="bg-card max-h-[90%] rounded-t-3xl"
+          style={[{ paddingBottom: bottomPad }, sheetFrameStyle(isWide, insets.bottom)]}
+        >
           <View className="items-center pt-2.5">
             <View className="bg-border h-1 w-10 rounded-full" />
           </View>

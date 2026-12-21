@@ -10,6 +10,8 @@ import {
 } from "@restaurant/shared";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
+
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
@@ -48,6 +50,7 @@ export interface PatchSheetProps {
  */
 export function PatchSheet({ row, mode, onClose, onDone }: PatchSheetProps) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const [clockInText, setClockInText] = useState("");
   const [clockOutText, setClockOutText] = useState("");
   const [reason, setReason] = useState("");
@@ -172,7 +175,10 @@ export function PatchSheet({ row, mode, onClose, onDone }: PatchSheetProps) {
       />
       <View
         className="bg-card rounded-t-3xl px-5 pt-5"
-        style={{ paddingBottom: Math.max(insets.bottom, 12) + 10 }}
+        style={[
+          { paddingBottom: Math.max(insets.bottom, 12) + 10 },
+          sheetFrameStyle(isWide, insets.bottom),
+        ]}
       >
         <View className="flex-row items-center justify-between">
           <View className="flex-1">

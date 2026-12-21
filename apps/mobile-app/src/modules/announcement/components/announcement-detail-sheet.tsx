@@ -3,6 +3,8 @@ import { Modal, Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Megaphone, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 import type { Announcement } from "@restaurant/shared";
 
 import { Icon } from "@/components/ui/icon";
@@ -24,6 +26,7 @@ export interface AnnouncementDetailSheetProps {
  */
 export function AnnouncementDetailSheet({ items, onClose }: AnnouncementDetailSheetProps) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const queryClient = useQueryClient();
   const visible = items.length > 0;
   const unreadIds = items.filter((item) => !item.read).map((item) => item.id);
@@ -54,7 +57,10 @@ export function AnnouncementDetailSheet({ items, onClose }: AnnouncementDetailSh
         />
         <View
           className="bg-background max-h-[78%] rounded-t-3xl"
-          style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+          style={[
+            { paddingBottom: Math.max(insets.bottom, 16) },
+            sheetFrameStyle(isWide, insets.bottom),
+          ]}
         >
           <View className="border-border flex-row items-center justify-between border-b px-5 pb-3 pt-4">
             <View className="flex-row items-center gap-2">

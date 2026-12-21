@@ -126,7 +126,7 @@ export function WorkbenchScreen() {
                   {section.label}
                 </Text>
               </View>
-              <View className="flex-row flex-wrap justify-between gap-y-3">
+              <View className="flex-row flex-wrap gap-2.5">
                 {section.entries.map((entry) => (
                   <EntryTile key={entry.key} entry={entry} />
                 ))}

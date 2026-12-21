@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 import type { GoodsSku, OptionGroup, StoreGoods } from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
@@ -42,6 +44,7 @@ export function TakeoutOptionSheet({
   onConfirm,
 }: TakeoutOptionSheetProps) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const goodsName = item.goods?.name ?? "菜品";
   const [skuId, setSkuId] = useState<string>(() => skus[0]?.id ?? "");
   const [picked, setPicked] = useState<string[]>([]);
@@ -97,7 +100,10 @@ export function TakeoutOptionSheet({
 
       <View
         className="bg-card rounded-t-3xl px-5 pt-5"
-        style={{ paddingBottom: Math.max(insets.bottom, 12) + 10, maxHeight: "86%" }}
+        style={[
+          { paddingBottom: Math.max(insets.bottom, 12) + 10, maxHeight: "86%" },
+          sheetFrameStyle(isWide, insets.bottom),
+        ]}
       >
         <View className="flex-row items-start justify-between">
           <View className="flex-1 pr-3">

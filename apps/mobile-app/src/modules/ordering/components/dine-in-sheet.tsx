@@ -3,6 +3,8 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Armchair, RefreshCw, Users, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 import type { DiningTable, TableSession, TableSessionEntryTicket } from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
@@ -56,6 +58,7 @@ const STATE_DOT: Record<TableState, string> = {
  */
 export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [partySize, setPartySize] = useState(2);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +144,10 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
 
       <View
         className="bg-card rounded-t-3xl px-5 pt-5"
-        style={{ paddingBottom: Math.max(insets.bottom, 12) + 8, maxHeight: "86%" }}
+        style={[
+          { paddingBottom: Math.max(insets.bottom, 12) + 8, maxHeight: "86%" },
+          sheetFrameStyle(isWide, insets.bottom),
+        ]}
       >
         <View className="flex-row items-start justify-between">
           <View className="flex-1 pr-3">

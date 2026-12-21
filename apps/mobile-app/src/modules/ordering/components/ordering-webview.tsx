@@ -59,7 +59,9 @@ export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
 
   return (
     <View className="flex-1">
-      <WebView
+      {/* react-native-webview@14 的 index.d.ts 把类声明为 WebView<P = undefined> extends Component<WebViewProps & P>，
+          默认泛型 undefined 会让 WebViewProps & undefined 塌成 never；显式传空对象类型恢复真实 props 类型 */}
+      <WebView<Record<never, never>>
         key={reloadKey}
         ref={webViewRef}
         source={{ uri: url }}

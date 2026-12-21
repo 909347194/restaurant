@@ -3,6 +3,8 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Minus, Plus, Receipt, Trash2, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 import type { GoodsSku, OptionGroup, Order, StoreGoods } from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
@@ -46,6 +48,7 @@ import {
  */
 export function TakeoutScreen({ storeId }: { storeId: string }) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const queryClient = useQueryClient();
   const user = useSessionStore((state) => state.user);
   const canPay = canUsePos(user, "cashier");
@@ -311,7 +314,10 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
           />
           <View
             className="bg-card rounded-t-3xl px-5 pt-5"
-            style={{ paddingBottom: Math.max(insets.bottom, 12) + 10, maxHeight: "86%" }}
+            style={[
+              { paddingBottom: Math.max(insets.bottom, 12) + 10, maxHeight: "86%" },
+              sheetFrameStyle(isWide, insets.bottom),
+            ]}
           >
             <View className="flex-row items-start justify-between">
               <View className="flex-1">
@@ -427,7 +433,10 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
           />
           <View
             className="bg-card rounded-t-3xl px-5 pt-5"
-            style={{ paddingBottom: Math.max(insets.bottom, 12) + 10 }}
+            style={[
+              { paddingBottom: Math.max(insets.bottom, 12) + 10 },
+              sheetFrameStyle(isWide, insets.bottom),
+            ]}
           >
             <Text className="text-foreground text-[17px] font-bold">外带单已下后厨</Text>
             <Text className="text-muted-foreground mt-1 text-[13px]">

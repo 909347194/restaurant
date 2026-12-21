@@ -397,7 +397,7 @@ export function StoreChatScreen() {
                         {loadingOlder ? "加载中…" : "查看更早消息"}
                       </Text>
                     </Pressable>
-                  ) : null
+                  ) : undefined
                 }
                 ListEmptyComponent={
                   messagesQuery.isLoading ? (

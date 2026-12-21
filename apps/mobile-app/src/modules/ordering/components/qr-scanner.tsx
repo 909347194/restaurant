@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { BackHandler, Linking, Pressable, View } from "react-native";
+import { BackHandler, Linking, Pressable, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import { useFocusEffect } from "expo-router";
@@ -29,6 +29,9 @@ const DUPLICATE_SCAN_COOLDOWN_MS = 1_500;
  */
 export function QrScanner({ onScanned, onCancel, errorMessage }: QrScannerProps) {
   const [permission, requestPermission] = useCameraPermissions();
+  // 取景框按视口短边缩放：横屏时高度只有 360dp 上下，写死 240 的框会把提示/错误文案顶出屏幕
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const frameSize = Math.max(140, Math.min(Math.min(windowWidth, windowHeight) * 0.52, 260));
   const [torchOn, setTorchOn] = useState(false);
   const lastScanRef = useRef<{ data: string; at: number } | null>(null);
 
@@ -106,7 +109,11 @@ export function QrScanner({ onScanned, onCancel, errorMessage }: QrScannerProps)
       />
 
       {/* 覆盖层：只让按钮接收点击，其余区域事件透传给相机 */}
-      <SafeAreaView edges={["top", "bottom", "left", "right"]} className="absolute inset-0" pointerEvents="box-none">
+      <SafeAreaView
+        edges={["top", "bottom", "left", "right"]}
+        className="absolute inset-0"
+        pointerEvents="box-none"
+      >
         <View className="flex-row items-center justify-between px-4 pt-2">
           <Pressable
             accessibilityRole="button"
@@ -130,7 +137,10 @@ export function QrScanner({ onScanned, onCancel, errorMessage }: QrScannerProps)
         </View>
 
         <View className="flex-1 items-center justify-center" pointerEvents="none">
-          <View className="h-60 w-60 rounded-3xl border-2 border-white/80" />
+          <View
+            style={{ width: frameSize, height: frameSize }}
+            className="rounded-3xl border-2 border-white/80"
+          />
           <Text className="mt-4 text-sm text-white/80">将桌台上的二维码放入框内，自动识别</Text>
           <View className="mt-3 w-full px-6">
             <InlineError message={errorMessage} />

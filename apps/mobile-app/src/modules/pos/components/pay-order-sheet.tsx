@@ -10,6 +10,8 @@ import {
 } from "@restaurant/shared";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
+
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
@@ -42,6 +44,7 @@ function parseAmount(raw: string): number | null {
  */
 export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
   const insets = useSafeAreaInsets();
+  const { isWide } = useResponsive();
   const [method, setMethod] = useState<PaymentMethod>("WECHAT");
   const [receivedText, setReceivedText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +93,10 @@ export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
       />
       <View
         className="bg-card rounded-t-3xl px-5 pt-5"
-        style={{ paddingBottom: Math.max(insets.bottom, 12) + 10 }}
+        style={[
+          { paddingBottom: Math.max(insets.bottom, 12) + 10 },
+          sheetFrameStyle(isWide, insets.bottom),
+        ]}
       >
         <View className="flex-row items-center justify-between">
           <View className="flex-1">

@@ -10,7 +10,7 @@ apps/
   web-management/   管理后台 + KDS（Vue3 + Vite + Pinia + TanStack Query + Axios，按业务域分模块）
   desktop-cashier/  收银端（Electron + Vue3：前厅操作台 + 门店打印桥）
   web-consumer/     顾客扫码点单 H5（Vue3 + Vite，公开入口 /scan；移动端「点单模式」以 WebView 承载它）
-  mobile-app/       员工移动端（React Native + Expo SDK 56，expo-router + NativeWind + RN Reusables，EAS 分发）
+  mobile-app/       员工移动端（React Native + Expo SDK 58，expo-router + NativeWind + RN Reusables，EAS 分发）
 packages/
   shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单）
   consumer-core/    顾客点单领域核心（API/领域/Query key/实时失效，纯 TS，web-consumer 与未来小程序共用）

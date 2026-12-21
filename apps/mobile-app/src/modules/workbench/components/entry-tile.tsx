@@ -1,9 +1,10 @@
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { router } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { featureState } from "@/src/core/features/availability";
+import { gridTileWidth } from "@/src/core/ui/responsive";
 import type { WorkbenchEntry } from "../entries";
 
 /**
@@ -15,13 +16,17 @@ import type { WorkbenchEntry } from "../entries";
 export function EntryTile({ entry }: { entry: WorkbenchEntry }) {
   const state = featureState(entry.feature);
   const pending = state.app === "pending";
+  // 横屏 / 宽屏自动多列（竖屏 2 列 → 宽屏 3~4 列），宽度按视口实算，避免百分比 + gap 换行溢出
+  const { width: windowWidth } = useWindowDimensions();
+  const { width: tileWidth } = gridTileWidth(windowWidth);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${entry.title}${pending ? "（待接入）" : ""}`}
       onPress={() => router.push(entry.href)}
-      className="border-border/70 bg-card active:bg-accent/70 w-[48.5%] rounded-3xl border p-4"
+      style={{ width: tileWidth }}
+      className="border-border/70 bg-card active:bg-accent/70 rounded-3xl border p-4"
     >
       <View className="flex-row items-start justify-between">
         <View className="bg-primary/10 h-11 w-11 items-center justify-center rounded-2xl">

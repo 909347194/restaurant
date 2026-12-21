@@ -2,7 +2,6 @@ import { Tabs } from "expo-router";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { ClipboardCheck, MessageCircle, ScanLine, Store, UserRound } from "lucide-react-native";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
@@ -26,8 +25,9 @@ import { useChatUnread } from "@/src/modules/chat/hooks";
  * 视觉：白底悬浮胶囊（64pt 高、圆角 32）+ 品牌绿选中态；中央按钮是唯一"重"元素，
  * 其余图标文字保持低存在感，视线落在内容上（微信/iOS 的克制感）。
  */
-function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
-  const insets = useSafeAreaInsets();
+function FloatingTabBar({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
+  // expo-router 58（SDK 58）的 BottomTabBarProps 去掉了 navigation，改为 emitter + navigateToTab(routeKey)；
+  // inset 也由导航器直接下发，不再需要自己调 useSafeAreaInsets
   const scheme = useColorScheme();
   const palette = TAB_COLORS[scheme];
   // 首页 = 门店对讲频道：离开它期间别人发的消息，以未读数角标提示（停在首页时群聊页会即时标已读）
@@ -66,13 +66,13 @@ function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           const badgeText = route.name === "index" ? unreadBadgeText(chatUnread) : null;
 
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: "tabPress",
               target: route.key,
               canPreventDefault: true,
             });
             if (!focused && !event.defaultPrevented) {
-              navigation.navigate(route.name, route.params);
+              navigateToTab(route.key);
             }
           };
 
@@ -158,6 +158,10 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 4,
+    // 横屏 / 平板：胶囊不横跨整屏，居中限宽（与底部弹层的 560 口径同源）
+    width: "100%",
+    maxWidth: 480,
+    alignSelf: "center",
     ...Platform.select({
       ios: { shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
       android: { elevation: 10 },

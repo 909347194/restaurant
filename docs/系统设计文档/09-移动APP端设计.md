@@ -10,7 +10,7 @@
 | 定位         | 员工端（员工模式）+ 顾客端（点单模式），同处一应用                                                                                                                    |
 | 端（应用）   | 移动 APP（原生 React Native）                                                                                                                                         |
 | 使用者       | 每个员工；点单模式下顾客/店员也可用                                                                                                                                   |
-| 技术栈       | React Native 0.85 + Expo SDK 56（托管工作流）+ TypeScript；expo-router + NativeWind v4 + React Native Reusables；EAS Build 分发                                       |
+| 技术栈       | React Native 0.88 + Expo SDK 58（托管工作流）+ TypeScript；expo-router + NativeWind v4 + React Native Reusables；EAS Build 分发                                       |
 | 状态         | 员工模式已落地可用（群聊/现场作业/排班/考勤打卡/考勤管理/工资/公告/经营数据速览）；点单模式为 WebView 壳（堂食/外带两张入口卡待后端换票与外带接口），等点单实现方接入 |
 | 总览表对应行 | 员工端 · 移动 APP 的员工模式；顾客端 · 移动 APP 的点单模式                                                                                                            |
 
@@ -152,3 +152,5 @@
 - **日期与时区**：所有「日期」是门店时区（Asia/Shanghai，无夏令时）的本地日历日 `YYYY-MM-DD`，一律不走 `toISOString()` 推日期（会按 UTC 偏移串日）；补卡 `HH:mm` 用 `+08:00` 拼 ISO 提交，由服务端做权威校验。
 - **纯函数必须可测**：区间快捷、时间换算、工时文案、权限/状态判定这类「算错了没人看得出来」的逻辑放模块 `lib/`，在 `apps/mobile-app/test/*.test.ts` 用 vitest（node 环境，不挂 RN/NativeWind）覆盖；组件与交互靠真机验收。
 - **视觉 token 只用语义色**（`bg-card`、`text-muted-foreground`、`bg-primary/8` 一类），不写死 hex；顶部不放大标题、不与底栏文案重复。
+- **SDK 58（Expo Go 约定版本）与升级踩坑**：`expo ^58.1.4` / `react-native 0.88.2` / `react 19.3.0` / `expo-router ~58.1.1` / `react-native-webview 14.0.1` / `react-native-reanimated 4.7.1`；`app.config.ts` 的 plugins 里 `expo-status-bar` 是 SDK 58 要求的插件，别删。三处 58 专属坑：① expo-router 58 的 `BottomTabBarProps` 去掉了 `navigation`，改为 `emitter.emit({type:"tabPress",…})` + `navigateToTab(route.key)`，`insets` 也由导航器下发（见 `app/(app)/(tabs)/_layout.tsx`）；② `react-native-webview@14` 把类声明成 `WebView<P = undefined> extends Component<WebViewProps & P>`，默认泛型会让 props 塌成 `never`，JSX 里要写 `<WebView<Record<never, never>> …>`（见 `ordering-webview.tsx`）；③ 列表 `ListHeaderComponent` 空态返回 `undefined`，不能返回 `null`。
+- **横屏 / 平板适配口径**：`app.config.ts` 的 `orientation` 是 `"default"`（竖横屏都允许）。断点判定与尺寸工具只有一份：`src/core/ui/responsive.ts`（`useResponsive()` 的 `isWide` = 横屏或宽 ≥600dp；`SHEET_MAX_WIDTH=560`；`gridTileWidth()` 算宫格数值宽；`sheetFrameStyle()` 出宽屏弹层卡片样式）。据此：底部 Tab 栏 `maxWidth 480` 居中；底部弹层宽屏收成 560 宽居中圆角卡片、贴安全区；工作台入口宫格与桌台宫格竖屏 2 列 → ≥600dp 3 列 → ≥900dp 4 列（`flex-wrap gap-2.5` + 数值宽，不用百分比）；扫码取景框边长 = 屏幕短边 × 0.52（限 140–260）。新增页面按这套写，**不要写死竖屏宽度或用 `w-[48.5%]` 这类百分比宽度**。
