@@ -159,6 +159,21 @@ export const PAGE_VISIBILITY = {
 export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;
 
 /**
+ * web 管理端「门店菜品」页的写入门槛（入口收口，不改权限码）。
+ *
+ * 门店经营层（售价、上下架、沽清、规格、可售时段、套餐、做法差异）的唯一写入口是 desktop
+ * 店长工作台（店长，本店高频）；web 的「门店菜品」页只留总部菜品管理员（超管）写，
+ * 门店管理层在 web 仍可看本店菜单但只读。
+ *
+ * 注意：权限码（menu:store:write / menu:price:write）默认仍授予门店管理层——desktop 店长
+ * 工作台走同一套接口，不能收窄后端门槛。权限码分不出请求来自网页还是桌面设备凭证，
+ * 所以这里是前端入口收口 + 约定；要后端硬拦，须给设备凭证打来源标记（备选，见基线文档 §1 规则 4）。
+ */
+export const WEB_STORE_MENU_WRITE_ROLES = Object.freeze([
+  ROLE_CODES.SUPER_ADMIN,
+] as readonly RoleCode[]);
+
+/**
  * 收银台（desktop）操作权限矩阵（D6：不新增角色，按门店职能线划分）。
  * 与 PAGE_ACCESS 一样是前后端共用的单一事实源，desktop 路由 meta.roles 与按钮显隐均引用这里。
  */

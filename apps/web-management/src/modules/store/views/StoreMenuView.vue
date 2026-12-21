@@ -1,11 +1,18 @@
 <script setup lang="ts">
-/** 门店菜品：按门店查看在售菜单、上架菜品、在总部价格范围内改价与上下架。 */
+/**
+ * 门店菜品：按门店查看在售菜单、上架菜品、在总部价格范围内改价与上下架。
+ *
+ * 入口收口：门店经营层（售价/上下架/沽清）的唯一写入口是 desktop 店长工作台；
+ * 本页只留总部菜品管理员（超管，WEB_STORE_MENU_WRITE_ROLES）可写，门店管理层只读。
+ * 权限码（menu:store:write / menu:price:write）仍默认授给门店管理层——desktop 走同一套接口。
+ */
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   PERMISSIONS,
   STORE_GOODS_STATUS_LABELS,
+  WEB_STORE_MENU_WRITE_ROLES,
   type Store,
   type StoreGoods,
   type StoreGoodsStatus,
@@ -15,15 +22,18 @@ import { useStoreContext } from '../store-context'
 import { storeApi } from '../api/store.api'
 
 const queryClient = useQueryClient()
-// 改价要 menu:price:write（超管/店长/厨师长/副厨师长）：后端 service 会拦，前端同步隐藏入口
 const auth = useAuthStore()
-const canEditPrice = computed(() => auth.hasPermission(PERMISSIONS.MENU_PRICE_WRITE))
-const canManageMenu = computed(() => auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE))
-const canChangeStatus = computed(
+/** web 端写门槛：权限码 + 总部角色（超管）双满足；门店管理层在 web 只读 */
+const canWriteInWeb = computed(
   () =>
-    auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE) ||
-    auth.hasPermission(PERMISSIONS.POS_FLOOR_WRITE),
+    auth.hasAnyRole(WEB_STORE_MENU_WRITE_ROLES) &&
+    auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE),
 )
+const canEditPrice = computed(
+  () => canWriteInWeb.value && auth.hasPermission(PERMISSIONS.MENU_PRICE_WRITE),
+)
+const canManageMenu = computed(() => canWriteInWeb.value)
+const canChangeStatus = computed(() => canWriteInWeb.value)
 /**
  * 当前门店（全局门店上下文）：本页必须落到具体一家店，requireStore 在上下文为「全部门店」时
  * 自动落到范围内第一家并同步顶栏；在顶栏或本页切店，其他运营页一并跟随。
@@ -188,6 +198,18 @@ function restoreOnSale(sd: StoreGoods) {
       >上架菜品</button>
     </div>
 
+    <p
+      class="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+      role="note"
+    >
+      <template v-if="!canWriteInWeb">
+        门店层菜品维护请在收银台「店长工作台 · 本店菜品」操作，本页只读。
+      </template>
+      <template v-else>
+        本页为总部菜品管理员视图（只读查看本店菜单，改价/上下架在总部给定范围内进行）。
+      </template>
+    </p>
+
     <div class="flex flex-wrap items-center gap-2 text-sm">
       <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
@@ -252,7 +274,9 @@ function restoreOnSale(sd: StoreGoods) {
                 <span
                   v-if="!canEditPrice && !canChangeStatus"
                   class="text-xs text-muted-foreground"
-                >只读（无门店菜品操作权限）</span>
+                >
+                  {{ canWriteInWeb ? '只读（无门店菜品操作权限）' : '只读（门店层菜品维护请到收银台店长工作台）' }}
+                </span>
               </div>
             </td>
           </tr>
