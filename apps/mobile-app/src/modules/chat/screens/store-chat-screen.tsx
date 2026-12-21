@@ -10,16 +10,18 @@ import {
   View,
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, Radio, Send, Store } from "lucide-react-native";
+import { ChevronLeft, LayoutGrid, Radio, Send, Store } from "lucide-react-native";
 import * as Haptics from "expo-haptics";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   SOCKET_EVENTS,
   type Announcement,
+  type StoreChatGroups,
   type StoreChatMessage,
   type StoreChatMessageList,
 } from "@restaurant/shared";
+import type { QueryClient } from "@tanstack/react-query";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
@@ -48,7 +50,11 @@ import { needsTimeDivider, newClientMsgId } from "../lib/format";
  * - 底部：快捷短语一点即广播 + 输入框 + 大发送键，人人都会用。
  *
  * 数据全部来自真接口（GET /chat/store、GET /chat/messages、POST /chat/messages），
- * 不做本地假消息；总部账号未绑定门店时如实展示「暂无门店群」。
+ * 不做本地假消息；总部账号未绑定门店且未指定门店时如实展示「暂无门店群」。
+ *
+ * 两种进入方式共用本页：
+ * - 门店员工：底部首页 Tab 直进（embedded，不传 storeId，取账号所属门店）；
+ * - 总部职能域：从群聊列表点进 `/chat/[storeId]`（栈页，embedded=false，带返回键，可跨店发言）。
  */
 const QUICK_PHRASES = ["收到", "马上到", "需要支援", "稍等一下", "已处理"] as const;
 const PAGE_SIZE = 50;
@@ -62,6 +68,29 @@ const CONNECTION_META: Record<ConnectionState, { label: string; dot: string }> =
   disconnected: { label: "已离线", dot: "#B5BCC7" },
 };
 
+/** 同步总部首页群聊列表缓存的最新消息摘要（避免停在群聊页时列表摘要过期） */
+function applyLastMessageToGroups(queryClient: QueryClient, message: StoreChatMessage) {
+  queryClient.setQueryData<StoreChatGroups>(chatKeys.groups(), (prev) => {
+    if (!prev) return prev;
+    const index = prev.items.findIndex((item) => item.storeId === message.storeId);
+    if (index < 0) return prev;
+    const target = prev.items[index]!;
+    if (target.lastMessage && target.lastMessage.createdAt > message.createdAt) return prev;
+    const updated = {
+      ...target,
+      lastMessage: {
+        id: message.id,
+        senderName: message.senderName,
+        senderRoles: message.senderRoles,
+        content: message.content,
+        createdAt: message.createdAt,
+      },
+    };
+    const rest = prev.items.filter((_, i) => i !== index);
+    return { ...prev, items: [updated, ...rest] };
+  });
+}
+
 /** 幂等合并：同 id 或同 clientMsgId 视为同一条（替换乐观气泡 / 去重直达广播） */
 function upsertMessage(list: StoreChatMessage[], incoming: StoreChatMessage): StoreChatMessage[] {
   const index = list.findIndex(
@@ -74,12 +103,20 @@ function upsertMessage(list: StoreChatMessage[], incoming: StoreChatMessage): St
   return next;
 }
 
-export function StoreChatScreen() {
+export function StoreChatScreen({
+  storeId: storeIdProp,
+  embedded = true,
+}: {
+  /** 指定门店群（总部从群聊列表进入 `/chat/[storeId]`）；不传取当前账号所属门店 */
+  storeId?: string | null;
+  /** 是否嵌在底部 Tab 里（true：底部给悬浮 Tab 栏让位；false：栈页，带返回键与底部安全区） */
+  embedded?: boolean;
+} = {}) {
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const user = useSessionStore((state) => state.user);
   const sessionStatus = useSessionStore((state) => state.status);
-  const storeId = user?.storeId ?? null;
+  const storeId = storeIdProp ?? user?.storeId ?? null;
 
   const [draft, setDraft] = useState("");
   const [openedAnnouncements, setOpenedAnnouncements] = useState<Announcement[]>([]);
@@ -114,8 +151,8 @@ export function StoreChatScreen() {
 
   const messagesKey = chatKeys.messages(storeId ?? "none");
   const groupQuery = useQuery({
-    queryKey: chatKeys.group(),
-    queryFn: () => chatApi.group(),
+    queryKey: chatKeys.group(storeId ?? "none"),
+    queryFn: () => chatApi.group(storeId as string),
     enabled: sessionStatus === "authenticated" && Boolean(storeId),
     staleTime: 60_000,
   });
@@ -147,6 +184,7 @@ export function StoreChatScreen() {
           const base = prev ?? { messages: [], hasMore: false };
           return { ...base, messages: upsertMessage(base.messages, message) };
         });
+        applyLastMessageToGroups(queryClient, message);
 
         // 自己发的消息不需要提示/上报（发送成功后本来就在群里看着）
         if (message.senderId === user?.id) return;
@@ -174,6 +212,7 @@ export function StoreChatScreen() {
         const base = prev ?? { messages: [], hasMore: false };
         return { ...base, messages: upsertMessage(base.messages, saved) };
       });
+      applyLastMessageToGroups(queryClient, saved);
     },
     onError: (error, input) => {
       // 发送失败：撤下乐观气泡，把原文还给输入框方便重发，并在输入框上方说明原因
@@ -303,6 +342,20 @@ export function StoreChatScreen() {
       <View className="flex-1 bg-background">
         {/* 顶部频道头：白底 + 底部细线（参考微信群聊标题结构；不放页面标签，把纵向空间留给消息区） */}
         <View className="bg-card border-border flex-row items-center gap-2.5 border-b px-4 pb-2.5 pt-2">
+          {!embedded ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+              hitSlop={10}
+              onPress={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace("/");
+              }}
+              className="bg-muted h-8 w-8 items-center justify-center rounded-full active:opacity-80"
+            >
+              <Icon as={ChevronLeft} size={18} className="text-foreground" />
+            </Pressable>
+          ) : null}
           <NameAvatar name={headerName} size={38} />
           <View className="flex-1">
             <Text className="text-foreground text-[17px] font-semibold leading-6" numberOfLines={1}>
@@ -441,16 +494,20 @@ export function StoreChatScreen() {
 
               {group && !canSend ? (
                 <View
-                  style={{ paddingBottom: tabBarReserve + 8 }}
+                  style={{
+                    paddingBottom: embedded ? tabBarReserve + 8 : Math.max(insets.bottom, 10) + 8,
+                  }}
                   className="border-border/70 bg-card border-t px-5 pt-3"
                 >
                   <Text className="text-muted-foreground text-center text-[12px] leading-5">
-                    当前账号在本群为只读（财务/总部账号或非本店在职员工不能发言）。
+                    当前账号在本群为只读（非本店在职员工不能发言）。
                   </Text>
                 </View>
               ) : (
                 <View
-                  style={{ paddingBottom: tabBarReserve + 6 }}
+                  style={{
+                    paddingBottom: embedded ? tabBarReserve + 6 : Math.max(insets.bottom, 10) + 6,
+                  }}
                   className="border-border/70 bg-card border-t px-3 pt-2.5"
                 >
                   {sendError ? (

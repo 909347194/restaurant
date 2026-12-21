@@ -2,6 +2,7 @@ import type {
   ListStoreChatMessagesQuery,
   SendStoreChatMessageInput,
   StoreChatGroup,
+  StoreChatGroups,
   StoreChatMessage,
   StoreChatMessageList,
   StoreChatUnread,
@@ -13,8 +14,15 @@ import { http } from "@/src/core/http/client";
  * 契约类型全部来自 @restaurant/shared，与后端 /api/v1/chat/* 同源。
  */
 export const chatApi = {
-  /** 当前登录者所在门店的全员群信息（群名/在职人数/是否可发言） */
-  group: () => http.get<StoreChatGroup>("/chat/store"),
+  /** 门店群信息：不传 storeId 为当前账号所属门店；传 storeId 为指定门店（总部从群聊列表进入） */
+  group: (storeId?: string) =>
+    http.get<StoreChatGroup>("/chat/store", storeId ? { params: { storeId } } : undefined),
+
+  /**
+   * 群聊列表（总部首页）：数据范围内全部门店群 + 各店未读数 + 最新一条消息 + totalUnread。
+   * 门店员工调同一接口只返回本店 1 条（同 DTO，不另开接口）。
+   */
+  groups: () => http.get<StoreChatGroups>("/chat/groups"),
 
   /** 最近消息：默认最新 50 条，按时间正序返回；before 传上一页最早一条的 createdAt 向前翻 */
   messages: (query: Pick<ListStoreChatMessagesQuery, "storeId" | "before" | "limit">) =>
@@ -34,7 +42,8 @@ export const chatApi = {
 
 export const chatKeys = {
   all: ["chat"] as const,
-  group: () => [...chatKeys.all, "group"] as const,
+  group: (storeId: string) => [...chatKeys.all, "group", storeId] as const,
+  groups: () => [...chatKeys.all, "groups"] as const,
   messages: (storeId: string) => [...chatKeys.all, "messages", storeId] as const,
   unread: () => [...chatKeys.all, "unread"] as const,
 };

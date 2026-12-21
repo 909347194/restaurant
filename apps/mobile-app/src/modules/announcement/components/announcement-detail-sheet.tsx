@@ -10,7 +10,7 @@ import type { Announcement } from "@restaurant/shared";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { announcementApi, announcementKeys } from "../api";
-import { formatWindow } from "../lib/view";
+import { formatMoment, formatWindow, scopeText, signatureText } from "../lib/view";
 
 export interface AnnouncementDetailSheetProps {
   /** 要展示的公告（悬浮条一次展示全部生效的；列表页传单条）；空数组时不渲染 */
@@ -100,12 +100,21 @@ export function AnnouncementDetailSheet({ items, onClose }: AnnouncementDetailSh
                   {formatWindow(item.startAt, item.endAt)}
                 </Text>
                 <Text className="text-muted-foreground mt-1 text-[11px]">
-                  {item.createdByName || "管理后台"} 发布
+                  {signatureText(item)}
                 </Text>
+                <Text className="text-muted-foreground mt-1 text-[11px]">
+                  发布于 {formatMoment(item.createdAt)} · 范围：{scopeText(item)}
+                </Text>
+                {item.status === "REVOKED" && item.revokedAt ? (
+                  <Text className="text-muted-foreground mt-1 text-[11px]">
+                    已撤回{item.revokedByName ? `（${item.revokedByName}）` : ""} ·{" "}
+                    {formatMoment(item.revokedAt)}
+                  </Text>
+                ) : null}
               </View>
             ))}
             <Text className="text-muted-foreground text-center text-[11px] leading-5">
-              公告由管理后台发布，到期自动消失
+              公告由店长或总部在 App / 管理后台发布，到期自动消失；发布与撤回均留痕可追溯
             </Text>
           </ScrollView>
         </View>

@@ -5,6 +5,7 @@ import {
   ROLE_LABELS,
   ROLE_CODES,
   STORE_MANAGEMENT_ROLES,
+  isHqRole,
   type AuthUser,
   type PermissionCode,
   type PosAccessKey,
@@ -74,9 +75,26 @@ export function isStoreManagement(user: AuthUser | null): boolean {
   return hasAnyRole(user, STORE_MANAGEMENT_ROLES);
 }
 
-/** 总部职能线（超管/财务）：跨店视角，App 端只给查看类入口，不给店内作业入口 */
+/**
+ * 总部职能线（总部角色域，见 shared ROLE_DEFINITIONS）：跨店视角，走独立的总部视图。
+ * 只认角色域，不列角色码——未来新增总部职能角色自动命中，App 不需要再改。
+ */
 export function isHeadquarters(user: AuthUser | null): boolean {
-  return hasAnyRole(user, [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE]);
+  if (!user) return false;
+  return user.roles.some((role) => isHqRole(role));
+}
+
+/**
+ * 公告发布（含撤回）：总部职能域（默认自动授予）或店长。
+ * 优先用服务端下发的 permissions（announcement:publish）；旧令牌未带 permissions 时回退到同一口径：
+ * 总部域 || 店长（与后端 RBAC 种子 [...HQ_ROLE_CODES, STORE_MANAGER] 同源）。
+ */
+export function canPublishAnnouncement(user: AuthUser | null): boolean {
+  if (!user) return false;
+  if (user.permissions && user.permissions.length > 0) {
+    return hasPermission(user, PERMISSIONS.ANNOUNCEMENT_PUBLISH);
+  }
+  return isHeadquarters(user) || hasAnyRole(user, [ROLE_CODES.STORE_MANAGER]);
 }
 
 export function roleLabels(user: AuthUser | null): string[] {

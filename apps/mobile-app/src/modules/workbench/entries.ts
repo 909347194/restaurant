@@ -82,8 +82,9 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/attendance-manage",
     feature: "attendanceManage",
     group: "today",
-    // 与后端 attendance:manage 同口径：超管 / 店长 / 经理 / 厨师长（副厨师长继承）
-    visible: (user) => hasPermission(user, PERMISSIONS.ATTENDANCE_MANAGE),
+    // 与后端 attendance:manage 同口径：超管 / 店长 / 经理 / 厨师长（副厨师长继承）；
+    // 总部职能域不做店内考勤管理（入口对总部隐藏）
+    visible: (user) => notHeadquarters(user) && hasPermission(user, PERMISSIONS.ATTENDANCE_MANAGE),
   },
   {
     key: "shiftRequest",
@@ -113,7 +114,8 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/pos/tables",
     feature: "posTables",
     group: "floor",
-    visible: (user) => canUsePos(user, "floor"),
+    // 总部职能域不做店内作业（总部看全店走门店 Tab / 数据 Tab）
+    visible: (user) => notHeadquarters(user) && canUsePos(user, "floor"),
   },
   {
     key: "posCheckout",
@@ -123,7 +125,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/pos/tables",
     feature: "posCheckout",
     group: "floor",
-    visible: (user) => canUsePos(user, "cashier"),
+    visible: (user) => notHeadquarters(user) && canUsePos(user, "cashier"),
   },
   {
     key: "ordering",
@@ -133,7 +135,8 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/ordering",
     feature: "ordering",
     group: "floor",
-    visible: everyone,
+    // 顾客点单 / 代客点单只属于门店视角；总部账号无需点单
+    visible: notHeadquarters,
   },
   {
     key: "salesReport",

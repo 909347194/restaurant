@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { Armchair, RefreshCw, Users } from "lucide-react-native";
+import { Armchair, ChevronLeft, RefreshCw, Users } from "lucide-react-native";
+import { router } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
@@ -11,7 +12,7 @@ import { Screen } from "@/src/core/ui/screen";
 import { gridTileWidth } from "@/src/core/ui/responsive";
 import { PendingFeature } from "@/src/core/ui/pending-feature";
 import { useSessionStore } from "@/src/core/auth/session.store";
-import { canUsePos } from "@/src/core/permissions/access";
+import { canUsePos, isHeadquarters } from "@/src/core/permissions/access";
 import { useStoreName } from "@/src/modules/profile/api";
 import { posApi, posKeys } from "../api";
 import { TableDetailSheet, type SelectedTable } from "../components/table-detail-sheet";
@@ -50,14 +51,24 @@ const OCCUPANCY_DOT: Record<Occupancy, string> = {
  * 代客点单与加菜不在这里做——走底部「点单」Tab 的员工入口（方案设计中）。
  * 桌面端（desktop-cashier）仍是正式收银台，这里是"移动现场台"，用的同一份数据与同一套接口。
  */
-export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean } = {}) {
+export function StoreOverviewScreen({
+  embedded = false,
+  storeId: storeIdProp,
+}: {
+  embedded?: boolean;
+  /** 指定门店（总部从门店列表进入 `/pos/tables?storeId=…`）；不传取当前账号所属门店 */
+  storeId?: string | null;
+} = {}) {
   const user = useSessionStore((state) => state.user);
   // 桌台宫格随视口列数变化（竖屏 2 列 → 横屏 / 宽屏 3~4 列）
   const { width: windowWidth } = useWindowDimensions();
   const { width: tableTileWidth } = gridTileWidth(windowWidth);
-  const storeId = user?.storeId ?? null;
+  const storeId = storeIdProp ?? user?.storeId ?? null;
   const storeName = useStoreName(storeId);
-  const allowed = Boolean(storeId) && canUsePos(user, "floor");
+  const hq = isHeadquarters(user);
+  // 门店视角：前厅作业权限（pos:floor:write）才能看现场大盘；
+  // 总部职能域：跨店只读巡检（桌台 / 桌会话读接口登录即可 + 数据范围；写操作由桌台详情浮层按 POS 权限隐藏）
+  const allowed = Boolean(storeId) && (canUsePos(user, "floor") || hq);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
@@ -188,8 +199,22 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
         }
         showsVerticalScrollIndicator={false}
       >
-        {/* 顶部一行：店名 + 在桌概况 + 刷新（页面名底栏已有，不再重复占一行） */}
-        <View className="flex-row items-center justify-between px-5 pb-3 pt-2">
+        {/* 顶部一行：返回（栈页）+ 店名 + 在桌概况 + 刷新（Tab 页不重复放页面名） */}
+        <View className="flex-row items-center justify-between gap-2 px-5 pb-3 pt-2">
+          {!embedded ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+              hitSlop={10}
+              onPress={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace("/");
+              }}
+              className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border active:opacity-80"
+            >
+              <Icon as={ChevronLeft} size={18} className="text-foreground" />
+            </Pressable>
+          ) : null}
           <View className="flex-1">
             <Text
               className="text-foreground text-[22px] font-bold tracking-tight"
@@ -327,10 +352,9 @@ export function StoreOverviewScreen({ embedded = false }: { embedded?: boolean }
 
           <View className="bg-muted/70 mt-5 rounded-2xl p-4">
             <Text className="text-muted-foreground text-[12px] leading-5">
-              点桌卡进入现场作业：空闲桌可开台，用餐中可看单、逐单收款、结账，待清台可清台或重新开台。
-              桌态与收银台是同一份数据（每 30
-              秒自动刷新）；本页不显示营业金额，点开桌卡才看账单与收款。代客点单 /
-              加菜走底部「点单」Tab。 正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。
+              {hq
+                ? "总部只读视角：桌态与收银台是同一份数据（每 30 秒自动刷新），点桌卡可查看桌况与账单；开台、收款、结账等店内作业由门店账号在门店端完成。"
+                : "点桌卡进入现场作业：空闲桌可开台，用餐中可看单、逐单收款、结账，待清台可清台或重新开台。桌态与收银台是同一份数据（每 30 秒自动刷新）；本页不显示营业金额，点开桌卡才看账单与收款。代客点单 / 加菜走底部「点单」Tab。 正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。"}
             </Text>
           </View>
         </View>

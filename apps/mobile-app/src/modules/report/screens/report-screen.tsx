@@ -39,7 +39,7 @@ import {
  */
 const RANGE_STORAGE_DEFAULT: RangeKey = "DAYS_30";
 
-export function ReportScreen() {
+export function ReportScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const user = useSessionStore((state) => state.user);
   const sessionStatus = useSessionStore((state) => state.status);
   const allowed = canViewSalesReport(user);
@@ -59,8 +59,8 @@ export function ReportScreen() {
 
   if (!allowed) {
     return (
-      <ScreenScroll>
-        <ScreenHeader title="经营数据" description="本店销售与客单概览" />
+      <ScreenScroll bottomInset={embedded ? 112 : 24}>
+        <ScreenHeader title="经营数据" description="本店销售与客单概览" showBack={!embedded} />
         <View className="border-border/70 bg-card items-center rounded-3xl border px-5 py-10">
           <View className="bg-muted h-14 w-14 items-center justify-center rounded-full">
             <Icon as={Lock} size={22} className="text-muted-foreground" />
@@ -85,7 +85,7 @@ export function ReportScreen() {
 
   return (
     <ScreenScroll
-      bottomInset={32}
+      bottomInset={embedded ? 112 : 32}
       refreshControl={
         <RefreshControl
           refreshing={query.isRefetching}
@@ -97,6 +97,7 @@ export function ReportScreen() {
       <ScreenHeader
         title="经营数据"
         description={multiStore ? "跨店汇总 · 由数据范围决定" : "本店销售与客单概览"}
+        showBack={!embedded}
       />
 
       {/* 区间快捷：手机上一秒切换才是刚需，不做日期选择器 */}
