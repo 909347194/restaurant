@@ -104,7 +104,7 @@
 1. `StoreMenuView.vue` 三个 `computed` 的准入从「持 `MENU_STORE_WRITE` / `MENU_PRICE_WRITE`」收窄为「**门店管理层之外的上级**」：推荐在 shared 新增语义常量（名字供实现线定，如 `WEB_STORE_MENU_WRITE_ROLES = [SUPER_ADMIN]`）并在 web 页 `hasPermission(...) && hasAnyRole(WEB_STORE_MENU_WRITE_ROLES)`；页面顶部加一行提示：「门店层菜品维护请在收银台『店长工作台 · 本店菜品』操作，本页为总部菜品管理员视图（只读）」。
 2. 店长/厨师长/副厨师长在 web 门店菜品页：仍可见列表（只读），写按钮（改价、上下架、沽清）不显示。
 3. **后端与权限码不改**：`menu:store:write` / `menu:price:write` 仍默认授给门店管理层——desktop 店长工作台要用同一套接口。
-4. 已知局限（如实写）：权限码分不出请求来自 web 还是 desktop 设备凭证，所以这是**入口收口**（前端可见性 + 约定）；若要后端硬拦，需给 desktop 设备凭证打「来源=desktop-workbench」标记并在 service 判定（列为备选，不在本次范围）。
+4. 已知局限（如实写）：本轮落地时是**入口收口**（前端可见性 + 约定）。**2026-12-21 已补后端硬拦**（见 §8 末尾「补充」）：桌面端登录（`client=desktop-cashier`）的 refresh token 会话家族记 `client`，其登录 / 刷新签发的 access token 带 `src="desktop-workbench"`；门店菜品写接口要求 `权限码 ∧（SUPER_ADMIN ∨ src=desktop-workbench）`，web 登录令牌（不带 src）一律 403。残余边界：web 与桌面端共用同一套工号密码登录，来源标记由服务端按登录声明的 client 写入，不是硬件级客户端证明。
 5. 路由可见性（`PAGE_VISIBILITY.storeMenu` 含门店管理层）保留：店长在 web 仍可**看**本店菜单（只读）。
 
 **验收**：店长/厨师长/副厨师长在 web 门店菜品页看不到改价/上下架/沽清按钮；超管（菜品管理员）仍可写；desktop 店长工作台本店菜品经营不受影响。
@@ -127,7 +127,7 @@
 | 1   | 「菜品管理员」是否等同**超管**                 | 按超管实现：`WEB_STORE_MENU_WRITE_ROLES = [SUPER_ADMIN]`（`packages/shared/src/constants/permissions.ts`）。若后续有独立非超管菜品管理员账号，改这一个常量即可（权限码与接口不动） |
 | 2   | `POST /settlements/lock` 的 body 与营业日口径  | 以 shared `settlement.ts` 的 schema 为准（实现前已读 schema，未手抄本文）；反结 `{ reason }` 必填 1..200 字                                                                        |
 | 3   | `scan-timeout` 是否随 desktop 页面刷新顺带触发 | 已顺带触发：`ManagerPrintView` 的刷新先 `POST /print/tasks/scan-timeout` 再重拉列表；失败不阻断（只刷新列表）。web 打印任务页仍保留原触发                                          |
-| 4   | 设备凭证来源标记（后端硬拦 web 写门店菜品）    | 不做（保持备选）。本次是**入口收口**（前端可见性 + 约定），后端权限码与路由门槛不变；已知局限见 §4 第 4 条                                                                         |
+| 4   | 设备凭证来源标记（后端硬拦 web 写门店菜品）    | **已落地（2026-12-21 补做）**：第一轮按「不做（入口收口）」落地（`5e4fa25`）；随后补了来源标记的后端硬拦，见 §8 末尾「补充」与基线 §1 规则 4 |
 
 ## 7. 变更记录
 
@@ -150,3 +150,14 @@
 - desktop 侧测试：`packages/desktop-cashier/test/manager-{tabs,print-api,settlement-api,stock-api}.test.ts`；每步 `typecheck + lint + test + build` 通过（最终 20 文件 / 144 用例）。
 - web 侧测试：`apps/web-management/test/store-menu-write-gate.test.ts`；`typecheck + lint + test` 通过（4 文件 / 37 用例）。
 - 调试记录：`ManagerPurchaseView` 选品依赖的 `storeApi.goods()` 原先只在 web 端存在，desktop 的 `store.api.ts` 补了同路径方法（`GET /store/goods`）；API 单测对 `@/api/http` 做 `vi.mock` 以免 node 环境访问 `window.posDesktop`。
+
+### 补充：设备凭证来源标记与后端硬拦（2026-12-21 追加）
+
+入口收口之后补齐后端硬拦，实现「唯一写入口」从团队约定升级为服务端判定：
+
+- **签发层**：登录入参 `loginSchema` 增加可选 `client`（`web` 缺省 / `desktop-cashier`）；`refresh_tokens` 增列 `client`（迁移 `0042_refresh_token_client.sql`），会话家族来源随登录写入、刷新轮换沿用；`signAccessToken` 对 `desktop-cashier` 家族写入 `src: "desktop-workbench"`，web 家族不写 `src`（载荷不变）。桌面端 `authApi.login` 固定上报 `client: desktop-cashier`（POS 主窗口 / 店长工作台 / 后厨屏共用同一登录会话与其签发的桌面令牌）。
+- **校验层**：`authenticate` 把 `claims.src` 写入上下文 `tokenSource`；新增 `core/auth/token-source.ts`（`canWriteStoreMenuBySource` / `assertStoreMenuWriteSource`）与 `requireStoreMenuWrite(...permissions)`（`requirePermission` 的来源变体：权限码任一命中 ∧（超管角色 ∨ 桌面端凭证））。
+- **落点**：`POST /store/stores/:storeId/goods`（上架）与 `PUT /dishes/stores/:storeId/goods/:goodsId/profile`（门店经营档案）挂 `requireStoreMenuWrite`；`PATCH /store/stores/:storeId/goods/:goodsId`（改价 / 上下架 / 沽清）在 `store.service.updateStoreGoods` 字段级权限之后统一 `assertStoreMenuWriteSource()`；`dish.service.upsertStoreProfile` 同步加二次断言。
+- **放行矩阵**：web 店长 / 厨师长 / 副厨师长（有权限码、无 src）→ 403；桌面端店长 / 厨师长 → 200；前厅服务员桌面端仅沽清 200（`pos:floor:write`），改价 / 上架 / 档案 403；超管在 web → 200/201；账号级例外不能绕过来源硬拦（web 授予 `menu:price:write` 仍 403，桌面端同账号放行）。
+- **部署注意**：迁移前已存在的桌面端 refresh token 家族 `client` 缺省为 `web`，升级后桌面端需**重新登录一次**才会拿到带来源标记的令牌。
+- **测试**：新增 `apps/api/test/store-menu-write-source.test.ts`（19 例：载荷 / web 403 / 桌面放行 / 前厅仅沽清 / 超管 web 放行 / 刷新沿用家族来源 / 账号例外不绕硬拦）；`dish.test.ts`、`store.test.ts`、`operation-log.test.ts`、`rbac-config.test.ts`、`rbac-permissions.test.ts` 中模拟桌面端写操作的登录改传 `client: "desktop-cashier"`（权限断言不变）。

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ConsumerClientPlatform, RoleCode } from "@restaurant/shared";
+import type { AccessTokenSource } from "../auth/jwt.js";
 
 /**
  * ALS 请求上下文：requestId / userId / identityType / storeId / orgUnitId / scopeStoreIds / roles / permissions。
@@ -20,6 +21,8 @@ export interface RequestContext {
   permissions?: Set<string>;
   /** 是否仍在使用初始密码（后端硬拦业务接口用，防止绕过前端守卫） */
   mustChangePassword?: boolean;
+  /** access token 来源标记（桌面端会话 = desktop-workbench；web 登录令牌无此字段） */
+  tokenSource?: AccessTokenSource;
   /** 顾客游客身份（consumer 模块 authenticateGuest 注入；与员工 userId 互斥） */
   guestId?: string;
   guestSessionId?: string;

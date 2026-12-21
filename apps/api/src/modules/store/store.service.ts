@@ -38,6 +38,7 @@ import {
 } from "@restaurant/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
+import { assertStoreMenuWriteSource } from "../../core/auth/token-source.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { emitConsumerMenuChanged, emitConsumerStoreUpdated } from "../../infra/socket/socket.gateway.js";
@@ -804,6 +805,9 @@ export async function updateStoreGoods(
       PERMISSIONS.POS_FLOOR_WRITE,
     );
   }
+  // 来源硬拦：门店菜品改价/上下架/沽清只允许超管（总部菜品管理员）或桌面端设备凭证，
+  // web 登录令牌即使带权限码也 403（写入口唯一：收银台店长工作台 + 总部 web）。
+  assertStoreMenuWriteSource();
   const operator = await currentOperator();
 
   const result = await db.transaction(async (tx) => {

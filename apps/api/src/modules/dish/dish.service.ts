@@ -22,6 +22,7 @@ import {
   type UpsertStoreDishProfileInput,
 } from "@restaurant/shared";
 import { BusinessError } from "../../core/errors/business.error.js";
+import { assertStoreMenuWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import {
   assertPermission,
@@ -113,6 +114,8 @@ export async function upsertStoreProfile(
   requireWritable(scope);
   assertStoreInScope(scope, storeId);
   assertPermission("无门店菜品经营维护权限", PERMISSIONS.MENU_STORE_WRITE);
+  // 来源硬拦：门店经营档案只允许超管或桌面端设备凭证（web 登录令牌 403），与路由门槛互为兜底。
+  assertStoreMenuWriteSource();
   await assertGoodsExists(goodsId);
   return dishRepo.upsertStore(storeId, goodsId, input, operatorId());
 }

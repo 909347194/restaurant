@@ -8,6 +8,7 @@ import {
   authenticate,
   requirePasswordChanged,
   requirePermission,
+  requireStoreMenuWrite,
 } from "../auth/auth.middleware.js";
 import {
   getBrandProfileHandler,
@@ -29,11 +30,11 @@ dishRouter.post("/goods/:goodsId/review", requirePermission(PERMISSIONS.STORE_CO
 // 事实出口：任何登录工号可读；未发布 data=null。
 dishRouter.get("/goods/:goodsId/facts", getDishFactsHandler);
 
-// 门店层经营信息：读按数据范围；写需 MENU_STORE_WRITE + service 锁本店。
+// 门店层经营信息：读按数据范围；写需 MENU_STORE_WRITE ∧（超管 ∨ 桌面端设备凭证，硬拦 web 写）+ service 锁本店。
 dishRouter.get("/stores/:storeId/goods", listStoreProfilesHandler);
 dishRouter.get("/stores/:storeId/goods/:goodsId/profile", getStoreProfileHandler);
 dishRouter.put(
   "/stores/:storeId/goods/:goodsId/profile",
-  requirePermission(PERMISSIONS.MENU_STORE_WRITE),
+  requireStoreMenuWrite(PERMISSIONS.MENU_STORE_WRITE),
   upsertStoreProfileHandler,
 );

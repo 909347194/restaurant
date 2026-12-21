@@ -166,8 +166,10 @@ export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;
  * 门店管理层在 web 仍可看本店菜单但只读。
  *
  * 注意：权限码（menu:store:write / menu:price:write）默认仍授予门店管理层——desktop 店长
- * 工作台走同一套接口，不能收窄后端门槛。权限码分不出请求来自网页还是桌面设备凭证，
- * 所以这里是前端入口收口 + 约定；要后端硬拦，须给设备凭证打来源标记（备选，见基线文档 §1 规则 4）。
+ * 工作台走同一套接口，不能收窄后端门槛。这里是前端入口收口；后端已同步补来源硬拦：
+ * 桌面端登录会话（client=desktop-cashier）签发的 access token 带 src="desktop-workbench"，
+ * 门店菜品写接口要求 权限码 ∧（SUPER_ADMIN ∨ src=desktop-workbench），web 令牌一律 403
+ * （API：requireStoreMenuWrite / assertStoreMenuWriteSource，见基线文档 §1 规则 4）。
  */
 export const WEB_STORE_MENU_WRITE_ROLES = Object.freeze([
   ROLE_CODES.SUPER_ADMIN,

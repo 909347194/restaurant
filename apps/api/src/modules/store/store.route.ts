@@ -5,6 +5,7 @@ import {
   authenticate,
   requirePasswordChanged,
   requirePermission,
+  requireStoreMenuWrite,
 } from "../auth/auth.middleware.js";
 import {
   createOptionHandler,
@@ -105,14 +106,15 @@ storeRouter.delete("/options/:id", requirePermission(PERMISSIONS.STORE_CONFIG_WR
 
 // 门店菜品（某店在售菜单 / 改价 / 上下架）
 // 可上架菜品须放在 /:storeId/goods 之前，避免被动态段吃掉
-// 读：登录即用、按 store.scope 数据范围过滤；上架/下架：menu:store:write（店长/厨师长/副厨师长/超管）。
+// 读：登录即用、按 store.scope 数据范围过滤；上架：menu:store:write ∧（超管 ∨ 桌面端设备凭证）——
+// 硬拦 web 门店菜品写入（写入口唯一：收银台店长工作台 + 总部菜品管理员 web）。
 // PATCH 不设整条路由门槛：沽清要留给前厅（pos:floor:write），改价在 service 里按
-// menu:price:write 做字段级拦截——两者权限不同，不能一刀切成 menu:store:write。
+// menu:price:write 做字段级拦截——两者权限不同；来源断言在 service 内统一做。
 storeRouter.get("/stores/:storeId/available-goods", listAvailableGoodsHandler);
 storeRouter.get("/stores/:storeId/goods", listStoreGoodsHandler);
 storeRouter.post(
   "/stores/:storeId/goods",
-  requirePermission(PERMISSIONS.MENU_STORE_WRITE),
+  requireStoreMenuWrite(PERMISSIONS.MENU_STORE_WRITE),
   addStoreGoodsHandler,
 );
 storeRouter.patch("/stores/:storeId/goods/:goodsId", updateStoreGoodsHandler);

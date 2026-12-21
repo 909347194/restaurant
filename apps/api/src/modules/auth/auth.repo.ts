@@ -10,6 +10,7 @@ export const authRepo = {
     tokenHash: string;
     tokenVersion: number;
     expiresAt: Date;
+    client: string;
   }): Promise<RefreshTokenRow> {
     const [row] = await db.insert(refreshTokens).values(values).returning();
     if (!row) throw new Error("保存 refresh token 失败");

@@ -39,8 +39,15 @@ function auth(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
-async function login(employeeNo: string, password: string): Promise<string> {
-  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+async function login(
+  employeeNo: string,
+  password: string,
+  client?: "web" | "desktop-cashier",
+): Promise<string> {
+  // client=desktop-cashier 模拟收银台桌面端登录会话（门店菜品写接口的来源硬拦认这个标记）
+  const res = await request(app)
+    .post("/api/v1/auth/login")
+    .send({ employeeNo, password, ...(client ? { client } : {}) });
   if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
   return res.body.data.accessToken as string;
 }
@@ -69,7 +76,8 @@ async function newActiveEmployee(name: string, role: RoleCode, storeId?: string)
     .set(auth(first))
     .send({ oldPassword: "Init@123456", newPassword: "Active@123456" });
   expect(changed.status).toBe(200);
-  return login(employeeNo, "Active@123456");
+  // 桌面端会话（门店菜品写接口的来源硬拦要求 desktop-workbench 标记；本文件仍验证功能权限矩阵）
+  return login(employeeNo, "Active@123456", "desktop-cashier");
 }
 
 let storeId = "";

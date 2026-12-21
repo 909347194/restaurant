@@ -25,8 +25,15 @@ function auth(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
-async function login(employeeNo: string, password: string): Promise<string> {
-  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+async function login(
+  employeeNo: string,
+  password: string,
+  client?: "web" | "desktop-cashier",
+): Promise<string> {
+  // client=desktop-cashier 模拟收银台桌面端登录会话（门店菜品写接口的来源硬拦认这个标记）
+  const res = await request(app)
+    .post("/api/v1/auth/login")
+    .send({ employeeNo, password, ...(client ? { client } : {}) });
   if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
   return res.body.data.accessToken as string;
 }
@@ -68,7 +75,8 @@ async function newManager(storeId: string, suffix: string): Promise<string> {
     .set(auth(first))
     .send({ oldPassword: "Mgr@123456", newPassword: "Mgr@654321" });
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-  return login(employeeNo, "Mgr@654321");
+  // 店长工作台是桌面端设备凭证（client=desktop-cashier）：门店经营档案写入口在桌面端
+  return login(employeeNo, "Mgr@654321", "desktop-cashier");
 }
 
 beforeAll(async () => {
@@ -222,7 +230,7 @@ describe("品牌层事实：分级维护 + 审核发布", () => {
 });
 
 describe("门店层经营信息：本店维护 + 越店隔离", () => {
-  it("店长写本店经营信息成功", async () => {
+  it("店长用桌面端凭证写本店经营信息成功（店长工作台）", async () => {
     const res = await request(app)
       .put(`/api/v1/dishes/stores/${storeAId}/goods/${goodsAId}/profile`)
       .set(auth(managerAToken))
