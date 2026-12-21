@@ -8,6 +8,7 @@
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@restaurant/ui'
 import {
   INVENTORY_COUNT_FLOW_NOTE,
   INVENTORY_MOVEMENT_TYPE_LABELS,
@@ -204,91 +205,88 @@ async function submitCount(): Promise<void> {
     </div>
 
     <!-- 流水下钻 -->
-    <div
-      v-if="movementsOpen && movementTarget"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="movementsOpen = false"
-    >
-      <div class="flex max-h-[80vh] w-[640px] flex-col rounded-xl border bg-card p-6 shadow-lg">
-        <div class="mb-4 flex items-center justify-between">
-          <h3 class="text-base font-semibold">库存流水 · {{ movementTarget.goodsName }}</h3>
-          <button class="rounded border px-2 py-1 text-sm" @click="movementsOpen = false">关闭</button>
+    <Dialog :open="movementsOpen && !!movementTarget" @update:open="movementsOpen = $event">
+      <DialogContent class="flex max-h-[80vh] w-[640px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+        <DialogHeader class="border-b px-6 py-4">
+          <DialogTitle>库存流水 · {{ movementTarget?.goodsName ?? '' }}</DialogTitle>
+        </DialogHeader>
+        <div class="flex-1 overflow-y-auto px-6 py-5">
+          <div class="rounded-md border">
+            <table class="w-full text-left text-sm">
+              <thead class="sticky top-0 border-b bg-muted/50 text-xs text-muted-foreground">
+                <tr>
+                  <th class="px-3 py-2 font-medium">时间</th>
+                  <th class="px-3 py-2 font-medium">类型</th>
+                  <th class="px-3 py-2 font-medium">数量变动</th>
+                  <th class="px-3 py-2 font-medium">变动后成本</th>
+                  <th class="px-3 py-2 font-medium">原因</th>
+                  <th class="px-3 py-2 font-medium">操作人</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="movementPending">
+                  <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+                </tr>
+                <tr v-else-if="movements.length === 0">
+                  <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无流水</td>
+                </tr>
+                <tr v-for="m in movements" :key="m.id" class="border-b last:border-b-0">
+                  <td class="px-3 py-2 text-xs">{{ formatDateTime(m.createdAt) }}</td>
+                  <td class="px-3 py-2 text-xs">{{ INVENTORY_MOVEMENT_TYPE_LABELS[m.type] }}</td>
+                  <td class="px-3 py-2">{{ m.qtyDelta > 0 ? '+' : '' }}{{ m.qtyDelta }}</td>
+                  <td class="px-3 py-2">{{ formatMoney(m.avgCostAfter) }}</td>
+                  <td class="px-3 py-2 text-xs">{{ m.reason ?? '—' }}</td>
+                  <td class="px-3 py-2 text-xs">{{ m.operatorName }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="flex-1 overflow-y-auto rounded-md border">
-          <table class="w-full text-left text-sm">
-            <thead class="sticky top-0 border-b bg-muted/50 text-xs text-muted-foreground">
-              <tr>
-                <th class="px-3 py-2 font-medium">时间</th>
-                <th class="px-3 py-2 font-medium">类型</th>
-                <th class="px-3 py-2 font-medium">数量变动</th>
-                <th class="px-3 py-2 font-medium">变动后成本</th>
-                <th class="px-3 py-2 font-medium">原因</th>
-                <th class="px-3 py-2 font-medium">操作人</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="movementPending">
-                <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
-              </tr>
-              <tr v-else-if="movements.length === 0">
-                <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无流水</td>
-              </tr>
-              <tr v-for="m in movements" :key="m.id" class="border-b last:border-b-0">
-                <td class="px-3 py-2 text-xs">{{ formatDateTime(m.createdAt) }}</td>
-                <td class="px-3 py-2 text-xs">{{ INVENTORY_MOVEMENT_TYPE_LABELS[m.type] }}</td>
-                <td class="px-3 py-2">{{ m.qtyDelta > 0 ? '+' : '' }}{{ m.qtyDelta }}</td>
-                <td class="px-3 py-2">{{ formatMoney(m.avgCostAfter) }}</td>
-                <td class="px-3 py-2 text-xs">{{ m.reason ?? '—' }}</td>
-                <td class="px-3 py-2 text-xs">{{ m.operatorName }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- 盘点录入 -->
-    <div
-      v-if="countOpen && countTarget"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="countOpen = false"
-    >
-      <form class="w-[460px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitCount">
-        <h3 class="mb-1 text-base font-semibold">盘点录入 · {{ countTarget.goodsName }}</h3>
-        <p class="mb-4 text-xs text-muted-foreground">
-          当前账面 {{ countTarget.quantity }} {{ countTarget.unit }}。填写实盘数量后提交盘点单，
-          <strong>不会立即改库存</strong>，由管理端核对确认后按差额调账。
-        </p>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>实盘数量（{{ countTarget.unit }}）</span>
-          <input
-            v-model.number="countedQuantity"
-            type="number"
-            step="0.001"
-            min="0"
-            class="h-9 rounded-md border px-3"
-          />
-        </label>
-        <label class="mt-3 flex flex-col gap-1 text-sm">
-          <span>备注（选填，随盘点单提交，供核对参考）</span>
-          <input
-            v-model="countNote"
-            class="h-9 rounded-md border px-3"
-            placeholder="如：月末盘点 / 盘亏说明"
-          />
-        </label>
-        <p v-if="countError" class="mt-2 text-xs text-destructive">{{ countError }}</p>
-        <div class="mt-6 flex justify-end gap-2">
-          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="countOpen = false">
-            取消
-          </button>
-          <button
-            type="submit"
-            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
-            :disabled="submitting"
-          >提交盘点单</button>
-        </div>
-      </form>
-    </div>
+    <Dialog :open="countOpen && !!countTarget" @update:open="countOpen = $event">
+      <DialogContent class="sm:max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle>盘点录入 · {{ countTarget?.goodsName ?? '' }}</DialogTitle>
+          <DialogDescription>
+            当前账面 {{ countTarget?.quantity }} {{ countTarget?.unit }}。填写实盘数量后提交盘点单，
+            <strong>不会立即改库存</strong>，由管理端核对确认后按差额调账。
+          </DialogDescription>
+        </DialogHeader>
+        <form class="space-y-4" @submit.prevent="submitCount">
+          <label class="flex flex-col gap-1 text-sm">
+            <span>实盘数量（{{ countTarget?.unit }}）</span>
+            <input
+              v-model.number="countedQuantity"
+              type="number"
+              step="0.001"
+              min="0"
+              class="h-9 rounded-md border px-3"
+            />
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            <span>备注（选填，随盘点单提交，供核对参考）</span>
+            <input
+              v-model="countNote"
+              class="h-9 rounded-md border px-3"
+              placeholder="如：月末盘点 / 盘亏说明"
+            />
+          </label>
+          <p v-if="countError" class="text-xs text-destructive">{{ countError }}</p>
+          <DialogFooter>
+            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="countOpen = false">
+              取消
+            </button>
+            <button
+              type="submit"
+              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
+              :disabled="submitting"
+            >提交盘点单</button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>

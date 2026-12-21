@@ -10,6 +10,7 @@
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@restaurant/ui'
 import {
   PURCHASE_ORDER_STATUS_LABELS,
   WEIGHTED_AVERAGE_COST_NOTE,
@@ -269,141 +270,138 @@ function statusClass(status: PurchaseOrderStatus): string {
     </div>
 
     <!-- 新建采购单 -->
-    <div
-      v-if="createOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="createOpen = false"
-    >
-      <form
-        class="flex max-h-[85vh] w-[640px] flex-col rounded-xl border bg-card p-6 shadow-lg"
-        @submit.prevent="submitCreate"
-      >
-        <h3 class="mb-4 text-base font-semibold">新建采购单</h3>
-        <div class="flex flex-wrap gap-3">
-          <label class="flex flex-1 flex-col gap-1 text-sm">
-            <span>供应商（选填）</span>
-            <input v-model="supplierName" class="h-9 rounded-md border px-3" placeholder="供应商名称" />
-          </label>
-        </div>
-
-        <div class="mt-4 flex items-center justify-between">
-          <span class="text-sm font-medium">入库明细</span>
-          <button type="button" class="rounded border px-2 py-1 text-xs" @click="addItem">+ 添加一行</button>
-        </div>
-        <input
-          v-model="goodsKeyword"
-          class="mt-2 h-9 rounded-md border px-3 text-sm"
-          placeholder="搜索商品名/编码，供下方选择"
-        />
-        <button
-          v-if="hasMoreGoods"
-          type="button"
-          class="mt-1 text-xs text-primary"
-          :disabled="goodsFetching"
-          @click="loadMoreGoods"
-        >
-          {{ goodsFetching ? '加载中…' : '加载更多商品' }}
-        </button>
-
-        <div class="mt-2 max-h-[320px] flex-1 space-y-2 overflow-y-auto">
-          <div
-            v-for="(item, index) in items"
-            :key="index"
-            class="flex items-center gap-2 rounded-md border p-2"
-          >
-            <select v-model="item.goodsId" class="h-9 min-w-0 flex-1 rounded-md border px-2 text-sm">
-              <option value="">选择商品</option>
-              <option v-for="g in goodsList" :key="g.id" :value="g.id">{{ g.name }}（{{ g.unit }}）</option>
-            </select>
-            <input
-              v-model.number="item.quantity"
-              type="number"
-              step="0.001"
-              min="0"
-              class="h-9 w-24 rounded-md border px-2 text-sm"
-              placeholder="数量"
-            />
-            <input
-              v-model.number="item.unitCost"
-              type="number"
-              step="0.01"
-              min="0"
-              class="h-9 w-24 rounded-md border px-2 text-sm"
-              placeholder="单价"
-            />
-            <span class="w-20 shrink-0 text-right text-xs text-muted-foreground">
-              {{ item.quantity && item.unitCost ? formatMoney(item.quantity * item.unitCost) : '—' }}
-            </span>
-            <button
-              type="button"
-              class="rounded border px-2 py-1 text-xs"
-              :disabled="items.length <= 1"
-              @click="removeItem(index)"
-            >删</button>
+    <Dialog v-model:open="createOpen">
+      <DialogContent class="flex max-h-[85vh] w-[640px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+        <DialogHeader class="border-b px-6 py-4">
+          <DialogTitle>新建采购单</DialogTitle>
+          <DialogDescription>门店现场收货建单，保存后由管理端核对入库。</DialogDescription>
+        </DialogHeader>
+        <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submitCreate">
+          <div class="flex-1 space-y-3 overflow-y-auto px-6 py-5">
+          <div class="flex flex-wrap gap-3">
+            <label class="flex flex-1 flex-col gap-1 text-sm">
+              <span>供应商（选填）</span>
+              <input v-model="supplierName" class="h-9 rounded-md border px-3" placeholder="供应商名称" />
+            </label>
           </div>
-        </div>
 
-        <label class="mt-3 flex flex-col gap-1 text-sm">
-          <span>备注（选填）</span>
-          <input v-model="note" class="h-9 rounded-md border px-3" placeholder="采购备注" />
-        </label>
-        <p v-if="createError" class="mt-2 text-xs text-destructive">{{ createError }}</p>
-
-        <div class="mt-6 flex justify-end gap-2">
-          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="createOpen = false">
-            取消
-          </button>
+          <div class="mt-4 flex items-center justify-between">
+            <span class="text-sm font-medium">入库明细</span>
+            <button type="button" class="rounded border px-2 py-1 text-xs" @click="addItem">+ 添加一行</button>
+          </div>
+          <input
+            v-model="goodsKeyword"
+            class="mt-2 h-9 rounded-md border px-3 text-sm"
+            placeholder="搜索商品名/编码，供下方选择"
+          />
           <button
-            type="submit"
-            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
-            :disabled="creating"
-          >保存草稿</button>
-        </div>
-      </form>
-    </div>
+            v-if="hasMoreGoods"
+            type="button"
+            class="mt-1 text-xs text-primary"
+            :disabled="goodsFetching"
+            @click="loadMoreGoods"
+          >
+            {{ goodsFetching ? '加载中…' : '加载更多商品' }}
+          </button>
+
+          <div class="mt-2 max-h-[320px] flex-1 space-y-2 overflow-y-auto">
+            <div
+              v-for="(item, index) in items"
+              :key="index"
+              class="flex items-center gap-2 rounded-md border p-2"
+            >
+              <select v-model="item.goodsId" class="h-9 min-w-0 flex-1 rounded-md border px-2 text-sm">
+                <option value="">选择商品</option>
+                <option v-for="g in goodsList" :key="g.id" :value="g.id">{{ g.name }}（{{ g.unit }}）</option>
+              </select>
+              <input
+                v-model.number="item.quantity"
+                type="number"
+                step="0.001"
+                min="0"
+                class="h-9 w-24 rounded-md border px-2 text-sm"
+                placeholder="数量"
+              />
+              <input
+                v-model.number="item.unitCost"
+                type="number"
+                step="0.01"
+                min="0"
+                class="h-9 w-24 rounded-md border px-2 text-sm"
+                placeholder="单价"
+              />
+              <span class="w-20 shrink-0 text-right text-xs text-muted-foreground">
+                {{ item.quantity && item.unitCost ? formatMoney(item.quantity * item.unitCost) : '—' }}
+              </span>
+              <button
+                type="button"
+                class="rounded border px-2 py-1 text-xs"
+                :disabled="items.length <= 1"
+                @click="removeItem(index)"
+              >删</button>
+            </div>
+          </div>
+
+          <label class="mt-3 flex flex-col gap-1 text-sm">
+            <span>备注（选填）</span>
+            <input v-model="note" class="h-9 rounded-md border px-3" placeholder="采购备注" />
+          </label>
+            <p v-if="createError" class="mt-2 text-xs text-destructive">{{ createError }}</p>
+          </div>
+
+          <DialogFooter class="border-t px-6 py-4">
+            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="createOpen = false">
+              取消
+            </button>
+            <button
+              type="submit"
+              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
+              :disabled="creating"
+            >保存草稿</button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <!-- 详情 -->
-    <div
-      v-if="detailOpen && detail"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="detailOpen = false"
-    >
-      <div class="flex max-h-[80vh] w-[600px] flex-col rounded-xl border bg-card p-6 shadow-lg">
-        <div class="mb-4 flex items-center justify-between">
-          <h3 class="text-base font-semibold">采购单详情 · {{ detail.orderNo }}</h3>
-          <button class="rounded border px-2 py-1 text-sm" @click="detailOpen = false">关闭</button>
-        </div>
-        <div class="mb-4 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
-          <span>状态：{{ PURCHASE_ORDER_STATUS_LABELS[detail.status] }}</span>
-          <span>金额：{{ formatMoney(detail.totalAmount) }}</span>
-          <span>操作人：{{ detail.operatorName }}</span>
-          <span>供应商：{{ detail.supplierName ?? '—' }}</span>
-          <span v-if="detail.approvedByName">核对人：{{ detail.approvedByName }}</span>
-          <span v-if="detail.approvedAt">核对时间：{{ formatDateTime(detail.approvedAt) }}</span>
-        </div>
-        <div class="flex-1 overflow-y-auto rounded-md border">
-          <table class="w-full text-left text-sm">
-            <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
-              <tr>
-                <th class="px-3 py-2 font-medium">商品</th>
-                <th class="px-3 py-2 font-medium">数量</th>
-                <th class="px-3 py-2 font-medium">单价</th>
-                <th class="px-3 py-2 font-medium">金额</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in detail.items ?? []" :key="item.id" class="border-b last:border-b-0">
-                <td class="px-3 py-2">{{ item.goodsName }}</td>
-                <td class="px-3 py-2">{{ item.quantity }} {{ item.unit }}</td>
-                <td class="px-3 py-2">{{ formatMoney(item.unitCost) }}</td>
-                <td class="px-3 py-2">{{ formatMoney(item.amount) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-
+    <Dialog :open="detailOpen && !!detail" @update:open="detailOpen = $event">
+      <DialogContent class="flex max-h-[80vh] w-[600px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[600px]">
+        <template v-if="detail">
+          <DialogHeader class="border-b px-6 py-4">
+            <DialogTitle>采购单详情 · {{ detail.orderNo }}</DialogTitle>
+          </DialogHeader>
+          <div class="flex-1 overflow-y-auto px-6 py-5">
+            <div class="mb-4 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
+              <span>状态：{{ PURCHASE_ORDER_STATUS_LABELS[detail.status] }}</span>
+              <span>金额：{{ formatMoney(detail.totalAmount) }}</span>
+              <span>操作人：{{ detail.operatorName }}</span>
+              <span>供应商：{{ detail.supplierName ?? '—' }}</span>
+              <span v-if="detail.approvedByName">核对人：{{ detail.approvedByName }}</span>
+              <span v-if="detail.approvedAt">核对时间：{{ formatDateTime(detail.approvedAt) }}</span>
+            </div>
+            <div class="rounded-md border">
+              <table class="w-full text-left text-sm">
+                <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th class="px-3 py-2 font-medium">商品</th>
+                    <th class="px-3 py-2 font-medium">数量</th>
+                    <th class="px-3 py-2 font-medium">单价</th>
+                    <th class="px-3 py-2 font-medium">金额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in detail.items ?? []" :key="item.id" class="border-b last:border-b-0">
+                    <td class="px-3 py-2">{{ item.goodsName }}</td>
+                    <td class="px-3 py-2">{{ item.quantity }} {{ item.unit }}</td>
+                    <td class="px-3 py-2">{{ formatMoney(item.unitCost) }}</td>
+                    <td class="px-3 py-2">{{ formatMoney(item.amount) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>

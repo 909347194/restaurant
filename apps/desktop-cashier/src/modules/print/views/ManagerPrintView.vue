@@ -9,6 +9,7 @@
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@restaurant/ui'
 import {
   PRINT_BIZ_TYPE_LABELS,
   PRINT_SCOPE_NOTE,
@@ -283,91 +284,90 @@ function onFilterChange(): void {
     </div>
 
     <!-- 详情时间线 -->
-    <div v-if="detailOpen && detailTask" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div class="flex max-h-[80vh] w-[640px] flex-col rounded-xl border bg-card p-6 shadow-lg">
-        <div class="mb-4 flex items-start justify-between">
-          <div>
-            <h3 class="text-base font-semibold">任务详情 · {{ detailTask.taskNo }}</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
+    <Dialog :open="detailOpen && !!detailTask" @update:open="detailOpen = $event">
+      <DialogContent class="flex max-h-[80vh] w-[640px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+        <template v-if="detailTask">
+          <DialogHeader class="border-b px-6 py-4">
+            <DialogTitle>任务详情 · {{ detailTask.taskNo }}</DialogTitle>
+            <DialogDescription>
               {{ PRINT_BIZ_TYPE_LABELS[detailTask.bizType] ?? detailTask.bizType }}
               {{ detailTask.bizNo }} · 模板 {{ detailTask.templateId }}
-            </p>
+            </DialogDescription>
+          </DialogHeader>
+          <div class="flex-1 overflow-y-auto px-6 py-5">
+            <p class="mb-2 text-xs font-medium text-muted-foreground">状态流转</p>
+            <div v-if="detailPending" class="py-4 text-center text-sm text-muted-foreground">加载中…</div>
+            <ol v-else class="space-y-3 border-l pl-4">
+              <li v-for="e in detailEvents" :key="e.id" class="relative text-sm">
+                <span class="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary"></span>
+                <div class="flex items-center gap-2">
+                  <span class="font-medium">
+                    {{ PRINT_TASK_STATUS_LABELS[e.toStatus] ?? e.toStatus }}
+                  </span>
+                  <span class="text-xs text-muted-foreground">{{ formatDateTime(e.createdAt) }}</span>
+                </div>
+                <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
+                <p v-if="e.actor" class="text-xs text-muted-foreground">操作：{{ e.actor }}</p>
+              </li>
+            </ol>
           </div>
-          <button class="rounded border px-2 py-1 text-sm" @click="detailOpen = false">关闭</button>
-        </div>
-        <div class="flex-1 overflow-y-auto">
-          <p class="mb-2 text-xs font-medium text-muted-foreground">状态流转</p>
-          <div v-if="detailPending" class="py-4 text-center text-sm text-muted-foreground">加载中…</div>
-          <ol v-else class="space-y-3 border-l pl-4">
-            <li v-for="e in detailEvents" :key="e.id" class="relative text-sm">
-              <span class="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary"></span>
-              <div class="flex items-center gap-2">
-                <span class="font-medium">
-                  {{ PRINT_TASK_STATUS_LABELS[e.toStatus] ?? e.toStatus }}
-                </span>
-                <span class="text-xs text-muted-foreground">{{ formatDateTime(e.createdAt) }}</span>
-              </div>
-              <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
-              <p v-if="e.actor" class="text-xs text-muted-foreground">操作：{{ e.actor }}</p>
-            </li>
-          </ol>
-        </div>
-        <div
-          v-if="canResolve(detailTask) || canReprint(detailTask)"
-          class="mt-4 flex justify-end gap-2 border-t pt-4"
-        >
-          <button
-            v-if="canResolve(detailTask)"
-            class="h-9 rounded-md border px-4 text-sm"
-            @click="openResolve(detailTask)"
-          >异常确认</button>
-          <button
-            v-if="canReprint(detailTask)"
-            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
-            @click="openReprint(detailTask)"
-          >补打</button>
-        </div>
-      </div>
-    </div>
+          <DialogFooter
+            v-if="canResolve(detailTask) || canReprint(detailTask)"
+            class="border-t px-6 py-4"
+          >
+            <button
+              v-if="canResolve(detailTask)"
+              class="h-9 rounded-md border px-4 text-sm"
+              @click="openResolve(detailTask)"
+            >异常确认</button>
+            <button
+              v-if="canReprint(detailTask)"
+              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+              @click="openReprint(detailTask)"
+            >补打</button>
+          </DialogFooter>
+        </template>
+      </DialogContent>
+    </Dialog>
 
     <!-- 异常确认：核对实际出纸情况后确认 -->
-    <div
-      v-if="resolveOpen && resolveTarget"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="resolveOpen = false"
-    >
-      <form class="w-[460px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitResolve">
-        <h3 class="mb-1 text-base font-semibold">异常确认 · {{ resolveTarget.taskNo }}</h3>
-        <p class="mb-4 text-xs text-muted-foreground">
-          该任务处于「结果未知」，请核对门店实际出纸情况后确认。确认不会自动补打。
-        </p>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>实际情况</span>
-          <select v-model="resolveDecision" class="h-9 rounded-md border bg-background px-2">
-            <option value="PRINTED">已确认出纸（关闭任务）</option>
-            <option value="FAILED">确认未出纸（转失败待补打）</option>
-          </select>
-        </label>
-        <label class="mt-3 flex flex-col gap-1 text-sm">
-          <span>确认说明（必填，审计留痕）</span>
-          <input
-            v-model="resolveNote"
-            class="h-9 rounded-md border px-3"
-            placeholder="如：顾客确认小票已出 / 打印机缺纸未出"
-          />
-        </label>
-        <div class="mt-6 flex justify-end gap-2">
-          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="resolveOpen = false">
-            取消
-          </button>
-          <button
-            type="submit"
-            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
-            :disabled="resolving || !resolveNote.trim()"
-          >提交确认</button>
-        </div>
-      </form>
-    </div>
+    <Dialog :open="resolveOpen && !!resolveTarget" @update:open="resolveOpen = $event">
+      <DialogContent class="sm:max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle>异常确认 · {{ resolveTarget?.taskNo ?? '' }}</DialogTitle>
+          <DialogDescription>
+            该任务处于「结果未知」，请核对门店实际出纸情况后确认。确认不会自动补打。
+          </DialogDescription>
+        </DialogHeader>
+        <form class="space-y-4" @submit.prevent="submitResolve">
+          <label class="flex flex-col gap-1 text-sm">
+            <span>实际情况</span>
+            <select v-model="resolveDecision" class="h-9 rounded-md border bg-background px-2">
+              <option value="PRINTED">已确认出纸（关闭任务）</option>
+              <option value="FAILED">确认未出纸（转失败待补打）</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            <span>确认说明（必填，审计留痕）</span>
+            <input
+              v-model="resolveNote"
+              class="h-9 rounded-md border px-3"
+              placeholder="如：顾客确认小票已出 / 打印机缺纸未出"
+            />
+          </label>
+          <DialogFooter>
+            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="resolveOpen = false">
+              取消
+            </button>
+            <button
+              type="submit"
+              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
+              :disabled="resolving || !resolveNote.trim()"
+            >提交确认</button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <!-- 补打：生成新任务（新任务号、次数 +1）并下发到门店 -->
     <ConfirmDialog

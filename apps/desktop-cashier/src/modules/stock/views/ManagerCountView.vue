@@ -7,6 +7,7 @@
  */
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@restaurant/ui'
 import {
   INVENTORY_COUNT_FLOW_NOTE,
   INVENTORY_COUNT_STATUS_LABELS,
@@ -148,54 +149,49 @@ async function openDetail(row: InventoryCount): Promise<void> {
     </div>
 
     <!-- 盘点单详情 -->
-    <div
-      v-if="detailOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="detailOpen = false"
-    >
-      <div class="flex max-h-[80vh] w-[640px] flex-col rounded-xl border bg-card p-6 shadow-lg">
-        <div class="mb-4 flex items-center justify-between">
-          <h3 class="text-base font-semibold">
-            盘点单详情{{ detail ? ` · ${detail.countNo}` : '' }}
-          </h3>
-          <button class="rounded border px-2 py-1 text-sm" @click="detailOpen = false">关闭</button>
+    <Dialog v-model:open="detailOpen">
+      <DialogContent class="flex max-h-[80vh] w-[640px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
+        <DialogHeader class="border-b px-6 py-4">
+          <DialogTitle>盘点单详情{{ detail ? ` · ${detail.countNo}` : '' }}</DialogTitle>
+        </DialogHeader>
+        <div class="flex-1 overflow-y-auto px-6 py-5">
+          <p v-if="detailPending" class="py-8 text-center text-sm text-muted-foreground">加载中…</p>
+          <p v-else-if="detailError" class="py-8 text-center text-sm text-destructive">{{ detailError }}</p>
+          <template v-else-if="detail">
+            <div class="mb-3 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
+              <span>状态：{{ INVENTORY_COUNT_STATUS_LABELS[detail.status] }}</span>
+              <span>录入人：{{ detail.createdByName }}</span>
+              <span>提交时间：{{ formatDateTime(detail.createdAt) }}</span>
+              <span v-if="detail.reviewedByName">核对人：{{ detail.reviewedByName }}</span>
+              <span v-if="detail.reviewedAt">核对时间：{{ formatDateTime(detail.reviewedAt) }}</span>
+              <span v-if="detail.note" class="col-span-2">备注：{{ detail.note }}</span>
+              <span v-if="detail.reviewNote" class="col-span-2">核对意见：{{ detail.reviewNote }}</span>
+            </div>
+            <div class="rounded-md border">
+              <table class="w-full text-left text-sm">
+                <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th class="px-3 py-2 font-medium">商品</th>
+                    <th class="px-3 py-2 font-medium">账面</th>
+                    <th class="px-3 py-2 font-medium">实盘</th>
+                    <th class="px-3 py-2 font-medium">差额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in detail.items ?? []" :key="item.id" class="border-b last:border-b-0">
+                    <td class="px-3 py-2">{{ item.goodsName }}（{{ item.unit }}）</td>
+                    <td class="px-3 py-2">{{ item.bookQuantity }}</td>
+                    <td class="px-3 py-2">{{ item.countedQuantity }}</td>
+                    <td class="px-3 py-2" :class="item.diff < 0 ? 'text-red-600' : item.diff > 0 ? 'text-green-600' : ''">
+                      {{ item.diff > 0 ? '+' : '' }}{{ item.diff }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
         </div>
-        <p v-if="detailPending" class="py-8 text-center text-sm text-muted-foreground">加载中…</p>
-        <p v-else-if="detailError" class="py-8 text-center text-sm text-destructive">{{ detailError }}</p>
-        <template v-else-if="detail">
-          <div class="mb-3 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
-            <span>状态：{{ INVENTORY_COUNT_STATUS_LABELS[detail.status] }}</span>
-            <span>录入人：{{ detail.createdByName }}</span>
-            <span>提交时间：{{ formatDateTime(detail.createdAt) }}</span>
-            <span v-if="detail.reviewedByName">核对人：{{ detail.reviewedByName }}</span>
-            <span v-if="detail.reviewedAt">核对时间：{{ formatDateTime(detail.reviewedAt) }}</span>
-            <span v-if="detail.note" class="col-span-2">备注：{{ detail.note }}</span>
-            <span v-if="detail.reviewNote" class="col-span-2">核对意见：{{ detail.reviewNote }}</span>
-          </div>
-          <div class="flex-1 overflow-y-auto rounded-md border">
-            <table class="w-full text-left text-sm">
-              <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
-                <tr>
-                  <th class="px-3 py-2 font-medium">商品</th>
-                  <th class="px-3 py-2 font-medium">账面</th>
-                  <th class="px-3 py-2 font-medium">实盘</th>
-                  <th class="px-3 py-2 font-medium">差额</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in detail.items ?? []" :key="item.id" class="border-b last:border-b-0">
-                  <td class="px-3 py-2">{{ item.goodsName }}（{{ item.unit }}）</td>
-                  <td class="px-3 py-2">{{ item.bookQuantity }}</td>
-                  <td class="px-3 py-2">{{ item.countedQuantity }}</td>
-                  <td class="px-3 py-2" :class="item.diff < 0 ? 'text-red-600' : item.diff > 0 ? 'text-green-600' : ''">
-                    {{ item.diff > 0 ? '+' : '' }}{{ item.diff }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>

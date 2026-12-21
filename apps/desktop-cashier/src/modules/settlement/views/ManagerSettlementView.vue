@@ -9,6 +9,7 @@
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@restaurant/ui'
 import {
   SETTLEMENT_ACTION_LABELS,
   SETTLEMENT_STATUS,
@@ -281,84 +282,81 @@ function canUnlock(row: Settlement): boolean {
     </div>
 
     <!-- 详情：当日汇总 + 审计链 -->
-    <div
-      v-if="detailOpen && detailData"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="detailOpen = false"
-    >
-      <div class="flex max-h-[85vh] w-[620px] flex-col rounded-xl border bg-card p-6 shadow-lg">
-        <div class="mb-4 flex items-start justify-between">
-          <div>
-            <h3 class="text-base font-semibold">{{ detailData.bizDate }} · 本店日结</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
+    <Dialog :open="detailOpen && !!detailData" @update:open="detailOpen = $event">
+      <DialogContent class="flex max-h-[85vh] w-[620px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[620px]">
+        <template v-if="detailData">
+          <DialogHeader class="border-b px-6 py-4">
+            <DialogTitle>{{ detailData.bizDate }} · 本店日结</DialogTitle>
+            <DialogDescription>
               状态 {{ SETTLEMENT_STATUS_LABELS[detailData.status] }} · 汇总取资金日报同口径
-            </p>
-          </div>
-          <button class="rounded border px-2 py-1 text-sm" @click="detailOpen = false">关闭</button>
-        </div>
-        <div v-if="detailPending" class="py-6 text-center text-sm text-muted-foreground">加载中…</div>
-        <div v-else class="flex-1 space-y-5 overflow-y-auto">
-          <div v-if="detailData.summary" class="grid grid-cols-3 gap-3">
-            <div class="rounded-lg border p-3">
-              <p class="text-xs text-muted-foreground">订单数</p>
-              <p class="mt-1 text-lg font-semibold">{{ detailData.summary.orderCount }}</p>
-            </div>
-            <div class="rounded-lg border p-3">
-              <p class="text-xs text-muted-foreground">营业额</p>
-              <p class="mt-1 text-lg font-semibold">{{ formatMoney(detailData.summary.grossAmount) }}</p>
-            </div>
-            <div class="rounded-lg border p-3">
-              <p class="text-xs text-muted-foreground">净额</p>
-              <p class="mt-1 text-lg font-semibold text-primary">{{ formatMoney(detailData.summary.netAmount) }}</p>
-            </div>
-            <div class="rounded-lg border p-3">
-              <p class="text-xs text-muted-foreground">退款</p>
-              <p class="mt-1 text-lg font-semibold">{{ formatMoney(detailData.summary.refundAmount) }}</p>
-            </div>
-            <div class="rounded-lg border p-3">
-              <p class="text-xs text-muted-foreground">折扣</p>
-              <p class="mt-1 text-lg font-semibold">{{ formatMoney(detailData.summary.discountAmount) }}</p>
-            </div>
-            <div class="rounded-lg border p-3">
-              <p class="text-xs text-muted-foreground">调整次数</p>
-              <p class="mt-1 text-lg font-semibold">{{ detailData.summary.adjustmentCount }}</p>
-            </div>
-          </div>
-          <div>
-            <p class="mb-2 text-xs font-medium text-muted-foreground">锁定 / 反结审计</p>
-            <ol class="space-y-3 border-l pl-4">
-              <li v-for="e in detailData.events ?? []" :key="e.id" class="relative text-sm">
-                <span class="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary"></span>
-                <div class="flex items-center gap-2">
-                  <span class="font-medium">{{ SETTLEMENT_ACTION_LABELS[e.action] }}</span>
-                  <span class="text-xs text-muted-foreground">{{ formatDateTime(e.createdAt) }}</span>
+            </DialogDescription>
+          </DialogHeader>
+          <div class="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+            <div v-if="detailPending" class="py-6 text-center text-sm text-muted-foreground">加载中…</div>
+            <template v-else>
+              <div v-if="detailData.summary" class="grid grid-cols-3 gap-3">
+                <div class="rounded-lg border p-3">
+                  <p class="text-xs text-muted-foreground">订单数</p>
+                  <p class="mt-1 text-lg font-semibold">{{ detailData.summary.orderCount }}</p>
                 </div>
-                <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
-                <p v-if="e.actorName" class="text-xs text-muted-foreground">操作：{{ e.actorName }}</p>
-              </li>
-              <li v-if="(detailData.events ?? []).length === 0" class="text-sm text-muted-foreground">
-                暂无审计记录
-              </li>
-            </ol>
+                <div class="rounded-lg border p-3">
+                  <p class="text-xs text-muted-foreground">营业额</p>
+                  <p class="mt-1 text-lg font-semibold">{{ formatMoney(detailData.summary.grossAmount) }}</p>
+                </div>
+                <div class="rounded-lg border p-3">
+                  <p class="text-xs text-muted-foreground">净额</p>
+                  <p class="mt-1 text-lg font-semibold text-primary">{{ formatMoney(detailData.summary.netAmount) }}</p>
+                </div>
+                <div class="rounded-lg border p-3">
+                  <p class="text-xs text-muted-foreground">退款</p>
+                  <p class="mt-1 text-lg font-semibold">{{ formatMoney(detailData.summary.refundAmount) }}</p>
+                </div>
+                <div class="rounded-lg border p-3">
+                  <p class="text-xs text-muted-foreground">折扣</p>
+                  <p class="mt-1 text-lg font-semibold">{{ formatMoney(detailData.summary.discountAmount) }}</p>
+                </div>
+                <div class="rounded-lg border p-3">
+                  <p class="text-xs text-muted-foreground">调整次数</p>
+                  <p class="mt-1 text-lg font-semibold">{{ detailData.summary.adjustmentCount }}</p>
+                </div>
+              </div>
+              <div>
+                <p class="mb-2 text-xs font-medium text-muted-foreground">锁定 / 反结审计</p>
+                <ol class="space-y-3 border-l pl-4">
+                  <li v-for="e in detailData.events ?? []" :key="e.id" class="relative text-sm">
+                    <span class="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary"></span>
+                    <div class="flex items-center gap-2">
+                      <span class="font-medium">{{ SETTLEMENT_ACTION_LABELS[e.action] }}</span>
+                      <span class="text-xs text-muted-foreground">{{ formatDateTime(e.createdAt) }}</span>
+                    </div>
+                    <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
+                    <p v-if="e.actorName" class="text-xs text-muted-foreground">操作：{{ e.actorName }}</p>
+                  </li>
+                  <li v-if="(detailData.events ?? []).length === 0" class="text-sm text-muted-foreground">
+                    暂无审计记录
+                  </li>
+                </ol>
+              </div>
+            </template>
           </div>
-        </div>
-        <div
-          v-if="canLock(detailData) || canUnlock(detailData)"
-          class="mt-4 flex justify-end gap-2 border-t pt-4"
-        >
-          <button
-            v-if="canLock(detailData)"
-            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
-            @click="openLock(detailData)"
-          >锁定日结</button>
-          <button
-            v-if="canUnlock(detailData)"
-            class="h-9 rounded-md bg-destructive px-4 text-sm text-white"
-            @click="openUnlock(detailData)"
-          >反结解锁</button>
-        </div>
-      </div>
-    </div>
+          <DialogFooter
+            v-if="canLock(detailData) || canUnlock(detailData)"
+            class="border-t px-6 py-4"
+          >
+            <button
+              v-if="canLock(detailData)"
+              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+              @click="openLock(detailData)"
+            >锁定日结</button>
+            <button
+              v-if="canUnlock(detailData)"
+              class="h-9 rounded-md bg-destructive px-4 text-sm text-white"
+              @click="openUnlock(detailData)"
+            >反结解锁</button>
+          </DialogFooter>
+        </template>
+      </DialogContent>
+    </Dialog>
 
     <!-- 锁定确认 -->
     <ConfirmDialog
