@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { BackHandler, Pressable, ScrollView, View } from "react-native";
+import { useFocusEffect } from "expo-router";
 import { ChevronRight, Package, ScanLine, ShieldCheck, UtensilsCrossed } from "lucide-react-native";
 import type { TableSessionEntryTicket } from "@restaurant/shared";
 
@@ -8,8 +9,6 @@ import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { env } from "@/src/core/config/env";
-import { featureState } from "@/src/core/features/availability";
-import { PendingFeature } from "@/src/core/ui/pending-feature";
 import { Screen } from "@/src/core/ui/screen";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { useStoreName } from "@/src/modules/profile/api";
@@ -17,11 +16,13 @@ import { DineInSheet } from "../components/dine-in-sheet";
 import { OrderingWebView } from "../components/ordering-webview";
 import { QrScanner } from "../components/qr-scanner";
 import { buildStaffEntryUrl, resolveOrderingUrl } from "../lib/scan-payload";
+import { TakeoutScreen } from "./takeout-screen";
 
 type OrderingStage =
   | { kind: "idle" }
   | { kind: "scanning" }
   | { kind: "dineIn" }
+  | { kind: "takeout" }
   | { kind: "ordering"; url: string; context: OrderingContext };
 
 /** 进入点单的方式：决定头部提示语，不影响 H5 内部（都是同一套顾客界面） */
@@ -36,21 +37,18 @@ const ENTRY_CARDS: readonly {
   title: string;
   description: string;
   icon: typeof UtensilsCrossed;
-  feature: "posDineInEntry" | "posTakeoutEntry";
 }[] = [
   {
     key: "dineIn",
     title: "堂食点单",
     description: "店内用餐 · 选桌后进入顾客同一套点单界面",
     icon: UtensilsCrossed,
-    feature: "posDineInEntry",
   },
   {
     key: "takeout",
     title: "打包外带",
     description: "打包带走 · 无需选桌，下单后直接进后厨",
     icon: Package,
-    feature: "posTakeoutEntry",
   },
 ];
 
@@ -64,11 +62,13 @@ const ENTRY_CARDS: readonly {
  * **只有顾客让服务员代点时才用 App 点单**。所以堂食入口是「选一张桌」而不是扫码——
  * 服务员面对的是一张具体的桌，而不是顾客手里的二维码。
  *
- * 实现边界：App 侧仍然只做「壳与入口」，不自造一套原生点单 UI。
- * 代客点单的链路是：员工令牌 → `POST /table-sessions/:id/entry-ticket` 换一次性 ticket（120 秒）
- * → WebView 打开 H5 `/entry?ticket=…` → H5 换成顾客凭证后进同一套菜单/购物车/下单界面。
- * 员工令牌（可收银、可退菜）永远不进 WebView，WebView 里只有 4 小时的顾客级凭证。
- * 打包外带（无桌会话的 H5 外带模式）接口尚未上线，卡片如实展示「待接入」。
+ * 两条链路的实现口径（2026-12-21）：
+ * - 堂食：员工令牌 → `POST /table-sessions/:id/entry-ticket` 换一次性 ticket（120 秒）
+ *   → WebView 打开 H5 `/entry?ticket=…` → H5 换成顾客凭证后进同一套菜单/购物车/下单界面。
+ *   员工令牌（可收银、可退菜）永远不进 WebView，WebView 里只有 4 小时的顾客级凭证。
+ * - 打包外带：App 原生极简快单（`TakeoutScreen`）——外带没有桌会话，顾客通道的凭证/购物车/下单
+ *   全绑在会话上；直接复用员工已有的 `POST /orders`（dineType=TAKEOUT）最快，零后端改动。
+ *   只做固定价菜品（含规格/口味），称重菜去收银台。
  */
 export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}) {
   const user = useSessionStore((state) => state.user);
@@ -77,11 +77,21 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
 
   const [stage, setStage] = useState<OrderingStage>({ kind: "idle" });
   const [scanError, setScanError] = useState<string | null>(null);
-  const [pendingEntry, setPendingEntry] = useState<EntryKey | null>(null);
+
+  // Android 硬件返回：子流程（选桌 / 外带快单）里先退回点单首屏，而不是直接离开底栏 Tab
+  useFocusEffect(
+    useCallback(() => {
+      if (stage.kind !== "dineIn" && stage.kind !== "takeout") return undefined;
+      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+        setStage({ kind: "idle" });
+        return true;
+      });
+      return () => subscription.remove();
+    }, [stage.kind]),
+  );
 
   const openScanner = useCallback(() => {
     setScanError(null);
-    setPendingEntry(null);
     setStage({ kind: "scanning" });
   }, []);
 
@@ -121,12 +131,14 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
     return <QrScanner errorMessage={scanError} onScanned={handleScanned} onCancel={closeScanner} />;
   }
 
-  if (stage.kind === "dineIn") {
+  if (stage.kind === "dineIn" || stage.kind === "takeout") {
+    const isDineIn = stage.kind === "dineIn";
+    const title = isDineIn ? "堂食点单" : "打包外带";
     if (!storeId) {
       // 没有所属门店的员工（如总部账号）用不了代客点单：明确说清楚，不藏入口也不假装能用
       return (
         <Screen>
-          <ScreenHeader title="堂食点单" showBack={!embedded} description="需要所属门店" />
+          <ScreenHeader title={title} showBack={false} description="需要所属门店" />
           <View className="px-5 pt-6">
             <Text variant="muted" className="text-sm leading-6">
               你的账号没有绑定门店，无法代客点单。请让店长在「员工」里为你指定门店。
@@ -138,22 +150,33 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
     return (
       <Screen>
         <ScreenHeader
-          title="堂食点单"
-          showBack={!embedded}
-          description="选桌 · 服务员代客点单"
+          title={title}
+          showBack={false}
+          description={isDineIn ? "选桌 · 服务员代客点单" : "快速开一张打包单 · 直接下后厨"}
           right={
-            <Button variant="outline" size="sm" onPress={openScanner}>
-              <Icon as={ScanLine} size={16} className="text-foreground" />
-              <Text>扫码</Text>
-            </Button>
+            <View className="flex-row items-center gap-2">
+              <Button variant="outline" size="sm" onPress={() => setStage({ kind: "idle" })}>
+                <Text>返回</Text>
+              </Button>
+              {isDineIn ? (
+                <Button variant="outline" size="sm" onPress={openScanner}>
+                  <Icon as={ScanLine} size={16} className="text-foreground" />
+                  <Text>扫码</Text>
+                </Button>
+              ) : null}
+            </View>
           }
         />
         <View className="flex-1">
-          <DineInSheet
-            storeId={storeId}
-            onClose={() => setStage({ kind: "idle" })}
-            onTicket={handleEntryTicket}
-          />
+          {isDineIn ? (
+            <DineInSheet
+              storeId={storeId}
+              onClose={() => setStage({ kind: "idle" })}
+              onTicket={handleEntryTicket}
+            />
+          ) : (
+            <TakeoutScreen storeId={storeId} />
+          )}
         </View>
       </Screen>
     );
@@ -185,8 +208,6 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
       </Screen>
     );
   }
-
-  const pendingCard = ENTRY_CARDS.find((card) => card.key === pendingEntry) ?? null;
 
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
@@ -225,60 +246,38 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
         <View className="flex-1 px-4 pt-1">
           {/* 两张主卡片：堂食点单 / 打包外带 */}
           <View className="gap-3">
-            {ENTRY_CARDS.map((card) => {
-              const active = pendingEntry === card.key;
-              return (
-                <Pressable
-                  key={card.key}
-                  accessibilityRole="button"
-                  accessibilityLabel={card.title}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    // 堂食：直接进选桌流程（真入口）；打包外带：接口未上线，展开「待接入」说明
-                    if (card.key === "dineIn") {
-                      setPendingEntry(null);
-                      setScanError(null);
-                      setStage({ kind: "dineIn" });
-                      return;
-                    }
-                    setPendingEntry(active ? null : card.key);
-                  }}
-                  className={`bg-card active:opacity-85 flex-row items-center gap-3.5 rounded-3xl border p-4 ${
-                    active ? "border-primary/50" : "border-border/70"
-                  }`}
-                >
-                  <View className="bg-primary/10 h-12 w-12 items-center justify-center rounded-2xl">
-                    <Icon as={card.icon} size={22} className="text-primary" />
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-foreground text-[16px] font-bold">{card.title}</Text>
-                    <Text className="text-muted-foreground mt-0.5 text-[12px] leading-4">
-                      {card.description}
-                    </Text>
-                  </View>
-                  <Icon as={ChevronRight} size={18} className="text-muted-foreground" />
-                </Pressable>
-              );
-            })}
+            {ENTRY_CARDS.map((card) => (
+              <Pressable
+                key={card.key}
+                accessibilityRole="button"
+                accessibilityLabel={card.title}
+                onPress={() => {
+                  setScanError(null);
+                  setStage({ kind: card.key === "dineIn" ? "dineIn" : "takeout" });
+                }}
+                className="bg-card active:opacity-85 border-border/70 flex-row items-center gap-3.5 rounded-3xl border p-4"
+              >
+                <View className="bg-primary/10 h-12 w-12 items-center justify-center rounded-2xl">
+                  <Icon as={card.icon} size={22} className="text-primary" />
+                </View>
+                <View className="flex-1">
+                  <Text className="text-foreground text-[16px] font-bold">{card.title}</Text>
+                  <Text className="text-muted-foreground mt-0.5 text-[12px] leading-4">
+                    {card.description}
+                  </Text>
+                </View>
+                <Icon as={ChevronRight} size={18} className="text-muted-foreground" />
+              </Pressable>
+            ))}
           </View>
 
-          {/* 待接入说明：点哪张卡就展示哪张卡缺什么（不造假单、不遮遮掩掩） */}
-          {pendingCard ? (
-            <PendingFeature
-              key={pendingCard.key}
-              title={pendingCard.title}
-              state={featureState(pendingCard.feature)}
-            />
-          ) : null}
-
-          {/* 顾客点单唯一入口说明 */}
+          {/* 两套入口的边界说明（如实写清各自的适用范围） */}
           <View className="mt-4 flex-row items-start gap-2 px-1">
             <Icon as={ShieldCheck} size={14} className="text-muted-foreground mt-0.5" />
             <Text variant="muted" className="flex-1 text-xs leading-5">
-              菜单与下单只有一套界面（顾客点单页），App
-              只负责入口与展示。右上角「扫码」可直接扫桌台二维码进入顾客视角；
-              员工代客入口与打包外带正在等待后端换票 /
-              外带接口落地，届时上面两张卡片会直接打开同一套点单界面。
+              堂食点单：选桌换票后进顾客同一套点单界面（菜单/购物车/下单只有这一套）。打包外带：App
+              内极简快单，直接走员工下单接口（固定价菜品 +
+              规格口味；称重菜请在收银台开单）。右上角「扫码」仍可直接扫桌台二维码进入顾客视角。
             </Text>
           </View>
 

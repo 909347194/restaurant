@@ -2,8 +2,11 @@ import type {
   CreateOrderInput,
   CreateTableSessionInput,
   DiningTable,
+  GoodsSku,
   ListTableSessionsQuery,
+  OptionGroup,
   Order,
+  OrderStatus,
   PageData,
   PayOrderInput,
   StoreGoods,
@@ -41,7 +44,21 @@ export const posApi = {
   storeGoods: (storeId: string, params: Record<string, unknown> = {}) =>
     http.get<PageData<StoreGoods>>(`/store/stores/${storeId}/goods`, { params }),
 
-  /** 落单：tableSessionId 必传（堂食挂会话），金额由服务端按快照计算 */
+  /** 菜品可用规格（外带点单选规格用；只读，登录即可） */
+  goodsSkus: (goodsId: string) => http.get<GoodsSku[]>(`/store/goods/${goodsId}/skus`),
+
+  /** 菜品选项组（含选项，外带点单选口味用；只读，登录即可） */
+  goodsOptionGroups: (goodsId: string) =>
+    http.get<OptionGroup[]>(`/store/goods/${goodsId}/option-groups`),
+
+  /**
+   * 订单列表（按门店 + 状态分页）：外带「待收款外带单」用它取 CREATED 单，
+   * 再按 dineType === "TAKEOUT" 过滤——员工订单列表没有 dineType 查询参数，App 只消费不改契约。
+   */
+  orders: (query: { storeId: string; status?: OrderStatus; page?: number; pageSize?: number }) =>
+    http.get<PageData<Order>>("/orders", { params: encodeQuery({ ...query }) }),
+
+  /** 落单：堂食传 tableSessionId 挂会话；外带（dineType=TAKEOUT）不传会话，金额由服务端按快照计算 */
   createOrder: (input: CreateOrderInput) => http.post<Order>("/orders", input),
 
   /** 收款：服务端算找零、记收款人快照；已收款订单会返回 ORDER_ALREADY_PAID */
@@ -71,4 +88,8 @@ export const posKeys = {
   sessions: (storeId: string) => [...posKeys.all, "sessions", storeId] as const,
   sessionDetail: (id: string) => [...posKeys.all, "session-detail", id] as const,
   storeGoods: (storeId: string) => [...posKeys.all, "goods", storeId] as const,
+  goodsSkus: (goodsId: string) => [...posKeys.all, "skus", goodsId] as const,
+  goodsOptionGroups: (goodsId: string) => [...posKeys.all, "option-groups", goodsId] as const,
+  orders: (storeId: string, status: OrderStatus | "ALL") =>
+    [...posKeys.all, "orders", storeId, status] as const,
 };

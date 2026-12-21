@@ -93,8 +93,8 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   posOrdering: {
     label: "代客点单",
     app: "ready",
-    backend: "partial",
-    note: "堂食已上线（2026-12-21）：选桌/开台 → POST /table-sessions/:id/entry-ticket 换一次性 ticket → WebView 打开 H5 /entry 换顾客凭证 → 同一套菜单/购物车/下单，订单 source=STAFF、created_by=代客员工。不另做原生点单 UI。打包外带仍缺：后端无无桌会话的外带购物车/下单通道，H5 也无 /takeout（见同目录 posTakeoutEntry）。",
+    backend: "ready",
+    note: "两条链路都已上线（2026-12-21）。堂食：选桌/开台 → POST /table-sessions/:id/entry-ticket 换一次性 ticket → WebView 打开 H5 /entry 换顾客凭证 → 同一套菜单/购物车/下单（source=STAFF、created_by=代客员工）。打包外带：App 原生极简快单，直接走员工 POST /orders（dineType=TAKEOUT，无需桌会话），提交后可直接收款（POST /orders/:id/pay），零后端改动。",
   },
   posDineInEntry: {
     label: "堂食点单入口",
@@ -104,9 +104,9 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   },
   posTakeoutEntry: {
     label: "打包外带",
-    app: "pending",
-    backend: "missing",
-    note: "点单 Tab 的「打包外带」入口只做壳：方案是 H5 外带模式（无桌会话菜单/购物车/下单，dine_type=TAKEOUT、table_session_id 为空、归属操作员工），设计已定稿（同上文档 §3.5）。后端缺外带草稿/换票/外带购物车/外带下单接口与表，H5 缺 /takeout 路由；当前不产生任何订单。",
+    app: "ready",
+    backend: "ready",
+    note: "已上线（2026-12-21，App 原生极简快单，不走 H5）：点单 Tab「打包外带」→ 在售固定价菜品（含规格单选、选项单选/多选与必选校验，与后端 createOrderInTx 同口径）→ 提交 POST /orders（dineType=TAKEOUT、不挂桌会话，后厨打印/日结口径不变）→ 可立即收款（复用 PayOrderSheet）；未收款的外带单在页头「待收款外带单」继续收（GET /orders?status=CREATED 过滤 dineType=TAKEOUT）。已知收窄：称重菜不做（请收银台开单）；无外带取餐号/叫号。",
   },
   posCheckout: {
     label: "移动结账",

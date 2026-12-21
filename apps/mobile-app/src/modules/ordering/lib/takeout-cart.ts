@@ -1,0 +1,191 @@
+import type {
+  CreateOrderInput,
+  GoodsSku,
+  Option,
+  OptionGroup,
+  Order,
+  StoreGoods,
+} from "@restaurant/shared";
+
+/**
+ * 外带「快单」的纯计算：购物车合并/增减、单价估算、规格选项校验、下单载荷。
+ *
+ * 为什么外带走 App 原生而不是复用 H5（对「只有一套点单 UI」的一个例外，取舍见 devlog）：
+ * H5 的顾客通道绑定在桌会话上（凭证带 sessionId、购物车挂在会话上、下单必须 tableSessionId），
+ * 外带要复用就得新开一张外带购物车表 + 无会话游客令牌 + H5 `/takeout` 路由，改动面比堂食大。
+ * 而外带在店里的真实场景是「服务员帮顾客在手机上快速开一张打包单」：
+ * 菜品少、流程短、不需要桌台，用员工已有的 `POST /orders`（dineType=TAKEOUT）就能直接落后厨。
+ *
+ * 口径与后端 createOrderInTx 保持一致（单价 = 门店售价 + 规格差价 + 选项差价；只选 ENABLED）；
+ * 最终金额永远以服务端快照为准，这里的 unitPrice 只用于收银前的即时预览。
+ */
+
+/** 外带车里的一行：同菜 + 同规格 + 同选项合并成一行（key 决定合并） */
+export interface TakeoutLine {
+  key: string;
+  storeGoodsId: string;
+  goodsName: string;
+  /** 规格 + 选项的文字摘要（如「大份 · 微辣、加蛋」）；空串表示无规格 */
+  specText: string;
+  unitPrice: number;
+  quantity: number;
+  skuId?: string;
+  optionIds?: string[];
+}
+
+export interface TakeoutCartSummary {
+  count: number;
+  total: number;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/** 组合键：同菜 + 同规格 + 同选项 → 同一行（选项顺序无关） */
+export function takeoutLineKey(input: {
+  storeGoodsId: string;
+  skuId?: string | null;
+  optionIds?: readonly string[] | null;
+}): string {
+  const options = [...(input.optionIds ?? [])].sort().join(",");
+  return `${input.storeGoodsId}|${input.skuId ?? ""}|${options}`;
+}
+
+/** 可用规格：只取 ENABLED，按 sortOrder 排（停用规格后端不认） */
+export function enabledSkus(skus: readonly GoodsSku[]): GoodsSku[] {
+  return skus
+    .filter((sku) => sku.status === "ENABLED")
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code));
+}
+
+/** 可用选项组：只取 ENABLED 组，组内只取 ENABLED 选项，按 sortOrder 排 */
+export function enabledGroups(groups: readonly OptionGroup[]): OptionGroup[] {
+  return groups
+    .filter((group) => group.status === "ENABLED")
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((group) => ({
+      ...group,
+      options: (group.options ?? [])
+        .filter((option) => option.status === "ENABLED")
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    }));
+}
+
+/** 这道菜是否需要先选规格/选项（有可用规格或可用选项组） */
+export function hasCustomization(
+  skus: readonly GoodsSku[],
+  groups: readonly OptionGroup[],
+): boolean {
+  return skus.length > 0 || groups.some((group) => (group.options ?? []).length > 0);
+}
+
+/** 单价 = 门店售价 + 规格差价 + 所选选项差价（只累加确实存在于可用列表里的项） */
+export function takeoutUnitPrice(
+  basePrice: number,
+  sku: GoodsSku | null | undefined,
+  groups: readonly OptionGroup[],
+  optionIds: readonly string[],
+): number {
+  const picked = new Set(optionIds);
+  let adjust = sku ? sku.priceAdjust : 0;
+  for (const group of groups) {
+    for (const option of group.options ?? []) {
+      if (picked.has(option.id)) adjust += option.priceAdjust;
+    }
+  }
+  return roundMoney(basePrice + adjust);
+}
+
+/** 选项勾选校验：单选组最多 1 项、必选组至少 1 项；通过返回 null，否则返回提示文案 */
+export function selectionError(
+  groups: readonly OptionGroup[],
+  optionIds: readonly string[],
+): string | null {
+  const picked = new Set(optionIds);
+  for (const group of groups) {
+    const count = (group.options ?? []).filter((option: Option) => picked.has(option.id)).length;
+    if (group.selectMode === "SINGLE" && count > 1) return `「${group.name}」只能选一项`;
+    if (group.required && count === 0) return `请选择「${group.name}」`;
+  }
+  return null;
+}
+
+/** 规格/选项摘要：「大份 · 微辣、加蛋」；都没有返回空串 */
+export function specText(
+  sku: GoodsSku | null | undefined,
+  groups: readonly OptionGroup[],
+  optionIds: readonly string[],
+): string {
+  const picked = new Set(optionIds);
+  const optionNames: string[] = [];
+  for (const group of groups) {
+    for (const option of group.options ?? []) {
+      if (picked.has(option.id)) optionNames.push(option.name);
+    }
+  }
+  return [sku?.name, ...optionNames].filter(Boolean).join(" · ");
+}
+
+/** 加一行：同 key 合并数量，否则追加 */
+export function addLine(lines: readonly TakeoutLine[], line: TakeoutLine): TakeoutLine[] {
+  const existing = lines.find((item) => item.key === line.key);
+  if (!existing) return [...lines, line];
+  return lines.map((item) =>
+    item.key === line.key ? { ...item, quantity: item.quantity + line.quantity } : item,
+  );
+}
+
+/** 改数量：数量减到 0 即删除该行 */
+export function changeQuantity(
+  lines: readonly TakeoutLine[],
+  key: string,
+  delta: number,
+): TakeoutLine[] {
+  return lines
+    .map((item) => (item.key === key ? { ...item, quantity: item.quantity + delta } : item))
+    .filter((item) => item.quantity > 0);
+}
+
+/** 合计：件数（数量之和）与金额 */
+export function cartSummary(lines: readonly TakeoutLine[]): TakeoutCartSummary {
+  let count = 0;
+  let total = 0;
+  for (const line of lines) {
+    count += line.quantity;
+    total += line.unitPrice * line.quantity;
+  }
+  return { count, total: roundMoney(total) };
+}
+
+/** 下单载荷：dineType=TAKEOUT、不带 tableSessionId（外带单没有桌台概念）；备注为空不传 */
+export function buildTakeoutOrderInput(
+  storeId: string,
+  lines: readonly TakeoutLine[],
+  remark?: string,
+): CreateOrderInput {
+  const trimmed = remark?.trim();
+  return {
+    storeId,
+    dineType: "TAKEOUT",
+    items: lines.map((line) => ({
+      storeGoodsId: line.storeGoodsId,
+      quantity: line.quantity,
+      ...(line.skuId ? { skuId: line.skuId } : {}),
+      ...(line.optionIds && line.optionIds.length > 0 ? { optionIds: line.optionIds } : {}),
+    })),
+    ...(trimmed ? { remark: trimmed } : {}),
+  };
+}
+
+/** 外带单判定（待收款列表从全店 CREATED 订单里过滤） */
+export function isTakeoutOrder(order: Pick<Order, "dineType">): boolean {
+  return order.dineType === "TAKEOUT";
+}
+
+/** 菜单展示项：只取在售（ON_SALE）的固定价菜品；称重菜不在快单里做（要输入重量，交回收银台） */
+export function takeoutMenuables(items: readonly StoreGoods[]): StoreGoods[] {
+  return items.filter(
+    (item) => item.status === "ON_SALE" && item.goods?.pricingType !== "WEIGHTED" && item.goods,
+  );
+}
