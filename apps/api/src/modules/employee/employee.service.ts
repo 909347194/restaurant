@@ -899,9 +899,13 @@ export async function changeOwnPassword(
   input: ChangePasswordInput,
 ): Promise<void> {
   const row = await getRowOrThrow(employeeId);
-  const ok = await verifyPassword(input.oldPassword, row.passwordHash);
-  if (!ok) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "原密码不正确", 400);
-  if (input.oldPassword === input.newPassword) {
+  // oldPassword 只在调用方传了时校验：移动端已登录后改密不再要求重输旧密码。
+  if (input.oldPassword !== undefined) {
+    const ok = await verifyPassword(input.oldPassword, row.passwordHash);
+    if (!ok) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "原密码不正确", 400);
+  }
+  // 「不能与原密码相同」用哈希比对判断，不依赖调用方是否传了 oldPassword。
+  if (await verifyPassword(input.newPassword, row.passwordHash)) {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "新密码不能与原密码相同", 400);
   }
   const passwordHash = await hashPassword(input.newPassword);

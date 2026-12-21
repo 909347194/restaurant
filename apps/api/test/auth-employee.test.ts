@@ -425,6 +425,39 @@ describe("账户生命周期：停用 / 启用 / 注销 / 重置密码", () => {
     const relogin = await login(staff.employeeNo, "NewPass@123456");
     expect(relogin.accessToken).toBeTruthy();
   });
+
+  it("本人改密：不传原密码也能改（移动端口径，凭登录态）；新密码与当前密码相同仍 400", async () => {
+    const superLogin = await loginSuper();
+    const staff = await createEmployee(superLogin);
+    const staffLogin = await login(staff.employeeNo, "Init@123456");
+
+    // 与当前密码相同：即使不传 oldPassword，也要拦住（否则等于没设防）
+    const same = await staffLogin.agent
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`)
+      .send({ newPassword: "Init@123456" });
+    expect(same.status).toBe(400);
+    expect(same.body.message).toBe("新密码不能与原密码相同");
+
+    // 移动端 App 已不再收集原密码：只传新密码即可完成（含强制改密场景）
+    const ok = await staffLogin.agent
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`)
+      .send({ newPassword: "NoOldPass@123456" });
+    expect(ok.status).toBe(200);
+
+    const me = await staffLogin.agent
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${staffLogin.accessToken}`);
+    expect(me.body.data.mustChangePassword).toBe(false);
+
+    expect((await login(staff.employeeNo, "NoOldPass@123456")).accessToken).toBeTruthy();
+    // 旧密码彻底失效
+    const oldLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ employeeNo: staff.employeeNo, password: "Init@123456" });
+    expect(oldLogin.status).toBe(401);
+  });
 });
 
 describe("refresh token 轮换与登出", () => {

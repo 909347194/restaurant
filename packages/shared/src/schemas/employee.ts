@@ -351,9 +351,16 @@ export const resetPasswordSchema = z.object({
 });
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
-/** 本人修改密码 */
+/**
+ * 本人修改密码。
+ *
+ * `oldPassword` 可选：这是「已登录态下的改密」，身份已由 access token 证明，
+ * 再让员工在手机小键盘上敲一遍旧密码属于纯摩擦（移动端已去掉该字段）。
+ * - 传了 → 仍然校验（管理端/Web 保持原有二次确认，兼容旧客户端）；
+ * - 没传 → 凭登录态直接允许，服务端仍拦「新密码与当前密码相同」。
+ */
 export const changePasswordSchema = z.object({
-  oldPassword: z.string().min(1, "请输入原密码").max(64),
+  oldPassword: z.string().min(1).max(64).optional(),
   newPassword: passwordPolicySchema,
 });
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

@@ -19,6 +19,9 @@ import { pickFieldErrors } from "@/src/shared/forms/validation";
 /**
  * 修改密码。
  *
+ * 已经是登录态，身份由令牌证明，**不再要求重输当前密码**（2026-12-21 用户要求简化；
+ * 后端 oldPassword 已改为可选，管理端 Web 仍保留二次确认）。只需新密码 + 确认两次输入。
+ *
  * 与后端 changePasswordSchema 同一份规则（8-64 位、字母+数字、可见字符）。
  * 强制改密态（首次登录/被重置后）下不允许返回上一页——此时除改密与登出外，
  * 后端会以 PASSWORD_CHANGE_REQUIRED 拒绝一切业务接口，返回也没有可用页面。
@@ -29,13 +32,12 @@ export function ChangePasswordScreen() {
   const user = useSessionStore((state) => state.user);
   const forced = mustChangePassword(user);
 
-  const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   async function handleSubmit(): Promise<void> {
-    const parsed = changePasswordSchema.safeParse({ oldPassword, newPassword });
+    const parsed = changePasswordSchema.safeParse({ newPassword });
     const errors = parsed.success ? {} : pickFieldErrors(parsed.error);
     if (confirmPassword !== newPassword) {
       errors.confirmPassword = "两次输入的新密码不一致";
@@ -46,7 +48,7 @@ export function ChangePasswordScreen() {
     }
 
     setFieldErrors({});
-    const ok = await submitPasswordChange({ oldPassword, newPassword });
+    const ok = await submitPasswordChange({ newPassword });
     if (!ok) return;
 
     if (forced) router.replace("/");
@@ -58,21 +60,12 @@ export function ChangePasswordScreen() {
     <Screen>
       <ScreenHeader
         title={forced ? "设置新密码" : "修改密码"}
-        description={forced ? "首次登录需修改初始密码后才能使用其他功能" : "修改后当前设备无需重新登录"}
+        description={forced ? "设置新密码后才能使用其他功能" : "直接设置新密码，当前设备无需重新登录"}
         showBack={!forced}
       />
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
           <View className="gap-4">
-            <Field
-              label="当前密码"
-              value={oldPassword}
-              onChangeText={setOldPassword}
-              placeholder={forced ? "请输入初始密码" : "请输入当前密码"}
-              secureTextEntry
-              autoComplete="password"
-              error={fieldErrors.oldPassword}
-            />
             <Field
               label="新密码"
               value={newPassword}
@@ -81,7 +74,7 @@ export function ChangePasswordScreen() {
               secureTextEntry
               autoComplete="new-password"
               error={fieldErrors.newPassword}
-              hint="不可与初始密码相同；仅限可见字符"
+              hint="不能与当前密码相同；仅限可见字符"
             />
             <Field
               label="确认新密码"
