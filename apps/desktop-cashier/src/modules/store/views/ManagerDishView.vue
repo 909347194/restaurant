@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * 店长工作台 · 本店菜品经营信息（数据范围锁本店，由后端 service 强制）。
- * 店长可维护：售价（走 store_goods 业务接口）、上下架/沽清售罄、规格份量、可售时段、
- * 套餐关系、本店做法差异；品牌层事实（配方/过敏原/图片/分类）只读，改动走总部审核。
+ * 店长可维护：售价（走 store_goods 业务接口）、上下架/沽清售罄、出品口径说明、可售时段、
+ * 套餐关系、本店做法差异；品牌层事实（配方/过敏原/图片/分类）、可选分量/规格 SKU 与选项组只读，
+ * 改动走总部审核，与顾客点餐端消费同一份菜单读模型。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -70,7 +71,7 @@ const goodsStatus = ref<StoreGoods['status']>('ON_SALE')
 const saving = ref(false)
 const error = ref('')
 function emptyForm(): UpsertStoreDishProfileInput {
-  return { spec: null, unit: null, saleWindows: [], comboGoodsIds: [], practiceNote: null }
+  return { portionNote: null, saleWindows: [], comboGoodsIds: [], practiceNote: null }
 }
 const windowDays = ref<number[]>([])
 const windowStart = ref('11:00')
@@ -84,15 +85,30 @@ async function openEdit(sg: StoreGoods) {
   const p = profileByGoods.value.get(sg.goodsId)
   form.value = p
     ? {
-        spec: p.spec, unit: p.unit,
+        portionNote: p.portionNote ?? null,
         saleWindows: p.saleWindows.map((w) => ({ ...w, days: [...w.days] })),
-        comboGoodsIds: [...p.comboGoodsIds], practiceNote: p.practiceNote,
+        comboGoodsIds: [...p.comboGoodsIds], practiceNote: p.practiceNote ?? null,
       }
     : emptyForm()
   const first = form.value.saleWindows[0]
   windowDays.value = first ? [...first.days] : []
   windowStart.value = first?.start ?? '11:00'
   windowEnd.value = first?.end ?? '14:00'
+}
+
+// 总部维护的可选分量/规格与选项组（只读展示，与顾客点餐端同源，门店不改）
+const skusQuery = useQuery({
+  queryKey: computed(() => ['manager-dish-skus', editing.value?.goodsId ?? '']),
+  queryFn: () => storeApi.skus(editing.value!.goodsId),
+  enabled: computed(() => !!editing.value?.goodsId && editOpen.value),
+})
+const optionGroupsQuery = useQuery({
+  queryKey: computed(() => ['manager-dish-option-groups', editing.value?.goodsId ?? '']),
+  queryFn: () => storeApi.optionGroups(editing.value!.goodsId),
+  enabled: computed(() => !!editing.value?.goodsId && editOpen.value),
+})
+function priceAdjustLabel(delta: number): string {
+  return delta === 0 ? '不加价' : `${delta > 0 ? '+' : ''}${delta.toFixed(2)}`
 }
 
 // 品牌层事实只读预览
@@ -178,7 +194,7 @@ onMounted(() => {
             <th class="px-3 py-2 font-medium">菜名</th>
             <th class="px-3 py-2 font-medium">售价</th>
             <th class="px-3 py-2 font-medium">状态</th>
-            <th class="px-3 py-2 font-medium">规格/份量</th>
+            <th class="px-3 py-2 font-medium">出品口径</th>
             <th class="px-3 py-2 font-medium">可售时段</th>
             <th class="px-3 py-2 font-medium">操作</th>
           </tr>
@@ -196,7 +212,7 @@ onMounted(() => {
             <td class="px-3 py-2">{{ sg.goods?.name ?? sg.goodsId }}</td>
             <td class="px-3 py-2">¥{{ sg.price.toFixed(2) }}<span v-if="sg.priceOutOfRange" class="ml-1 text-xs text-destructive">越界</span></td>
             <td class="px-3 py-2 text-xs">{{ STORE_GOODS_STATUS_LABELS[sg.status] }}</td>
-            <td class="px-3 py-2 text-xs">{{ profileByGoods.get(sg.goodsId)?.spec ?? '—' }}</td>
+            <td class="px-3 py-2 text-xs">{{ profileByGoods.get(sg.goodsId)?.portionNote ?? '—' }}</td>
             <td class="px-3 py-2 text-xs">{{ (profileByGoods.get(sg.goodsId)?.saleWindows ?? []).length }} 段</td>
             <td class="px-3 py-2">
               <div class="flex gap-1">
@@ -234,11 +250,19 @@ onMounted(() => {
                 <select v-model="goodsStatus" class="h-10 rounded-lg border px-2">
                   <option v-for="(label, val) in STORE_GOODS_STATUS_LABELS" :key="val" :value="val">{{ label }}</option>
                 </select></label>
-              <label class="flex flex-col gap-1"><span>规格/份量</span>
-                <input v-model="form.spec" class="h-10 rounded-lg border px-3" placeholder="如 大份 / 500ml" /></label>
-              <label class="flex flex-col gap-1"><span>单位</span>
-                <input v-model="form.unit" class="h-10 rounded-lg border px-3" placeholder="份 / 份" /></label>
+              <label class="flex flex-col gap-1"><span>本店出品口径说明（顾客可见，不参与计价）</span>
+                <input v-model="form.portionNote" class="h-10 rounded-lg border px-3" placeholder="如 大份约 500g" /></label>
             </div>
+
+            <!-- 总部维护的可选分量/规格与选项组：与顾客点餐端同一份数据，门店只读 -->
+            <section class="rounded-lg border bg-muted/30 p-3 text-xs">
+              <div class="mb-2 flex items-center justify-between">
+                <h4 class="font-medium text-sm">可选分量 / 规格与加料（总部维护，只读）</h4>
+                <span class="text-muted-foreground">顾客点餐端所见即此</span>
+              </div>
+              <p class="text-muted-foreground">可选分量：{{ (skusQuery.data.value ?? []).map((s) => `${s.name} ${priceAdjustLabel(s.priceAdjust)}`).join('、') || '无' }}</p>
+              <p class="mt-1 text-muted-foreground">选项加料：{{ (optionGroupsQuery.data.value ?? []).map((g) => g.name).join('、') || '无' }}</p>
+            </section>
 
             <section>
               <h4 class="mb-2 font-medium">可售时段</h4>

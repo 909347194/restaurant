@@ -5,6 +5,7 @@ import {
   CONSUMER_WAITING_PAY_LABEL,
   ERROR_CODES,
 } from "@restaurant/shared/constants";
+import { resolveTopCategoryId, topLevelCategories } from "@restaurant/shared";
 import type {
   ConsumerCart,
   ConsumerCartItem,
@@ -212,37 +213,25 @@ export interface ConsumerMenuCategoryGroup {
 export function groupConsumerMenu(
   menu: Pick<ConsumerMenu, "categories" | "items">,
 ): ConsumerMenuCategoryGroup[] {
-  const categoryMap = new Map(menu.categories.map((category) => [category.id, category]));
-  /** 求顶级祖先 id：沿 parentId 向上，防环 + 限制深度 */
-  const topAncestor = (id: string): string => {
-    let current = id;
-    for (let depth = 0; depth < 16; depth += 1) {
-      const parentId = categoryMap.get(current)?.parentId;
-      if (!parentId || !categoryMap.has(parentId) || parentId === current) return current;
-      current = parentId;
-    }
-    return current;
-  };
+  const categories = menu.categories;
+  const topOf = (id: string | null | undefined): string | null =>
+    resolveTopCategoryId(id, categories);
 
   const itemsByTop = new Map<string, ConsumerMenuItem[]>();
   const usedSubIds = new Set<string>();
   for (const item of menu.items) {
-    const key =
-      item.categoryId && categoryMap.has(item.categoryId)
-        ? topAncestor(item.categoryId)
-        : "other";
+    const key = topOf(item.categoryId) ?? "other";
     if (!itemsByTop.has(key)) itemsByTop.set(key, []);
     itemsByTop.get(key)!.push(item);
     if (item.categoryId && item.categoryId !== key) usedSubIds.add(item.categoryId);
   }
 
   const ordered: ConsumerMenuCategoryGroup[] = [];
-  for (const category of menu.categories) {
-    if (category.parentId && categoryMap.has(category.parentId)) continue; // 只输出顶级分类
+  for (const category of topLevelCategories(categories)) {
     const items = itemsByTop.get(category.id);
     if (!items?.length) continue;
-    const subGroups = menu.categories
-      .filter((c) => topAncestor(c.id) === category.id && usedSubIds.has(c.id))
+    const subGroups = categories
+      .filter((c) => topOf(c.id) === category.id && usedSubIds.has(c.id))
       .map((c) => ({ id: c.id, name: c.name, sortOrder: c.sortOrder }));
     ordered.push({ id: category.id, name: category.name, subGroups, items });
   }

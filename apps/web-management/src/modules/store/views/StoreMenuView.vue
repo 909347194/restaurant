@@ -58,6 +58,21 @@ const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   // 门店端沽清/恢复在售会随时改动状态：后台 30s 刷新，保持与点单端一致
   refetchInterval: 30_000,
 })
+/** 分类树来自 categories 表，与顾客点餐端、desktop 点单端同源 */
+const { data: categories } = useQuery({
+  queryKey: ['categories'],
+  queryFn: () => storeApi.categories(),
+  staleTime: 5 * 60_000,
+})
+const categoryNameById = computed(() => {
+  const map = new Map<string, string>()
+  for (const c of categories.value ?? []) map.set(c.id, c.name)
+  return map
+})
+function categoryNameOf(categoryId: string | null | undefined): string {
+  return categoryId ? (categoryNameById.value.get(categoryId) ?? '—') : '—'
+}
+
 const rows = computed(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -247,7 +262,7 @@ function restoreOnSale(sd: StoreGoods) {
           </tr>
           <tr v-for="sd in rows" :key="sd.id" class="border-b last:border-b-0">
             <td class="px-3 py-2">{{ sd.goods?.name ?? sd.goodsId }}</td>
-            <td class="px-3 py-2 text-xs">{{ sd.goods?.category ?? '—' }}</td>
+            <td class="px-3 py-2 text-xs">{{ categoryNameOf(sd.goods?.categoryId) }}</td>
             <td class="px-3 py-2 text-xs">{{ sd.goods ? `¥${sd.goods.minPrice.toFixed(2)} ~ ${sd.goods.maxPrice.toFixed(2)}` : '—' }}</td>
             <td class="px-3 py-2">
               <input v-if="editingPrice === sd.id" v-model.number="priceDraft" type="number" step="0.01" class="h-8 w-20 rounded-md border px-2" />
@@ -315,7 +330,7 @@ function restoreOnSale(sd: StoreGoods) {
           >
             <span class="font-medium">{{ d.name }}</span>
             <span class="shrink-0 text-xs text-muted-foreground">
-              {{ d.category ?? '—' }} · 指导价 ¥{{ d.guidePrice.toFixed(2) }} · ¥{{ d.minPrice.toFixed(2) }}~{{ d.maxPrice.toFixed(2) }}
+              {{ categoryNameOf(d.categoryId) }} · 指导价 ¥{{ d.guidePrice.toFixed(2) }} · ¥{{ d.minPrice.toFixed(2) }}~{{ d.maxPrice.toFixed(2) }}
             </span>
           </button>
           <button

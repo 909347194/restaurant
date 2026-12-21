@@ -1,5 +1,6 @@
 import type {
   AvailableGoodsQuery,
+  Category,
   DiningTable,
   Goods,
   GoodsSku,
@@ -24,6 +25,8 @@ import { http, type HttpClient } from "@/api/http";
 export function createStoreApi(client: HttpClient = http) {
   return {
     stores: () => client.get<Store[]>("/store/stores"),
+    /** 多级分类树（与 web 管理端、顾客点餐端同源） */
+    categories: () => client.get<Category[]>("/store/categories"),
     /** 更新门店设置（目前收银台仅用做出单时机切换，需 pos:cashier:write 或超管） */
     updateStore: (storeId: string, input: UpdateStoreInput) =>
       client.patch<Store>(`/store/stores/${storeId}`, input),

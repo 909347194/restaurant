@@ -15,6 +15,8 @@ import { ChevronLeft, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next
 import {
   orderNetAmount,
   POS_ACCESS_PERMISSION,
+  resolveTopCategoryId,
+  topLevelCategories,
   TABLE_SESSION_ACTIVE_STATUSES,
   TABLE_SESSION_SOURCE_LABELS,
   TABLE_SESSION_STATUS_LABELS,
@@ -143,18 +145,36 @@ const products = computed<StoreGoods[]>(() => storeGoodsQuery.data.value ?? []);
 const onSaleProducts = computed(() => products.value.filter((item) => item.status === "ON_SALE"));
 const soldOutProducts = computed(() => products.value.filter((item) => item.status === "SOLD_OUT"));
 
-const keyword = ref("");
-const activeCategory = ref("全部");
-const categories = computed(() => {
-  const set = new Set<string>();
-  // 分类下拉合并在售与已沽清两个集合，沽清品也要能被筛到（恢复在售高频入口）
-  for (const item of products.value) set.add(item.goods?.category?.trim() || "未分类");
-  return ["全部", ...Array.from(set)];
+/**
+ * 分类口径与 web 管理端、顾客点餐端同源：categories 邻接树 + goods.categoryId。
+ * 多级分类按顶级祖先聚合到侧栏（父分类导航），子分类的菜自动归入对应父分类。
+ */
+const UNCATEGORIZED = "__uncategorized__";
+const categoriesQuery = useQuery({
+  queryKey: ["categories"],
+  queryFn: () => storeApi.categories(),
+  staleTime: 5 * 60_000,
 });
+const categoryTree = computed(() => categoriesQuery.data.value ?? []);
+function topCategoryIdOf(item: StoreGoods): string {
+  return resolveTopCategoryId(item.goods?.categoryId, categoryTree.value) ?? UNCATEGORIZED;
+}
+/** 仅在分类树已加载且确有未归类商品时显示「未分类」，避免加载中闪现 */
+const hasUncategorized = computed(
+  () =>
+    categoryTree.value.length > 0 &&
+    products.value.some((item) => topCategoryIdOf(item) === UNCATEGORIZED),
+);
+const categoryTabs = computed(() => [
+  { id: "all", name: "全部" },
+  ...topLevelCategories(categoryTree.value).map((c) => ({ id: c.id, name: c.name })),
+  ...(hasUncategorized.value ? [{ id: UNCATEGORIZED, name: "未分类" }] : []),
+]);
+const keyword = ref("");
+const activeCategory = ref("all");
 function matchFilter(item: StoreGoods): boolean {
   const kw = keyword.value.trim().toLowerCase();
-  const category = item.goods?.category?.trim() || "未分类";
-  if (activeCategory.value !== "全部" && category !== activeCategory.value) return false;
+  if (activeCategory.value !== "all" && topCategoryIdOf(item) !== activeCategory.value) return false;
   if (!kw) return true;
   const name = item.goods?.name?.toLowerCase() ?? "";
   const code = item.goods?.code?.toLowerCase() ?? "";
@@ -535,13 +555,13 @@ onUnmounted(() => clearInterval(nowTimer));
       <!-- 商品分类 -->
       <aside class="flex w-24 shrink-0 flex-col gap-1 overflow-y-auto border-r bg-card p-2">
         <button
-          v-for="category in categories"
-          :key="category"
+          v-for="category in categoryTabs"
+          :key="category.id"
           class="rounded-lg px-2 py-3 text-sm transition-colors"
-          :class="activeCategory === category ? 'bg-primary text-primary-foreground font-medium' : 'hover:bg-muted'"
-          @click="activeCategory = category"
+          :class="activeCategory === category.id ? 'bg-primary text-primary-foreground font-medium' : 'hover:bg-muted'"
+          @click="activeCategory = category.id"
         >
-          {{ category }}
+          {{ category.name }}
         </button>
       </aside>
 
@@ -573,7 +593,7 @@ onUnmounted(() => clearInterval(nowTimer));
             @retry="storeGoodsQuery.refetch()"
           />
           <p v-else-if="visibleProducts.length === 0 && visibleSoldOut.length === 0" class="py-16 text-center text-sm text-muted-foreground">
-            {{ keyword.trim() || activeCategory !== "全部" ? "没有匹配的商品" : "本店暂无在售商品" }}
+            {{ keyword.trim() || activeCategory !== "all" ? "没有匹配的商品" : "本店暂无在售商品" }}
           </p>
           <template v-else>
             <div v-if="visibleProducts.length > 0" class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
