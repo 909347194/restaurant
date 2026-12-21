@@ -1,6 +1,6 @@
 # apps/mobile-app · 门店宝（员工移动端）
 
-React Native 0.85 + Expo SDK 56（托管工作流）+ expo-router + NativeWind v4 + React Native Reusables。
+React Native 0.88 + Expo SDK 58（托管工作流）+ expo-router + NativeWind v4 + React Native Reusables。
 一套代码出 iOS / Android，EAS Build 云端出包。服务对象是**全体员工**：员工自助（签到、排班、工资、公告）+ 管理层动作（考勤、排班、沟通）+ 店内移动作业（代客点单、结账）。
 
 设计与决策理由见 [`docs/design/2026-12-20-移动APP工程结构与信息架构设计.md`](../../docs/design/2026-12-20-移动APP工程结构与信息架构设计.md)。
