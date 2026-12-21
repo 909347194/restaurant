@@ -44,9 +44,27 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-log() { printf '\033[36m[tunnel]\033[0m %s\n' "$*"; }
+# 带耗时前缀：慢的时候一眼看出卡在哪一步（+0s 起算）
+T0=$SECONDS
+log() { printf '\033[36m[tunnel +%ss]\033[0m %s\n' "$(( SECONDS - T0 ))" "$*"; }
 warn() { printf '\033[33m[tunnel][warn]\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[31m[tunnel][error]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# 后台拉起常驻进程的统一入口。
+# 三件事必须同时做到，少一件就会出之前那两个 bug：
+#   ① setsid：新会话 + 新进程组，--stop 时能按进程组一次杀干净（pnpm 会再 fork 出 tsx/vite 子进程）；
+#   ② </dev/null >log 2>&1：把 stdin/stdout/stderr 全部换掉，子进程不再继承父 shell 的 stdout 管道
+#      —— 否则 `bash expo-tunnel.sh | tail` 这种调用会被子进程一直占着 fd，脚本跑完了也不返回；
+#   ③ 在「外层 shell」里记 $!：之前写在 `( cd && nohup … & echo $! )` 的子 shell 里，$! 拿到的不是真实子进程，
+#      h5.pid 曾被写成脚本自身 PID，--stop 可能把自己杀掉。
+launch_daemon() { # launch_daemon <pidfile> <logfile> <workdir> <cmd...>
+  local pidfile="$1" logfile="$2" workdir="$3"
+  shift 3
+  ( cd "$workdir" && exec setsid "$@" </dev/null >"$logfile" 2>&1 ) &
+  local pid=$!
+  echo "$pid" > "$pidfile"
+  echo "$pid"
+}
 
 http_code() { # http_code <url> [timeout_seconds]；curl 超时/断流一律记为 000（不能只看 -w 打印的状态码）
   local out rc
@@ -69,16 +87,20 @@ wait_http() { # wait_http <url> <seconds> <expected_code> <label>
 
 # Metro（SDK 58）的 /status 是分块响应且不主动结束（curl 会卡到超时），不能当健康检查。
 # 用「经 8083 代理取 Android 清单并拿到 runtimeVersion」作为整条链路的就绪判据。
-wait_manifest() { # wait_manifest <attempts> <per_try_timeout_seconds>
-  local attempts="$1" per_try="${2:-90}" n=0 f="$STATE_DIR/manifest.json"
-  while (( n < attempts )); do
+wait_manifest() { # wait_manifest <total_seconds> <per_try_timeout_seconds>
+  # 按「总时长」等，不按「次数」等：Metro 冷启动那几十秒 8082 还没监听，curl 会立刻 connection refused，
+  # 按次数等的话 8 次 × 2 秒 = 16 秒就放弃了（之前就是这个坑：脚本报「Metro 长时间未响应」时它其实 20 秒后就起来了）。
+  local total="$1"
+  local per_try="${2:-90}"
+  local deadline=$(( SECONDS + total ))
+  local f="$STATE_DIR/manifest.json"
+  while (( SECONDS < deadline )); do
     # 单次 curl 超时要给足（冷启动首次清单可能要 60~120 秒），中途掐断反而会反复重来
     if curl -s -m "$per_try" -H "expo-platform: android" -H "expo-protocol-version: 1" \
         -H "Accept: application/expo+json,application/json" \
         -o "$f" "http://127.0.0.1:${PROXY_PORT}/" && grep -q 'runtimeVersion' "$f"; then
       return 0
     fi
-    n=$((n + 1))
     sleep 2
   done
   return 1
@@ -91,10 +113,19 @@ port_listening() { # port_listening <port>
 kill_pidfile() {
   local f="$1"
   [[ -f "$f" ]] || return 0
-  local pid
+  local pid pgid
   pid="$(cat "$f" 2>/dev/null || true)"
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
+    # setsid 起的进程是进程组组长（pgid == pid）：按组杀能连带 pnpm fork 出的 tsx/vite/expo 子进程，
+    # 否则只杀父进程会留下占着端口的孤儿。不是组长的老进程退回单杀。
+    pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$pgid" == "$pid" ]]; then
+      kill -- "-$pid" 2>/dev/null || true
+      sleep 1
+      kill -9 -- "-$pid" 2>/dev/null || true
+    else
+      kill "$pid" 2>/dev/null || true
+    fi
   fi
   rm -f "$f"
 }
@@ -124,7 +155,7 @@ show_status() {
   printf 'H5      5175: HTTP %s (pid %s)\n' "$(http_code "http://127.0.0.1:${H5_PORT}/")" "$(cat "$STATE_DIR/h5.pid" 2>/dev/null || echo ?)"
   printf 'Metro   8082: %s (pid %s)\n' "$(port_listening "$METRO_PORT" && echo 监听中 || echo 未监听)" "$(cat "$STATE_DIR/metro.pid" 2>/dev/null || echo ?)"
   printf 'Proxy   8083: %s (pid %s)\n' "$(port_listening "$PROXY_PORT" && echo 监听中 || echo 未监听)" "$(cat "$STATE_DIR/metro-proxy.pid" 2>/dev/null || echo ?)"
-  printf '链路自检    : %s\n' "$(wait_manifest 1 20 && echo '清单可获取（Metro+代理正常）' || echo '清单不可用（Metro 可能仍在冷启动）')"
+  printf '链路自检    : %s\n' "$(wait_manifest 20 20 && echo '清单可获取（Metro+代理正常）' || echo '清单不可用（Metro 可能仍在冷启动）')"
   echo "—— 隧道 ——"
   local name port
   for name in api h5 metro; do
@@ -207,14 +238,17 @@ if [[ "$(http_code "http://127.0.0.1:${API_PORT}/health/live")" != "200" ]]; the
     DB_READY=1
   fi
   log "API 未在线，后台启动 api dev …"
-  ( cd "$ROOT" && nohup pnpm -F @restaurant/api run dev > "$STATE_DIR/api.log" 2>&1 & echo $! > "$STATE_DIR/api.pid" )
+  api_pid="$(launch_daemon "$STATE_DIR/api.pid" "$STATE_DIR/api.log" "$ROOT" pnpm -F @restaurant/api run dev)"
+  log "API 已启动（pid ${api_pid}）"
   wait_http "http://127.0.0.1:${API_PORT}/health/live" 90 200 "API :${API_PORT}" || die "API 启动失败，见 $STATE_DIR/api.log"
 fi
 if [[ "$(http_code "http://127.0.0.1:${H5_PORT}/")" != "200" ]]; then
   log "web-consumer 未在线，后台启动 h5 dev …"
   # Vite 默认拒绝未知 Host（隧道域名随机），放行 pinggy 域名后缀；/api 与 /socket.io 仍由 Vite 代理到本机 3000
-  ( cd "$ROOT" && nohup env __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=".pinggy.net,.pinggy-free.link,localhost" \
-      pnpm -F @restaurant/web-consumer run dev > "$STATE_DIR/h5.log" 2>&1 & echo $! > "$STATE_DIR/h5.pid" )
+  h5_pid="$(launch_daemon "$STATE_DIR/h5.pid" "$STATE_DIR/h5.log" "$ROOT" \
+    env __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=".pinggy.net,.pinggy-free.link,localhost" \
+    pnpm -F @restaurant/web-consumer run dev)"
+  log "H5 已启动（pid ${h5_pid}）"
   wait_http "http://127.0.0.1:${H5_PORT}/" 60 200 "H5 :${H5_PORT}" || die "H5 启动失败，见 $STATE_DIR/h5.log"
 fi
 
@@ -232,8 +266,8 @@ kill_port_listener "$PROXY_PORT"
 sleep 2
 
 log "重启 8083 头归一化代理 …"
-nohup node "$ROOT/scripts/dev/metro-proxy.cjs" > "$STATE_DIR/metro-proxy.log" 2>&1 &
-echo $! > "$STATE_DIR/metro-proxy.pid"
+launch_daemon "$STATE_DIR/metro-proxy.pid" "$STATE_DIR/metro-proxy.log" "$ROOT" \
+  node "$ROOT/scripts/dev/metro-proxy.cjs" >/dev/null
 sleep 1
 port_listening "$PROXY_PORT" || die "8083 代理启动失败，见 $STATE_DIR/metro-proxy.log"
 
@@ -252,13 +286,12 @@ start_one_tunnel() { # start_one_tunnel <name>
   local name="$1" target
   target="$(tunnel_target "$name")"
   rm -f "$STATE_DIR/tunnel-${name}.log"
-  nohup ssh \
+  launch_daemon "$STATE_DIR/tunnel-${name}.pid" "$STATE_DIR/tunnel-${name}.log" "$ROOT" \
+    ssh \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes \
     -o ConnectTimeout=15 \
-    -p 443 -R0:localhost:"$target" a.pinggy.io \
-    > "$STATE_DIR/tunnel-${name}.log" 2>&1 &
-  echo $! > "$STATE_DIR/tunnel-${name}.pid"
+    -p 443 -R0:localhost:"$target" a.pinggy.io >/dev/null
 }
 
 for name in api h5 metro; do
@@ -300,24 +333,21 @@ kill_port_listener "$METRO_PORT"
 
 CLEAR_ARG=""
 if (( CLEAR == 1 )); then CLEAR_ARG="--clear"; fi
-(
-  cd "$ROOT/apps/mobile-app"
-  # shellcheck disable=SC2086
-  nohup env \
-    CI=1 \
-    APP_VARIANT=development \
-    EXPO_NO_TELEMETRY=1 \
-    EXPO_PUBLIC_API_URL="${API_TUNNEL}/api/v1" \
-    EXPO_PUBLIC_SOCKET_URL="${API_TUNNEL}" \
-    EXPO_PUBLIC_CONSUMER_APP_URL="${H5_TUNNEL}" \
-    EXPO_PACKAGER_PROXY_URL="${METRO_TUNNEL}" \
-    npx expo start --port "$METRO_PORT" $CLEAR_ARG \
-    > "$STATE_DIR/expo.log" 2>&1 &
-  echo $! > "$STATE_DIR/metro.pid"
-)
+# 隧道地址通过环境变量注入清单 extra（app.config.ts 读取），所以换隧道必须重启 Metro，但不需要 --clear
+# shellcheck disable=SC2086
+launch_daemon "$STATE_DIR/metro.pid" "$STATE_DIR/expo.log" "$ROOT/apps/mobile-app" \
+  env \
+  CI=1 \
+  APP_VARIANT=development \
+  EXPO_NO_TELEMETRY=1 \
+  EXPO_PUBLIC_API_URL="${API_TUNNEL}/api/v1" \
+  EXPO_PUBLIC_SOCKET_URL="${API_TUNNEL}" \
+  EXPO_PUBLIC_CONSUMER_APP_URL="${H5_TUNNEL}" \
+  EXPO_PACKAGER_PROXY_URL="${METRO_TUNNEL}" \
+  npx expo start --port "$METRO_PORT" $CLEAR_ARG >/dev/null
 
-log "等待 Metro 首次响应清单（云主机冷启动约 2~5 分钟，最多等 8 次 × 90 秒）…"
-wait_manifest 8 90 || { tr '\r' '\n' < "$STATE_DIR/expo.log" | tail -10 >&2; die "Metro 长时间未响应清单，请看 $STATE_DIR/expo.log"; }
+log "等待 Metro 首次响应清单（云主机冷启动约 1~5 分钟，最长等 10 分钟）…"
+wait_manifest 600 90 || { tr '\r' '\n' < "$STATE_DIR/expo.log" | tail -10 >&2; die "Metro 长时间未响应清单，请看 $STATE_DIR/expo.log"; }
 
 # ─────────────────────────────────────────────────────────────
 # 5. 校验清单 extra 里的地址已换成本次新隧道
@@ -369,7 +399,10 @@ print("/" + url.split("/", 3)[3] if url.startswith("http") else "/" + url.lstrip
 PY
 )"
   if [[ -n "$BUNDLE_PATH" && "$BUNDLE_PATH" != "/" ]]; then
-    nohup bash -c "curl -s -m 560 --compressed -o /dev/null -w 'prewarm: %{http_code} %{time_total}s size=%{size_download}\n' 'http://127.0.0.1:${PROXY_PORT}${BUNDLE_PATH}' > '$STATE_DIR/prewarm.log' 2>&1" >/dev/null 2>&1 &
+    launch_daemon "$STATE_DIR/prewarm.pid" "$STATE_DIR/prewarm.log" "$ROOT" \
+      curl -s -m 560 --compressed -o /dev/null \
+      -w 'prewarm: %{http_code} %{time_total}s size=%{size_download}\n' \
+      "http://127.0.0.1:${PROXY_PORT}${BUNDLE_PATH}" >/dev/null
     log "已在后台预热 Android bundle（日志：$STATE_DIR/prewarm.log；真机首次加载稍等片刻即可）"
   fi
 fi
