@@ -341,6 +341,8 @@ describe("chat 落库与上下文策略", () => {
     const msgs = await pool.query("SELECT seq FROM agent_messages WHERE conversation_id = $1 ORDER BY seq", [sid]);
     const seqs = msgs.rows.map((r) => r.seq);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+    // message_count 是 seq 的权威来源：必须与实际落库行数一致，否则下一轮 seq 会漂移
+    expect(conv.rows[0].message_count).toBe(msgs.rows.length);
   });
 });
 

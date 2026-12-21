@@ -41,4 +41,5 @@ CREATE TABLE IF NOT EXISTS agent_messages (
   CONSTRAINT uq_agent_msg_seq UNIQUE (conversation_id, seq)
 );
 
-CREATE INDEX IF NOT EXISTS idx_agent_msg_conv_seq ON agent_messages(conversation_id, seq);
+-- 说明：不在 (conversation_id, seq) 上建普通索引——uq_agent_msg_seq 唯一约束已自带该索引，
+-- 重复建普通索引只会增加写放大。该索引的历史残留由 0034 增量迁移清理。

@@ -255,7 +255,6 @@ export class AgentService {
           this.registry.set(ownerKey, input.sessionId, {
             agent,
             ownerKey,
-            role,
             lastActiveAt: Date.now(),
           });
         }
@@ -267,13 +266,12 @@ export class AgentService {
   }
 
   private async persistCustomerTurn(conversationId: string, messages: AgentMessage[]): Promise<void> {
-    const current = await repo.listMessages(conversationId);
-    const startSeq = current.length;
     const persistable = toPersistable(messages);
     if (persistable.length === 0) return;
+    // seq 起点由 repo 事务内读会话 message_count 决定（唯一权威来源），
+    // 不再拉全量历史消息计数——避免 O(n) 读取，且与计数更新原子一致。
     await repo.appendMessages({
       conversationId,
-      startSeq,
       messages: persistable.map((m) => ({
         role: m.role,
         // 存完整精简消息而非裸正文：loadHistory 直接反序列化即可无损重建 AgentMessage，

@@ -61,8 +61,8 @@ export const agentMessages = pgTable(
   },
   (t) => [
     check("chk_agent_msg_role", sql`${t.role} in ('user','assistant','toolResult')`),
+    // 唯一约束自带 (conversation_id, seq) 索引，不再额外建普通索引（写放大无收益）
     uniqueIndex("uq_agent_msg_seq").on(t.conversationId, t.seq),
-    index("idx_agent_msg_conv_seq").on(t.conversationId, t.seq),
   ],
 );
 

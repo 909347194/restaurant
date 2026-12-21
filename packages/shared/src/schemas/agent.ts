@@ -4,7 +4,6 @@ import {
   AGENT_CONVERSATION_STATUSES,
   AGENT_MESSAGE_ROLES,
   AGENT_ROLES,
-  AGENT_SSE_EVENTS,
   AGENT_UI_ACTIONS,
 } from "../constants/agent.js";
 
@@ -18,12 +17,6 @@ export const agentChatSchema = z.object({
   message: z.string().trim().min(1, "消息不能为空").max(2000, "消息最多 2000 字"),
 });
 export type AgentChatInput = z.infer<typeof agentChatSchema>;
-
-/** 创建会话请求：可选标题；角色/门店/身份全部由服务端从上下文推导 */
-export const agentCreateSessionSchema = z.object({
-  title: z.string().trim().min(1).max(100).optional(),
-});
-export type AgentCreateSessionInput = z.infer<typeof agentCreateSessionSchema>;
 
 /** 会话摘要（列表/详情对外契约） */
 export const agentConversationSchema = z.object({
@@ -91,10 +84,3 @@ export const agentChatResultSchema = z.object({
     .optional(),
 });
 export type AgentChatResult = z.infer<typeof agentChatResultSchema>;
-
-/** SSE 事件信封（占位，实际事件体由各事件类型定义） */
-export const agentSseEventSchema = z.object({
-  type: z.enum(AGENT_SSE_EVENTS),
-  data: z.unknown(),
-});
-export type AgentSseEventEnvelope = z.infer<typeof agentSseEventSchema>;

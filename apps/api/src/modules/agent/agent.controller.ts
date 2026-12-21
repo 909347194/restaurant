@@ -4,7 +4,12 @@
  * 无 try-catch（全局错误中间件兜底）；仅 SSE 因流已开始须自行发 error 事件。
  */
 import type { Request, Response } from "express";
-import { agentChatSchema, agentListSessionsSchema, agentSessionIdParamSchema } from "@restaurant/shared";
+import {
+  agentChatSchema,
+  agentListSessionsSchema,
+  agentSessionIdParamSchema,
+  type AgentSseEvent,
+} from "@restaurant/shared";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { success } from "../../core/response/index.js";
 import { getAgentService } from "./agent.instance.js";
@@ -25,7 +30,8 @@ export async function streamChatHandler(req: Request, res: Response): Promise<vo
   res.setHeader("Connection", "keep-alive");
   res.flushHeaders?.();
 
-  const send = (event: string, data: unknown) => {
+  // event 类型收窄到共享常量，杜绝手写事件名漂移（新增/改名事件在此处即报错）
+  const send = (event: AgentSseEvent, data: unknown) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 

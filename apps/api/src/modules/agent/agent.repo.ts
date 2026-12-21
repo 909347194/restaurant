@@ -23,8 +23,6 @@ export interface CreateConversationInput {
 
 export interface AppendMessagesInput {
   conversationId: string;
-  /** 从该 seq 之后开始写 */
-  startSeq: number;
   messages: Array<{ role: string; content: unknown; toolName?: string | null }>;
 }
 
@@ -100,36 +98,45 @@ export async function listMessages(
   return rows.reverse();
 }
 
-/** 追加消息并更新会话计数/时间（事务化，保证 seq 与计数一致） */
+/**
+ * 追加消息并更新会话计数/时间（事务化）。
+ * seq 起点以会话的 message_count 为唯一权威来源，事务内 FOR UPDATE 锁会话行，
+ * 保证「读计数 → 写消息 → 更新计数」原子，杜绝 seq 与计数漂移（多实例并发也安全）。
+ */
 export async function appendMessages(input: AppendMessagesInput): Promise<number> {
-  const values: NewAgentMessageRow[] = input.messages.map((m, i) => ({
-    conversationId: input.conversationId,
-    seq: input.startSeq + i + 1,
-    role: m.role,
-    content: m.content as NewAgentMessageRow["content"],
-    toolName: m.toolName ?? null,
-  }));
-  if (values.length === 0) return input.startSeq;
-  await db.transaction(async (tx) => {
+  if (input.messages.length === 0) {
+    const [row] = await db
+      .select({ count: agentConversations.messageCount })
+      .from(agentConversations)
+      .where(eq(agentConversations.id, input.conversationId))
+      .limit(1);
+    return row?.count ?? 0;
+  }
+  return db.transaction(async (tx) => {
+    const [session] = await tx
+      .select({ count: agentConversations.messageCount })
+      .from(agentConversations)
+      .where(eq(agentConversations.id, input.conversationId))
+      .for("update");
+    if (!session) {
+      throw new Error(`会话不存在，无法追加消息：${input.conversationId}`);
+    }
+    const startSeq = session.count;
+    const values: NewAgentMessageRow[] = input.messages.map((m, i) => ({
+      conversationId: input.conversationId,
+      seq: startSeq + i + 1,
+      role: m.role,
+      content: m.content as NewAgentMessageRow["content"],
+      toolName: m.toolName ?? null,
+    }));
     await tx.insert(agentMessages).values(values);
+    const newCount = startSeq + values.length;
     await tx
       .update(agentConversations)
-      .set({
-        messageCount: input.startSeq + values.length,
-        lastMessageAt: new Date(),
-        updatedAt: new Date(),
-      })
+      .set({ messageCount: newCount, lastMessageAt: new Date(), updatedAt: new Date() })
       .where(eq(agentConversations.id, input.conversationId));
+    return newCount;
   });
-  return input.startSeq + values.length;
-}
-
-/** 更新会话标题（首条消息截断） */
-export async function updateTitle(id: string, title: string): Promise<void> {
-  await db
-    .update(agentConversations)
-    .set({ title, updatedAt: new Date() })
-    .where(eq(agentConversations.id, id));
 }
 
 /** 归档会话（软删，保留历史） */

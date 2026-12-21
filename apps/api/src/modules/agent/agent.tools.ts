@@ -17,13 +17,7 @@ import { getSalesReport } from "../report/report.service.js";
 import { listStoreGoods } from "../store/store.service.js";
 import { getContext } from "../../core/context/als.js";
 
-/** 工具执行上下文：身份由服务端注入，工具闭包捕获，Agent/模型不可见 */
-export interface AgentToolContext {
-  role: AgentRole;
-  /** 顾客为令牌绑定门店；员工为归属门店（可能为空，总部角色跨店） */
-  storeId?: string;
-}
-
+/** 工具成功返回：正文 + 可选结构化 UI Action details */
 const ok = (text: string, details: Record<string, unknown> = {}): AgentToolResult<Record<string, unknown>> => ({
   content: [{ type: "text", text }],
   details,

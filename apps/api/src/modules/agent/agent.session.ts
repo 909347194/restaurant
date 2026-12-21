@@ -11,8 +11,6 @@ export interface CachedSession {
   agent: AgentLike;
   /** 会话归属：顾客 guestId 或员工 userId，用于越权校验 */
   ownerKey: string;
-  /** 角色快照：身份变化时（如提权）需重建，防止闭包沿用旧权限 */
-  role: string;
   lastActiveAt: number;
 }
 
