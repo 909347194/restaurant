@@ -19,7 +19,12 @@ import {
 } from "@/router/access";
 import { buildRouteMetaIndex } from "@/router/useCanVisit";
 import { routes } from "@/router/routes";
-import { PAGE_ACCESS_PERMISSION, PAGE_VISIBILITY } from "@restaurant/shared";
+import {
+  PAGE_ACCESS_PERMISSION,
+  PAGE_VISIBILITY,
+  PERMISSIONS,
+  ROLE_DOMAINS,
+} from "@restaurant/shared";
 
 const PERM_A = "report:sales:read" as never;
 const PERM_B = "funds:daily:read" as never;
@@ -91,6 +96,53 @@ describe("canAccessRoute：权限码优先，roles 仅兜底", () => {
     const empty = identity({});
     expect(canAccessRoute(undefined, empty)).toBe(true);
     expect(canAccessRoute({}, empty)).toBe(true);
+  });
+
+  it("roleDomain 是 permissions 的附加门槛（AND），不是兜底：权限码 ∧ 角色域都满足才放行", () => {
+    const meta: RouteAccessMeta = {
+      permissions: PERMISSIONS.ANNOUNCEMENT_PUBLISH,
+      roleDomain: ROLE_DOMAINS.HQ,
+    };
+    // 总部职能域（财务）有权限码 → 放行
+    expect(
+      canAccessRoute(
+        meta,
+        identity({ permissions: [PERMISSIONS.ANNOUNCEMENT_PUBLISH], roles: ["FINANCE"] }),
+      ),
+    ).toBe(true);
+    // 超管（HQ 域）有权限码 → 放行
+    expect(
+      canAccessRoute(
+        meta,
+        identity({ permissions: [PERMISSIONS.ANNOUNCEMENT_PUBLISH], roles: ["SUPER_ADMIN"] }),
+      ),
+    ).toBe(true);
+    // 店长（门店域）有权限码（种子已授予）→ 仍拒绝：web 公告管理只对总部职能域开放（方案 A）
+    expect(
+      canAccessRoute(
+        meta,
+        identity({ permissions: [PERMISSIONS.ANNOUNCEMENT_PUBLISH], roles: ["STORE_MANAGER"] }),
+      ),
+    ).toBe(false);
+    // 多角色里只要含一个 HQ 角色 + 有权限码 → 放行
+    expect(
+      canAccessRoute(
+        meta,
+        identity({
+          permissions: [PERMISSIONS.ANNOUNCEMENT_PUBLISH],
+          roles: ["STORE_MANAGER", "FINANCE"],
+        }),
+      ),
+    ).toBe(true);
+    // HQ 角色但权限码被账号级收回 → 拒绝（权限码仍是第一门槛）
+    expect(canAccessRoute(meta, identity({ permissions: [], roles: ["SUPER_ADMIN"] }))).toBe(false);
+    // 普通员工被账号级例外授予权限码，但不是 HQ 域 → 拒绝
+    expect(
+      canAccessRoute(
+        meta,
+        identity({ permissions: [PERMISSIONS.ANNOUNCEMENT_PUBLISH], roles: ["STAFF"] }),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -199,6 +251,22 @@ describe("路由表元索引：子路由继承父级门槛", () => {
         canAccessRoute(meta, identity({ permissions: [perm as string], roles: ["STAFF"] })),
       ).toBe(true);
     }
+  });
+
+  it("公告管理路由：权限码 announcement:publish ∧ HQ 角色域（财务/超管可见，店长不可见）", () => {
+    const meta = index.get("announcements");
+    expect(meta?.permissions).toBe(PERMISSIONS.ANNOUNCEMENT_PUBLISH);
+    expect(meta?.roleDomain).toBe(ROLE_DOMAINS.HQ);
+    const perm = PERMISSIONS.ANNOUNCEMENT_PUBLISH as string;
+    expect(canAccessRoute(meta, identity({ permissions: [perm], roles: ["FINANCE"] }))).toBe(true);
+    expect(canAccessRoute(meta, identity({ permissions: [perm], roles: ["SUPER_ADMIN"] }))).toBe(
+      true,
+    );
+    expect(canAccessRoute(meta, identity({ permissions: [perm], roles: ["STORE_MANAGER"] }))).toBe(
+      false,
+    );
+    expect(canAccessRoute(meta, identity({ permissions: [perm], roles: ["STAFF"] }))).toBe(false);
+    expect(canAccessRoute(meta, identity({ permissions: [], roles: ["FINANCE"] }))).toBe(false);
   });
 
   it("工作台快捷入口引用的路由名都在路由表中", () => {

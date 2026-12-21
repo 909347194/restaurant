@@ -486,6 +486,25 @@ describe("公告：多店范围、署名与撤回留痕（2026-12-21 新口径�
     expect(row.status).toBe("REVOKED");
     expect(row.revokedByName).toBe(revoked.body.data.revokedByName);
 
+    // 撤回操作日志自包含审计信息：范围（ALL）、原署名快照、撤回人与时间、来源端 web
+    const revokeLog = await pool.query(
+      `SELECT action, "after", source, operator_name FROM operation_logs
+        WHERE action = 'ANNOUNCEMENT_REVOKE' AND target_id = $1`,
+      [allId],
+    );
+    expect(revokeLog.rows).toHaveLength(1);
+    expect(revokeLog.rows[0].operator_name).toBe(revoked.body.data.revokedByName);
+    expect(revokeLog.rows[0].source).toBe("web");
+    expect(revokeLog.rows[0].after).toMatchObject({
+      title: "待撤回全公司",
+      scopeType: "ALL",
+      storeIds: [],
+      createdByName: row.createdByName,
+      createdByTitle: row.createdByTitle,
+      revokedByName: revoked.body.data.revokedByName,
+    });
+    expect(revokeLog.rows[0].after.createdByTitle).toContain("总部");
+
     // 店长撤回自己发的本店公告：成功且记撤回人
     const ownRes = await request(app)
       .post("/api/v1/announcements")

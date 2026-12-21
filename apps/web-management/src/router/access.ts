@@ -8,9 +8,26 @@
  *   前端若再按 roles 卡一次就会 403，与真实权限自相矛盾；
  * - 路由没有 `meta.permissions` → 退回 `meta.roles`（PAGE_VISIBILITY：纯前端可见性，后端无静态权限码）。
  *
+ * - 可选 `meta.roleDomain`（角色域附加门槛）：在 permissions 判定通过后，再要求「至少一个角色属于该角色域」。
+ *   用于「权限码已下放给门店，但该页面只属于总部职能域」的场景（如公告管理：announcement:publish 已授予
+ *   店长 + 总部职能域，店长发公告走 App，web 公告管理仅总部职能域可见 = 权限码 ∧ HQ 域）。
+ *
  * 守卫、侧边菜单、工作台快捷入口必须全部经本函数，避免三处各判一套。
  */
-import type { PermissionCode, RoleCode } from "@restaurant/shared";
+import {
+  HQ_ROLE_CODES,
+  ROLE_DOMAINS,
+  STORE_ROLE_CODES,
+  type PermissionCode,
+  type RoleCode,
+  type RoleDomain,
+} from "@restaurant/shared";
+
+/** 角色域 → 该域全部角色码（由 shared 角色域事实源派生，新增总部职能角色自动生效） */
+const ROLE_CODES_BY_DOMAIN: Record<RoleDomain, readonly RoleCode[]> = {
+  [ROLE_DOMAINS.HQ]: HQ_ROLE_CODES,
+  [ROLE_DOMAINS.STORE]: STORE_ROLE_CODES,
+};
 
 /** 路由 meta 中与准入相关的字段（RouteMeta 的结构子集） */
 export interface RouteAccessMeta {
@@ -18,6 +35,8 @@ export interface RouteAccessMeta {
   permissions?: PermissionCode | readonly PermissionCode[];
   /** 可见角色：仅在没有 permissions 时作为兜底 */
   roles?: readonly RoleCode[];
+  /** 角色域附加门槛（与 permissions 同时生效，AND 关系）：至少一个角色属于该角色域 */
+  roleDomain?: RoleDomain;
 }
 
 /** 当前登录人的权限判定能力（auth store 的方法直接满足该形状） */
@@ -57,7 +76,13 @@ export function canAccessRoute(
   identity: AccessIdentity,
 ): boolean {
   if (!meta) return true;
-  if (meta.permissions) return identity.hasPermission(meta.permissions);
-  if (meta.roles) return identity.hasAnyRole(meta.roles);
+  const base = meta.permissions
+    ? identity.hasPermission(meta.permissions)
+    : meta.roles
+      ? identity.hasAnyRole(meta.roles)
+      : true;
+  if (!base) return false;
+  // 角色域附加门槛：与权限码 AND（不是兜底）——权限码来自账号级授权，角色域来自角色事实源
+  if (meta.roleDomain) return identity.hasAnyRole(ROLE_CODES_BY_DOMAIN[meta.roleDomain]);
   return true;
 }

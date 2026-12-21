@@ -7,6 +7,7 @@
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import {
+  ANNOUNCEMENT_SCOPE_LABELS,
   OPERATION_LOG_ACTION_LABELS,
   OPERATION_LOG_ACTION_TYPES,
   OPERATION_LOG_SCOPE_NOTE,
@@ -78,7 +79,41 @@ function describeChange(log: OperationLog): string {
   if (log.action === 'COMP') {
     return `免单 ¥${Number(after?.discountAmount ?? 0).toFixed(2)}（原单 ¥${Number(before?.totalAmount ?? 0).toFixed(2)}）`
   }
+  if (log.action === 'ANNOUNCEMENT_PUBLISH' || log.action === 'ANNOUNCEMENT_REVOKE') {
+    return describeAnnouncementChange(log.action, after)
+  }
   return log.after ?? '—'
+}
+
+/** 公告日志：范围（全部门店 / 指定门店并按门店表映射名称，>3 家折叠）+ 署名快照（+ 撤回人） */
+function describeAnnouncementChange(
+  action: OperationLogActionType,
+  after: Record<string, unknown> | null,
+): string {
+  const scopeType = after?.scopeType
+  let scope: string
+  if (scopeType === 'ALL') {
+    scope = ANNOUNCEMENT_SCOPE_LABELS.ALL
+  } else {
+    const ids = Array.isArray(after?.storeIds)
+      ? (after.storeIds as unknown[]).filter((id): id is string => typeof id === 'string')
+      : []
+    const names = ids.map((id) => storeList.value.find((s) => s.id === id)?.name ?? '未知门店')
+    const shown =
+      names.length > 3 ? `${names.slice(0, 3).join('、')} 等 ${names.length} 家` : names.join('、')
+    scope = `${ANNOUNCEMENT_SCOPE_LABELS.STORES}：${shown || '—'}`
+  }
+  const parts = [`范围 ${scope}`]
+  const signature = [after?.createdByName, after?.createdByTitle]
+    .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    .join(' · ')
+  if (signature) parts.push(`署名 ${signature}`)
+  if (action === 'ANNOUNCEMENT_REVOKE') {
+    const revokedBy = typeof after?.revokedByName === 'string' ? after.revokedByName : ''
+    const revokedAt = typeof after?.revokedAt === 'string' ? formatTime(after.revokedAt) : ''
+    if (revokedBy) parts.push(`撤回人 ${revokedBy}${revokedAt ? `（${revokedAt}）` : ''}`)
+  }
+  return parts.join(' ｜ ')
 }
 
 /** 来源端徽标配色：人工端（网页/桌面/App）用中性色区分，系统自动用灰色，历史未标注用虚线 */

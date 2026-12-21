@@ -333,8 +333,17 @@ export async function revokeAnnouncement(id: string): Promise<Announcement> {
       targetType: "ANNOUNCEMENT",
       targetId: id,
       targetLabel: `撤回公告：${existing.title}`,
+      // 审计行自包含：带范围（scopeType + storeIds）与署名快照（原发布人/身份），日志页无需再查公告主表
       before: { title: existing.title },
-      after: { revokedAt: now.toISOString(), revokedByName: operator.name },
+      after: {
+        title: existing.title,
+        scopeType: existing.scopeType,
+        storeIds: existingTargets.map((target) => target.id),
+        createdByName: existing.createdByName,
+        createdByTitle: existing.createdByTitle,
+        revokedAt: now.toISOString(),
+        revokedByName: operator.name,
+      },
       reason: null,
       operatorId: operator.id,
       operatorName: operator.name,

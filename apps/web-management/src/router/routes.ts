@@ -11,6 +11,7 @@ import {
   PAGE_VISIBILITY,
   POS_ACCESS,
   POS_ACCESS_PERMISSION,
+  ROLE_DOMAINS,
 } from "@restaurant/shared";
 
 /** 管理后台主布局下的业务路由（同时也是菜单来源） */
@@ -40,7 +41,9 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
-    // 公告管理：只在管理后台发布 → 员工 App 群聊顶部时效悬浮条（默认仅超管 announcement:publish）
+    // 公告管理（总部职能域专用）：announcement:publish 已授予店长 + 总部职能域，
+    // 但 web 公告页只对总部职能域开放（方案 A：店长在 web 保持「轻」，发公告走 App 工作台，范围锁本店）。
+    // 判定 = 权限码 ∧ HQ 角色域，见 router/access.ts 的 roleDomain。
     path: "announcements",
     name: "announcements",
     component: () => import("@/modules/announcement/views/AnnouncementView.vue"),
@@ -48,6 +51,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       title: "公告管理",
       group: "人员管理",
       permissions: PERMISSIONS.ANNOUNCEMENT_PUBLISH,
+      roleDomain: ROLE_DOMAINS.HQ,
     },
   },
   {
