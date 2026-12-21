@@ -1,7 +1,6 @@
 # desktop 店长工作台迁入 与 web「门店菜品」收口 —— 设计（交 desktop / web 开发线）
 
-> 创建：2026-12-21 ｜ 状态：**设计稿（只设计、不实现）**；本文档所在开发线只负责 `apps/mobile-app`，`desktop-cashier` / `web-management` 的代码由对应开发线按本文实现
-> 依据：`docs/design/2026-12-21-店长功能与三端归属基线.md` §5 待办 #2–#5（desktop 有 3 条：#2 日结、#3 打印、#4 库存/采购/盘点；web 有 1 条：#5 门店菜品对店长只读）
+> 创建：2026-12-21 ｜ 状态：**已实现**（desktop / web 开发线已按 §5 六步落地，见 §8 落地对照；原设计稿保留供对照）｜ 依据：`docs/design/2026-12-21-店长功能与三端归属基线.md` §5 待办 #2–#5（desktop 有 3 条：#2 日结、#3 打印、#4 库存/采购/盘点；web 有 1 条：#5 门店菜品对店长只读）
 > 不在本文：考勤管理页（归 App，App 线实现）；菜品经营（desktop 已有，不动）；桌台档案、打印设备配置、操作日志、报表（留 web，不动）
 
 ---
@@ -123,13 +122,31 @@
 
 ## 6. 待确认（实现线遇到请回问，不要自行猜）
 
-1. 「菜品管理员」是否等同**超管**（web 写门槛先按超管角色即可；若有独立的非超管菜品管理员账号，需另定其权限码与来源判定）。
-2. `POST /settlements/lock` 的 body 与营业日口径以 shared `settlement.ts` 为准（实现前先读 schema，不手抄本文）。
-3. `scan-timeout` 是否随 desktop 页面刷新顺带触发，还是保持只在 web/后台触发。
-4. 设备凭证来源标记（后端硬拦 web 写门店菜品）做不做——默认不做，列备选。
+| #   | 问题                                           | 落地时按的默认（2026-12-21）                                                                                                                                                       |
+| --- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 「菜品管理员」是否等同**超管**                 | 按超管实现：`WEB_STORE_MENU_WRITE_ROLES = [SUPER_ADMIN]`（`packages/shared/src/constants/permissions.ts`）。若后续有独立非超管菜品管理员账号，改这一个常量即可（权限码与接口不动） |
+| 2   | `POST /settlements/lock` 的 body 与营业日口径  | 以 shared `settlement.ts` 的 schema 为准（实现前已读 schema，未手抄本文）；反结 `{ reason }` 必填 1..200 字                                                                        |
+| 3   | `scan-timeout` 是否随 desktop 页面刷新顺带触发 | 已顺带触发：`ManagerPrintView` 的刷新先 `POST /print/tasks/scan-timeout` 再重拉列表；失败不阻断（只刷新列表）。web 打印任务页仍保留原触发                                          |
+| 4   | 设备凭证来源标记（后端硬拦 web 写门店菜品）    | 不做（保持备选）。本次是**入口收口**（前端可见性 + 约定），后端权限码与路由门槛不变；已知局限见 §4 第 4 条                                                                         |
 
 ## 7. 变更记录
 
-| 日期       | 变更 | 说明                                                         |
-| ---------- | ---- | ------------------------------------------------------------ |
-| 2026-12-21 | 初版 | 按《店长功能与三端归属基线》§5 待办 #2–#5 编写；只设计不实现 |
+| 日期       | 变更                                                         | 说明                                                         |
+| ---------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| 2026-12-21 | 初版                                                         | 按《店长功能与三端归属基线》§5 待办 #2–#5 编写；只设计不实现 |
+| 2026-12-21 | §5 六步全部落地；§6 待确认项写入采用的默认；新增 §8 落地对照 | desktop / web 线实现，详见 §8                                |
+
+## 8. 落地对照（2026-12-21）
+
+| 步  | 提交                                                  | 落点                                                                                                                                                                                                                                                                                                       |
+| --- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `4e78c14`                                             | `apps/desktop-cashier/src/modules/store/manager-tabs.ts`（`MANAGER_TABS` / `canViewTab` / `visibleManagerTabs` / `resolveActiveTab` / `canWriteSettlement` / `canWritePurchase` / `canWriteAdjust`）+ `ManagerWorkbenchView.vue` 二级页签条（按权限显隐、无可见页签给空态）                                |
+| 2   | `4981edc`                                             | `modules/print/api/print.api.ts`（`createPrintApi`：tasks/task/resolve/reprint/scanTimeout，**不含**设备配置）+ `modules/print/views/ManagerPrintView.vue`（状态筛选、详情时间线、异常确认/补打二次确认、刷新顺带 scan-timeout）                                                                           |
+| 3   | `4cca365`                                             | `modules/settlement/api/settlement.api.ts` + `modules/settlement/views/ManagerSettlementView.vue`（默认本月区间、详情汇总 + 审计链、锁定、反结原因必填；`canWrite = settlement:lock 或 pos:daily:write`）                                                                                                  |
+| 4   | `8272af5`                                             | `modules/stock/api/stock.api.ts` + `ManagerStockView.vue`（库存二级页签：台账 / 采购入库）+ `ManagerInventoryView.vue`（台账、流水、盘点弹窗）+ `ManagerPurchaseView.vue`（列表、详情、新建采购单（选品读 `GET /store/goods`）、审核入库）；`store.api.ts` 增 `goods()`                                    |
+| 5   | `5e4fa25`                                             | `packages/shared/src/constants/permissions.ts` 增 `WEB_STORE_MENU_WRITE_ROLES = [SUPER_ADMIN]`；`apps/web-management/src/modules/store/views/StoreMenuView.vue` 写判定 = `hasAnyRole(WEB_STORE_MENU_WRITE_ROLES) && hasPermission(MENU_STORE_WRITE)` + 只读提示；`test/store-menu-write-gate.test.ts` 7 例 |
+| 6   | 本文档 + 基线 §5 状态列 + `docs/devlog/2026-12-21.md` | —                                                                                                                                                                                                                                                                                                          |
+
+- desktop 侧测试：`packages/desktop-cashier/test/manager-{tabs,print-api,settlement-api,stock-api}.test.ts`；每步 `typecheck + lint + test + build` 通过（最终 20 文件 / 144 用例）。
+- web 侧测试：`apps/web-management/test/store-menu-write-gate.test.ts`；`typecheck + lint + test` 通过（4 文件 / 37 用例）。
+- 调试记录：`ManagerPurchaseView` 选品依赖的 `storeApi.goods()` 原先只在 web 端存在，desktop 的 `store.api.ts` 补了同路径方法（`GET /store/goods`）；API 单测对 `@/api/http` 做 `vi.mock` 以免 node 环境访问 `window.posDesktop`。
