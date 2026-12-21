@@ -78,6 +78,23 @@ export function resolveRange(key: RangeKey, now: Date = new Date()): DateRange {
   }
 }
 
+/**
+ * 上一个等长区间（环比对照）：紧邻当前区间之前、天数完全相同。
+ * 例：近 7 天 `12/15 - 12/21` → `12/08 - 12/14`；本月 1 号到今天 → 上月 1 号起同样天数。
+ * 按 UTC 日历日换算，不受手机时区与夏令时影响（中国无夏令时，但仍沿用统一写法）。
+ */
+export function previousRange(range: DateRange): DateRange {
+  const dayMs = 86_400_000;
+  const start = Date.parse(`${range.startDate}T00:00:00Z`);
+  const end = Date.parse(`${range.endDate}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return range;
+  const span = Math.round((end - start) / dayMs) + 1;
+  const prevEnd = new Date(start - dayMs);
+  const prevStart = new Date(start - span * dayMs);
+  const key = (date: Date) => date.toISOString().slice(0, 10);
+  return { startDate: key(prevStart), endDate: key(prevEnd) };
+}
+
 /** `2026-12-21` → `12/21`；`2026-12` → `12 月`；`2026` → `2026 年`（趋势 X 轴用，越长越挤） */
 export function trendLabel(label: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(label)) {

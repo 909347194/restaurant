@@ -16,13 +16,23 @@ export const reportApi = {
 
 export const reportKeys = {
   all: ["report"] as const,
-  /** 区间 + 门店 + 粒度都进 key：切换任意一项都是另一份数据，不能互相串味 */
-  sales: (params: { startDate: string; endDate: string; granularity?: string }) =>
+  /**
+   * 区间 + 门店 + 粒度都进 key：切换任意一项都是另一份数据，不能互相串味。
+   * storeId 必须进 key —— 总部「全部 / 按门店 / 单店」是同一区间下的三份不同结果，
+   * 漏了它就会出现"点进 A 店却看到上次全量缓存"的脏数据。
+   */
+  sales: (params: {
+    startDate: string;
+    endDate: string;
+    granularity?: string;
+    storeId?: string | null;
+  }) =>
     [
       ...reportKeys.all,
       "sales",
+      params.storeId ?? "ALL",
       params.startDate,
       params.endDate,
-      params.granularity ?? "DAY",
+      params.granularity ?? "AUTO",
     ] as const,
 };
