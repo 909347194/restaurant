@@ -3,7 +3,16 @@
  * 发送人姓名与角色在写入时做快照：员工改名/调岗后历史消息仍按当时身份展示。
  * (store_id, sender_id, client_msg_id) 唯一：弱网重试幂等，同一条消息不会落两遍。
  */
-import { index, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import {
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from "drizzle-orm/pg-core";
 import { employees } from "../employee/employee.table.js";
 import { stores } from "../store/store.table.js";
 
@@ -31,3 +40,25 @@ export const storeChatMessages = pgTable(
 
 export type StoreChatMessageRow = typeof storeChatMessages.$inferSelect;
 export type NewStoreChatMessageRow = typeof storeChatMessages.$inferInsert;
+
+/**
+ * 门店群已读状态（每人每店一行）：只有「上次已读时间」，没有消息级回执。
+ * 未读数由 (store_id, created_at > last_read_at, sender_id <> 我) 现算，不维护计数字段 ——
+ * 计数字段一旦和消息表不同步就要靠补偿脚本修，现算永远是对的。
+ */
+export const storeChatReadStates = pgTable(
+  "store_chat_read_states",
+  {
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.storeId, t.employeeId] })],
+);
+
+export type StoreChatReadStateRow = typeof storeChatReadStates.$inferSelect;

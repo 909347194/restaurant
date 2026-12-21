@@ -57,3 +57,24 @@ export const storeChatMessageListSchema = z.object({
   hasMore: z.boolean(),
 });
 export type StoreChatMessageList = z.infer<typeof storeChatMessageListSchema>;
+
+/**
+ * 门店群未读（M7）。
+ *
+ * 口径：不建消息级已读回执（门店群是流水式群聊，只关心「上次看到哪」，一人一行就够），
+ * 未读数 = 我「上次已读时间」之后、别人发的消息数（自己的消息永远不算未读）。
+ * - storeId 为 null：当前账号没有门店群（总部/财务未绑门店）→ unreadCount 恒为 0，不显示角标；
+ * - 还没有已读基线（从没打开过门店群）时 unreadCount 也为 0 —— 不清空「历史消息都算未读」吓人，
+ *   首次打开群聊即建立基线，之后离开期间的新消息才累计。
+ */
+export const storeChatUnreadSchema = z.object({
+  storeId: z.string().uuid().nullable(),
+  unreadCount: z.number().int().nonnegative(),
+});
+export type StoreChatUnread = z.infer<typeof storeChatUnreadSchema>;
+
+/** 标记已读到此刻（服务端时间，不信任客户端时钟）：幂等，已读时间只会前进 */
+export const markStoreChatReadSchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+});
+export type MarkStoreChatReadInput = z.infer<typeof markStoreChatReadSchema>;

@@ -10,10 +10,12 @@ import {
   ERROR_CODES,
   SOCKET_EVENTS,
   type ListStoreChatMessagesQuery,
+  type MarkStoreChatReadInput,
   type SendStoreChatMessageInput,
   type StoreChatGroup,
   type StoreChatMessage,
   type StoreChatMessageList,
+  type StoreChatUnread,
 } from "@restaurant/shared";
 import { getContext, type RequestContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
@@ -64,6 +66,49 @@ export async function getStoreGroup(): Promise<StoreChatGroup> {
     memberCount,
     canSend: scope.dataScopeWritable && isMemberOfStore(ctx, store),
   };
+}
+
+/**
+ * 当前登录者所在门店群的未读数（App 首页 Tab 角标用）。
+ *
+ * 三种「没有未读可报」的情况统一返回 unreadCount=0，而不是抛 403：
+ * - 未绑门店（总部/财务账号）：没有门店群，storeId 返回 null；
+ * - 数据范围不含本店：同上，不把权限问题甩成角标接口报错（真正读消息时 list 会 403）；
+ * - 从没打开过门店群（没有已读基线）：不把历史消息全算成未读吓人，首次打开即建立基线。
+ */
+export async function getStoreUnread(): Promise<StoreChatUnread> {
+  const ctx = getContext();
+  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+  const storeId = ctx.storeId;
+  if (!storeId) return { storeId: null, unreadCount: 0 };
+
+  const scope = await resolveStoreScope();
+  if (!scope.storeIds.includes(storeId)) return { storeId: null, unreadCount: 0 };
+
+  const lastReadAt = await chatRepo.getLastReadAt(storeId, ctx.userId);
+  if (!lastReadAt) return { storeId, unreadCount: 0 };
+  const unreadCount = await chatRepo.countUnreadSince(storeId, ctx.userId, lastReadAt);
+  return { storeId, unreadCount };
+}
+
+/**
+ * 标记本店群已读到此刻（打开群聊、或停在群聊里收到新消息时调用）。
+ * 时间取服务端 now：客户端时钟不可信，且「读到此刻」本来就该按服务端时间算。
+ */
+export async function markStoreChatRead(input: MarkStoreChatReadInput): Promise<StoreChatUnread> {
+  const ctx = getContext();
+  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+  const scope = await resolveStoreScope();
+  if (!scope.storeIds.includes(input.storeId)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权访问该门店", 403);
+  }
+  const store = await storeRepo.findById(input.storeId);
+  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+  if (!isMemberOfStore(ctx, store)) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "只有本店在职员工可以标记门店群已读", 403);
+  }
+  await chatRepo.markRead(input.storeId, ctx.userId, new Date());
+  return { storeId: input.storeId, unreadCount: 0 };
 }
 
 /** 拉取门店群最近消息（返回按时间正序，便于聊天界面直接渲染） */

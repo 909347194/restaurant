@@ -7,7 +7,9 @@ import { Router } from "express";
 import { authenticate, requirePasswordChanged } from "../auth/auth.middleware.js";
 import {
   getStoreGroupHandler,
+  getStoreUnreadHandler,
   listStoreChatMessagesHandler,
+  markStoreChatReadHandler,
   sendStoreChatMessageHandler,
 } from "./chat.controller.js";
 
@@ -16,3 +18,6 @@ chatRouter.use(authenticate, requirePasswordChanged);
 chatRouter.get("/store", getStoreGroupHandler);
 chatRouter.get("/messages", listStoreChatMessagesHandler);
 chatRouter.post("/messages", sendStoreChatMessageHandler);
+// 未读：GET 只读查询（无门店群时返回 unreadCount=0，不报错）；POST 标记已读到服务端当前时刻
+chatRouter.get("/unread", getStoreUnreadHandler);
+chatRouter.post("/read", markStoreChatReadHandler);
