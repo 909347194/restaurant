@@ -32,7 +32,7 @@
 
 - **页面准入**：统一走 `src/router/access.ts` 的 `canAccessRoute(meta, identity)`。路由声明了 `meta.permissions`（功能权限码，可为数组，任一命中）→ **只看权限码**，`meta.roles` 仅作默认角色矩阵的静态快照不参与判定；没有 `meta.permissions` 的页面才退回 `meta.roles`（`PAGE_VISIBILITY`）。这样与后端 `requirePermission` 的「任一命中 + 账号级例外（角色基线 ∪ 授予 − 收回）」一致：被例外授予的员工能进、被收回的进不去。
 - **同一函数复用**：全局守卫（`router/guard.ts`）、侧边菜单（`layouts/AdminLayout.vue`）、工作台快捷入口（`router/useCanVisit.ts`，递归合并父子路由 meta，继承规则与 `to.meta` 一致；路由表里不存在的名字视为不可访问）全部经 `canAccessRoute`；三个工作台不再各自维护角色白名单。
-- **按钮级门槛**：页面内写操作按钮（售后调整、打印管理、日结锁定/反结、库存盘点、采购审核、桌台维护等）一律用 `authStore.hasPermission(PAGE_ACCESS_PERMISSION.xxx)`，不再用 `hasAnyRole(PAGE_ACCESS.xxx)`，与后端同一权限码。
+- **按钮级门槛**：页面内写操作按钮（售后调整〔仅超管〕、打印管理、日结锁定/反结、盘点核对、采购核对、桌台维护等）一律用 `authStore.hasPermission(PAGE_ACCESS_PERMISSION.xxx)`，不再用 `hasAnyRole(PAGE_ACCESS.xxx)`，与后端同一权限码。
 - **报表门店范围数据驱动**：销售报表 / 资金日报 / 成本分析页不再按角色重算是否跨店或按 `user.storeId` 二次过滤；可查门店直接取 `GET /store/stores`（后端已按 `resolveStoreScope()` 返回），`isCrossStore = storeList.length > 1` 只控制下拉文案。
 - 回归测试：`apps/web-management/test/access.test.ts`（`pnpm --filter @restaurant/web-management test`）锁定以上口径并做静态断言。
 

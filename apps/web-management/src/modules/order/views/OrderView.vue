@@ -27,7 +27,7 @@ import { orderApi } from '../api/order.api'
 
 const router = useRouter()
 const authStore = useAuthStore()
-/** 售后登记按功能权限码判定（order:adjust:write，与后端 requirePermission 同源，账号例外生效） */
+/** 售后登记按功能权限码判定（order:adjust:write，2026-12-21 收口为超管；与后端同源，账号例外生效） */
 const canManageAdjustment = computed(() => authStore.hasPermission(PAGE_ACCESS_PERMISSION.orderAdjustments))
 
 /** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */

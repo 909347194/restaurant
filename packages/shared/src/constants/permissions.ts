@@ -28,8 +28,9 @@ export const PAGE_ACCESS = {
   reportSales: Object.freeze(
     [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
-  /** 售后调整：资金敏感操作，财务 + 超管；门店管理层只在订单详情只读查看本店记录 */
-  orderAdjustments: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 售后调整：资金敏感操作，2026-12-21 收口为仅超管（财务只读、回归账务核对，不再走管理端售后通道）；
+   *  门店现场售后走收银台通道（pos:cashier:write + pos:refund:write / pos:void:write），不在此矩阵内 */
+  orderAdjustments: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 资金日报：财务 + 超管 + 门店管理层，数据范围仍由 store.scope 控制 */
   fundsDaily: Object.freeze(
     [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],

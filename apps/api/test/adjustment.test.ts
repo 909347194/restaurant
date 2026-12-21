@@ -266,19 +266,35 @@ describe("售后调整：金额与数量约束", () => {
 });
 
 describe("售后调整：权限与数据范围", () => {
-  it("财务可登记与查询；店长可在本店现场登记售后（收银线通道），但列表页与普通员工仍 403，未登录 401", async () => {
+  it("超管可登记与查询；财务已收口只读（售后登记/查询 403）；店长可在本店现场登记售后（收银线通道）；员工 403、未登录 401", async () => {
     const order = await newOrder(storeBId, storeGoodsBId, 1, true);
+    // 管理端售后通道收口为超管
     const created = await adjust(
-      { orderId: order.id, type: "DISCOUNT", amount: 3, reason: "测试财务折扣" },
-      financeToken,
+      { orderId: order.id, type: "DISCOUNT", amount: 3, reason: "测试超管折扣" },
+      superToken,
     );
     expect(created.status).toBe(201);
 
     const list = await request(app)
       .get("/api/v1/order-adjustments?storeId=" + storeBId)
-      .set(auth(financeToken));
+      .set(auth(superToken));
     expect(list.status).toBe(200);
     expect(list.body.data.list.some((a: { id: string }) => a.id === created.body.data.id)).toBe(true);
+
+    // 2026-12-21 收口：财务回归只读账务核对，售后登记与列表查询均 403
+    const financeCreate = await adjust(
+      { orderId: order.id, type: "DISCOUNT", amount: 1, reason: "财务越权测试" },
+      financeToken,
+    );
+    expect(financeCreate.status).toBe(403);
+    const financeList = await request(app)
+      .get("/api/v1/order-adjustments?storeId=" + storeBId)
+      .set(auth(financeToken));
+    expect(financeList.status).toBe(403);
+    const financeSummary = await request(app)
+      .get("/api/v1/order-adjustments/daily-summary?storeId=" + storeBId)
+      .set(auth(financeToken));
+    expect(financeSummary.status).toBe(403);
 
     // 收银线（店长/经理）在本店现场退款：无复核 PIN 被拒，带经理 PIN 复核后可登记
     const managerOrder = await newOrder(storeAId, storeGoodsAId, 1, true);
@@ -311,7 +327,7 @@ describe("售后调整：权限与数据范围", () => {
       managerToken,
     );
     expect(managerCrossStore.status).toBe(403);
-    // 列表页仍是财务/超管门槛（PAGE_ACCESS.orderAdjustments）
+    // 列表页仅超管门槛（PAGE_ACCESS.orderAdjustments）
     const managerList = await request(app).get("/api/v1/order-adjustments").set(auth(managerToken));
     expect(managerList.status).toBe(403);
     const staffCreate = await adjust(
@@ -336,7 +352,7 @@ describe("售后调整：报表净额", () => {
     const order = await newOrder(storeAId, storeGoodsAId, 2, true); // +60
     const created = await adjust(
       { orderId: order.id, type: "REFUND", amount: 20, reason: "测试净额退款" },
-      financeToken,
+      superToken,
     );
     expect(created.status).toBe(201);
 

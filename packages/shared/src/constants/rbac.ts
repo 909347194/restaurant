@@ -174,7 +174,7 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
   //   店长经直接授权持有；普通经理（MANAGER）默认无，改由店长 PIN 复核授权（复核人持本码）。
   // - 退菜：在退款线基础上加前厅管理层（原 pos:floor:write 可退菜），避免堵住前厅现场退菜。
   // - 日结写：与 PAGE_ACCESS.dailySettlement 同口径（超管 + 店长），POS 端独立持有。
-  // 财务在管理端有 ORDER_ADJUST_WRITE，不依赖 POS 资金码；这里不做跨线默认授予。
+  // 售后调整（ORDER_ADJUST_WRITE）2026-12-21 收口为仅超管：财务只读回归账务核对，不再有管理端售后写通道；
   for (const role of [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as RoleCode[]) {
     grant(role, PERMISSIONS.POS_REFUND_WRITE);
     grant(role, PERMISSIONS.POS_DAILY_WRITE);

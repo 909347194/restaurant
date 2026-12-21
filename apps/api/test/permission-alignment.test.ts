@@ -126,7 +126,8 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,
     ]);
-    expect([...PAGE_ACCESS.orderAdjustments]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
+    // 2026-12-21 收口：售后调整仅超管（财务回归只读账务核对，门店现场走收银台通道）
+    expect([...PAGE_ACCESS.orderAdjustments]).toEqual([ROLE_CODES.SUPER_ADMIN]);
     expect([...PAGE_ACCESS.fundsDaily]).toEqual([
       ROLE_CODES.FINANCE,
       ROLE_CODES.SUPER_ADMIN,
