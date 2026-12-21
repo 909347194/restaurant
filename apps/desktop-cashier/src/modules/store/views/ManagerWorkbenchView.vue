@@ -12,6 +12,7 @@ import { desktop } from '@/shared/bridge'
 import { bootstrapManagerDevice, managerDevice, managerHttp } from '../api/manager.adapter'
 import { MANAGER_TABS, visibleManagerTabs, type ManagerTabKey } from '../manager-tabs'
 import ManagerDishView from './ManagerDishView.vue'
+import ManagerPrintView from '@/modules/print/views/ManagerPrintView.vue'
 
 const ready = ref(false)
 const error = ref('')
@@ -109,6 +110,7 @@ onMounted(async () => {
         当前账号没有可用的店长工作台页签，请联系总部确认权限配置。
       </div>
       <ManagerDishView v-else-if="activeTab === 'dish'" :store-id="storeId" :api-client="managerHttp" />
+      <ManagerPrintView v-else-if="activeTab === 'print'" :store-id="storeId" :api-client="managerHttp" />
     </main>
   </div>
 </template>
