@@ -35,7 +35,7 @@ const query = computed(() => ({
   to: toDate.value ? new Date(`${toDate.value}T23:59:59`).toISOString() : undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['cash-shifts', query.value]),
   queryFn: () => cashShiftApi.list(query.value),
   enabled: computed(() => Boolean(storeId.value)),
@@ -95,6 +95,10 @@ function formatTime(iso: string): string {
     <p v-else-if="isPending" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
       加载中…
     </p>
+    <div v-else-if="isError" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-destructive">
+      读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+      <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+    </div>
     <p v-else-if="rows.length === 0" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
       该时间段暂无交班记录
     </p>

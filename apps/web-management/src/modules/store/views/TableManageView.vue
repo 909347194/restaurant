@@ -201,6 +201,10 @@ function copyScanPath(): void {
     <p v-else-if="tablesQuery.isPending.value" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
       加载中…
     </p>
+    <div v-else-if="tablesQuery.isError.value" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-destructive">
+      读取失败：{{ tablesQuery.error.value instanceof Error ? tablesQuery.error.value.message : '请稍后重试' }}
+      <button type="button" class="ml-2 underline" @click="tablesQuery.refetch()">重试</button>
+    </div>
     <p v-else-if="rows.length === 0" class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
       本店暂无桌台档案，点「新增桌台」开始配置
     </p>

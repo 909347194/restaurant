@@ -18,7 +18,7 @@ import {
   type RouteAccessMeta,
 } from "@/router/access";
 import { buildRouteMetaIndex } from "@/router/useCanVisit";
-import { routes } from "@/router/routes";
+import { adminChildrenRoutes, routes } from "@/router/routes";
 import {
   PAGE_ACCESS_PERMISSION,
   PAGE_VISIBILITY,
@@ -170,6 +170,32 @@ describe("静态回归：三套入口同源判定", () => {
     }
   });
 
+  it("超级管理员工作台同样经 useCanVisit 过滤快捷入口与指标卡下钻（四个工作台同一口径）", () => {
+    const text = src("modules/dashboard/views/SuperAdminWorkbench.vue");
+    expect(text).toMatch(/useCanVisit/);
+    expect(text).toMatch(/canVisit\(s\.name\)/);
+    expect(text).not.toMatch(/PAGE_VISIBILITY|PAGE_ACCESS|ROLE_CODES/);
+    for (const f of [
+      "modules/dashboard/views/StoreWorkbench.vue",
+      "modules/dashboard/views/FinanceWorkbench.vue",
+    ]) {
+      expect(src(f), f).toMatch(/MetricCard[^>]*:to="target\(/);
+    }
+  });
+
+  it("界面不直接用 window.confirm / window.alert，确认统一走 ConfirmDialog", () => {
+    for (const rel of [
+      "modules/finance/views/PayrollRosterView.vue",
+      "modules/permission/views/PermissionMatrixView.vue",
+      "modules/store/components/ConsumerSettingsDialog.vue",
+      "modules/announcement/views/AnnouncementView.vue",
+    ]) {
+      const text = src(rel);
+      expect(text, rel).not.toMatch(/window\.confirm|window\.alert|window\.prompt/);
+      expect(text, rel).toMatch(/ConfirmDialog|useConfirm/);
+    }
+  });
+
   it("页面内按钮门槛不再用 hasAnyRole(PAGE_ACCESS.*)，统一按权限码", () => {
     for (const f of [
       "modules/order/views/OrderView.vue",
@@ -268,6 +294,21 @@ describe("路由表元索引：子路由继承父级门槛", () => {
     );
     expect(canAccessRoute(meta, identity({ permissions: [perm], roles: ["STAFF"] }))).toBe(false);
     expect(canAccessRoute(meta, identity({ permissions: [], roles: ["FINANCE"] }))).toBe(false);
+  });
+
+  it("侧边菜单分组：每个页面都声明 group，且分组都在 AdminLayout 的展示顺序里登记（不会被排到末尾）", () => {
+    const layout = src("layouts/AdminLayout.vue");
+    const orderBlock = layout.match(/MENU_GROUP_ORDER = \[([\s\S]*?)\]/);
+    expect(orderBlock, "MENU_GROUP_ORDER").toBeTruthy();
+    const registered = new Set(
+      [...orderBlock![1]!.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1] as string),
+    );
+    for (const r of adminChildrenRoutes) {
+      if ((r.meta as { hidden?: boolean } | undefined)?.hidden) continue;
+      const group = (r.meta as { group?: string } | undefined)?.group;
+      expect(group, String(r.name)).toBeTruthy();
+      expect(registered.has(group!), `${String(r.name)} → ${group}`).toBe(true);
+    }
   });
 
   it("工作台快捷入口引用的路由名都在路由表中", () => {

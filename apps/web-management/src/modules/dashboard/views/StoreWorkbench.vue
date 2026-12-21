@@ -21,7 +21,7 @@ const canVisit = useCanVisit()
 const today = todayISO()
 const last30 = lastNDaysISO(30)
 
-const { data: todayReport } = useQuery({
+const { data: todayReport, isError: todayError } = useQuery({
   queryKey: ['dashboard-store-today', today],
   queryFn: () => reportApi.sales({ startDate: today, endDate: today, granularity: 'DAY' }),
 })
@@ -47,6 +47,8 @@ const ALL_SHORTCUTS: Shortcut[] = [
   { name: 'print-tasks', title: '打印任务', desc: '异常确认与补打审批' },
 ]
 const shortcuts = computed<Shortcut[]>(() => ALL_SHORTCUTS.filter((s) => canVisit(s.name)))
+/** 指标卡下钻同样按准入过滤：无权限的目标不跳转（避免点进 403） */
+const target = (name: string) => (canVisit(name) ? name : undefined)
 </script>
 
 <template>
@@ -56,10 +58,17 @@ const shortcuts = computed<Shortcut[]>(() => ALL_SHORTCUTS.filter((s) => canVisi
       <p class="text-xs text-muted-foreground">本店经营快照 · 数据范围自动限定本店</p>
     </div>
 
+    <p
+      v-if="todayError"
+      class="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+    >
+      今日经营数据加载失败，下方「今日营业额 / 今日订单 / 今日客单价」可能不是最新值，请稍后刷新重试。
+    </p>
+
     <div class="grid gap-3 md:grid-cols-4">
-      <MetricCard label="今日营业额" :value="money(todayReport?.summary.totalAmount ?? 0)" to="report-sales" />
-      <MetricCard label="今日订单" :value="num(todayReport?.summary.orderCount ?? 0)" to="orders" />
-      <MetricCard label="今日客单价" :value="money(todayReport?.summary.averageOrderAmount ?? 0)" to="report-sales" />
+      <MetricCard label="今日营业额" :value="money(todayReport?.summary.totalAmount ?? 0)" :to="target('report-sales')" />
+      <MetricCard label="今日订单" :value="num(todayReport?.summary.orderCount ?? 0)" :to="target('orders')" />
+      <MetricCard label="今日客单价" :value="money(todayReport?.summary.averageOrderAmount ?? 0)" :to="target('report-sales')" />
       <MetricCard
         label="本店营业状态"
         :value="hasBusinessToday ? '营业中' : '暂无数据'"

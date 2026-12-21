@@ -35,7 +35,7 @@ const params = computed(() => ({
   pageSize: 20,
   storeId: storeId.value || undefined,
 }))
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['print-printers', params.value]),
   queryFn: () => printApi.printers(params.value),
 })
@@ -161,6 +161,12 @@ async function toggleStatus(row: PrintPrinter): Promise<void> {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="7" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无打印设备，点「新增设备」配置门店打印机</td>
           </tr>

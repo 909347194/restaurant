@@ -18,6 +18,7 @@ import {
   type OperationLogActionType,
   type WriteSource,
 } from '@restaurant/shared'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { storeApi } from '@/modules/store/api/store.api'
 import { operationLogApi } from '../api/operation-log.api'
 
@@ -114,17 +115,6 @@ function describeAnnouncementChange(
     if (revokedBy) parts.push(`撤回人 ${revokedBy}${revokedAt ? `（${revokedAt}）` : ''}`)
   }
   return parts.join(' ｜ ')
-}
-
-/** 来源端徽标配色：人工端（网页/桌面/App）用中性色区分，系统自动用灰色，历史未标注用虚线 */
-function sourceClass(source: WriteSource): string {
-  switch (source) {
-    case 'desktop-workbench': return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
-    case 'mobile-app': return 'border-sky-500/40 bg-sky-500/10 text-sky-700'
-    case 'web': return 'border-indigo-500/40 bg-indigo-500/10 text-indigo-700'
-    case 'system': return 'border bg-muted text-muted-foreground'
-    default: return 'border border-dashed text-muted-foreground'
-  }
 }
 
 function actionClass(action: OperationLogActionType): string {
@@ -232,9 +222,7 @@ function resetFilters(): void {
             <td class="max-w-48 px-3 py-2 text-xs text-muted-foreground">{{ log.reason ?? '—' }}</td>
             <td class="whitespace-nowrap px-3 py-2 text-xs">{{ log.operatorName }}</td>
             <td class="whitespace-nowrap px-3 py-2">
-              <span class="rounded border px-1.5 py-0.5 text-xs" :class="sourceClass(log.source)">
-                {{ WRITE_SOURCE_LABELS[log.source] ?? log.source }}
-              </span>
+              <WriteSourceBadge :source="log.source" />
             </td>
             <td class="whitespace-nowrap px-3 py-2 text-xs">{{ storeName(log.storeId) }}</td>
           </tr>

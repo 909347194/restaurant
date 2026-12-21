@@ -43,6 +43,7 @@ import {
   TableHeader,
   TableRow,
 } from "@restaurant/ui";
+import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import { permissionApi } from "../api/permission.api";
 import { employeeApi } from "../../employee/api/employee.api";
 import { storeApi } from "../../store/api/store.api";
@@ -158,10 +159,47 @@ async function saveInherits(): Promise<void> {
   }
 }
 
+// ---------- 统一二次确认（ConfirmDialog：危险操作高亮 + loading 防连点，不用浏览器原生确认框） ----------
+interface PendingConfirm {
+  title: string;
+  description: string;
+  confirmText: string;
+  danger: boolean;
+  run: () => Promise<void>;
+}
+const pendingConfirm = ref<PendingConfirm | null>(null);
+const confirmOpen = computed({
+  get: () => pendingConfirm.value !== null,
+  set: (v: boolean) => {
+    if (!v) pendingConfirm.value = null;
+  },
+});
+const confirmLoading = ref(false);
+async function runPendingConfirm(): Promise<void> {
+  const pending = pendingConfirm.value;
+  if (!pending || confirmLoading.value) return;
+  confirmLoading.value = true;
+  try {
+    await pending.run();
+    pendingConfirm.value = null;
+  } finally {
+    confirmLoading.value = false;
+  }
+}
+
 // ---------- 恢复默认 ----------
 const resetting = ref(false);
-async function resetToDefault(): Promise<void> {
-  if (!window.confirm("将把全部角色的直接授权与继承关系重置为系统默认矩阵，确定继续？")) return;
+function resetToDefault(): void {
+  pendingConfirm.value = {
+    title: "恢复默认权限配置",
+    description:
+      "将把全部角色的直接授权与继承关系重置为系统默认矩阵，已做的自定义授权与账号级例外配置的参照关系会失效。确定继续？",
+    confirmText: "恢复默认",
+    danger: true,
+    run: doResetToDefault,
+  };
+}
+async function doResetToDefault(): Promise<void> {
   resetting.value = true;
   try {
     await permissionApi.reset();
@@ -186,10 +224,17 @@ function permissionLabel(code: string): string {
   return PERMISSION_LABELS[code as PermissionCode] ?? code;
 }
 
-/** 清除某账号的例外：覆盖式写空数组，回到「完全按角色」口径 */
-async function clearOverride(row: EmployeePermissionException): Promise<void> {
-  if (!window.confirm(`清除「${row.name}」的账号权限例外？清除后该账号将完全按角色权限生效。`))
-    return;
+/** 清除某账号的例外：覆盖式写空数组，回到「完全按角色」口径（先二次确认） */
+function clearOverride(row: EmployeePermissionException): void {
+  pendingConfirm.value = {
+    title: "清除账号权限例外",
+    description: `清除「${row.name}」的账号权限例外？清除后该账号将完全按角色权限生效。`,
+    confirmText: "确认清除",
+    danger: true,
+    run: () => doClearOverride(row),
+  };
+}
+async function doClearOverride(row: EmployeePermissionException): Promise<void> {
   clearingOverrideId.value = row.id;
   try {
     await employeeApi.setPermissions(row.id, { grants: [], revokes: [] });
@@ -737,5 +782,15 @@ function togglePreviewStore(id: string) {
         </div>
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      v-model:open="confirmOpen"
+      :title="pendingConfirm?.title ?? ''"
+      :description="pendingConfirm?.description ?? ''"
+      :confirm-text="pendingConfirm?.confirmText ?? '确认'"
+      :danger="pendingConfirm?.danger ?? false"
+      :loading="confirmLoading"
+      @confirm="runPendingConfirm"
+    />
   </section>
 </template>

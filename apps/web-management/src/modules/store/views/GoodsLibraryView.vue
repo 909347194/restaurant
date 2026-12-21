@@ -212,7 +212,7 @@ async function submitScope() {
     <div class="flex items-center justify-end gap-3 text-xs text-muted-foreground">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
       <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">上一页</button>
-      <button class="rounded border px-2 py-1" @click="page += 1">下一页</button>
+      <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page * 20 >= total" @click="page += 1">下一页</button>
     </div>
 
     <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">

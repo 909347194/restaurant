@@ -46,6 +46,11 @@ function resolveRedirect(): string | null {
   return null
 }
 
+/** 非强制改密（从顶栏「修改密码」主动进入）允许不修改直接返回；强制改密（首次登录/被重置）不提供返回 */
+function onCancel(): void {
+  void router.replace(resolveRedirect() ?? { name: 'dashboard' })
+}
+
 const onSubmit = handleSubmit(async (values) => {
   errorMessage.value = ''
   try {
@@ -95,6 +100,14 @@ const onSubmit = handleSubmit(async (values) => {
         class="h-9 rounded-md bg-primary text-sm text-primary-foreground disabled:opacity-60"
       >
         {{ isSubmitting ? '提交中…' : '确认修改' }}
+      </button>
+      <button
+        v-if="!authStore.user?.mustChangePassword"
+        type="button"
+        class="h-9 rounded-md border text-sm hover:bg-muted"
+        @click="onCancel"
+      >
+        取消并返回
       </button>
     </form>
   </section>

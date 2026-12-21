@@ -38,7 +38,7 @@ const params = computed(() => ({
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['purchases', params.value]),
   queryFn: () => stockApi.purchases(params.value),
 })
@@ -57,13 +57,15 @@ async function invalidate(): Promise<void> {
 // ---------- 核对入库（统一 ConfirmDialog） ----------
 const approveTarget = ref<PurchaseOrder | null>(null)
 const approveOpen = ref(false)
+const approving = ref(false)
 function askApprove(row: PurchaseOrder): void {
   approveTarget.value = row
   approveOpen.value = true
 }
 async function doApprove(): Promise<void> {
   const target = approveTarget.value
-  if (!target) return
+  if (!target || approving.value) return
+  approving.value = true
   try {
     await stockApi.approvePurchase(target.id)
     await invalidate()
@@ -71,6 +73,8 @@ async function doApprove(): Promise<void> {
     approveOpen.value = false
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '核对失败')
+  } finally {
+    approving.value = false
   }
 }
 
@@ -130,6 +134,12 @@ async function openDetail(row: PurchaseOrder): Promise<void> {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="8" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="8" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0"><td colspan="8" class="px-3 py-8 text-center text-muted-foreground">暂无采购单</td></tr>
           <tr v-for="row in rows" :key="row.id" class="border-b last:border-b-0">
             <td class="px-3 py-2 font-mono text-xs">{{ row.orderNo }}</td>
@@ -207,6 +217,7 @@ async function openDetail(row: PurchaseOrder): Promise<void> {
       title="核对入库"
       :description="`确认核对入库？单据 ${approveTarget?.orderNo ?? ''} 将写入库存并按移动加权平均更新成本。`"
       confirm-text="确认入库"
+      :loading="approving"
       @confirm="doApprove"
     />
   </section>

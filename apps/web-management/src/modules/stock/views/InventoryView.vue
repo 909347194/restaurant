@@ -41,7 +41,7 @@ const params = computed(() => ({
   keyword: keyword.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['inventories', params.value]),
   queryFn: () => stockApi.inventories(params.value),
 })
@@ -162,6 +162,12 @@ function openMovements(row: Inventory): void {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无库存数据，采购审核入库后自动生成</td>
           </tr>

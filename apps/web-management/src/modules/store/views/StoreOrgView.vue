@@ -25,11 +25,12 @@ import { storeApi } from "../api/store.api";
 import StoreLocationPicker from "../components/StoreLocationPicker.vue";
 
 const queryClient = useQueryClient();
+const errorText = (err: unknown) => (err instanceof Error ? err.message : "请稍后重试");
 const { data: orgUnits, isPending: orgPending } = useQuery({
   queryKey: ["org-units"],
   queryFn: () => storeApi.orgUnits(),
 });
-const { data: stores, isPending: storePending } = useQuery({
+const { data: stores, isPending: storePending, isError: storesLoadError, refetch: refetchStores } = useQuery({
   queryKey: ["stores"],
   queryFn: () => storeApi.stores(),
 });
@@ -445,6 +446,12 @@ async function updateTiming(store: Store, timing: KitchenPrintTiming): Promise<v
             <tbody>
               <tr v-if="storePending">
                 <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+              </tr>
+              <tr v-else-if="storesLoadError">
+                <td colspan="8" class="px-3 py-8 text-center text-destructive">
+                  读取失败：{{ errorText(storesLoadError) }}
+                  <button type="button" class="ml-2 underline" @click="refetchStores()">重试</button>
+                </td>
               </tr>
               <tr v-else-if="filteredStores.length === 0">
                 <td colspan="8" class="px-3 py-8 text-center text-muted-foreground">

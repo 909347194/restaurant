@@ -45,7 +45,7 @@ const page = ref(1)
 const pageSize = 20
 // 筛选变更回到第一页，避免停留在越界页导致空列表
 watch([storeId, keyword, statusFilter], () => { page.value = 1 })
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['store-goods', storeId.value, keyword.value, statusFilter.value, page.value]),
   queryFn: () => storeId.value
     ? storeApi.storeGoods(storeId.value, {
@@ -234,6 +234,12 @@ function restoreOnSale(sd: StoreGoods) {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
               {{ canManageMenu ? '本店暂无菜品，点击右上角上架' : '本店暂无菜品，请联系店长或总部从品牌库上架' }}

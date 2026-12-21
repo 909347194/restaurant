@@ -35,7 +35,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/employee/views/EmployeeListView.vue"),
     meta: {
       title: "员工管理",
-      group: "人员管理",
+      group: "组织与人员",
       roles: [...PAGE_ACCESS.employees],
       permissions: PAGE_ACCESS_PERMISSION.employees,
     },
@@ -49,7 +49,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/announcement/views/AnnouncementView.vue"),
     meta: {
       title: "公告管理",
-      group: "人员管理",
+      group: "公告与审计",
       permissions: PERMISSIONS.ANNOUNCEMENT_PUBLISH,
       roleDomain: ROLE_DOMAINS.HQ,
     },
@@ -58,31 +58,31 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: "permissions",
     name: "permission-matrix",
     component: () => import("@/modules/permission/views/PermissionMatrixView.vue"),
-    meta: { title: "权限矩阵", group: "人员管理", roles: [...PAGE_VISIBILITY.permissions] },
+    meta: { title: "权限矩阵", group: "组织与人员", roles: [...PAGE_VISIBILITY.permissions] },
   },
   {
     path: "store/org",
     name: "store-org",
     component: () => import("@/modules/store/views/StoreOrgView.vue"),
-    meta: { title: "组织与门店", group: "资源管理", roles: [...PAGE_VISIBILITY.storeOrg] },
+    meta: { title: "组织与门店", group: "组织与人员", roles: [...PAGE_VISIBILITY.storeOrg] },
   },
   {
     path: "store/consumer-brand",
     name: "store-consumer-brand",
     component: () => import("@/modules/store/views/ConsumerBrandView.vue"),
-    meta: { title: "门店风格与品牌", group: "资源管理", roles: [...PAGE_VISIBILITY.consumerBrand] },
+    meta: { title: "门店风格与品牌", group: "门店运营", roles: [...PAGE_VISIBILITY.consumerBrand] },
   },
   {
     path: "store/categories",
     name: "store-categories",
     component: () => import("@/modules/store/views/CategoryView.vue"),
-    meta: { title: "商品分类", group: "资源管理", roles: [...PAGE_VISIBILITY.storeCategories] },
+    meta: { title: "商品分类", group: "商品与库存", roles: [...PAGE_VISIBILITY.storeCategories] },
   },
   {
     path: "store/goods",
     name: "store-goods",
     component: () => import("@/modules/store/views/GoodsLibraryView.vue"),
-    meta: { title: "品牌商品库", group: "资源管理", roles: [...PAGE_VISIBILITY.storeGoods] },
+    meta: { title: "品牌商品库", group: "商品与库存", roles: [...PAGE_VISIBILITY.storeGoods] },
   },
   {
     path: "store/menu",
@@ -90,7 +90,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/store/views/StoreMenuView.vue"),
     meta: {
       title: "门店菜品",
-      group: "资源管理",
+      group: "门店运营",
       roles: [...PAGE_VISIBILITY.storeMenu],
       requireStore: true,
     },
@@ -101,7 +101,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/store/views/TableManageView.vue"),
     meta: {
       title: "桌台管理",
-      group: "资源管理",
+      group: "门店运营",
       roles: [...PAGE_VISIBILITY.diningTables],
       requireStore: true,
     },
@@ -110,7 +110,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     path: "stock/inventories",
     name: "stock-inventories",
     component: () => import("@/modules/stock/views/InventoryView.vue"),
-    meta: { title: "库存台账", group: "资源管理", roles: [...PAGE_VISIBILITY.stockInventories] },
+    meta: { title: "库存台账", group: "商品与库存", roles: [...PAGE_VISIBILITY.stockInventories] },
   },
   {
     path: "stock/purchases",
@@ -118,7 +118,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/stock/views/PurchaseView.vue"),
     meta: {
       title: "采购入库",
-      group: "资源管理",
+      group: "商品与库存",
       roles: [...PAGE_ACCESS.stockPurchasesRead],
       permissions: PAGE_ACCESS_PERMISSION.stockPurchasesRead,
     },
@@ -130,7 +130,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/stock/views/InventoryCountView.vue"),
     meta: {
       title: "盘点核对",
-      group: "资源管理",
+      group: "商品与库存",
       roles: [...PAGE_ACCESS.stockAdjust],
       permissions: PAGE_ACCESS_PERMISSION.stockAdjust,
     },
@@ -141,7 +141,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/print/views/PrintersView.vue"),
     meta: {
       title: "打印设备",
-      group: "资源管理",
+      group: "门店运营",
       roles: [...PAGE_ACCESS.printManagement],
       permissions: PAGE_ACCESS_PERMISSION.printManagement,
     },
@@ -152,7 +152,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/print/views/PrintTasksView.vue"),
     meta: {
       title: "打印任务",
-      group: "资源管理",
+      group: "门店运营",
       roles: [...PAGE_ACCESS.printManagement],
       permissions: PAGE_ACCESS_PERMISSION.printManagement,
     },
@@ -163,7 +163,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/order/views/OrderView.vue"),
     meta: {
       title: "订单管理",
-      group: "资金管理",
+      group: "门店运营",
       roles: [...PAGE_VISIBILITY.orders],
     },
   },
@@ -173,7 +173,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/settlement/views/SettlementsView.vue"),
     meta: {
       title: "日结单",
-      group: "资金管理",
+      group: "财务与薪资",
       roles: [...PAGE_ACCESS.dailySettlementRead],
       permissions: PAGE_ACCESS_PERMISSION.dailySettlementRead,
     },
@@ -185,7 +185,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     // 交班记录只读：与后端 GET /cash-shifts 同源引用 POS_ACCESS.shiftRead（店长/经理/财务/超管）
     meta: {
       title: "交班记录",
-      group: "资金管理",
+      group: "财务与薪资",
       roles: [...POS_ACCESS.shiftRead],
       permissions: POS_ACCESS_PERMISSION.shiftRead,
       // 交班记录按单店查询：顶栏「当前门店」选择器不提供「全部门店」
@@ -198,7 +198,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/finance/views/PayrollView.vue"),
     meta: {
       title: "薪资核算",
-      group: "资金管理",
+      group: "财务与薪资",
       roles: [...PAGE_ACCESS.financePayroll],
       permissions: PAGE_ACCESS_PERMISSION.financePayroll,
     },
@@ -210,7 +210,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     // 发薪名册：与后端 GET /employees/payroll-roster 同源（payroll:read → 财务/超管）
     meta: {
       title: "发薪名册",
-      group: "资金管理",
+      group: "财务与薪资",
       roles: [...PAGE_ACCESS.financePayroll],
       permissions: PAGE_ACCESS_PERMISSION.financePayroll,
     },
@@ -221,7 +221,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/operation-log/views/OperationLogView.vue"),
     meta: {
       title: "操作日志",
-      group: "资金管理",
+      group: "公告与审计",
       roles: [...PAGE_VISIBILITY.operationLogs],
     },
   },
@@ -231,7 +231,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/finance/views/AdjustmentView.vue"),
     meta: {
       title: "售后调整",
-      group: "资金管理",
+      group: "财务与薪资",
       roles: [...PAGE_ACCESS.orderAdjustments],
       permissions: PAGE_ACCESS_PERMISSION.orderAdjustments,
     },

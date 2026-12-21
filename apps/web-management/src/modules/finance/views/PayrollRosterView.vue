@@ -9,7 +9,7 @@
  * - 点「显示完整信息」需二次确认，切回明文，离开页面不持久化；
  * - 导出 Excel 含完整明文，导出前再次确认并提示妥善保管。
  */
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import {
   maskBankCardNo,
@@ -19,6 +19,7 @@ import {
   maskWechat,
   type PayrollRosterItem,
 } from "@restaurant/shared";
+import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import { exportExcel } from "@/shared/utils/export-excel";
 import { storeApi } from "@/modules/store/api/store.api";
 import { employeeApi } from "@/modules/employee/api/employee.api";
@@ -73,23 +74,52 @@ function plain(value: string | null | undefined): string {
   return reveal.value ? value : "••••••（已隐藏）";
 }
 
+/** 过滤条件（门店/关键字）一变就回到打码态：避免切换查询后明文泄露到另一批员工 */
+watch(params, () => {
+  reveal.value = false;
+});
+
+/** 隐私二次确认：走统一 ConfirmDialog（danger 高亮 + 键盘可达），不弹出浏览器原生确认框 */
+type PrivacyConfirm = "reveal" | "export";
+const pendingConfirm = ref<PrivacyConfirm | null>(null);
+const confirmOpen = computed({
+  get: () => pendingConfirm.value !== null,
+  set: (v: boolean) => {
+    if (!v) pendingConfirm.value = null;
+  },
+});
+const confirmTitle = computed(() =>
+  pendingConfirm.value === "reveal" ? "显示完整隐私信息" : "导出含隐私信息的 Excel",
+);
+const confirmDescription = computed(() => {
+  if (pendingConfirm.value === "reveal") {
+    return "即将显示员工完整隐私信息（手机号、微信、邮箱、身份证号、住址、银行卡号）。请确认当前屏幕无人旁观，且信息仅用于发薪核对。";
+  }
+  return `导出的 Excel 将包含 ${rows.value.length} 名员工的完整隐私信息（含手机号、身份证号、银行卡号、住址等明文）。请妥善保管，仅用于发薪，切勿转发。确认导出？`;
+});
+const confirmText = computed(() => (pendingConfirm.value === "reveal" ? "确认显示" : "确认导出"));
+
 function toggleReveal() {
   if (reveal.value) {
     reveal.value = false;
     return;
   }
-  const ok = window.confirm(
-    "即将显示员工完整隐私信息（手机号、微信、邮箱、身份证号、住址、银行卡号）。\n请确认当前屏幕无人旁观，且信息仅用于发薪核对。",
-  );
-  if (ok) reveal.value = true;
+  pendingConfirm.value = "reveal";
 }
 
-async function onExport() {
+function onExport() {
   if (rows.value.length === 0) return;
-  const ok = window.confirm(
-    `导出的 Excel 将包含 ${rows.value.length} 名员工的完整隐私信息（含手机号、身份证号、银行卡号、住址等明文）。\n请妥善保管，仅用于发薪，切勿转发。确认导出？`,
-  );
-  if (!ok) return;
+  pendingConfirm.value = "export";
+}
+
+function onConfirm() {
+  const action = pendingConfirm.value;
+  pendingConfirm.value = null;
+  if (action === "reveal") reveal.value = true;
+  else if (action === "export") void doExport();
+}
+
+async function doExport() {
   await exportExcel(`发薪名册_${new Date().toISOString().slice(0, 10)}.xlsx`, [
     {
       name: "发薪名册",
@@ -251,5 +281,14 @@ async function onExport() {
         </tbody>
       </table>
     </div>
+
+    <ConfirmDialog
+      v-model:open="confirmOpen"
+      :title="confirmTitle"
+      :description="confirmDescription"
+      :confirm-text="confirmText"
+      danger
+      @confirm="onConfirm"
+    />
   </section>
 </template>

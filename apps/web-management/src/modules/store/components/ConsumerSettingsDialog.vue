@@ -21,6 +21,7 @@ import {
   type Store,
   type StoreConsumerSettings,
 } from '@restaurant/shared'
+import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 import { storeApi } from '../api/store.api'
 
 const props = defineProps<{
@@ -194,12 +195,28 @@ function formatTime(iso: string): string {
   return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-async function rollback(rev: ConsumerSettingsRevision): Promise<void> {
+/** 回滚是「立即发布」的写操作：先弹确认框（danger 高亮 + loading 防连点），确认后才调接口 */
+const pendingRollback = ref<ConsumerSettingsRevision | null>(null)
+const rollbackOpen = computed({
+  get: () => pendingRollback.value !== null,
+  set: (v: boolean) => {
+    if (!v) pendingRollback.value = null
+  },
+})
+const rollbackDescription = computed(() => {
+  const rev = pendingRollback.value
   const target = props.store
-  if (!target || rollingBackId.value) return
-  if (!window.confirm(`确认将「${target.name}」的顾客端配置回滚到 v${rev.version}？回滚会作为一个新版本立即发布并生效。`)) {
-    return
-  }
+  if (!rev || !target) return ''
+  return `确认将「${target.name}」的顾客端配置回滚到 v${rev.version}？回滚会作为一个新版本立即发布并生效。`
+})
+function rollback(rev: ConsumerSettingsRevision): void {
+  if (!props.store || rollingBackId.value) return
+  pendingRollback.value = rev
+}
+async function confirmRollback(): Promise<void> {
+  const rev = pendingRollback.value
+  const target = props.store
+  if (!rev || !target || rollingBackId.value) return
   rollingBackId.value = rev.id
   try {
     const settings = await storeApi.rollbackConsumerSettings(target.id, { revisionId: rev.id })
@@ -209,6 +226,7 @@ async function rollback(rev: ConsumerSettingsRevision): Promise<void> {
       queryClient.invalidateQueries({ queryKey: ['consumer-settings-overview'] }),
     ])
     toast.success(`已回滚并发布 v${rev.version} 的配置`)
+    pendingRollback.value = null
     emit('saved')
     tab.value = 'config'
   } catch {
@@ -432,5 +450,15 @@ async function rollback(rev: ConsumerSettingsRevision): Promise<void> {
         </div>
       </div>
     </form>
+
+    <ConfirmDialog
+      v-model:open="rollbackOpen"
+      title="回滚并发布配置"
+      :description="rollbackDescription"
+      confirm-text="确认回滚"
+      danger
+      :loading="rollingBackId !== null"
+      @confirm="confirmRollback"
+    />
   </div>
 </template>

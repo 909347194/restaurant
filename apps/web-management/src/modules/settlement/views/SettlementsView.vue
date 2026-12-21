@@ -2,7 +2,7 @@
 /**
  * 日结单（店外管理端）：按门店 × 北京自然日查看日结状态、锁定/反结与审计。
  * 边界：只做店外锁定/反结与审计，不产生收银动作；开班/结班/交接归 desktop 店内端。
- * 反结是资金闸门危险操作：必填原因 + ConfirmDialog 危险高亮。
+ * 反结是资金闸门危险操作：必填原因 + 危险按钮二次确认（表单即确认步骤，不再叠加一层确认框）。
  */
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -48,7 +48,7 @@ const params = computed<Partial<ListSettlementsQuery>>(() => ({
   to: filterTo.value || undefined,
 }))
 
-const { data, isPending } = useQuery({
+const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['settlements', params.value]),
   queryFn: () => settlementApi.list(params.value),
   refetchInterval: 30_000,
@@ -132,8 +132,8 @@ async function doUnlock(): Promise<void> {
 <template>
   <section class="space-y-4">
     <div>
-      <h1 class="text-xl font-semibold">日结单</h1>
-      <p class="mt-1 text-sm text-muted-foreground">{{ SETTLEMENT_SCOPE_NOTE }}</p>
+      <h2 class="text-lg font-semibold">日结单</h2>
+      <p class="mt-1 text-xs text-muted-foreground">{{ SETTLEMENT_SCOPE_NOTE }}</p>
     </div>
 
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
@@ -181,6 +181,12 @@ async function doUnlock(): Promise<void> {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无日结单</td></tr>
           <tr v-for="row in rows" :key="row.id" class="border-b last:border-0">
             <td class="px-3 py-2 font-medium">{{ row.bizDate }}</td>

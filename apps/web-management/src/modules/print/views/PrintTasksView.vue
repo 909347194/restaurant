@@ -39,7 +39,7 @@ const params = computed<Partial<ListPrintTasksQuery>>(() => ({
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['print-tasks', params.value]),
   queryFn: () => printApi.tasks(params.value),
   refetchInterval: 15_000,
@@ -190,6 +190,12 @@ function canReprint(row: PrintTask): boolean {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="7" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无打印任务</td>
           </tr>
