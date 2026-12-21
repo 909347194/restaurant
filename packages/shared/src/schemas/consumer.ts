@@ -141,6 +141,11 @@ export type ConsumerSessionSettings = z.infer<typeof consumerSessionSettingsSche
 
 export const consumerOrderItemSchema = z.object({
   id: z.string(),
+  /** 下单时的门店商品 ID（用于「本桌已点 → 再来一份」匹配当前菜单） */
+  storeGoodsId: z.string().nullable(),
+  /** 下单时的规格 / 选项 ID 快照（用于复点预选；选项文案可能改名，ID 才是稳定键） */
+  skuId: z.string().nullable(),
+  optionIds: z.array(z.string()),
   goodsName: z.string(),
   skuName: z.string().nullable(),
   optionNames: z.array(z.string()),

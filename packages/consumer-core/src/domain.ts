@@ -303,3 +303,67 @@ export function sessionOrderBlockReason(
   }
   return "";
 }
+
+/** 「本桌已点」聚合行：跨多轮加菜按「菜品 + 规格 + 选项 + 备注」合并，保留首次点单的先后顺序 */
+export interface ConsumerOrderedDish {
+  key: string;
+  storeGoodsId: string | null;
+  name: string;
+  skuId: string | null;
+  skuName: string | null;
+  optionIds: string[];
+  optionNames: string[];
+  remark: string | null;
+  /** 未取消订单的有效数量合计（退菜/划菜已扣减） */
+  quantity: number;
+  /** 有效金额合计 */
+  amount: number;
+}
+
+/**
+ * 用餐中「本桌已点」列表（H5 与小程序订单页共用）：
+ * - 只看未取消订单的有效行（effectiveQuantity > 0；整行已退的不展示）；
+ * - 同桌多轮加菜点同一道菜合并成一行，数量与金额累加，便于「再来一份」复点；
+ * - 有规格/选项/备注差异的分开展示，复点时可原样带入，避免点错口味。
+ */
+export function aggregateOrderedDishes(orders: readonly ConsumerOrder[]): ConsumerOrderedDish[] {
+  const rows = new Map<string, ConsumerOrderedDish>();
+  for (const order of orders) {
+    if (order.status === "CANCELLED") continue;
+    for (const item of order.items) {
+      if (item.effectiveQuantity <= 0) continue;
+      const optionIds = item.optionIds ?? [];
+      const numeric = [...optionIds].sort();
+      const key = [
+        item.storeGoodsId ?? item.goodsName,
+        item.skuId ?? item.skuName ?? "",
+        optionIds.length > 0 ? numeric.join(",") : item.optionNames.join(","),
+        item.remark ?? "",
+      ].join("|");
+      const existing = rows.get(key);
+      if (existing) {
+        existing.quantity += item.effectiveQuantity;
+        existing.amount = Math.round((existing.amount + item.effectiveAmount + Number.EPSILON) * 100) / 100;
+      } else {
+        rows.set(key, {
+          key,
+          storeGoodsId: item.storeGoodsId ?? null,
+          name: item.goodsName,
+          skuId: item.skuId ?? null,
+          skuName: item.skuName,
+          optionIds: [...optionIds],
+          optionNames: [...item.optionNames],
+          remark: item.remark,
+          quantity: item.effectiveQuantity,
+          amount: item.effectiveAmount,
+        });
+      }
+    }
+  }
+  return [...rows.values()];
+}
+
+/** 已点菜品总份数（有效数量合计）：菜单页「已点 N 份」摘要条与底部购物车共用 */
+export function orderedDishQuantity(dishes: readonly ConsumerOrderedDish[]): number {
+  return dishes.reduce((sum, dish) => sum + dish.quantity, 0);
+}

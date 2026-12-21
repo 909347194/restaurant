@@ -2,7 +2,8 @@
 
 /* ========== 移动端设计令牌：纸本食单（暖纸 · 墨色 · 克制的黄铜） ========== */
 :root {
-  --consumer-header-height: 98px;
+  /* 菜单页单行吸顶栏高度（JS 测高前的首帧初值，实际由 SessionLayout ResizeObserver 写回） */
+  --consumer-header-height: 52px;
   --font-serif: 'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'STSong',
     'SimSun', serif;
   --font-sans: 'Noto Sans SC', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'PingFang SC',

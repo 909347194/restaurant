@@ -735,7 +735,7 @@ export function TableDetailSheet({
                 <View className="mt-2.5 flex-row items-center justify-center gap-1">
                   <Icon as={Clock} size={11} className="text-muted-foreground" />
                   <Text className="text-muted-foreground text-[11px]">
-                    代客加菜 / 点单走底部「点单」Tab（员工入口方案设计中）
+                    加菜 / 代客点单：底部「点单」Tab → 堂食点单 → 选这桌
                   </Text>
                 </View>
               </View>

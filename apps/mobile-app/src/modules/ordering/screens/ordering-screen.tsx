@@ -1,17 +1,22 @@
 import { useCallback, useState } from "react";
 import { BackHandler, Pressable, ScrollView, View } from "react-native";
-import { useFocusEffect } from "expo-router";
-import { ChevronRight, Package, ScanLine, ShieldCheck, UtensilsCrossed } from "lucide-react-native";
+import { router, useFocusEffect } from "expo-router";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Package,
+  ScanLine,
+  ShieldCheck,
+  UtensilsCrossed,
+} from "lucide-react-native";
 import type { TableSessionEntryTicket } from "@restaurant/shared";
 
-import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { env } from "@/src/core/config/env";
 import { useHideTabBar } from "@/src/core/navigation/tab-bar-visibility";
 import { Screen } from "@/src/core/ui/screen";
-import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { useStoreName } from "@/src/modules/profile/api";
 import { DineInSheet } from "../components/dine-in-sheet";
 import { OrderingWebView } from "../components/ordering-webview";
@@ -52,6 +57,63 @@ const ENTRY_CARDS: readonly {
     icon: Package,
   },
 ];
+
+/**
+ * 点单子流程的紧凑单行顶栏（选桌 / 打包外带 / WebView 点单页共用）：
+ * 替代原来「22px 大标题 + 13px 副标题 + 两个文字按钮」的两行 ScreenHeader——
+ * 一行放下 [返回圆钮] 标题 · 副标题(小字同行) [扫码圆钮]，把高度让给 WebView 里的顾客点单界面。
+ */
+function OrderingTopBar({
+  title,
+  meta,
+  onBack,
+  onScan,
+  scanLabel = "扫码",
+}: {
+  title: string;
+  meta?: string;
+  onBack: () => void;
+  onScan?: () => void;
+  scanLabel?: string;
+}) {
+  return (
+    <View className="flex-row items-center gap-2 px-4 pb-1.5 pt-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="返回"
+        hitSlop={10}
+        onPress={onBack}
+        className="border-border bg-card active:bg-accent h-9 w-9 items-center justify-center rounded-full border"
+      >
+        <Icon as={ChevronLeft} size={19} className="text-foreground" />
+      </Pressable>
+      <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+        <Text
+          className="text-foreground shrink text-[17px] font-bold tracking-tight"
+          numberOfLines={1}
+        >
+          {title}
+        </Text>
+        {meta ? (
+          <Text className="text-muted-foreground flex-1 text-[12px]" numberOfLines={1}>
+            {meta}
+          </Text>
+        ) : null}
+      </View>
+      {onScan ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={scanLabel}
+          hitSlop={10}
+          onPress={onScan}
+          className="border-border bg-card active:bg-accent h-9 w-9 items-center justify-center rounded-full border"
+        >
+          <Icon as={ScanLine} size={17} className="text-foreground" />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
 
 /**
  * 点单 Tab：员工代客点单入口（所属门店默认就是当前员工所在门店）。
@@ -99,6 +161,16 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
       return () => subscription.remove();
     }, [embedded, stage.kind]),
   );
+
+  /** 顶栏返回：Tab 页回点单首屏；栈页（工作台进入）回上一页，退无可退回首页 */
+  const backToEntry = useCallback(() => {
+    if (embedded) {
+      setStage({ kind: "idle" });
+      return;
+    }
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  }, [embedded]);
 
   const openScanner = useCallback(() => {
     setScanError(null);
@@ -148,7 +220,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
       // 没有所属门店的员工（如总部账号）用不了代客点单：明确说清楚，不藏入口也不假装能用
       return (
         <Screen>
-          <ScreenHeader title={title} showBack={false} description="需要所属门店" />
+          <OrderingTopBar title={title} meta="需要所属门店" onBack={backToEntry} />
           <View className="px-5 pt-6">
             <Text variant="muted" className="text-sm leading-6">
               你的账号没有绑定门店，无法代客点单。请让店长在「员工」里为你指定门店。
@@ -159,23 +231,12 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
     }
     return (
       <Screen>
-        <ScreenHeader
+        <OrderingTopBar
           title={title}
-          showBack={false}
-          description={isDineIn ? "选桌 · 服务员代客点单" : "快速开一张打包单 · 直接下后厨"}
-          right={
-            <View className="flex-row items-center gap-2">
-              <Button variant="outline" size="sm" onPress={() => setStage({ kind: "idle" })}>
-                <Text>返回</Text>
-              </Button>
-              {isDineIn ? (
-                <Button variant="outline" size="sm" onPress={openScanner}>
-                  <Icon as={ScanLine} size={16} className="text-foreground" />
-                  <Text>扫码</Text>
-                </Button>
-              ) : null}
-            </View>
-          }
+          meta={isDineIn ? "选桌 · 服务员代客点单" : "快速开打包单 · 直接下后厨"}
+          onBack={() => setStage({ kind: "idle" })}
+          onScan={isDineIn ? openScanner : undefined}
+          scanLabel="扫码"
         />
         <View className="flex-1">
           {isDineIn ? (
@@ -195,32 +256,17 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   if (stage.kind === "ordering") {
     return (
       <Screen>
-        <ScreenHeader
+        {/* 单行顶栏：Tab 页里底栏在子流程中被隐藏，这里必须留一个明确的「返回」出口 */}
+        <OrderingTopBar
           title={
             stage.context.mode === "staffDineIn"
               ? `${stage.context.tableName} · 代客点单`
               : "顾客点单"
           }
-          showBack={!embedded}
-          description={
-            stage.context.mode === "staffDineIn"
-              ? "服务员代点 · 顾客同一套点单界面"
-              : "顾客视角 · 由门店点单页承载"
-          }
-          right={
-            <View className="flex-row items-center gap-2">
-              {/* Tab 页里底栏在子流程中被隐藏：WebView 态必须留一个明确的「返回」出口 */}
-              {embedded ? (
-                <Button variant="outline" size="sm" onPress={() => setStage({ kind: "idle" })}>
-                  <Text>返回</Text>
-                </Button>
-              ) : null}
-              <Button variant="outline" size="sm" onPress={openScanner}>
-                <Icon as={ScanLine} size={16} className="text-foreground" />
-                <Text>重新扫码</Text>
-              </Button>
-            </View>
-          }
+          meta={stage.context.mode === "staffDineIn" ? "服务员代点" : "顾客视角"}
+          onBack={backToEntry}
+          onScan={openScanner}
+          scanLabel="重新扫码"
         />
         <OrderingWebView url={stage.url} onRescan={openScanner} />
       </Screen>
@@ -234,21 +280,18 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
         contentContainerStyle={{ paddingBottom: embedded ? 112 : 32 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* 顶部一行：所属门店 + 右上角扫码（页面名底栏已有，不重复占行） */}
-        <View className="flex-row items-center justify-between px-5 pb-3 pt-2">
-          <View className="flex-1 pr-3">
+        {/* 顶部一行：店名 + 小字说明同行 + 右上角扫码（页面名底栏已有，不重复占行） */}
+        <View className="flex-row items-center justify-between gap-3 px-5 pb-2.5 pt-1.5">
+          <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
             <Text
-              className="text-foreground text-[22px] font-bold tracking-tight"
+              className="text-foreground shrink text-[22px] font-bold tracking-tight"
               numberOfLines={1}
             >
               {storeName}
             </Text>
-            <View className="mt-1 flex-row items-center gap-1.5">
-              <View className="bg-primary h-1.5 w-1.5 rounded-full" />
-              <Text className="text-muted-foreground text-[12px]">
-                本店代客点单 · 与顾客点单同一界面
-              </Text>
-            </View>
+            <Text className="text-muted-foreground flex-1 text-[12px]" numberOfLines={1}>
+              代客点单 · 与顾客点单同一界面
+            </Text>
           </View>
 
           <Pressable

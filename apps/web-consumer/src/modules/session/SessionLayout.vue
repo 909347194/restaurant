@@ -32,7 +32,7 @@ const { token, sessionQuery, session } = useConsumerQueries(sessionId)
 const realtimeStatus = ref<'connected' | 'disconnected' | 'reconnecting'>('disconnected')
 let connection: RealtimeConnection | null = null
 const headerRef = ref<HTMLElement | null>(null)
-const headerHeight = ref(98)
+const headerHeight = ref(52)
 let headerObserver: ResizeObserver | null = null
 
 async function measureHeader(): Promise<void> {
@@ -247,91 +247,79 @@ function goInfo(): void {
     </div>
 
     <template v-else>
-      <!-- 菜单页顶部栏：门店 / 桌台 / 订单 + 人数 / 同步 / 呼叫 -->
+      <!-- 菜单页顶部栏（单行）：[门店名·同步状态点→门店信息] [桌号] [人数→改人数] [订单] [呼叫] -->
       <header
         v-if="isMenu && session"
         ref="headerRef"
-        class="glass-header sticky top-0 z-30 px-4 pb-2.5 pt-2.5 safe-top"
+        class="glass-header sticky top-0 z-30 flex items-center gap-2 px-3 py-2 safe-top"
       >
-        <div class="flex items-center gap-2.5">
-          <button
-            class="press hit-area icon-btn h-9 w-9"
-            aria-label="返回首页"
-            @click="goHome"
-          >
-            <AppIcon name="arrow-left" :size="17" />
-          </button>
-          <div class="flex min-w-0 flex-1 items-center gap-2">
+        <button
+          class="press hit-area flex min-w-0 flex-1 items-center gap-2 text-left"
+          aria-label="门店信息"
+          @click="goInfo"
+        >
+          <span class="relative shrink-0">
             <img
               v-if="session.store.logoUrl"
               :src="session.store.logoUrl"
               :alt="session.store.name"
-              class="h-5 w-5 shrink-0 rounded-[5px] border border-[var(--c-border)] object-cover"
+              class="h-7 w-7 rounded-[6px] border border-[var(--c-border)] object-cover"
             />
-            <h1 class="type-serif truncate text-[16px] leading-none">{{ session.store.name }}</h1>
             <span
-              class="type-serif shrink-0 rounded-md border border-[var(--c-primary)]/35 px-1.5 py-0.5 text-[12px] font-semibold leading-none text-[var(--c-primary)]"
+              v-else
+              class="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-primary)]"
             >
-              {{ session.tableName }}
+              <AppIcon name="store" :size="14" />
             </span>
-          </div>
-          <button
-            class="press hit-area icon-btn h-9 shrink-0 gap-1.5 whitespace-nowrap px-3"
-            style="width: auto"
-            aria-label="本桌订单"
-            @click="goOrders"
+            <!-- 同桌实时同步状态点：主色=已连接 / 强调色=重连中（原「同桌实时同步」并入角点，不再单独占一行） -->
+            <span
+              class="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--c-bg)]"
+              :class="realtimeStatus === 'connected' ? 'bg-[var(--c-primary)]' : 'bg-[var(--c-accent)]'"
+              :title="realtimeStatus === 'connected' ? '同桌实时同步已连接' : '正在重新连接'"
+            />
+          </span>
+          <span class="type-serif truncate text-[15px] leading-none">{{ session.store.name }}</span>
+        </button>
+        <span
+          class="type-serif shrink-0 rounded-md border border-[var(--c-primary)]/35 px-1.5 py-0.5 text-[12px] font-semibold leading-none text-[var(--c-primary)]"
+        >
+          {{ session.tableName }}
+        </span>
+        <button
+          v-if="session.status === 'OPEN'"
+          class="press hit-area flex shrink-0 items-center gap-0.5 text-[12px] font-medium text-[var(--c-primary)]"
+          aria-label="修改用餐人数"
+          @click="openPartyEdit"
+        >
+          {{ session.partySize }}人
+          <AppIcon name="chevron-down" :size="11" :stroke-width="2.4" />
+        </button>
+        <span v-else class="shrink-0 text-[12px] text-[var(--c-muted)]">
+          {{ session.partySize }}人
+        </span>
+        <button
+          class="press hit-area icon-btn h-8 gap-1 whitespace-nowrap px-2.5"
+          style="width: auto"
+          aria-label="本桌订单"
+          @click="goOrders"
+        >
+          <AppIcon name="receipt" :size="15" />
+          <span class="text-[12px] font-medium">订单</span>
+          <span
+            v-if="session.orders.length > 0"
+            class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--c-primary)] px-1 text-[11px] font-semibold leading-none text-[var(--c-on-primary)]"
           >
-            <AppIcon name="receipt" :size="16" />
-            <span class="text-[12px] font-medium tracking-wide">订单</span>
-            <span
-              v-if="session.orders.length > 0"
-              class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--c-primary)] px-1 text-[11px] font-semibold leading-none text-[var(--c-on-primary)]"
-            >
-              {{ session.orders.length }}
-            </span>
-          </button>
-        </div>
-        <div class="mt-2 flex items-center justify-between gap-2 border-t border-[var(--c-border)]/70 pt-2">
-          <div class="flex min-w-0 items-center gap-2.5 text-[12px] text-[var(--c-muted)]">
-            <button
-              v-if="session.status === 'OPEN'"
-              class="press inline-flex min-h-7 items-center font-medium text-[var(--c-primary)] underline decoration-[var(--c-accent)] decoration-dotted underline-offset-4"
-              aria-label="修改用餐人数"
-              @click="openPartyEdit"
-            >
-              {{ session.partySize }} 人用餐 · 修改
-            </button>
-            <span v-else class="inline-flex min-h-7 items-center">{{ session.partySize }} 人用餐</span>
-            <span class="h-3 w-px bg-[var(--c-border)]" aria-hidden="true"></span>
-            <span
-              class="inline-flex min-h-7 items-center gap-1.5"
-              :title="realtimeStatus === 'connected' ? '实时同步已连接' : '正在重连'"
-            >
-              <span
-                class="h-1.5 w-1.5 rounded-full"
-                :class="realtimeStatus === 'connected' ? 'bg-[var(--c-primary)]' : 'bg-[var(--c-accent)]'"
-              />
-              同桌实时同步
-            </span>
-          </div>
-          <div class="flex shrink-0 items-center gap-1.5">
-            <button
-              class="press flex h-8 items-center gap-1 rounded-full border border-[var(--c-border)] px-2.5 text-[12px] font-medium text-[var(--c-primary)] disabled:opacity-50"
-              :disabled="callingStaff"
-              @click="callStaff"
-            >
-              <AppIcon name="phone" :size="13" />
-              {{ callingStaff ? '呼叫中' : '呼叫' }}
-            </button>
-            <button
-              class="press hit-area icon-btn h-8 w-8"
-              aria-label="门店信息"
-              @click="goInfo"
-            >
-              <AppIcon name="info" :size="15" />
-            </button>
-          </div>
-        </div>
+            {{ session.orders.length }}
+          </span>
+        </button>
+        <button
+          class="press icon-btn h-8 w-8 disabled:opacity-50"
+          aria-label="呼叫服务员"
+          :disabled="callingStaff"
+          @click="callStaff"
+        >
+          <AppIcon name="phone" :size="14" />
+        </button>
       </header>
 
       <!-- 状态与付款提示放在吸顶栏外，随内容滚动，不长期占用首屏高度 -->

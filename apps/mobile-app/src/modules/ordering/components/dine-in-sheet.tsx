@@ -26,7 +26,7 @@ export interface DineInSheetProps {
 type TableState = "OPEN" | "IDLE" | "TO_CLEAR";
 
 const STATE_TEXT: Record<TableState, string> = {
-  OPEN: "用餐中 · 可直接点单",
+  OPEN: "用餐中 · 可加菜",
   IDLE: "空闲 · 开台后点单",
   TO_CLEAR: "待清台 · 需先清台",
 };
@@ -51,7 +51,7 @@ const STATE_DOT: Record<TableState, string> = {
  * 而不是像顾客那样靠桌码定位。
  *
  * 三种桌态的处理：
- * - 用餐中（OPEN 会话）：直接换票，代客点单算加菜；
+ * - 用餐中（OPEN 会话）：直接换票进入本桌，代客点单就是加菜（同一会话新一轮订单，出「加菜」标记）；
  * - 空闲：先开台（默认 2 人，可改）再换票——不额外要求服务员先去收银台开台；
  * - 待清台（SETTLED）：不允许直接点单，提示先清台（清台在「门店」Tab 的桌卡里做）。
  * 停用桌不展示：停用桌本就不该有生意。
@@ -162,7 +162,7 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
           <View className="flex-1 pr-3">
             <Text className="text-foreground text-[17px] font-bold">堂食点单 · 选桌</Text>
             <Text className="text-muted-foreground mt-1 text-[12px] leading-4">
-              顾客自己会扫就让他扫；这里给「顾客不想自己点」时用：选一张桌，直接进顾客那套点单界面。桌态自动更新。
+              选一张桌进入点单；用餐中的桌进去就是加菜。桌态自动更新。
             </Text>
           </View>
           <Pressable
@@ -290,7 +290,9 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
                 ? "正在换票…"
                 : selected?.state === "IDLE"
                   ? `开台 ${partySize} 人并点单`
-                  : "开始代客点单"}
+                  : selected?.state === "OPEN"
+                    ? "进入本桌加菜"
+                    : "开始代客点单"}
             </Text>
           </Button>
         </View>

@@ -14,7 +14,13 @@ import {
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import Stepper from '@/shared/ui/QuantityStepper.vue'
 
-const props = defineProps<{ open: boolean; item: ConsumerMenuItem | null; submitting: boolean }>()
+const props = defineProps<{
+  open: boolean
+  item: ConsumerMenuItem | null
+  submitting: boolean
+  /** 「再来一份」复点时带入的原规格 / 选项 / 备注（已失效的选择由 reconcileOptionSelection 校准） */
+  initial?: { skuId?: string | null; optionIds?: string[]; remark?: string | null } | null
+}>()
 const emit = defineEmits<{
   close: []
   add: [payload: { skuId?: string; optionIds: string[]; quantity: number; remark: string }]
@@ -30,9 +36,16 @@ watch(
   ([open]) => {
     if (!open || !props.item) return
     quantity.value = 1
-    remark.value = ''
-    skuId.value = props.item.skus[0]?.id ?? null
-    selectedOptions.value = defaultOptionIds(props.item)
+    if (props.initial) {
+      const next = reconcileOptionSelection(props.item, props.initial.skuId ?? null, props.initial.optionIds ?? [])
+      skuId.value = next.skuId
+      selectedOptions.value = next.optionIds
+      remark.value = (props.initial.remark ?? '').slice(0, CONSUMER_CART_REMARK_MAX_LENGTH)
+    } else {
+      remark.value = ''
+      skuId.value = props.item.skus[0]?.id ?? null
+      selectedOptions.value = defaultOptionIds(props.item)
+    }
   },
   { immediate: true },
 )
