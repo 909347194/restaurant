@@ -8,6 +8,8 @@
 #   bash scripts/dev/expo-tunnel.sh --stop       # 停掉隧道、Metro 与 8083 代理（不动 API / H5）
 # 可选：--qr-out <path>（默认写到仓库上一级目录的 expo-go-qr.png）
 #       --no-demo（容器重置后不自动补演示数据，只留一个超管）
+# 环境变量：H5_MODE=preview（默认，vite build 后 vite preview：WebView 首屏只拉一个打包 JS，真机快）
+#           H5_MODE=dev（Vite 开发服务器：改 H5 代码要热更时用，但经隧道首屏 80+ 个模块、5MB+，真机慢）
 #
 # 约定：
 #   - 真机 Expo Go（应用商店版）= SDK 58；
@@ -22,6 +24,7 @@ mkdir -p "$STATE_DIR"
 
 API_PORT=3000
 H5_PORT=5175
+H5_MODE="${H5_MODE:-preview}"
 METRO_PORT=8082
 PROXY_PORT=8083
 PINGGY_EXPIRE_MINUTES=60
@@ -243,13 +246,25 @@ if [[ "$(http_code "http://127.0.0.1:${API_PORT}/health/live")" != "200" ]]; the
   wait_http "http://127.0.0.1:${API_PORT}/health/live" 90 200 "API :${API_PORT}" || die "API 启动失败，见 $STATE_DIR/api.log"
 fi
 if [[ "$(http_code "http://127.0.0.1:${H5_PORT}/")" != "200" ]]; then
-  log "web-consumer 未在线，后台启动 h5 dev …"
-  # Vite 默认拒绝未知 Host（隧道域名随机），放行 pinggy 域名后缀；/api 与 /socket.io 仍由 Vite 代理到本机 3000
-  h5_pid="$(launch_daemon "$STATE_DIR/h5.pid" "$STATE_DIR/h5.log" "$ROOT" \
-    env __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=".pinggy.net,.pinggy-free.link,localhost" \
-    pnpm -F @restaurant/web-consumer run dev)"
-  log "H5 已启动（pid ${h5_pid}）"
-  wait_http "http://127.0.0.1:${H5_PORT}/" 60 200 "H5 :${H5_PORT}" || die "H5 启动失败，见 $STATE_DIR/h5.log"
+  if [[ "$H5_MODE" == "dev" ]]; then
+    log "web-consumer 未在线，后台启动 h5 dev …"
+    # Vite 默认拒绝未知 Host（隧道域名随机），放行 pinggy 域名后缀；/api 与 /socket.io 仍由 Vite 代理到本机 3000
+    h5_pid="$(launch_daemon "$STATE_DIR/h5.pid" "$STATE_DIR/h5.log" "$ROOT" \
+      env __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=".pinggy.net,.pinggy-free.link,localhost" \
+      pnpm -F @restaurant/web-consumer run dev)"
+  else
+    # 真机默认：先构建（约 20 秒）再 vite preview。dev 模式首屏要经隧道拉 80+ 个 ESM 模块（5MB+、35 秒起），
+    # 慢网下会超过换票 ticket 的 120 秒有效期，WebView 里表现就是「换票失败 / 一直转圈」。
+    log "web-consumer 未在线，构建 H5 生产包（vite build）…"
+    ( cd "$ROOT" && pnpm -F @restaurant/web-consumer run build ) > "$STATE_DIR/h5-build.log" 2>&1 \
+      || die "H5 构建失败，见 $STATE_DIR/h5-build.log"
+    log "H5 构建完成，后台启动 vite preview …"
+    h5_pid="$(launch_daemon "$STATE_DIR/h5.pid" "$STATE_DIR/h5.log" "$ROOT" \
+      env __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=".pinggy.net,.pinggy-free.link,localhost" \
+      pnpm -F @restaurant/web-consumer run preview --port "$H5_PORT" --strictPort)"
+  fi
+  log "H5 已启动（pid ${h5_pid}，模式 ${H5_MODE}）"
+  wait_http "http://127.0.0.1:${H5_PORT}/" 90 200 "H5 :${H5_PORT}" || die "H5 启动失败，见 $STATE_DIR/h5.log"
 fi
 
 # ─────────────────────────────────────────────────────────────
