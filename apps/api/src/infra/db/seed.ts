@@ -51,7 +51,9 @@ export async function seedSuperAdmin(): Promise<{ employeeNo: string; created: b
   return { employeeNo, created: true };
 }
 
-const isMain = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url : false;
+const isMain = process.argv[1]
+  ? pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+  : false;
 if (isMain) {
   try {
     const hq = await seedHq();
@@ -72,5 +74,7 @@ if (isMain) {
   } finally {
     const { pool } = await import("./client.js");
     await pool.end();
+    // seedRbacConfig 会用到 Redis 客户端等长连接，不显式退出的话事件循环不会结束（脚本会挂住）
+    process.exit(process.exitCode ?? 0);
   }
 }

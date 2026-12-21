@@ -16,7 +16,7 @@ set -euo pipefail
 
 DB_USER="${DB_USER:-restaurant}"
 DB_PASSWORD="${DB_PASSWORD:-restaurant}"
-MIRROR="${MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu/}"
+MIRROR="${MIRROR:-https://mirrors.huaweicloud.com/ubuntu/}"  # tuna/aliyun 在部分出口 IP 会 403 或限速，默认华为云
 DATABASES=("restaurant" "restaurant_test")
 
 as_root() {
@@ -48,10 +48,9 @@ if [ "${1:-}" != "--skip-apt" ]; then
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do
       [ -f "$f" ] || continue
       as_root cp -n "$f" "${f}.bak.$(date +%s)" || true
-      as_root sed -i \
-        -e "s|http://archive.ubuntu.com/ubuntu/|${MIRROR}|g" \
-        -e "s|http://security.ubuntu.com/ubuntu/|${MIRROR}|g" \
-        -e "s|http://cn.archive.ubuntu.com/ubuntu/|${MIRROR}|g" \
+      # 不只换官方源：上一次运行留下的 tuna 等国内源也可能失效（403），统一改写为当前 MIRROR
+      as_root sed -i -E \
+        -e "s#https?://(archive\.ubuntu\.com|security\.ubuntu\.com|cn\.archive\.ubuntu\.com|mirrors\.tuna\.tsinghua\.edu\.cn|mirrors\.aliyun\.com|mirrors\.huaweicloud\.com|mirrors\.ustc\.edu\.cn|mirrors\.cloud\.tencent\.com|mirrors\.163\.com)/ubuntu/?#${MIRROR}#g" \
         "$f"
     done
     echo "已切换为 ${MIRROR}"
