@@ -26,6 +26,7 @@ import { db } from "../../infra/db/client.js";
 import { getAuthState } from "../employee/employee.service.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { storeRepo } from "../store/store.repo.js";
+import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { announcementRepo } from "./announcement.repo.js";
 import { announcements, type AnnouncementRow } from "./announcement.table.js";
 
@@ -113,9 +114,19 @@ export async function markAnnouncementRead(id: string): Promise<AnnouncementRead
 /** 管理端：发布公告（仅 announcement:publish） */
 export async function publishAnnouncement(input: CreateAnnouncementInput): Promise<Announcement> {
   const operator = await currentOperator();
+  // 数据范围校验：announcement:publish 可被账号权限例外委派给非超管，
+  // 因此必须限制「发给谁」——不能给范围外门店发，也不能以「全部门店」公告覆盖自己的范围外门店。
+  const scope = await resolveStoreScope();
   if (input.storeId) {
+    assertStoreInScope(scope, input.storeId);
     const store = await storeRepo.findById(input.storeId);
     if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+  } else if (!scope.crossStore) {
+    throw new BusinessError(
+      ERROR_CODES.FORBIDDEN,
+      "只有总部账号可以发布全部门店公告；门店账号请指定本店",
+      403,
+    );
   }
   const startAt = new Date(input.startAt);
   const endAt = new Date(input.endAt);

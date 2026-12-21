@@ -113,6 +113,45 @@ describe("公告：发布权限", () => {
     }
   });
 
+  it("被账号例外委派 announcement:publish 的店长：只能发本店，跨店 / 全店公告 403", async () => {
+    // 发布权限可被「账号级权限例外」委派给非超管，此时必须靠数据范围收口，
+    // 否则店长能把自己的公告推到别家门店、甚至发全公司（范围外门店只能由总部发）。
+    await pool.query(
+      `update employees set permission_grants = array['announcement:publish']
+        where store_id = $1 and name = $2`,
+      [storeAId, "公告店长A"],
+    );
+    const post = (storeId: string | null) =>
+      request(app)
+        .post("/api/v1/announcements")
+        .set(auth(managerAToken))
+        .send({
+          title: "委派店长发布",
+          body: "内容",
+          storeId,
+          startAt: iso(-60_000),
+          endAt: iso(3_600_000),
+        });
+    try {
+      // 权限已被委派：本店发布成功
+      const own = await post(storeAId);
+      expect(own.status).toBe(201);
+      // 范围外门店：403（不得越店）
+      const other = await post(storeBId);
+      expect(other.status).toBe(403);
+      // 全部门店公告：403（只有总部/超管可发）
+      const all = await post(null);
+      expect(all.status).toBe(403);
+      expect(all.body.message).toContain("总部");
+    } finally {
+      await pool.query("update employees set permission_grants = null where store_id = $1", [
+        storeAId,
+      ]);
+      // 本用例发出去的公告会进 A 店 active，必须清掉，否则污染后续「时间窗」用例的标题断言
+      await pool.query("delete from announcements where title = $1", ["委派店长发布"]);
+    }
+  });
+
   it("结束时间早于开始时间 400；超过最长持续天数 400", async () => {
     const reversed = await request(app)
       .post("/api/v1/announcements")
