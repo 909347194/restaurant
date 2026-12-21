@@ -60,14 +60,26 @@ export const CONSUMER_CART_REMARK_MAX_LENGTH = 100;
 export const CONSUMER_CART_MAX_QUANTITY = 99;
 export const CONSUMER_ORDER_REMARK_MAX_LENGTH = 200;
 
+/** 首次扫码无会话时前端用于无阻塞开台的默认人数（开台后可在菜单页修改） */
+export const CONSUMER_DEFAULT_PARTY_SIZE = 2;
+
+/** 呼叫服务员备注上限与同会话防重复呼叫间隔（秒） */
+export const CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH = 80;
+export const CONSUMER_SERVICE_REQUEST_DEDUPE_SECONDS = 30;
+
+/** 先付款后制作（ON_PAY）门店在顾客端的统一提示文案 */
+export const CONSUMER_PAY_AT_CASHIER_NOTICE =
+  "本店为先付款后制作：请到前台/收银台付款，付款后后厨开始制作";
+
 /** 顾客端订单状态文案（顾客视角，不是员工收款视角） */
 export const CONSUMER_ORDER_STATUS_LABELS = Object.freeze({
   CREATED: "已下单",
-  PAID: "已收款",
+  PAID: "已付款",
   PREPARING: "制作中",
   COMPLETED: "已完成",
   CANCELLED: "已取消",
 } as const);
+export const CONSUMER_WAITING_PAY_LABEL = "待前台付款";
 
 /** 顾客端桌会话状态文案 */
 export const CONSUMER_SESSION_STATUS_LABELS = Object.freeze({

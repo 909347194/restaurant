@@ -197,6 +197,7 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
       orderId: result.order.orderId,
       orderNo: result.order.orderNo,
       status: result.order.status,
+      actorGuestId: guest.guestId,
     });
     emitToConsumerSession(guest.sessionId, SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, {
       storeId: guest.storeId,
@@ -225,6 +226,8 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         storeId: guest.storeId,
         sessionId: guest.sessionId,
         version: cartRow.version,
+        actorGuestId: guest.guestId,
+        reason: "ORDER_SUBMITTED",
       });
     }
   } catch {

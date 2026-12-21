@@ -1,12 +1,15 @@
 /** consumer controller：校验入参、调 service、组织响应；不写 try-catch（全局错误中间件兜底）。 */
 import type { Request, Response } from "express";
 import {
+  consumerAnalyticsBatchSchema,
+  consumerCallStaffSchema,
   consumerCartAddSchema,
   consumerCartUpdateSchema,
   consumerLoginSchema,
   consumerMemberOrdersQuerySchema,
   consumerOpIdQuerySchema,
   consumerQrResolveSchema,
+  consumerSessionPartySizeUpdateSchema,
   consumerSubmitOrderSchema,
 } from "@restaurant/shared";
 import { success } from "../../core/response/index.js";
@@ -31,6 +34,11 @@ import {
   updateConsumerCartItem,
 } from "./consumer-cart.service.js";
 import { submitConsumerOrder } from "./consumer-order.service.js";
+import {
+  callConsumerStaff,
+  trackConsumerEvents,
+  updateConsumerPartySize,
+} from "./consumer-experience.service.js";
 import {
   getConsumerMember,
   listConsumerMemberOrders,
@@ -115,4 +123,23 @@ export async function clearConsumerCartHandler(req: Request, res: Response): Pro
 
 export async function submitConsumerOrderHandler(req: Request, res: Response): Promise<void> {
   success(res, await submitConsumerOrder(consumerSubmitOrderSchema.parse(req.body)), 201);
+}
+
+/** 同桌修改用餐人数（OPEN 会话；广播给同桌刷新） */
+export async function updateConsumerPartySizeHandler(req: Request, res: Response): Promise<void> {
+  success(res, await updateConsumerPartySize(consumerSessionPartySizeUpdateSchema.parse(req.body)));
+}
+
+/** 呼叫服务员（落库 + 门店员工实时提醒，同会话 30 秒去重） */
+export async function callConsumerStaffHandler(req: Request, res: Response): Promise<void> {
+  const result = await callConsumerStaff(consumerCallStaffSchema.parse(req.body ?? {}));
+  success(res, result, result.deduped ? 200 : 201);
+}
+
+/** 最小埋点事件上报（公开限流；携带游客令牌时由服务端关联门店/会话上下文） */
+export async function trackConsumerEventsHandler(req: Request, res: Response): Promise<void> {
+  const batch = consumerAnalyticsBatchSchema.parse(req.body);
+  const guestClaims = optionalGuestClaimsFromAuthorization(req.headers.authorization);
+  const memberId = optionalMemberIdFromAuthorization(req.headers.authorization);
+  success(res, await trackConsumerEvents(batch, { guestClaims, memberId }));
 }

@@ -25,6 +25,8 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_STORE_UPDATED: "consumer:store:updated",
   /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
   CONSUMER_ORDER_CREATED: "consumer:order:created",
+  /** 门店员工端：顾客呼叫服务员（desktop 提醒 + 后续接单确认） */
+  CONSUMER_SERVICE_REQUESTED: "consumer:service:requested",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
 } as const);
@@ -78,6 +80,10 @@ export interface ConsumerCartEventPayload {
   storeId: string;
   sessionId: string;
   version: number;
+  /** 触发本次变更的游客标识（壳层据此区分「我」与「同桌」） */
+  actorGuestId?: string | null;
+  /** 变更来源：普通购物车操作 / 同桌提交订单后清空 */
+  reason?: "CART_CHANGED" | "ORDER_SUBMITTED";
 }
 
 /** 顾客端：桌会话状态变更载荷 */
@@ -85,6 +91,7 @@ export interface ConsumerSessionEventPayload {
   storeId: string;
   sessionId: string;
   status: "OPEN" | "SETTLED" | "CLOSED" | "ABANDONED";
+  actorGuestId?: string | null;
 }
 
 /** 顾客端：订单状态变更载荷 */
@@ -94,6 +101,7 @@ export interface ConsumerOrderEventPayload {
   orderId: string;
   orderNo: string;
   status: "CREATED" | "PAID" | "PREPARING" | "COMPLETED" | "CANCELLED";
+  actorGuestId?: string | null;
 }
 
 /** 顾客端：菜单变更载荷 */
@@ -111,6 +119,18 @@ export interface StoreChatMessageEventPayload {
   senderRoles: string[];
   content: string;
   clientMsgId: string;
+  createdAt: string;
+}
+
+/** 门店员工端（desktop）：顾客呼叫服务员载荷 */
+export interface ConsumerServiceRequestedEventPayload {
+  storeId: string;
+  sessionId: string;
+  requestId: string;
+  tableId: string | null;
+  tableName: string | null;
+  requestType: "CALL_STAFF";
+  note: string | null;
   createdAt: string;
 }
 

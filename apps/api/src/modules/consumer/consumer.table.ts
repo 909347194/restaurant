@@ -147,6 +147,55 @@ export const sessionCartOps = pgTable(
   (t) => [index("idx_session_cart_ops_session").on(t.sessionId)],
 );
 
+/** 顾客呼叫服务员记录：同会话短时间去重，当前 PENDING → 后续员工端可 ACK */
+export const consumerServiceRequests = pgTable(
+  "consumer_service_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    tableSessionId: uuid("table_session_id")
+      .notNull()
+      .references(() => tableSessions.id, { onDelete: "cascade" }),
+    guestId: uuid("guest_id").notNull(),
+    requestType: varchar("request_type", { length: 24 }).notNull().default("CALL_STAFF"),
+    note: varchar("note", { length: 80 }),
+    status: varchar("status", { length: 16 }).notNull().default("PENDING"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
+    acknowledgedBy: uuid("acknowledged_by").references(() => employees.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("idx_consumer_service_requests_store_status_created").on(t.storeId, t.status, t.createdAt),
+    index("idx_consumer_service_requests_session_created").on(t.tableSessionId, t.createdAt),
+    check("chk_consumer_service_requests_type", sql`${t.requestType} in ('CALL_STAFF')`),
+    check("chk_consumer_service_requests_status", sql`${t.status} in ('PENDING','ACKED','CANCELLED')`),
+  ],
+);
+
+/** 顾客端最小埋点事件：不存敏感个人信息，只用于扫码→加购→下单漏斗分析 */
+export const consumerAnalyticsEvents = pgTable(
+  "consumer_analytics_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    eventName: varchar("event_name", { length: 64 }).notNull(),
+    storeId: uuid("store_id"),
+    tableSessionId: uuid("table_session_id"),
+    guestId: uuid("guest_id"),
+    memberId: uuid("member_id"),
+    channel: varchar("channel", { length: 24 }),
+    platform: varchar("platform", { length: 24 }),
+    props: jsonb("props").notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_consumer_analytics_events_created").on(t.createdAt),
+    index("idx_consumer_analytics_events_store_created").on(t.storeId, t.createdAt),
+    index("idx_consumer_analytics_events_name_created").on(t.eventName, t.createdAt),
+  ],
+);
+
 export type ConsumerMemberRow = typeof consumerMembers.$inferSelect;
 export type NewConsumerMemberRow = typeof consumerMembers.$inferInsert;
 export type ConsumerMemberIdentityRow = typeof consumerMemberIdentities.$inferSelect;
@@ -156,3 +205,5 @@ export type StoreConsumerSettingsRevisionRow = typeof storeConsumerSettingsRevis
 export type SessionCartRow = typeof sessionCarts.$inferSelect;
 export type SessionCartItemRow = typeof sessionCartItems.$inferSelect;
 export type NewSessionCartItemRow = typeof sessionCartItems.$inferInsert;
+export type ConsumerServiceRequestRow = typeof consumerServiceRequests.$inferSelect;
+export type ConsumerAnalyticsEventRow = typeof consumerAnalyticsEvents.$inferSelect;

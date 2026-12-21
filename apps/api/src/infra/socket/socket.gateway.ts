@@ -22,6 +22,7 @@ import {
   consumerStoreRoom,
   storeRoom,
   type ConsumerOrderCreatedEventPayload,
+  type ConsumerServiceRequestedEventPayload,
   type PrintAckPayload,
   type RoleCode,
 } from "@restaurant/shared";
@@ -333,6 +334,15 @@ export function emitConsumerOrderCreatedToStaff(
 ): void {
   if (!io) return;
   io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_ORDER_CREATED, payload);
+}
+
+/** 向门店员工 Room 推送「顾客呼叫服务员」提醒（desktop 提醒 + 后续可接 ACK 流程） */
+export function emitConsumerServiceRequestedToStaff(
+  storeId: string,
+  payload: ConsumerServiceRequestedEventPayload,
+): void {
+  if (!io) return;
+  io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED, payload);
 }
 
 /** 菜单变更通知（员工改价/沽清/上下架后调用；节流由调用方或前端失效兜底） */

@@ -6,6 +6,7 @@ import {
   CONSUMER_CART_REMARK_MAX_LENGTH,
   CONSUMER_CLIENT_PLATFORMS,
   CONSUMER_MEMBER_STATUSES,
+  CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH,
   CONSUMER_HERO_TITLE_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
   CONSUMER_TEMPLATE_KEYS,
@@ -224,6 +225,56 @@ export const consumerQrResolveSchema = z.object({
 });
 export type ConsumerQrResolveInput = z.infer<typeof consumerQrResolveSchema>;
 
+export const consumerSessionPartySizeUpdateSchema = z.object({
+  partySize: z
+    .number()
+    .int("人数须为整数")
+    .min(TABLE_SESSION_PARTY_SIZE_MIN, "人数至少 1 人")
+    .max(TABLE_SESSION_PARTY_SIZE_MAX, "人数超出上限"),
+});
+export type ConsumerSessionPartySizeUpdateInput = z.infer<
+  typeof consumerSessionPartySizeUpdateSchema
+>;
+
+export const consumerCallStaffSchema = z.object({
+  note: z
+    .string()
+    .trim()
+    .max(CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH, `备注最多 ${CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH} 字`)
+    .optional(),
+});
+export type ConsumerCallStaffInput = z.infer<typeof consumerCallStaffSchema>;
+
+export const consumerCallStaffResultSchema = z.object({
+  requestId: z.string(),
+  deduped: z.boolean(),
+  createdAt: z.string(),
+});
+export type ConsumerCallStaffResult = z.infer<typeof consumerCallStaffResultSchema>;
+
+export const consumerAnalyticsEventSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z][a-z0-9_]*$/, "事件名只允许小写字母、数字与下划线"),
+  platform: z.enum(CONSUMER_CLIENT_PLATFORMS).optional(),
+  props: z.record(z.unknown()).optional(),
+  at: z.string().datetime().optional(),
+});
+export type ConsumerAnalyticsEvent = z.infer<typeof consumerAnalyticsEventSchema>;
+
+export const consumerAnalyticsBatchSchema = z.object({
+  events: z.array(consumerAnalyticsEventSchema).min(1).max(20),
+});
+export type ConsumerAnalyticsBatchInput = z.infer<typeof consumerAnalyticsBatchSchema>;
+
+export const consumerAnalyticsBatchResultSchema = z.object({
+  accepted: z.number().int(),
+});
+export type ConsumerAnalyticsBatchResult = z.infer<typeof consumerAnalyticsBatchResultSchema>;
+
 export const consumerQrResolveResultSchema = z.discriminatedUnion("needPartySize", [
   z.object({
     needPartySize: z.literal(true),
@@ -320,6 +371,11 @@ export const consumerCartItemSchema = z.object({
   lineAmount: z.number(),
   available: z.boolean(),
   unavailableReason: z.string().nullable(),
+  /**
+   * 购物车行添加人归属（按当前请求游客视角）：
+   * true=我添加，false=同桌添加，null=未知/多人共同添加（合并后不偏向任何一方）。
+   */
+  addedBySelf: z.boolean().nullable().optional(),
 });
 export type ConsumerCartItem = z.infer<typeof consumerCartItemSchema>;
 

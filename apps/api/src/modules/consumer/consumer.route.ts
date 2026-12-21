@@ -26,8 +26,11 @@ import {
   getConsumerStoreHandler,
   listConsumerStoresHandler,
   removeConsumerCartItemHandler,
+  callConsumerStaffHandler,
   resolveConsumerQrHandler,
   submitConsumerOrderHandler,
+  trackConsumerEventsHandler,
+  updateConsumerPartySizeHandler,
   updateConsumerCartItemHandler,
 } from "./consumer.controller.js";
 
@@ -40,6 +43,34 @@ const qrResolveRateLimiter = rateLimit({
   standardHeaders: "draft-7",
   legacyHeaders: false,
   keyGenerator: (req) => `consumer-qr:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
+  handler: (_req, res, _next, options) => {
+    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
+    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
+  },
+  skip: () => env.NODE_ENV === "test",
+});
+
+/** 呼叫服务员限流：单 IP 每分钟最多 10 次（另有同会话 30 秒去重）；测试环境跳过 */
+const callStaffRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => `consumer-call-staff:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
+  handler: (_req, res, _next, options) => {
+    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
+    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
+  },
+  skip: () => env.NODE_ENV === "test",
+});
+
+/** 埋点事件限流：单 IP 每分钟最多 120 次批量上报；测试环境跳过 */
+const analyticsRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 120,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => `consumer-events:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
   handler: (_req, res, _next, options) => {
     res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
     fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
@@ -64,6 +95,7 @@ const loginRateLimiter = rateLimit({
 consumerRouter.post("/qr/resolve", qrResolveRateLimiter, resolveConsumerQrHandler);
 consumerRouter.get("/stores", qrResolveRateLimiter, listConsumerStoresHandler);
 consumerRouter.get("/stores/:storeId", qrResolveRateLimiter, getConsumerStoreHandler);
+consumerRouter.post("/events", analyticsRateLimiter, trackConsumerEventsHandler);
 consumerRouter.post("/auth/login", loginRateLimiter, loginConsumerHandler);
 consumerRouter.post("/auth/logout", loginRateLimiter, logoutConsumerHandler);
 
@@ -74,6 +106,8 @@ consumerRouter.get("/me/orders", authenticateMember, listConsumerMemberOrdersHan
 consumerRouter.use(authenticateGuest);
 
 consumerRouter.get("/session", getConsumerSessionHandler);
+consumerRouter.patch("/session/party-size", updateConsumerPartySizeHandler);
+consumerRouter.post("/call-staff", callStaffRateLimiter, callConsumerStaffHandler);
 consumerRouter.get("/menu", getConsumerMenuHandler);
 
 consumerRouter.get("/cart", getConsumerCartHandler);

@@ -20,6 +20,7 @@ const SUPER_PASSWORD = "Admin@123456";
 let httpServer: HttpServer;
 let port = 0;
 let superToken = "";
+let managerToken = "";
 let hqId = "";
 let storeId = "";
 let tableId = "";
@@ -115,7 +116,8 @@ function onceEvent<T = Record<string, unknown>>(socket: ClientSocket, event: str
 
 beforeAll(async () => {
   await pool.query(
-    `TRUNCATE TABLE table_sessions, dining_tables, store_goods, goods_scope, goods, categories,
+    `TRUNCATE TABLE consumer_service_requests, consumer_analytics_events,
+       table_sessions, dining_tables, store_goods, goods_scope, goods, categories,
        stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE`,
   );
   const hq = await seedHq();
@@ -145,7 +147,7 @@ beforeAll(async () => {
   expect(table.status).toBe(201);
   tableId = table.body.data.id as string;
 
-  const managerToken = await activeManager("同步测试店长", storeId);
+  managerToken = await activeManager("同步测试店长", storeId);
   await request(app)
     .patch(`/api/v1/store/stores/${storeId}/consumer-settings`)
     .set(auth(managerToken))
@@ -418,6 +420,163 @@ describe("同一桌多人扫码实时同步", () => {
     expect(clear.body.data.items).toHaveLength(0);
     await eventAfterReconnect;
     socket2b.disconnect();
+  });
+
+  it("同桌修改用餐人数：返回最新会话并广播给同桌，非法人数被拒", async () => {
+    // 前一个用例模拟了游客2断线，这里用同一令牌重新连入验证仍在同桌会话房间
+    const liveGuest2 = await connectGuest(guest2Token);
+    try {
+      const eventForGuest2 = onceEvent<{ actorGuestId?: string | null }>(
+        liveGuest2,
+        SOCKET_EVENTS.CONSUMER_SESSION_UPDATED,
+      );
+      const updated = await request(app)
+        .patch("/api/v1/consumer/session/party-size")
+        .set(auth(guest1Token))
+        .send({ partySize: 5 });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data.partySize).toBe(5);
+      const evt = await eventForGuest2;
+      expect(evt.actorGuestId).toBe(guest1Id);
+
+      const session2 = await request(app).get("/api/v1/consumer/session").set(auth(guest2Token));
+      expect(session2.body.data.partySize).toBe(5);
+
+      const invalid = await request(app)
+        .patch("/api/v1/consumer/session/party-size")
+        .set(auth(guest1Token))
+        .send({ partySize: 0 });
+      expect(invalid.status).toBe(400);
+    } finally {
+      liveGuest2.disconnect();
+    }
+  });
+
+  it("购物车行归属：我加的/同桌加的，多人合并同配置后归属置为共同添加", async () => {
+    const addedByGuest2 = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guest2Token))
+      .send({ opId: "sync-attribution-1", storeGoodsId: fixedSgId, quantity: 1 });
+    expect(addedByGuest2.status).toBe(200);
+    expect(addedByGuest2.body.data.items[0].addedBySelf).toBe(true);
+    const guest1View = await request(app).get("/api/v1/consumer/cart").set(auth(guest1Token));
+    expect(guest1View.body.data.items[0].addedBySelf).toBe(false);
+
+    // 游客1追加同配置合并：合并行不再归属单个人，两个视角都为 null（共同添加）
+    const merged = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guest1Token))
+      .send({ opId: "sync-attribution-2", storeGoodsId: fixedSgId, quantity: 1 });
+    expect(merged.status).toBe(200);
+    expect(merged.body.data.items[0]).toMatchObject({ quantity: 2, addedBySelf: null });
+    const guest2View = await request(app).get("/api/v1/consumer/cart").set(auth(guest2Token));
+    expect(guest2View.body.data.items[0].addedBySelf).toBeNull();
+
+    await request(app)
+      .delete("/api/v1/consumer/cart?opId=sync-attribution-clear")
+      .set(auth(guest1Token))
+      .expect(200);
+  });
+
+  it("呼叫服务员：落库并实时提醒门店员工；同桌 30 秒内重复呼叫去重", async () => {
+    const staffSocket = await connectGuest(managerToken);
+    try {
+      const requestEvent = onceEvent<Record<string, unknown>>(
+        staffSocket,
+        SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED,
+      );
+      const called = await request(app)
+        .post("/api/v1/consumer/call-staff")
+        .set(auth(guest1Token))
+        .send({ note: "需要加餐具" });
+      expect(called.status).toBe(201);
+      expect(called.body.data.deduped).toBe(false);
+      const evt = await requestEvent;
+      expect(evt).toMatchObject({
+        storeId,
+        sessionId,
+        requestId: called.body.data.requestId,
+        tableName: "D08",
+        requestType: "CALL_STAFF",
+        note: "需要加餐具",
+      });
+
+      let duplicateEvents = 0;
+      const countDuplicate = () => {
+        duplicateEvents += 1;
+      };
+      staffSocket.on(SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED, countDuplicate);
+      const repeated = await request(app)
+        .post("/api/v1/consumer/call-staff")
+        .set(auth(guest2Token))
+        .send({});
+      expect(repeated.status).toBe(200);
+      expect(repeated.body.data).toMatchObject({
+        requestId: called.body.data.requestId,
+        deduped: true,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      staffSocket.off(SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED, countDuplicate);
+      expect(duplicateEvents).toBe(0);
+
+      const rows = await pool.query(
+        "SELECT COUNT(*)::int AS count FROM consumer_service_requests WHERE table_session_id = $1",
+        [sessionId],
+      );
+      expect(rows.rows[0].count).toBe(1);
+    } finally {
+      staffSocket.disconnect();
+    }
+  });
+
+  it("最小埋点：公开扫码失败事件与游客上下文事件均能落库并关联门店/会话", async () => {
+    const publicEvent = await request(app)
+      .post("/api/v1/consumer/events")
+      .send({
+        events: [
+          {
+            name: "scan_resolve_fail",
+            platform: "H5",
+            props: { code: 404, status: 404 },
+            at: new Date().toISOString(),
+          },
+        ],
+      });
+    expect(publicEvent.status).toBe(200);
+    expect(publicEvent.body.data.accepted).toBe(1);
+
+    const guestEvent = await request(app)
+      .post("/api/v1/consumer/events")
+      .set(auth(guest1Token))
+      .send({
+        events: [
+          {
+            name: "cart_item_added",
+            platform: "WECHAT_MINI",
+            props: { storeGoodsId: fixedSgId, quantity: 1 },
+          },
+        ],
+      });
+    expect(guestEvent.status).toBe(200);
+    expect(guestEvent.body.data.accepted).toBe(1);
+
+    const rows = await pool.query(
+      `SELECT event_name, store_id, table_session_id, guest_id, platform, props
+       FROM consumer_analytics_events ORDER BY created_at ASC`,
+    );
+    const byName = new Map(rows.rows.map((row) => [row.event_name, row]));
+    expect(byName.get("scan_resolve_fail")).toMatchObject({
+      store_id: null,
+      table_session_id: null,
+      platform: "H5",
+      props: { code: 404, status: 404 },
+    });
+    expect(byName.get("cart_item_added")).toMatchObject({
+      store_id: storeId,
+      table_session_id: sessionId,
+      guest_id: guest1Id,
+      platform: "WECHAT_MINI",
+    });
   });
 
   it("无效游客令牌连接实时通道被拒绝（UNAUTHORIZED）", async () => {
