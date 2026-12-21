@@ -1,4 +1,9 @@
 import type {
+  ConsumerAnalyticsBatchInput,
+  ConsumerAnalyticsBatchResult,
+  ConsumerAnalyticsEvent,
+  ConsumerCallStaffInput,
+  ConsumerCallStaffResult,
   ConsumerCart,
   ConsumerCartAddInput,
   ConsumerCartUpdateInput,
@@ -12,6 +17,7 @@ import type {
   ConsumerQrResolveInput,
   ConsumerQrResolveResult,
   ConsumerSession,
+  ConsumerSessionPartySizeUpdateInput,
   ConsumerStorePublic,
   ConsumerSubmitOrderInput,
   ConsumerSubmitOrderResult,
@@ -30,6 +36,13 @@ export interface ConsumerApi {
     options?: { memberToken?: string | null },
   ): Promise<ConsumerQrResolveResult>;
   getSession(token: string): Promise<ConsumerSession>;
+  /** 同桌修改用餐人数（仅 OPEN 会话；成功后返回最新会话读模型） */
+  updatePartySize(
+    token: string,
+    input: ConsumerSessionPartySizeUpdateInput,
+  ): Promise<ConsumerSession>;
+  /** 呼叫服务员：同会话 30 秒内重复调用由服务端去重 */
+  callStaff(token: string, input?: ConsumerCallStaffInput): Promise<ConsumerCallStaffResult>;
   getMenu(token: string): Promise<ConsumerMenu>;
   getCart(token: string): Promise<ConsumerCart>;
   addCartItem(token: string, input: ConsumerCartAddInput): Promise<ConsumerCart>;
@@ -46,6 +59,11 @@ export interface ConsumerApi {
     memberToken: string,
     query?: Partial<ConsumerMemberOrdersQuery>,
   ): Promise<ConsumerMemberOrderPage>;
+  /** 最小埋点事件批量上报（公开接口；携带游客令牌时服务端自动关联门店/会话） */
+  trackEvents(
+    events: ConsumerAnalyticsEvent[],
+    guestToken?: string | null,
+  ): Promise<ConsumerAnalyticsBatchResult>;
 }
 
 /**
@@ -76,6 +94,14 @@ export function createConsumerApi(http: HttpAdapter): ConsumerApi {
     getSession(token) {
       auth(token, "guest");
       return http.get<ConsumerSession>(`${CONSUMER_API_PREFIX}/session`);
+    },
+    updatePartySize(token, input) {
+      auth(token, "guest");
+      return http.patch<ConsumerSession>(`${CONSUMER_API_PREFIX}/session/party-size`, input);
+    },
+    callStaff(token, input) {
+      auth(token, "guest");
+      return http.post<ConsumerCallStaffResult>(`${CONSUMER_API_PREFIX}/call-staff`, input ?? {});
     },
     getMenu(token) {
       auth(token, "guest");
@@ -135,7 +161,38 @@ export function createConsumerApi(http: HttpAdapter): ConsumerApi {
         `${CONSUMER_API_PREFIX}/me/orders${qs ? `?${qs}` : ""}`,
       );
     },
+    trackEvents(events, guestToken) {
+      const token = guestToken ?? "";
+      auth(token, token ? "guest" : null);
+      const body: ConsumerAnalyticsBatchInput = { events };
+      return http.post<ConsumerAnalyticsBatchResult>(`${CONSUMER_API_PREFIX}/events`, body);
+    },
   };
+}
+
+export interface TrackConsumerEventOptions {
+  /** 当前桌游客令牌（可选）：携带后后端会把事件归到对应门店/桌会话 */
+  token?: string | null;
+  platform?: ConsumerAnalyticsEvent["platform"];
+}
+
+/** 埋点便捷方法：fire-and-forget，任何网络/服务端失败都静默吞掉，不影响主流程 */
+export function trackConsumerEvent(
+  api: Pick<ConsumerApi, "trackEvents">,
+  name: string,
+  props: Record<string, unknown> = {},
+  options?: TrackConsumerEventOptions,
+): Promise<void> {
+  const event: ConsumerAnalyticsEvent = {
+    name,
+    props,
+    ...(options?.platform ? { platform: options.platform } : {}),
+    at: new Date().toISOString(),
+  };
+  return api
+    .trackEvents([event], options?.token ?? null)
+    .then(() => undefined)
+    .catch(() => undefined);
 }
 
 /** 移除购物车项路径拼接（供壳层自定义调用时复用） */

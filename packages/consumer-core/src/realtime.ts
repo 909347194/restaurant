@@ -5,6 +5,32 @@ import type { RealtimeAdapter, RealtimeConnection, RealtimeStatus } from "./adap
 
 export type ConsumerRealtimeScope = "session" | "cart" | "menu";
 
+/**
+ * 同桌协同轻提示：把实时事件翻译成一句口语提示。
+ * - 只对「同桌其他人」触发，自己的操作返回 null（由页面自己的 toast 反馈）；
+ * - 缺少 ownGuestId（旧凭据）时不提示，避免把自己的操作误报成同桌操作；
+ * - 同桌提交订单后会连续收到 cart/session/order 事件，这里只在 order 事件提示一次。
+ */
+export function consumerRealtimeNotice(
+  event: string,
+  payload: unknown,
+  ownGuestId?: string | null,
+): string | null {
+  if (!ownGuestId || !payload || typeof payload !== "object") return null;
+  const p = payload as { actorGuestId?: string | null; reason?: string };
+  if (!p.actorGuestId || p.actorGuestId === ownGuestId) return null;
+  switch (event) {
+    case SOCKET_EVENTS.CONSUMER_CART_UPDATED:
+      return p.reason === "ORDER_SUBMITTED" ? null : "同桌刚更新了购物车";
+    case SOCKET_EVENTS.CONSUMER_ORDER_UPDATED:
+      return "同桌刚提交了一笔订单";
+    case SOCKET_EVENTS.CONSUMER_SESSION_UPDATED:
+      return "同桌刚更新了本桌信息";
+    default:
+      return null;
+  }
+}
+
 /** 把实时事件映射为壳层需要失效的 query 范围（与 UI 框架无关） */
 export function mapRealtimeEvent(event: string): ConsumerRealtimeScope[] | null {
   switch (event) {

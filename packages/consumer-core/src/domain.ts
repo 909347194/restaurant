@@ -1,6 +1,8 @@
 import {
   CONSUMER_ORDER_STATUS_LABELS,
+  CONSUMER_PAY_AT_CASHIER_NOTICE,
   CONSUMER_SESSION_STATUS_LABELS,
+  CONSUMER_WAITING_PAY_LABEL,
   ERROR_CODES,
 } from "@restaurant/shared/constants";
 import type {
@@ -8,6 +10,7 @@ import type {
   ConsumerCartItem,
   ConsumerMenu,
   ConsumerMenuItem,
+  ConsumerSessionSettings,
   ConsumerMenuOptionGroup,
   ConsumerOrder,
   ConsumerSession,
@@ -19,6 +22,39 @@ export function formatMoney(value: number): string {
 
 export function orderStatusLabel(status: ConsumerOrder["status"]): string {
   return (CONSUMER_ORDER_STATUS_LABELS as Record<string, string>)[status] ?? status;
+}
+
+/**
+ * 顾客视角订单状态：在通用状态基础上按门店出单时机修正。
+ * 先付款后制作（ON_PAY）的未付款订单不应显示成「已下单」让顾客误以为后厨已开始做，
+ * 而是明确显示「待前台付款」，与订单页的付款引导保持一致。
+ */
+export function customerOrderStatusLabel(
+  order: Pick<ConsumerOrder, "status" | "unpaidAmount">,
+  orderTiming?: ConsumerSessionSettings["orderTiming"] | null,
+): string {
+  if (order.status === "CREATED" && orderTiming === "ON_PAY" && order.unpaidAmount > 0) {
+    return CONSUMER_WAITING_PAY_LABEL;
+  }
+  return orderStatusLabel(order.status);
+}
+
+/** 门店出单时机对应的顾客付款提示（先付款后制作门店持续提示；先做后付返回 null） */
+export function orderTimingNotice(
+  orderTiming?: ConsumerSessionSettings["orderTiming"] | null,
+): string | null {
+  return orderTiming === "ON_PAY" ? CONSUMER_PAY_AT_CASHIER_NOTICE : null;
+}
+
+/** 单笔订单的付款引导：ON_PAY 未付款时提示去前台付款，付款后才出后厨单 */
+export function orderPaymentHint(
+  order: Pick<ConsumerOrder, "status" | "unpaidAmount">,
+  orderTiming?: ConsumerSessionSettings["orderTiming"] | null,
+): string | null {
+  if (orderTiming === "ON_PAY" && order.status === "CREATED" && order.unpaidAmount > 0) {
+    return "请到前台/收银台付款，付款后开始制作";
+  }
+  return null;
 }
 
 export function sessionStatusLabel(status: ConsumerSession["status"]): string {
