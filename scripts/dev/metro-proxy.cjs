@@ -15,6 +15,11 @@ function clean(headers) {
   for (const k of ["x-forwarded-proto", "x-forwarded-host"]) {
     if (h[k]) h[k] = String(h[k]).split(",")[0].trim();
   }
+  // 必须去掉 RFC 7239 的 Forwarded 头：pinggy 会注入 `Forwarded: for=…;host=…;proto=https`，
+  // Expo 的 manifest 中间件看到它就把 launchAsset.url 输出成**相对路径**
+  // （`apps/mobile-app/node_modules/…` 没有协议和域名），Expo Go 解析失败 → 「Something went wrong」。
+  // 实测：带 Forwarded → 相对路径；不带（或只有 Host / X-Forwarded-*）→ 带隧道域名的绝对 URL。
+  delete h.forwarded;
   return h;
 }
 
