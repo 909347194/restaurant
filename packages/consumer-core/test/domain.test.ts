@@ -45,6 +45,8 @@ function menuItem(overrides: Partial<ConsumerMenuItem> = {}): ConsumerMenuItem {
     soldOut: false,
     orderable: true,
     orderableReason: null,
+    portionNote: null,
+    saleWindows: [],
     skus: [],
     optionGroups: [],
     ...overrides,
@@ -297,6 +299,29 @@ describe("两壳共用的业务规则", () => {
     expect(groups[1]!.items.map((i) => i.storeGoodsId)).toEqual(["a", "e"]);
     expect(groups[2]!.name).toBe("其他");
     expect(groups[2]!.items.map((i) => i.storeGoodsId)).toEqual(["c", "d"]);
+  });
+
+  it("多级分类树按顶级祖先聚合，子分类记录为 subGroups", () => {
+    const groups = groupConsumerMenu({
+      categories: [
+        { id: "hot", name: "热菜", parentId: null, sortOrder: 1 },
+        { id: "sichuan", name: "川湘", parentId: "hot", sortOrder: 1 },
+        { id: "home", name: "家常", parentId: "hot", sortOrder: 2 },
+        { id: "staple", name: "主食", parentId: null, sortOrder: 2 },
+      ],
+      items: [
+        menuItem({ storeGoodsId: "1", categoryId: "sichuan", name: "毛血旺" }),
+        menuItem({ storeGoodsId: "2", categoryId: "home", name: "回锅肉" }),
+        menuItem({ storeGoodsId: "3", categoryId: "staple", name: "米饭" }),
+      ],
+    });
+    expect(groups.map((g) => g.id)).toEqual(["hot", "staple"]);
+    expect(groups[0]!.items.map((i) => i.storeGoodsId)).toEqual(["1", "2"]);
+    expect(groups[0]!.subGroups).toEqual([
+      { id: "sichuan", name: "川湘", sortOrder: 1 },
+      { id: "home", name: "家常", sortOrder: 2 },
+    ]);
+    expect(groups[1]!.subGroups).toEqual([]);
   });
 
   it("订单进度统计只计入对应状态", () => {

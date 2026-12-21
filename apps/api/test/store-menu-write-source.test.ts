@@ -120,7 +120,7 @@ function putStoreProfile(token: string, gId: string) {
   return request(app)
     .put(`/api/v1/dishes/stores/${storeId}/goods/${gId}/profile`)
     .set(auth(token))
-    .send({ spec: "大份", unit: "份" });
+    .send({ portionNote: "大份约 500g" });
 }
 
 beforeAll(async () => {

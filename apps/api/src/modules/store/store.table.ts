@@ -106,8 +106,7 @@ export const goods = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     code: varchar("code", { length: 32 }).notNull().unique(),
     name: varchar("name", { length: 64 }).notNull(),
-    /** 过渡字段：原 category 字符串，迁到 category_id 后可移除 */
-    category: varchar("category", { length: 32 }),
+    /** 所属分类（categories 树节点）；分类唯一真相，旧 category 文本列已移除 */
     categoryId: uuid("category_id").references(() => categories.id),
     description: text("description"),
     imageUrl: varchar("image_url", { length: 300 }),

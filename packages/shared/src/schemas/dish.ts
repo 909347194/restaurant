@@ -4,7 +4,8 @@
  * 归属分层：
  * - 品牌层事实 dishProfile：全网一份，超管维护，审核发布后才可被 AI/顾客消费；
  * - 门店层经营 storeDishProfile：本店一份，店长维护；价格与上下架仍在 store_goods，
- *   本档案只放"做法差异 / 规格份量 / 可售时段 / 套餐关系"，不复制实时库存与售价。
+ *   本档案只放"出品口径 / 可售时段 / 套餐关系 / 做法差异"，不复制实时库存与售价。
+ *   可选分量/规格统一由品牌层 goods_skus 承担（基准价 + 差价），本档案不设计价规格。
  */
 import { z } from "zod";
 import {
@@ -101,16 +102,16 @@ export const dishSaleWindowSchema = z
   .refine((v) => v.start < v.end, { message: "时段开始须早于结束" });
 export type DishSaleWindow = z.infer<typeof dishSaleWindowSchema>;
 
-/** 门店层经营信息输出（不复制售价与实时库存）。 */
+/** 门店层经营信息输出（不复制售价与实时库存，不设计价规格）。 */
 export const storeDishProfileSchema = z.object({
   storeId: z.string(),
   goodsId: z.string(),
-  spec: nullableText(64),
-  unit: nullableText(16),
+  /** 本店出品口径说明（如「大份约 500g」）：仅展示，不参与计价；计价分量/规格在 goods_skus */
+  portionNote: nullableText(64),
   saleWindows: z.array(dishSaleWindowSchema).max(20).default([]),
   /** 套餐关系：仅存本店关联菜品 ID，具体价格在业务接口 */
   comboGoodsIds: z.array(z.string()).max(50).default([]),
-  /** 本店做法差异（仅授权员工可见） */
+  /** 本店做法差异（仅授权员工可见，不进顾客菜单） */
   practiceNote: nullableText(500),
   maintainerId: z.string().nullable(),
   reviewerId: z.string().nullable(),
@@ -121,8 +122,7 @@ export const storeDishProfileSchema = z.object({
 export type StoreDishProfile = z.infer<typeof storeDishProfileSchema>;
 
 export const upsertStoreDishProfileSchema = z.object({
-  spec: nullableText(64),
-  unit: nullableText(16),
+  portionNote: nullableText(64),
   saleWindows: z.array(dishSaleWindowSchema).max(20).default([]),
   comboGoodsIds: z.array(z.string()).max(50).default([]),
   practiceNote: nullableText(500),

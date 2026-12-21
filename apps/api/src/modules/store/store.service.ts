@@ -166,7 +166,6 @@ function toGoods(row: GoodsRow): Goods {
     id: row.id,
     code: row.code,
     name: row.name,
-    category: row.category,
     categoryId: row.categoryId,
     description: row.description,
     imageUrl: row.imageUrl,
@@ -570,7 +569,6 @@ export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
     const row = await goodsRepo.insert({
       code: input.code,
       name: input.name,
-      category: null,
       categoryId: input.categoryId ?? null,
       description: input.description ?? null,
       imageUrl: input.imageUrl ?? null,

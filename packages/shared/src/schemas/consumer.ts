@@ -17,6 +17,7 @@ import { ORDER_SOURCES, PAYMENT_METHODS } from "../constants/order.js";
 import { ORDER_ADJUSTMENT_TYPES } from "../constants/order-adjustment.js";
 import { OPTION_GROUP_SELECT_MODES } from "../constants/goods-option.js";
 import { GOODS_PRICING_TYPES, STORE_GOODS_STATUSES } from "../constants/org.js";
+import { dishSaleWindowSchema } from "./dish.js";
 import {
   TABLE_SESSION_PARTY_SIZE_MAX,
   TABLE_SESSION_PARTY_SIZE_MIN,
@@ -381,6 +382,10 @@ export const consumerMenuItemSchema = z.object({
   /** 顾客端是否可自助加购：称重菜与售罄菜为 false */
   orderable: z.boolean(),
   orderableReason: z.string().nullable(),
+  /** 本店出品口径说明（顾客可见，仅展示不参与计价；计价分量/规格在 skus） */
+  portionNote: z.string().nullable(),
+  /** 本店可售时段（顾客可见，由菜单读模型投影） */
+  saleWindows: z.array(dishSaleWindowSchema),
   skus: z.array(consumerMenuSkuSchema),
   optionGroups: z.array(consumerMenuOptionGroupSchema),
 });

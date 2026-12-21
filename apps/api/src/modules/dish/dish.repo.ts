@@ -28,10 +28,17 @@ function toDishProfile(row: DishProfileRow): DishProfile {
 }
 
 function toStoreDishProfile(row: StoreDishProfileRow): StoreDishProfile {
+  // 兼容 0050 之前残留的旧 JSONB 键：spec 转为出品口径说明，unit 与 goods.unit 重复故丢弃
+  const raw = row.data as Record<string, unknown>;
+  const { spec, unit: _unit, portionNote, ...rest } = raw;
+  const normalized: UpsertStoreDishProfileInput = {
+    ...rest,
+    portionNote: (portionNote ?? spec ?? null) as UpsertStoreDishProfileInput["portionNote"],
+  } as UpsertStoreDishProfileInput;
   return {
     storeId: row.storeId,
     goodsId: row.goodsId,
-    ...(row.data as UpsertStoreDishProfileInput),
+    ...normalized,
     maintainerId: row.maintainerId,
     reviewerId: row.reviewerId,
     version: row.version,

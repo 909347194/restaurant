@@ -198,33 +198,56 @@ export function isSessionOrderable(session: { status: string; settings: { accept
 export interface ConsumerMenuCategoryGroup {
   id: string;
   name: string;
+  /** 该顶级分类下出现菜品的子分类（按树顺序），供二级标签导航使用 */
+  subGroups: Array<{ id: string; name: string; sortOrder: number }>;
   items: ConsumerMenuItem[];
 }
 
 /**
  * 菜单分类分组（H5 与小程序共用，保证两壳展示顺序完全一致）：
- * - 按后端 categories 顺序输出「有菜的分类」；
- * - 保留菜品在 items 中的原有顺序；
+ * - 支持多级分类树：菜品沿 parentId 归到其顶级祖先分组（父分类为一级导航，子分类作二级标签）；
+ * - 按顶级分类树顺序输出「有菜的分组」，保留菜品在 items 中的原有顺序；
  * - categoryId 为空或指向已不存在分类的菜品统一归入末尾「其他」。
  */
 export function groupConsumerMenu(
   menu: Pick<ConsumerMenu, "categories" | "items">,
 ): ConsumerMenuCategoryGroup[] {
   const categoryMap = new Map(menu.categories.map((category) => [category.id, category]));
-  const itemsByCategory = new Map<string, ConsumerMenuItem[]>();
+  /** 求顶级祖先 id：沿 parentId 向上，防环 + 限制深度 */
+  const topAncestor = (id: string): string => {
+    let current = id;
+    for (let depth = 0; depth < 16; depth += 1) {
+      const parentId = categoryMap.get(current)?.parentId;
+      if (!parentId || !categoryMap.has(parentId) || parentId === current) return current;
+      current = parentId;
+    }
+    return current;
+  };
+
+  const itemsByTop = new Map<string, ConsumerMenuItem[]>();
+  const usedSubIds = new Set<string>();
   for (const item of menu.items) {
-    const key = item.categoryId && categoryMap.has(item.categoryId) ? item.categoryId : "other";
-    if (!itemsByCategory.has(key)) itemsByCategory.set(key, []);
-    itemsByCategory.get(key)!.push(item);
+    const key =
+      item.categoryId && categoryMap.has(item.categoryId)
+        ? topAncestor(item.categoryId)
+        : "other";
+    if (!itemsByTop.has(key)) itemsByTop.set(key, []);
+    itemsByTop.get(key)!.push(item);
+    if (item.categoryId && item.categoryId !== key) usedSubIds.add(item.categoryId);
   }
 
   const ordered: ConsumerMenuCategoryGroup[] = [];
   for (const category of menu.categories) {
-    const items = itemsByCategory.get(category.id);
-    if (items?.length) ordered.push({ id: category.id, name: category.name, items });
+    if (category.parentId && categoryMap.has(category.parentId)) continue; // 只输出顶级分类
+    const items = itemsByTop.get(category.id);
+    if (!items?.length) continue;
+    const subGroups = menu.categories
+      .filter((c) => topAncestor(c.id) === category.id && usedSubIds.has(c.id))
+      .map((c) => ({ id: c.id, name: c.name, sortOrder: c.sortOrder }));
+    ordered.push({ id: category.id, name: category.name, subGroups, items });
   }
-  const other = itemsByCategory.get("other");
-  if (other?.length) ordered.push({ id: "other", name: "其他", items: other });
+  const other = itemsByTop.get("other");
+  if (other?.length) ordered.push({ id: "other", name: "其他", subGroups: [], items: other });
   return ordered;
 }
 

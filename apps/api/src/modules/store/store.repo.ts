@@ -270,30 +270,10 @@ export const categoryRepo = {
 
 // ---------- 品牌商品库（品牌层） ----------
 
-/**
- * 菜品「分类名」回填：`goods.category` 是迁移遗留的过渡列，新建/演示数据都只写 `category_id`，
- * 读出来永远是 null。但收银台、App 外带快单、门店菜单页都按 `goods.category` 分组/展示，
- * 所以在查询层统一 left join `categories` 把分类名回填进去，调用方与契约不变。
- */
-function withCategoryName(row: GoodsRow, name: string | null | undefined): GoodsRow {
-  return name ? { ...row, category: name } : row;
-}
-
-/** 带分类名的菜品查询列（配合 leftJoin categories 使用） */
-const goodsWithCategory = {
-  goods: goods,
-  categoryName: categories.name,
-};
-
 export const goodsRepo = {
   async findById(id: string): Promise<GoodsRow | null> {
-    const [row] = await db
-      .select(goodsWithCategory)
-      .from(goods)
-      .leftJoin(categories, eq(categories.id, goods.categoryId))
-      .where(eq(goods.id, id))
-      .limit(1);
-    return row ? withCategoryName(row.goods, row.categoryName) : null;
+    const [row] = await db.select().from(goods).where(eq(goods.id, id)).limit(1);
+    return row ?? null;
   },
 
   async findByCode(code: string): Promise<GoodsRow | null> {
@@ -311,18 +291,14 @@ export const goodsRepo = {
     }
     const where = conditions.length > 0 ? and(...conditions) : undefined;
     const rows = await db
-      .select(goodsWithCategory)
+      .select()
       .from(goods)
-      .leftJoin(categories, eq(categories.id, goods.categoryId))
       .where(where)
       .orderBy(asc(goods.createdAt))
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize);
     const [totalRow] = await db.select({ total: count() }).from(goods).where(where);
-    return {
-      rows: rows.map((row) => withCategoryName(row.goods, row.categoryName)),
-      total: totalRow?.total ?? 0,
-    };
+    return { rows, total: totalRow?.total ?? 0 };
   },
 
   /** 可供门店上架的候选菜品：品牌层启用，带关键词/分类过滤，不分页（可见范围在 service 层计算） */
@@ -334,12 +310,10 @@ export const goodsRepo = {
     }
     if (query.categoryId) conditions.push(eq(goods.categoryId, query.categoryId));
     return db
-      .select(goodsWithCategory)
+      .select()
       .from(goods)
-      .leftJoin(categories, eq(categories.id, goods.categoryId))
       .where(and(...conditions))
-      .orderBy(asc(goods.name))
-      .then((rows) => rows.map((row) => withCategoryName(row.goods, row.categoryName)));
+      .orderBy(asc(goods.name));
   },
 
   async insert(values: NewGoodsRow): Promise<GoodsRow> {
@@ -354,10 +328,7 @@ export const goodsRepo = {
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(goods.id, id))
       .returning();
-    if (!row) return null;
-    // returning() 不能带 join：改了分类要补一次分类名，否则响应里的 category 又变回 null
-    const category = row.categoryId ? await categoryRepo.findById(row.categoryId) : null;
-    return withCategoryName(row, category?.name);
+    return row ?? null;
   },
 };
 
@@ -495,10 +466,9 @@ export const storeGoodsRepo = {
     const where = and(...conditions)!; // conditions 至少含 storeId 条件，必非空
 
     const rows = await db
-      .select({ storeGoods: storeGoods, goods: goods, categoryName: categories.name })
+      .select({ storeGoods: storeGoods, goods: goods })
       .from(storeGoods)
       .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
-      .leftJoin(categories, eq(categories.id, goods.categoryId))
       .where(where)
       .orderBy(asc(goods.name))
       .limit(query.pageSize)
@@ -508,13 +478,7 @@ export const storeGoodsRepo = {
       .from(storeGoods)
       .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
       .where(where);
-    return {
-      rows: rows.map((row) => ({
-        storeGoods: row.storeGoods,
-        goods: withCategoryName(row.goods, row.categoryName),
-      })),
-      total: totalRow?.total ?? 0,
-    };
+    return { rows, total: totalRow?.total ?? 0 };
   },
 
   async insert(values: NewStoreGoodsRow): Promise<StoreGoodsRow> {

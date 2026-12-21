@@ -196,7 +196,7 @@ export const goodsSchema = z.object({
   id: z.string(),
   code: z.string(),
   name: z.string(),
-  category: z.string().nullable(),
+  /** 所属分类（categories 树节点）；分类唯一真相，旧 category 文本列已移除 */
   categoryId: z.string().nullable(),
   description: z.string().nullable(),
   imageUrl: z.string().nullable(),

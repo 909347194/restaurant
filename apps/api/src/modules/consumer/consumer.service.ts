@@ -11,7 +11,9 @@ import {
   CONSUMER_WEIGHTED_ITEM_REASON,
   ERROR_CODES,
   SELF_SERVICE_NAME,
+  dishSaleWindowSchema,
   type ConsumerClientPlatform,
+  type DishSaleWindow,
   type ConsumerMenu,
   type ConsumerOrder,
   type ConsumerOrderItem,
@@ -32,6 +34,7 @@ import { orderRepo } from "../order/order.repo.js";
 import { categories, goods, storeGoods, stores } from "../store/store.table.js";
 import { storeRepo } from "../store/store.repo.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
+import { storeDishProfiles } from "../dish/dish.table.js";
 import { consumerMemberRepo } from "./consumer-member.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { verifyTableQrSignature } from "../session/table-qr.service.js";
@@ -214,6 +217,31 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
 }
 
 /** 顾客菜单读模型：在售 + 沽清展示；停用/下架不返回；称重菜展示但不可自助下单 */
+/**
+ * 门店经营档案中「顾客可见」的受控投影：
+ * - portionNote（本店出品口径说明）与 saleWindows（可售时段）进入顾客菜单；
+ * - practiceNote（内部做法备注）、comboGoodsIds（套餐关系）不进顾客菜单；
+ * - 脏数据按安全解析跳过，不让单条档案影响整份菜单。
+ */
+function consumerStoreFields(data: unknown): {
+  portionNote: string | null;
+  saleWindows: DishSaleWindow[];
+} {
+  const raw = (data ?? {}) as Record<string, unknown>;
+  const portionNote =
+    typeof raw.portionNote === "string" && raw.portionNote.trim()
+      ? raw.portionNote.trim()
+      : null;
+  const saleWindows: DishSaleWindow[] = [];
+  if (Array.isArray(raw.saleWindows)) {
+    for (const candidate of raw.saleWindows) {
+      const parsed = dishSaleWindowSchema.safeParse(candidate);
+      if (parsed.success) saleWindows.push(parsed.data);
+    }
+  }
+  return { portionNote, saleWindows };
+}
+
 export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> {
   const store = await getPublicStore(storeId);
   const [categoryRows, allGoodsRows] = await Promise.all([
@@ -241,7 +269,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
     (r) => !r.g.categoryId || activeCategoryIds.has(r.g.categoryId),
   );
   const goodsIds = [...new Set(goodsRows.map((r) => r.g.id))];
-  const [skuRows, groupRows, optionRows] = goodsIds.length
+  const [skuRows, groupRows, optionRows, profileRows] = goodsIds.length
     ? await Promise.all([
         db
           .select()
@@ -259,8 +287,14 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
           .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
           .where(and(inArray(optionGroups.goodsId, goodsIds), eq(options.status, "ENABLED")))
           .orderBy(asc(options.sortOrder), asc(options.createdAt)),
+        db
+          .select()
+          .from(storeDishProfiles)
+          .where(
+            and(eq(storeDishProfiles.storeId, storeId), inArray(storeDishProfiles.goodsId, goodsIds)),
+          ),
       ])
-    : [[], [], []];
+    : [[], [], [], []];
 
   const skusByGoods = new Map<string, typeof skuRows>();
   for (const sku of skuRows) {
@@ -280,6 +314,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
     list.push(row.opt);
     optionsByGroup.set(row.grp.id, list);
   }
+  const storeFieldsByGoods = new Map(profileRows.map((p) => [p.goodsId, consumerStoreFields(p.data)]));
 
   const latest = new Date(
     Math.max(
@@ -289,6 +324,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
       ...groupRows.map((g) => g.updatedAt.getTime()),
       ...skuRows.map((s) => s.updatedAt.getTime()),
       ...optionRows.map((r) => r.opt.updatedAt.getTime()),
+      ...profileRows.map((p) => p.updatedAt.getTime()),
     ),
   );
 
@@ -319,6 +355,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
         soldOut,
         orderable,
         orderableReason: soldOut ? "已售罄" : weighted ? CONSUMER_WEIGHTED_ITEM_REASON : null,
+        ...(storeFieldsByGoods.get(g.id) ?? { portionNote: null, saleWindows: [] }),
         skus: (skusByGoods.get(g.id) ?? []).map((s) => ({
           id: s.id,
           name: s.name,

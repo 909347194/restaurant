@@ -8,6 +8,7 @@ import request from "supertest";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ERROR_CODES, ROLE_CODES, type RoleCode } from "@restaurant/shared";
 import { createApp } from "../src/app.js";
+import { buildConsumerMenu } from "../src/modules/consumer/consumer.service.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 
@@ -235,15 +236,16 @@ describe("门店层经营信息：本店维护 + 越店隔离", () => {
       .put(`/api/v1/dishes/stores/${storeAId}/goods/${goodsAId}/profile`)
       .set(auth(managerAToken))
       .send({
-        spec: "大份",
-        unit: "份",
+        portionNote: "大份约 500g",
         saleWindows: [{ days: [1, 2, 3, 4, 5], start: "11:00", end: "14:00" }],
         comboGoodsIds: [],
         practiceNote: "本店少放辣",
       });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.data.storeId).toBe(storeAId);
-    expect(res.body.data.spec).toBe("大份");
+    expect(res.body.data.portionNote).toBe("大份约 500g");
+    expect(res.body.data).not.toHaveProperty("spec");
+    expect(res.body.data).not.toHaveProperty("unit");
   });
 
   it("店长读本店成功、越店 403", async () => {
@@ -264,7 +266,7 @@ describe("门店层经营信息：本店维护 + 越店隔离", () => {
     const res = await request(app)
       .put(`/api/v1/dishes/stores/${storeBId}/goods/${goodsAId}/profile`)
       .set(auth(managerAToken))
-      .send({ spec: "越店" });
+      .send({ portionNote: "越店" });
     expect(res.status).toBe(403);
   });
 
@@ -279,8 +281,46 @@ describe("门店层经营信息：本店维护 + 越店隔离", () => {
     const res = await request(app)
       .put(`/api/v1/dishes/stores/${storeBId}/goods/${goodsAId}/profile`)
       .set(auth(superToken))
-      .send({ spec: "总部代维护", unit: "份" });
+      .send({ portionNote: "总部代维护" });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.data.storeId).toBe(storeBId);
+  });
+});
+
+describe("统一菜单读模型投影", () => {
+  it("门店经营档案的顾客可见字段进入菜单，内部字段不外泄，version 随档案更新", async () => {
+    // 上架到 A 店，使菜品进入 buildConsumerMenu
+    const attached = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/goods`)
+      .set(auth(superToken))
+      .send({ goodsId: goodsAId });
+    expect(attached.status, JSON.stringify(attached.body)).toBe(201);
+
+    const before = await buildConsumerMenu(storeAId);
+    const beforeItem = before.items.find((i) => i.goodsId === goodsAId);
+    expect(beforeItem).toBeDefined();
+    expect(beforeItem!.portionNote).toBe("大份约 500g");
+    expect(beforeItem!.saleWindows).toEqual([
+      { days: [1, 2, 3, 4, 5], start: "11:00", end: "14:00" },
+    ]);
+
+    const updated = await request(app)
+      .put(`/api/v1/dishes/stores/${storeAId}/goods/${goodsAId}/profile`)
+      .set(auth(managerAToken))
+      .send({
+        portionNote: "大份约 600g",
+        saleWindows: [],
+        comboGoodsIds: [],
+        practiceNote: "本店少放辣（内部备注）",
+      });
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+
+    const after = await buildConsumerMenu(storeAId);
+    const afterItem = after.items.find((i) => i.goodsId === goodsAId)!;
+    expect(afterItem.portionNote).toBe("大份约 600g");
+    expect(afterItem.saleWindows).toEqual([]);
+    // practiceNote 是内部做法备注，绝不能进入顾客菜单
+    expect(JSON.stringify(after)).not.toContain("本店少放辣");
+    expect(Number(after.version)).toBeGreaterThanOrEqual(Number(before.version));
   });
 });
