@@ -1,7 +1,9 @@
 # @restaurant/miniapp-consumer
 
 顾客点单小程序（微信首发，后续可扩展支付宝 / 抖音小程序）。设计讨论见
-[`docs/design/2026-12-20-顾客小程序设计.md`](../../docs/design/2026-12-20-顾客小程序设计.md)。
+[`docs/design/2026-12-20-顾客小程序设计.md`](../../docs/design/2026-12-20-顾客小程序设计.md)；
+P0/P1 体验优化、未来能力预留与审查清理记录见
+[`docs/design/2026-12-21-顾客端P0P1体验优化与预留.md`](../../docs/design/2026-12-21-顾客端P0P1体验优化与预留.md)。
 
 ## 技术栈
 
@@ -45,6 +47,7 @@ apps/miniapp-consumer
 │   │   ├── theme.ts            #   导航栏主题（Taro.setNavigationBarColor）
 │   │   ├── request.ts          #   Taro.request 封装，对齐 H5 的 ConsumerApiError / 401 语义
 │   │   ├── realtime.ts         #   实时通道（Taro.connectSocket 直连 Socket.IO v4，握手/心跳/退避重连）
+│   │   ├── payment.ts          #   在线支付预留适配器（当前 available=false，未开通不展示假按钮）
 │   │   └── index.ts            #   统一出口
 │   ├── shared/                 # 壳层共享（与业务模块解耦）
 │   │   ├── api/                # consumer-core API 单例（createConsumerApi）
@@ -63,9 +66,9 @@ apps/miniapp-consumer
 │       ├── order/              # 点单 Tab：当前桌会话入口
 │       ├── profile/            # 我的 Tab：微信登录/退出登录、当前桌会话、历史订单入口
 │       ├── store/              # 门店预览（只预览与引导扫码，不直接点单）
-│       ├── scan/               # 扫码解析/选人数开台
-│       ├── menu/               # 菜单（两模板）+ components（MenuItemCard/OptionSheet）
-│       ├── cart/               # 共享购物车 / 提交订单
+│       ├── scan/               # 扫码解析/默认人数开台（服务端要求时保留选人数兜底）
+│       ├── menu/               # 菜单（两模板）+ 改人数/呼叫服务员/付款提示 + components（MenuItemCard/OptionSheet）
+│       ├── cart/               # 共享购物车 / 提交确认单 / 行归属标签
 │       ├── orders/             # 当前桌订单
 │       ├── history/            # 我的订单（会员跨桌历史，分页加载）
 │       ├── member/             # 会员登录/登出动作钩子（首页与「我的」共用）
@@ -80,7 +83,7 @@ apps/miniapp-consumer
 - 小程序只调 `consumerApi.getMenu(token)`（`/api/v1/consumer/menu`）；页面 `onShow` / 下拉刷新时失效 `consumerQueryKeys.all(sessionId)`；刷新节奏复用 `CONSUMER_QUERY_TIMING`（menu 60s、session/cart 15s）；实时通道接入后监听 `consumer:menu:changed`，**同时失效 `menu` 与 `cart`**（菜单变化会影响购物车可售状态与算价）。
 - `ConsumerMenu.version` 暂不作为比较依据：后端当前取现存行 `updatedAt` 最大值，删除行时可能不变或回退；待后端提供单调 revision 后再用于条件请求。
 - 提交订单时由服务端事务内再次校验售罄/下架/规格/价格并重算金额（`createOrderInTx`）；小程序不信任本地价格、不自行算应付金额，提交/加购失败时同样失效 `menu` 与 `cart`（必要时刷新 `session`）。
-- 详细约定见 `docs/design/2026-12-20-顾客小程序设计.md` §10.7 与 `src/modules/menu/README.md`。
+- 详细约定见 `docs/design/2026-12-20-顾客小程序设计.md` §10.7、`docs/design/2026-12-21-顾客端P0P1体验优化与预留.md` 与 `src/modules/menu/README.md`。
 
 ## 与 web-consumer / web-management 的约定（详见设计稿 §十）
 
@@ -115,5 +118,6 @@ apps/miniapp-consumer
 - ✅ M1：`@restaurant/ui-react` 基座建立并接入弹层/步进器/状态视图；本机 PostgreSQL 14 + Redis 6 已配置，`consumer-auth` / `consumer-ordering` / `qr-open-session` 集成测试 34 项通过
 - ✅ M4 实时通道：`consumer-core/socketio.ts` 编解码 + `platform/realtime.ts` 直连 Socket.IO v4；事件失效（菜单变更 menu+cart、门店公开配置变更 session+menu+cart，与 H5 共用映射）、每次 connected 全量失效、断线轮询兜底、切后台暂停轮询、菜单页实时状态指示
 - ✅ M5 组件与视觉资源：全部交互组件迁移 `@restaurant/ui-react`；Tab 图标与默认头像资源就绪
+- ✅ 顾客端 P0/P1 体验优化（与 H5 同源）：默认 2 人开台且可同桌改人数；同桌购物车/订单/人数实时协同轻提示与「我加的/同桌加的」归属；提交前全桌确认单；`ON_PAY` 持续付款引导与顾客状态映射；呼叫服务员（落库 + 桌面提醒 + 30 秒去重）；最小埋点（扫码/看菜单/加购/提交/呼叫/改人数）。未来项：在线支付适配器契约、外带/自取、订单菜品归属、等待时间、门店短公告、员工 ACK 等见预留文档
 - ✅ 多端预留：支付宝/抖音平台插件与构建脚本就绪，`build:alipay` / `build:tt` / `build:weapp` 均通过；登录/扫码/存储/主题/实时适配器统一基于 Taro 跨端 API，平台文案与渠道由 `TARO_ENV` 映射
 - ⏳ 待下一阶段：6 套主题视觉走查、隐私合规/合法域名配置、真机与开发者工具联调验收；微信真机登录需配置 `WECHAT_MINI_APPID/SECRET` 与 request/socket 合法域名
