@@ -12,6 +12,7 @@
     "clean": "rm -rf dist .turbo",
     "db:migrate": "tsx src/infra/db/migrate.ts",
     "db:seed": "tsx src/infra/db/seed.ts",
+    "db:seed:demo": "tsx src/infra/db/demo/index.ts",
     "sim:desktop-print": "tsx scripts/desktop-print-sim.ts"
   },
   "dependencies": {

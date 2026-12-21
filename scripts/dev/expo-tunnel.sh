@@ -7,6 +7,7 @@
 #   bash scripts/dev/expo-tunnel.sh --status     # 查看当前链路状态、URL 与隧道剩余时间
 #   bash scripts/dev/expo-tunnel.sh --stop       # 停掉隧道、Metro 与 8083 代理（不动 API / H5）
 # 可选：--qr-out <path>（默认写到仓库上一级目录的 expo-go-qr.png）
+#       --no-demo（容器重置后不自动补演示数据，只留一个超管）
 #
 # 约定：
 #   - 真机 Expo Go（应用商店版）= SDK 58；
@@ -28,10 +29,12 @@ QR_OUT="$(cd "$ROOT/.." && pwd)/expo-go-qr.png"
 
 MODE="up"
 CLEAR=0
+DEMO_SEED=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --clear) CLEAR=1 ;;
+    --no-demo) DEMO_SEED=0 ;;
     --stop) MODE="stop" ;;
     --status) MODE="status" ;;
     --qr-out) QR_OUT="${2:?--qr-out 需要路径}"; shift ;;
@@ -191,6 +194,16 @@ if [[ "$(http_code "http://127.0.0.1:${API_PORT}/health/live")" != "200" ]]; the
   if (( DB_READY == 0 )); then
     log "确保数据库结构就绪（迁移 + 种子）…"
     ( cd "$ROOT" && pnpm -F @restaurant/api run db:migrate && pnpm -F @restaurant/api run db:seed )
+    # 无状态容器重启后库里只剩超管：自动补一份演示数据，App 才有门店/公告/群聊可看。
+    # 判据是「门店数为 0」而不是无条件执行——避免把手工造的走查数据每次覆盖掉。
+    if (( DEMO_SEED == 1 )); then
+      db_url="${DATABASE_URL:-postgres://restaurant:restaurant@127.0.0.1:5432/restaurant}"
+      store_count="$(psql "$db_url" -tAc 'select count(*) from stores' 2>/dev/null | tr -d '[:space:]')"
+      if [[ "${store_count:-0}" == "0" ]]; then
+        log "库里没有门店（容器重置后只会有超管），生成演示数据 …"
+        ( cd "$ROOT" && pnpm -F @restaurant/api run db:seed:demo )
+      fi
+    fi
     DB_READY=1
   fi
   log "API 未在线，后台启动 api dev …"
