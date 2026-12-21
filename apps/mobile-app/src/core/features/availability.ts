@@ -76,7 +76,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "公告",
     app: "ready",
     backend: "ready",
-    note: "已上线：只在 Web 管理后台发布（announcement:publish，默认仅超管；店长/厨师长不能发，可撤回）→ 员工 App 只读。首页群聊顶部悬浮条展示「当前生效」（startAt ≤ now < endAt 且未撤回）的最新一条，多条带「N 条」角标，过期服务端不再返回、悬浮条自动消失；点开详情即记已读（幂等）；工作台「公告」列表含未开始/已过期归档。",
+    note: "已上线：发布走 `announcement:publish`（总部职能域 + 店长；店长在 App「工作台 → 公告 → 发布」，范围锁本店，署名+时间可追溯；总部在 web 公告管理页可全部门店/指定门店多选发布并可撤回；厨师长/员工只读）→ 员工 App 只读。首页群聊顶部悬浮条展示「当前生效」（startAt ≤ now < endAt 且未撤回）的最新一条，多条带「N 条」角标，过期服务端不再返回、悬浮条自动消失；点开详情即记已读（幂等）；工作台「公告」列表含未开始/已过期归档。",
   },
   storeChat: {
     label: "门店群",

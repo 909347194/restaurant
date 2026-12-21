@@ -35,7 +35,7 @@ import {
 import { normalizeBridgeConfig } from "./print-bridge/config";
 import { PrintBridge } from "./print-bridge";
 import { pickKdsPlacement } from "./kds-window";
-import { checkManagerWindowAccess } from "@ipc/manager-gate";
+import { WORKBENCH_TITLES, checkManagerWindowAccess } from "@ipc/manager-gate";
 import { AuthSession } from "./services/auth-session";
 import { BridgeConfigStore } from "./services/config-store";
 import { LocalAuditStore } from "./services/local-audit-store";
@@ -394,11 +394,12 @@ async function openKdsWindow(): Promise<void> {
   await win.loadURL(`${rendererUrl}#/kds`);
 }
 
-// ---------- 店长工作台独立窗口 ----------
+// ---------- 门店工作台（店长工作台 / 厨师长工作台）独立窗口 ----------
 
 /**
- * 打开/聚焦店长工作台：与收银主窗口平级的独立 BrowserWindow，共用主进程设备身份。
- * 准入三重校验（门店 / 店长角色 / MENU_STORE_WRITE），任一不满足直接拒绝并给出可读原因；
+ * 打开/聚焦门店工作台：与收银主窗口平级的独立 BrowserWindow，共用主进程设备身份。
+ * 准入校验（门店 / 门店管理层角色：店长·经理·厨师长·副厨师长 / 至少一项可用权限），
+ * 任一不满足直接拒绝并给出可读原因；标题按身份区分「店长工作台」/「厨师长工作台」；
  * 渲染层不再依赖主窗口的 PosLayout 与 Pinia 会话，凭证由 auth:bootstrap 注入。
  * 登出/会话清除时主动关闭，避免残留上一账号的本店经营数据。
  */
@@ -423,7 +424,7 @@ async function openManagerWindow(): Promise<void> {
     autoHideMenuBar: true,
     show: false,
     backgroundColor: "#f7f8fa",
-    title: "店长工作台 · 本店菜品经营",
+    title: WORKBENCH_TITLES[gate.workbench],
     icon: resolveAsset("icon.png"),
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
@@ -494,14 +495,14 @@ function updateTrayMenu(): void {
         },
       },
       {
-        label: "店长工作台",
+        label: "门店工作台（店长 / 厨师长）",
         click: () => {
           void openManagerWindow().catch((err: unknown) => {
-            const message = err instanceof Error ? err.message : "打开店长工作台失败";
-            log.warn("[main] 打开店长工作台失败", message);
+            const message = err instanceof Error ? err.message : "打不开门店工作台";
+            log.warn("[main] 打不开门店工作台", message);
             void dialog.showMessageBox({
               type: "warning",
-              title: "店长工作台",
+              title: "门店工作台",
               message,
             });
           });

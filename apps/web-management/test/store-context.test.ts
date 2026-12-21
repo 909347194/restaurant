@@ -22,6 +22,7 @@ const OPERATIONAL_PAGES = [
   "modules/order/views/OrderView.vue",
   "modules/stock/views/InventoryView.vue",
   "modules/stock/views/PurchaseView.vue",
+  "modules/stock/views/InventoryCountView.vue",
   "modules/settlement/views/SettlementsView.vue",
   "modules/print/views/PrintersView.vue",
   "modules/print/views/PrintTasksView.vue",
@@ -109,9 +110,6 @@ describe("静态回归：顶栏切换器 + 运营页跟随 + 统计页独立", (
   });
 
   it("写弹窗/写动作的默认门店跟随当前门店，而不是无条件第一家", () => {
-    expect(src("modules/stock/views/PurchaseView.vue")).toMatch(
-      /createStoreId\.value = storeId\.value \|\| storeList\.value\[0\]\?\.id/,
-    );
     expect(src("modules/settlement/views/SettlementsView.vue")).toMatch(
       /lockStoreId\.value = storeId\.value \|\| storeList\.value\[0\]\?\.id/,
     );

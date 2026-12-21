@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /**
- * 店长工作台 · 库存（本店）：台账与流水、采购入库、盘点调整。
+ * 门店工作台（店长工作台 / 厨师长工作台）· 库存与采购（本店）：台账、采购单、盘点单。
  *
- * 二级页签：台账 / 采购。台账登录即可读（后端按数据范围过滤）；
- * 采购建单/审核需 stock:purchase:write，盘点需 stock:adjust:write，由宿主按权限码传入。
+ * 端分工（2026-12-21）：本页只负责「收集」——
+ * - 采购：新建采购单（DRAFT，待管理端核对入库）；
+ * - 盘点：库存台账行「盘点录入」提交盘点单（PENDING，待管理端核对）；
+ * - 盘点单页签：查看本店已提交盘点单的状态 / 核对人 / 驳回原因（只读，核对在 web 管理端）。
  * 门店锁为宿主注入的 storeId，不接受用户改门店。
  */
 import { computed, ref } from 'vue'
+import ManagerCountView from './ManagerCountView.vue'
 import ManagerInventoryView from './ManagerInventoryView.vue'
 import ManagerPurchaseView from './ManagerPurchaseView.vue'
 import type { HttpClient } from '@/api/http'
@@ -15,15 +18,15 @@ const props = withDefaults(
   defineProps<{
     storeId: string
     apiClient: HttpClient
-    /** stock:purchase:write */
+    /** 采购建单开关：stock:purchase:write */
     canWritePurchase?: boolean
-    /** stock:adjust:write */
+    /** 盘点录入开关：stock:adjust:write */
     canWriteAdjust?: boolean
   }>(),
   { canWritePurchase: false, canWriteAdjust: false },
 )
 
-const sub = ref<'inventory' | 'purchase'>('inventory')
+const sub = ref<'inventory' | 'purchase' | 'counts'>('inventory')
 const canPurchase = computed(() => props.canWritePurchase)
 const canAdjust = computed(() => props.canWriteAdjust)
 </script>
@@ -44,8 +47,16 @@ const canAdjust = computed(() => props.canWriteAdjust)
         :class="sub === 'purchase' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'"
         @click="sub = 'purchase'"
       >
-        采购入库
+        采购单
         <span v-if="sub === 'purchase'" class="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
+      </button>
+      <button
+        class="relative px-3 py-2 text-xs font-medium"
+        :class="sub === 'counts' ? 'text-primary' : 'text-muted-foreground hover:text-foreground'"
+        @click="sub = 'counts'"
+      >
+        盘点单
+        <span v-if="sub === 'counts'" class="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary" />
       </button>
     </div>
 
@@ -56,10 +67,11 @@ const canAdjust = computed(() => props.canWriteAdjust)
       :can-adjust="canAdjust"
     />
     <ManagerPurchaseView
-      v-else
+      v-else-if="sub === 'purchase'"
       :store-id="storeId"
       :api-client="apiClient"
       :can-write="canPurchase"
     />
+    <ManagerCountView v-else :store-id="storeId" :api-client="apiClient" />
   </section>
 </template>

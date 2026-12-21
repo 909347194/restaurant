@@ -1,9 +1,14 @@
 /**
- * 店长工作台独立窗口准入纯函数单测：不依赖 Electron，验证三重门禁（门店/角色/权限码）。
- * 真正的数据范围仍由后端 dish service 强制，这里只验证"尽早失败、给出可读原因"。
+ * 门店工作台（店长工作台 / 厨师长工作台）独立窗口准入纯函数单测：不依赖 Electron。
+ * 验证三重门禁（门店 / 门店管理层角色 / 至少一项权限）与工作台形态判定；
+ * 真正的数据范围仍由后端 resolveStoreScope 强制，这里只验证「尽早失败、给出可读原因」。
  */
 import { describe, expect, it } from "vitest";
-import { checkManagerWindowAccess, type ManagerWindowIdentity } from "../shared/manager-gate.js";
+import {
+  checkManagerWindowAccess,
+  resolveWorkbenchKind,
+  type ManagerWindowIdentity,
+} from "../shared/manager-gate.js";
 
 const managerIdentity: ManagerWindowIdentity = {
   storeId: "store-1",
@@ -11,9 +16,25 @@ const managerIdentity: ManagerWindowIdentity = {
   permissions: ["menu:store:write"],
 };
 
-describe("checkManagerWindowAccess：店长工作台准入", () => {
-  it("店长 + 本店 + 权限码齐全时放行", () => {
-    expect(checkManagerWindowAccess("token", managerIdentity)).toEqual({ ok: true, storeId: "store-1" });
+describe("checkManagerWindowAccess：门店工作台准入", () => {
+  it("店长 + 本店 + 权限码齐全时放行，工作台形态为 manager", () => {
+    expect(checkManagerWindowAccess("token", managerIdentity)).toEqual({
+      ok: true,
+      storeId: "store-1",
+      workbench: "manager",
+    });
+  });
+
+  it("经理放行且工作台形态为 manager", () => {
+    const gate = checkManagerWindowAccess("token", { ...managerIdentity, roles: ["MANAGER"] });
+    expect(gate).toEqual({ ok: true, storeId: "store-1", workbench: "manager" });
+  });
+
+  it("厨师长 / 副厨师长放行且工作台形态为 chef", () => {
+    for (const role of ["HEAD_CHEF", "DEPUTY_HEAD_CHEF"] as const) {
+      const gate = checkManagerWindowAccess("token", { ...managerIdentity, roles: [role] });
+      expect(gate).toEqual({ ok: true, storeId: "store-1", workbench: "chef" });
+    }
   });
 
   it("无 token 拒绝（未登录）", () => {
@@ -33,24 +54,21 @@ describe("checkManagerWindowAccess：店长工作台准入", () => {
     if (!gate.ok) expect(gate.reason).toContain("门店");
   });
 
-  it("非店长角色拒绝（如普通员工）", () => {
+  it("非门店管理层角色拒绝（如普通员工）", () => {
     const gate = checkManagerWindowAccess("token", { ...managerIdentity, roles: ["STAFF"] });
     expect(gate.ok).toBe(false);
-    if (!gate.ok) expect(gate.reason).toContain("店长");
+    if (!gate.ok) expect(gate.reason).toContain("厨师长");
   });
 
-  it("店长角色但无门店菜品维护权限拒绝", () => {
+  it("门店管理层角色但无任何权限码拒绝（无可用页签）", () => {
     const gate = checkManagerWindowAccess("token", { ...managerIdentity, permissions: [] });
     expect(gate.ok).toBe(false);
     if (!gate.ok) expect(gate.reason).toContain("权限");
   });
 
-  it("角色继承不靠前端推断：只有明确给出店长角色才放行", () => {
-    // 服务端 roles 是已展开的最终角色集；staff+manager 不等于 store_manager
-    const gate = checkManagerWindowAccess("token", {
-      ...managerIdentity,
-      roles: ["STAFF", "MANAGER"],
-    });
-    expect(gate.ok).toBe(false);
+  it("resolveWorkbenchKind：店长优先于厨师长（店长继承全部门店角色）", () => {
+    expect(resolveWorkbenchKind(["STORE_MANAGER", "HEAD_CHEF"])).toBe("manager");
+    expect(resolveWorkbenchKind(["DEPUTY_HEAD_CHEF"])).toBe("chef");
+    expect(resolveWorkbenchKind(["FINANCE"])).toBeNull();
   });
 });

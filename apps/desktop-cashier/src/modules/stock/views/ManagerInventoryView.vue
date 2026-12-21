@@ -1,13 +1,15 @@
 <script setup lang="ts">
 /**
- * 店长工作台 · 库存台账：按本店查看库存数量与移动加权平均成本。
- * 点行下钻库存流水；盘点调整设目标数量（差额写流水，原因必填）。
- * 台账与流水登录即可读（后端按数据范围过滤），盘点按钮由 canAdjust（stock:adjust:write）控制。
+ * 门店工作台（店长/厨师长）· 库存台账：按本店查看库存数量与移动加权平均成本。
+ * 点行下钻库存流水；「盘点录入」只提交盘点单（快照提交时账面与实盘，不改库存），
+ * 核对确认/驳回在 web 管理端「盘点核对」（桌面端不提供核对按钮，后端有来源端硬拦）。
+ * 台账与流水登录即可读（后端按数据范围过滤），盘点录入按钮由 canAdjust（stock:adjust:write）控制。
  */
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
+  INVENTORY_COUNT_FLOW_NOTE,
   INVENTORY_MOVEMENT_TYPE_LABELS,
   INVENTORY_SCOPE_NOTE,
   type Inventory,
@@ -22,7 +24,7 @@ const props = withDefaults(
   defineProps<{
     storeId: string
     apiClient: HttpClient
-    /** 盘点按钮开关：stock:adjust:write */
+    /** 盘点录入按钮开关：stock:adjust:write */
     canAdjust?: boolean
   }>(),
   { canAdjust: false },
@@ -79,49 +81,41 @@ function openMovements(row: Inventory): void {
   movementsOpen.value = true
 }
 
-// ---------- 盘点调整（设目标数量） ----------
-const adjustOpen = ref(false)
-const adjustTarget = ref<Inventory | null>(null)
-const adjustQuantity = ref<number | undefined>(undefined)
-const adjustReason = ref('')
-const adjustError = ref('')
-const adjusting = ref(false)
-function openAdjust(row: Inventory): void {
-  adjustTarget.value = row
-  adjustQuantity.value = row.quantity
-  adjustReason.value = ''
-  adjustError.value = ''
-  adjustOpen.value = true
+// ---------- 盘点录入（提交盘点单，不改库存） ----------
+const countOpen = ref(false)
+const countTarget = ref<Inventory | null>(null)
+const countedQuantity = ref<number | undefined>(undefined)
+const countNote = ref('')
+const countError = ref('')
+const submitting = ref(false)
+function openCount(row: Inventory): void {
+  countTarget.value = row
+  countedQuantity.value = row.quantity
+  countNote.value = ''
+  countError.value = ''
+  countOpen.value = true
 }
-async function submitAdjust(): Promise<void> {
-  const target = adjustTarget.value
+async function submitCount(): Promise<void> {
+  const target = countTarget.value
   if (!target) return
-  if (adjustQuantity.value === undefined || adjustQuantity.value < 0) {
-    adjustError.value = '盘点数量须为非负数'
+  if (countedQuantity.value === undefined || countedQuantity.value < 0) {
+    countError.value = '实盘数量须为非负数'
     return
   }
-  if (!adjustReason.value.trim()) {
-    adjustError.value = '请填写盘点原因（如：误审核纠正、盘盈、盘亏）'
-    return
-  }
-  adjusting.value = true
+  submitting.value = true
   try {
-    await stockApi.adjustInventory({
+    await stockApi.createCount({
       storeId: props.storeId,
-      goodsId: target.goodsId,
-      targetQuantity: adjustQuantity.value,
-      reason: adjustReason.value.trim(),
+      ...(countNote.value.trim() ? { note: countNote.value.trim() } : {}),
+      items: [{ goodsId: target.goodsId, countedQuantity: countedQuantity.value }],
     })
-    await queryClient.invalidateQueries({ queryKey: ['manager-inventories', props.storeId] })
-    await queryClient.invalidateQueries({
-      queryKey: ['manager-inventory-movements', props.storeId],
-    })
-    toast.success('盘点已保存')
-    adjustOpen.value = false
+    await queryClient.invalidateQueries({ queryKey: ['manager-counts', props.storeId] })
+    toast.success('盘点单已提交，待管理端核对')
+    countOpen.value = false
   } catch (err) {
-    adjustError.value = err instanceof Error ? err.message : '盘点失败'
+    countError.value = err instanceof Error ? err.message : '盘点单提交失败'
   } finally {
-    adjusting.value = false
+    submitting.value = false
   }
 }
 </script>
@@ -131,6 +125,7 @@ async function submitAdjust(): Promise<void> {
     <div>
       <h2 class="text-lg font-semibold">库存台账</h2>
       <p class="mt-1 text-xs text-muted-foreground">{{ INVENTORY_SCOPE_NOTE }}</p>
+      <p class="mt-1 text-xs text-muted-foreground">{{ INVENTORY_COUNT_FLOW_NOTE }}</p>
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -185,8 +180,8 @@ async function submitAdjust(): Promise<void> {
                 <button
                   v-if="canAdjust"
                   class="rounded border px-2 py-1 text-xs hover:bg-muted"
-                  @click="openAdjust(row)"
-                >盘点</button>
+                  @click="openCount(row)"
+                >盘点录入</button>
               </div>
             </td>
           </tr>
@@ -252,21 +247,22 @@ async function submitAdjust(): Promise<void> {
       </div>
     </div>
 
-    <!-- 盘点调整 -->
+    <!-- 盘点录入 -->
     <div
-      v-if="adjustOpen && adjustTarget"
+      v-if="countOpen && countTarget"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="adjustOpen = false"
+      @click.self="countOpen = false"
     >
-      <form class="w-[460px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitAdjust">
-        <h3 class="mb-1 text-base font-semibold">盘点调整 · {{ adjustTarget.goodsName }}</h3>
+      <form class="w-[460px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitCount">
+        <h3 class="mb-1 text-base font-semibold">盘点录入 · {{ countTarget.goodsName }}</h3>
         <p class="mb-4 text-xs text-muted-foreground">
-          当前账面 {{ adjustTarget.quantity }} {{ adjustTarget.unit }}。填写实盘数量，差额将记入库存流水。
+          当前账面 {{ countTarget.quantity }} {{ countTarget.unit }}。填写实盘数量后提交盘点单，
+          <strong>不会立即改库存</strong>，由管理端核对确认后按差额调账。
         </p>
         <label class="flex flex-col gap-1 text-sm">
-          <span>实盘数量（{{ adjustTarget.unit }}）</span>
+          <span>实盘数量（{{ countTarget.unit }}）</span>
           <input
-            v-model.number="adjustQuantity"
+            v-model.number="countedQuantity"
             type="number"
             step="0.001"
             min="0"
@@ -274,23 +270,23 @@ async function submitAdjust(): Promise<void> {
           />
         </label>
         <label class="mt-3 flex flex-col gap-1 text-sm">
-          <span>盘点原因（必填，审计留痕）</span>
+          <span>备注（选填，随盘点单提交，供核对参考）</span>
           <input
-            v-model="adjustReason"
+            v-model="countNote"
             class="h-9 rounded-md border px-3"
-            placeholder="如：误审核纠正 / 盘盈 / 盘亏"
+            placeholder="如：月末盘点 / 盘亏说明"
           />
         </label>
-        <p v-if="adjustError" class="mt-2 text-xs text-destructive">{{ adjustError }}</p>
+        <p v-if="countError" class="mt-2 text-xs text-destructive">{{ countError }}</p>
         <div class="mt-6 flex justify-end gap-2">
-          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="adjustOpen = false">
+          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="countOpen = false">
             取消
           </button>
           <button
             type="submit"
             class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
-            :disabled="adjusting"
-          >保存盘点</button>
+            :disabled="submitting"
+          >提交盘点单</button>
         </div>
       </form>
     </div>

@@ -125,3 +125,65 @@ export type InventoryRow = typeof inventories.$inferSelect;
 export type NewInventoryRow = typeof inventories.$inferInsert;
 export type InventoryMovementRow = typeof inventoryMovements.$inferSelect;
 export type NewInventoryMovementRow = typeof inventoryMovements.$inferInsert;
+
+/**
+ * 库存盘点单（迁移 0047）：门店在桌面工作台录入（PENDING，不改库存）→ 管理端核对
+ * （CONFIRMED 按差额调账写流水 / REJECTED 仅记原因）。录入与核对分离，各自留来源端。
+ */
+export const inventoryCounts = pgTable(
+  "inventory_counts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    countNo: varchar("count_no", { length: 32 }).notNull().unique(),
+    storeId: uuid("store_id").notNull().references(() => stores.id),
+    status: varchar("status", { length: 16 }).notNull().default("PENDING"),
+    note: varchar("note", { length: 200 }),
+    createdBy: uuid("created_by").notNull().references(() => employees.id),
+    createdByName: varchar("created_by_name", { length: 32 }).notNull(),
+    reviewedBy: uuid("reviewed_by").references(() => employees.id),
+    reviewedByName: varchar("reviewed_by_name", { length: 32 }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewNote: varchar("review_note", { length: 200 }),
+    /** 录入来源端（desktop-workbench） */
+    source: varchar("source", { length: 24 }).notNull().default("unknown"),
+    /** 核对来源端（web） */
+    reviewedSource: varchar("reviewed_source", { length: 24 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_inventory_counts_store").on(t.storeId),
+    index("idx_inventory_counts_status").on(t.status),
+    index("idx_inventory_counts_created_at").on(t.createdAt),
+    check("inventory_counts_status_check", sql`${t.status} in ('PENDING','CONFIRMED','REJECTED')`),
+  ],
+);
+
+/** 盘点单明细：goodsName/unit/bookQuantity 为录入时快照，diff = 实盘 − 账面。 */
+export const inventoryCountItems = pgTable(
+  "inventory_count_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    countId: uuid("count_id")
+      .notNull()
+      .references(() => inventoryCounts.id, { onDelete: "cascade" }),
+    goodsId: uuid("goods_id").notNull().references(() => goods.id),
+    goodsName: varchar("goods_name", { length: 64 }).notNull(),
+    unit: varchar("unit", { length: 16 }).notNull(),
+    bookQuantity: numeric("book_quantity", { precision: 12, scale: 3 }).notNull(),
+    countedQuantity: numeric("counted_quantity", { precision: 12, scale: 3 }).notNull(),
+    diff: numeric("diff", { precision: 12, scale: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("uq_inventory_count_items_count_goods").on(t.countId, t.goodsId),
+    index("idx_inventory_count_items_count").on(t.countId),
+    check("chk_inventory_count_items_counted_nonneg", sql`${t.countedQuantity} >= 0`),
+    check("chk_inventory_count_items_book_nonneg", sql`${t.bookQuantity} >= 0`),
+  ],
+);
+
+export type InventoryCountRow = typeof inventoryCounts.$inferSelect;
+export type NewInventoryCountRow = typeof inventoryCounts.$inferInsert;
+export type InventoryCountItemRow = typeof inventoryCountItems.$inferSelect;
+export type NewInventoryCountItemRow = typeof inventoryCountItems.$inferInsert;

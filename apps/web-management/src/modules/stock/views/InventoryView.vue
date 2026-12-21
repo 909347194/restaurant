@@ -1,12 +1,17 @@
 <script setup lang="ts">
 /**
- * 库存台账：按门店 × 商品查看库存数量与移动加权平均成本，可导出；
+ * 库存台账（只读）：按门店 × 商品查看库存数量与移动加权平均成本，可导出；
  * 点某行下钻查看该商品的库存流水。库存为参考值，沽清以店员手工置为准。
+ *
+ * 盘点不再在此页直接调整（2026-12-21 端分工）：门店在桌面工作台录入盘点单，
+ * 管理端在「盘点核对」页确认/驳回；本页只保留流水下钻与跳转入口。
  */
 import { computed, ref, watch } from 'vue'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useRouter } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
+  INVENTORY_COUNT_FLOW_NOTE,
   INVENTORY_MOVEMENT_TYPE_LABELS,
   INVENTORY_SCOPE_NOTE,
   PAGE_ACCESS_PERMISSION,
@@ -19,10 +24,10 @@ import { stockApi } from '../api/stock.api'
 import { exportExcel } from '@/shared/utils/export-excel'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 
-const queryClient = useQueryClient()
 const auth = useAuthStore()
-/** B1/B3：盘点调整为库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）可见（财务只读） */
-const canAdjust = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockAdjust))
+const router = useRouter()
+/** 盘点核对入口：stock:adjust:write（财务只读，看不到入口；录入在桌面工作台、核对在盘点核对页） */
+const canReviewCounts = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockAdjust))
 
 /** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
 const { storeList, isCrossStore, storeId } = useStoreContext()
@@ -110,49 +115,6 @@ function openMovements(row: Inventory): void {
   movementsOpen.value = true
 }
 
-// ---------- B3 盘点调整 ----------
-const adjustOpen = ref(false)
-const adjustTarget = ref<Inventory | null>(null)
-const adjustQuantity = ref<number | undefined>(undefined)
-const adjustReason = ref('')
-const adjustError = ref('')
-const adjusting = ref(false)
-function openAdjust(row: Inventory): void {
-  adjustTarget.value = row
-  adjustQuantity.value = row.quantity
-  adjustReason.value = ''
-  adjustError.value = ''
-  adjustOpen.value = true
-}
-async function submitAdjust(): Promise<void> {
-  const target = adjustTarget.value
-  if (!target) return
-  if (adjustQuantity.value === undefined || adjustQuantity.value < 0) {
-    adjustError.value = '盘点数量须为非负数'
-    return
-  }
-  if (!adjustReason.value.trim()) {
-    adjustError.value = '请填写盘点原因（如：误审核纠正、盘盈、盘亏）'
-    return
-  }
-  adjusting.value = true
-  try {
-    await stockApi.adjustInventory({
-      storeId: target.storeId,
-      goodsId: target.goodsId,
-      targetQuantity: adjustQuantity.value,
-      reason: adjustReason.value.trim(),
-    })
-    await queryClient.invalidateQueries({ queryKey: ['inventories'] })
-    await queryClient.invalidateQueries({ queryKey: ['inventory-movements'] })
-    toast.success('盘点已保存')
-    adjustOpen.value = false
-  } catch (err) {
-    adjustError.value = err instanceof Error ? err.message : '盘点失败'
-  } finally {
-    adjusting.value = false
-  }
-}
 </script>
 
 <template>
@@ -162,10 +124,19 @@ async function submitAdjust(): Promise<void> {
         <h2 class="text-lg font-semibold">库存台账</h2>
         <p class="text-xs text-muted-foreground">{{ INVENTORY_SCOPE_NOTE }}</p>
       </div>
-      <button class="h-9 rounded-md border px-4 text-sm" :disabled="rows.length === 0" @click="onExport">
-        导出 Excel
-      </button>
+      <div class="flex gap-2">
+        <button
+          v-if="canReviewCounts"
+          class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+          @click="router.push({ name: 'stock-inventory-counts' })"
+        >盘点核对</button>
+        <button class="h-9 rounded-md border px-4 text-sm" :disabled="rows.length === 0" @click="onExport">
+          导出 Excel
+        </button>
+      </div>
     </div>
+
+    <p class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{{ INVENTORY_COUNT_FLOW_NOTE }}</p>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
       <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
@@ -204,10 +175,7 @@ async function submitAdjust(): Promise<void> {
             <td class="px-3 py-2">{{ formatMoney(row.avgCost) }}</td>
             <td class="px-3 py-2">{{ formatMoney(row.amount) }}</td>
             <td class="px-3 py-2">
-              <div class="flex gap-1">
-                <button class="rounded border px-2 py-1 text-xs" @click="openMovements(row)">流水</button>
-                <button v-if="canAdjust" class="rounded border px-2 py-1 text-xs" @click="openAdjust(row)">盘点</button>
-              </div>
+              <button class="rounded border px-2 py-1 text-xs" @click="openMovements(row)">流水</button>
             </td>
           </tr>
         </tbody>
@@ -262,27 +230,5 @@ async function submitAdjust(): Promise<void> {
       </div>
     </div>
 
-    <!-- B3 盘点调整 -->
-    <div v-if="adjustOpen && adjustTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <form class="w-[460px] rounded-xl border bg-card p-6 shadow-lg" @submit.prevent="submitAdjust">
-        <h3 class="mb-1 text-base font-semibold">盘点调整 · {{ adjustTarget.goodsName }}</h3>
-        <p class="mb-4 text-xs text-muted-foreground">
-          {{ adjustTarget.storeName }} · 当前账面 {{ adjustTarget.quantity }} {{ adjustTarget.unit }}。填写实盘数量，差额将记入库存流水。
-        </p>
-        <label class="flex flex-col gap-1 text-sm">
-          <span>实盘数量（{{ adjustTarget.unit }}）</span>
-          <input v-model.number="adjustQuantity" type="number" step="0.001" min="0" class="h-9 rounded-md border px-3" />
-        </label>
-        <label class="mt-3 flex flex-col gap-1 text-sm">
-          <span>盘点原因（必填，审计留痕）</span>
-          <input v-model="adjustReason" class="h-9 rounded-md border px-3" placeholder="如：误审核纠正 / 盘盈 / 盘亏" />
-        </label>
-        <p v-if="adjustError" class="mt-2 text-xs text-destructive">{{ adjustError }}</p>
-        <div class="mt-6 flex justify-end gap-2">
-          <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="adjustOpen = false">取消</button>
-          <button type="submit" class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" :disabled="adjusting">保存盘点</button>
-        </div>
-      </form>
-    </div>
   </section>
 </template>

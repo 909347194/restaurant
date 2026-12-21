@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * 店长工作台 · 采购单（本店）：列表 + 详情 + 新建采购单 + 审核入库。
+ * 门店工作台（店长/厨师长）· 采购单（本店）：列表 + 详情 + 新建采购单。
  *
- * 货到了店长现场收货建单/审核；金额由服务端按数量×单价计算，前端不提交金额；
- * 未审核的草稿不影响库存，审核时按移动加权平均更新库存成本。
- * 看本店：storeId 由宿主注入；建单/审核按钮由 canWrite（stock:purchase:write）控制。
+ * 端分工（2026-12-21）：门店在工作台「收集信息」——货到现场收货建单（DRAFT，不影响库存）；
+ * 核对入库（APPROVED，按移动加权平均更新成本）只在 web 管理端「采购入库」完成，桌面端不提供审核按钮
+ * （后端另有来源端硬拦：桌面端令牌调审核接口 403）。
+ * 看本店：storeId 由宿主注入；建单按钮由 canWrite（stock:purchase:write）控制。
  */
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -20,7 +21,6 @@ import {
 import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
 import { formatMoney } from '@/shared/utils/money'
-import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 import { createStoreApi } from '@/modules/store/api/store.api'
 import { createStockApi } from '../api/stock.api'
 
@@ -28,7 +28,7 @@ const props = withDefaults(
   defineProps<{
     storeId: string
     apiClient: HttpClient
-    /** 建单/审核按钮开关：stock:purchase:write */
+    /** 建单按钮开关：stock:purchase:write */
     canWrite?: boolean
   }>(),
   { canWrite: false },
@@ -63,30 +63,6 @@ function onFilterChange(): void {
 async function invalidate(): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: ['manager-purchases', props.storeId] })
   await queryClient.invalidateQueries({ queryKey: ['manager-inventories', props.storeId] })
-}
-
-// ---------- 审核入库 ----------
-const approveTarget = ref<PurchaseOrder | null>(null)
-const approveOpen = ref(false)
-const approving = ref(false)
-function askApprove(row: PurchaseOrder): void {
-  approveTarget.value = row
-  approveOpen.value = true
-}
-async function doApprove(): Promise<void> {
-  const target = approveTarget.value
-  if (!target) return
-  approving.value = true
-  try {
-    await stockApi.approvePurchase(target.id)
-    await invalidate()
-    toast.success('已审核入库，库存台账已更新')
-    approveOpen.value = false
-  } catch {
-    // 请求层统一 toast
-  } finally {
-    approving.value = false
-  }
 }
 
 // ---------- 详情 ----------
@@ -192,7 +168,7 @@ async function submitCreate(): Promise<void> {
     })
     await invalidate()
     createOpen.value = false
-    toast.success('采购单已创建，审核后入库')
+    toast.success('采购单已创建，待管理端核对入库')
   } catch (err) {
     createError.value = err instanceof Error ? err.message : '创建失败'
   } finally {
@@ -211,7 +187,7 @@ function statusClass(status: PurchaseOrderStatus): string {
       <div>
         <h2 class="text-lg font-semibold">采购入库</h2>
         <p class="text-xs text-muted-foreground">
-          建单后审核入库；审核时按移动加权平均更新库存成本。本店采购单，仅本店可见。
+          门店现场收货建单（收集），由管理端核对入库（核对时按移动加权平均更新库存成本）。本店采购单，仅本店可见。
         </p>
       </div>
       <button
@@ -271,11 +247,6 @@ function statusClass(status: PurchaseOrderStatus): string {
             <td class="px-3 py-2">
               <div class="flex gap-1 text-xs">
                 <button class="rounded border px-2 py-1 hover:bg-muted" @click="openDetail(row)">详情</button>
-                <button
-                  v-if="canWrite && row.status === 'DRAFT'"
-                  class="rounded bg-primary px-2 py-1 text-primary-foreground"
-                  @click="askApprove(row)"
-                >审核入库</button>
               </div>
             </td>
           </tr>
@@ -407,8 +378,8 @@ function statusClass(status: PurchaseOrderStatus): string {
           <span>金额：{{ formatMoney(detail.totalAmount) }}</span>
           <span>操作人：{{ detail.operatorName }}</span>
           <span>供应商：{{ detail.supplierName ?? '—' }}</span>
-          <span v-if="detail.approvedByName">审核人：{{ detail.approvedByName }}</span>
-          <span v-if="detail.approvedAt">审核时间：{{ formatDateTime(detail.approvedAt) }}</span>
+          <span v-if="detail.approvedByName">核对人：{{ detail.approvedByName }}</span>
+          <span v-if="detail.approvedAt">核对时间：{{ formatDateTime(detail.approvedAt) }}</span>
         </div>
         <div class="flex-1 overflow-y-auto rounded-md border">
           <table class="w-full text-left text-sm">
@@ -433,13 +404,6 @@ function statusClass(status: PurchaseOrderStatus): string {
       </div>
     </div>
 
-    <ConfirmDialog
-      v-model:open="approveOpen"
-      title="审核入库"
-      :description="`确认审核入库？单据 ${approveTarget?.orderNo ?? ''} 将写入库存并按移动加权平均更新成本。`"
-      confirm-text="确认入库"
-      :loading="approving"
-      @confirm="doApprove"
-    />
+
   </section>
 </template>

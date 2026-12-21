@@ -20,8 +20,14 @@ let goods1Id = "";
 let goods2Id = "";
 
 interface LoggedIn { token: string; employeeNo: string }
-async function login(employeeNo: string, password: string): Promise<LoggedIn> {
-  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+async function login(
+  employeeNo: string,
+  password: string,
+  client?: "web" | "desktop-cashier" | "mobile-app",
+): Promise<LoggedIn> {
+  const res = await request(app)
+    .post("/api/v1/auth/login")
+    .send({ employeeNo, password, ...(client ? { client } : {}) });
   expect(res.status).toBe(200);
   return { token: res.body.data.accessToken as string, employeeNo };
 }
@@ -29,8 +35,14 @@ function auth(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
-/** 建一个已改密、属于指定门店的活跃员工，返回其令牌。 */
-async function activeEmployee(name: string, roles: string[], storeId: string | null, password: string): Promise<string> {
+/** 建一个已改密、属于指定门店的活跃员工，返回其令牌（client 缺省为网页端登录）。 */
+async function activeEmployee(
+  name: string,
+  roles: string[],
+  storeId: string | null,
+  password: string,
+  client?: "web" | "desktop-cashier",
+): Promise<string> {
   const phone = `139${String(Date.now()).slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
   const created = await request(app).post("/api/v1/employees").set(auth(superToken)).send({
     name, phone, roles, ...(storeId ? { storeId } : {}),
@@ -43,12 +55,12 @@ async function activeEmployee(name: string, roles: string[], storeId: string | n
     oldPassword: "Init@123456", newPassword: password,
   });
   expect(changed.status).toBe(200);
-  return (await login(employeeNo, password)).token;
+  return (await login(employeeNo, password, client)).token;
 }
 
 beforeAll(async () => {
   await pool.query(
-    `TRUNCATE TABLE inventory_movements, inventories, purchase_order_items, purchase_orders,
+    `TRUNCATE TABLE inventory_count_items, inventory_counts, inventory_movements, inventories, purchase_order_items, purchase_orders,
        order_items, orders, store_goods, goods_scope, goods, categories, stores, org_closure,
        org_units, refresh_tokens, employees RESTART IDENTITY CASCADE`,
   );
@@ -187,13 +199,13 @@ describe("采购入库 + 库存台账", () => {
       storeId: storeAId, items: [{ goodsId: goods1Id, quantity: 1, unitCost: 1 }],
     });
     expect(create.status).toBe(403);
-    const adjust = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(financeToken)).send({
-      storeId: storeAId, goodsId: goods1Id, targetQuantity: 0, reason: "越权测试",
+    const count = await request(app).post("/api/v1/stock/inventory-counts").set(auth(financeToken)).send({
+      storeId: storeAId, items: [{ goodsId: goods1Id, countedQuantity: 0 }],
     });
-    expect(adjust.status).toBe(403);
+    expect(count.status).toBe(403);
   });
 
-  it("经理 / 厨师长 / 副厨师长可本店采购与盘点（跨店 403）；退款与日结仍不归他们", async () => {
+  it("经理 / 厨师长 / 副厨师长：本店采购建单与盘点录入（desktop 令牌）、跨店 403；核对只在管理端", async () => {
     const managerB = await activeEmployee("库存经理B", [ROLE_CODES.MANAGER], storeBId, "Mgr@123456");
     const chefB = await activeEmployee("库存厨师长B", [ROLE_CODES.HEAD_CHEF], storeBId, "Mgr@123456");
     const deputyB = await activeEmployee(
@@ -202,8 +214,20 @@ describe("采购入库 + 库存台账", () => {
       storeBId,
       "Mgr@123456",
     );
+    const desktopTokens = [
+      await activeEmployee("库存经理B桌", [ROLE_CODES.MANAGER], storeBId, "Mgr@123456", "desktop-cashier"),
+      await activeEmployee("库存厨师长B桌", [ROLE_CODES.HEAD_CHEF], storeBId, "Mgr@123456", "desktop-cashier"),
+      await activeEmployee(
+        "库存副厨师长B桌",
+        [ROLE_CODES.DEPUTY_HEAD_CHEF],
+        storeBId,
+        "Mgr@123456",
+        "desktop-cashier",
+      ),
+    ];
+
     for (const token of [managerB, chefB, deputyB]) {
-      // 本店建单 + 审核 + 盘点：放行
+      // 网页端（管理端）本店建单 + 核对入库：放行
       const created = await request(app).post("/api/v1/stock/purchases").set(auth(token)).send({
         storeId: storeBId,
         items: [{ goodsId: goods1Id, quantity: 1, unitCost: 3 }],
@@ -214,13 +238,6 @@ describe("采购入库 + 库存台账", () => {
         .post(`/api/v1/stock/purchases/${orderId}/approve`)
         .set(auth(token));
       expect(approved.status).toBe(200);
-      const adjust = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(token)).send({
-        storeId: storeBId,
-        goodsId: goods1Id,
-        targetQuantity: 5,
-        reason: "经理/厨师长盘点测试",
-      });
-      expect(adjust.status).toBe(200);
 
       // 越店写 → 403（功能权限已下放，数据范围仍按本店收口）
       const crossCreate = await request(app).post("/api/v1/stock/purchases").set(auth(token)).send({
@@ -228,13 +245,49 @@ describe("采购入库 + 库存台账", () => {
         items: [{ goodsId: goods1Id, quantity: 1, unitCost: 3 }],
       });
       expect(crossCreate.status).toBe(403);
-      const crossAdjust = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(token)).send({
-        storeId: storeAId,
-        goodsId: goods1Id,
-        targetQuantity: 0,
-        reason: "越店盘点测试",
+
+      // 网页端令牌不能录入盘点单（录入只在桌面工作台）→ 403 来源端硬拦
+      const webCount = await request(app).post("/api/v1/stock/inventory-counts").set(auth(token)).send({
+        storeId: storeBId,
+        items: [{ goodsId: goods1Id, countedQuantity: 5 }],
       });
-      expect(crossAdjust.status).toBe(403);
+      expect(webCount.status).toBe(403);
+    }
+
+    for (const desktopToken of desktopTokens) {
+      // 桌面工作台令牌可本店录入盘点单
+      const count = await request(app).post("/api/v1/stock/inventory-counts").set(auth(desktopToken)).send({
+        storeId: storeBId,
+        items: [{ goodsId: goods1Id, countedQuantity: 5 }],
+      });
+      expect(count.status, JSON.stringify(count.body)).toBe(201);
+      expect(count.body.data.status).toBe("PENDING");
+      const countId = count.body.data.id as string;
+
+      // 桌面端不能核对（核对只在管理端）→ 403 来源端硬拦
+      const desktopReview = await request(app)
+        .post(`/api/v1/stock/inventory-counts/${countId}/review`)
+        .set(auth(desktopToken))
+        .send({ action: "CONFIRM" });
+      expect(desktopReview.status).toBe(403);
+
+      // 桌面端不能审核采购入库（核对只在管理端）→ 403 来源端硬拦
+      const purchase = await request(app).post("/api/v1/stock/purchases").set(auth(desktopToken)).send({
+        storeId: storeBId,
+        items: [{ goodsId: goods1Id, quantity: 1, unitCost: 3 }],
+      });
+      expect(purchase.status).toBe(201);
+      const desktopApprove = await request(app)
+        .post(`/api/v1/stock/purchases/${purchase.body.data.id}/approve`)
+        .set(auth(desktopToken));
+      expect(desktopApprove.status).toBe(403);
+
+      // 越店录入盘点 → 403
+      const crossCount = await request(app).post("/api/v1/stock/inventory-counts").set(auth(desktopToken)).send({
+        storeId: storeAId,
+        items: [{ goodsId: goods1Id, countedQuantity: 0 }],
+      });
+      expect(crossCount.status).toBe(403);
     }
   });
 
@@ -257,43 +310,165 @@ describe("采购入库 + 库存台账", () => {
     expect(storeA.body.data.list.every((r: { storeId: string }) => r.storeId === storeAId)).toBe(true);
   });
 
-  it("B3 盘点调整：设目标数量、写差额流水、原因必填、幂等空操作", async () => {
-    // 先给 B 店牛肉入库建账面
-    const created = await request(app).post("/api/v1/stock/purchases").set(auth(superToken)).send({
-      storeId: storeBId, items: [{ goodsId: goods2Id, quantity: 10, unitCost: 20 }],
+  it("盘点单：录入只快照不改库存；核对确认按差额调账写流水；重复核对 409；驳回不改库存且原因必填", async () => {
+    // 独立商品，避免与前面用例互相干扰：先给 B 店入库 10 斤
+    const g = await request(app).post("/api/v1/store/goods").set(auth(superToken)).send({
+      code: "STK_COUNT", name: "盘点测试原料", pricingType: "FIXED", unit: "斤",
+      guidePrice: 10, minPrice: 1, maxPrice: 20,
     });
-    expect(created.status).toBe(201);
-    await request(app).post(`/api/v1/stock/purchases/${created.body.data.id}/approve`).set(auth(superToken));
+    expect(g.status).toBe(201);
+    const gid = g.body.data.id as string;
+    const purchase = await request(app).post("/api/v1/stock/purchases").set(auth(superToken)).send({
+      storeId: storeBId, items: [{ goodsId: gid, quantity: 10, unitCost: 20 }],
+    });
+    expect(purchase.status).toBe(201);
+    const approved = await request(app)
+      .post(`/api/v1/stock/purchases/${purchase.body.data.id}/approve`).set(auth(superToken));
+    expect(approved.status).toBe(200);
 
-    // 原因必填
-    const noReason = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(superToken)).send({
-      storeId: storeBId, goodsId: goods2Id, targetQuantity: 8, reason: "",
-    });
-    expect(noReason.status).toBe(400);
+    const desktopToken = await activeEmployee(
+      "盘点录入店长B", [ROLE_CODES.STORE_MANAGER], storeBId, "Mgr@123456", "desktop-cashier",
+    );
 
-    // 校正到 8（差额 -2）
-    const adjusted = await request(app).post("/api/v1/stock/inventories/adjust").set(auth(superToken)).send({
-      storeId: storeBId, goodsId: goods2Id, targetQuantity: 8, reason: "误审核纠正",
+    // 录入：重复商品行 → 400
+    const dup = await request(app).post("/api/v1/stock/inventory-counts").set(auth(desktopToken)).send({
+      storeId: storeBId,
+      items: [
+        { goodsId: gid, countedQuantity: 8 },
+        { goodsId: gid, countedQuantity: 7 },
+      ],
     });
-    expect(adjusted.status).toBe(200);
-    expect(adjusted.body.data.quantity).toBe(8);
+    expect(dup.status).toBe(400);
+
+    // 录入盘点单（实盘 8，账面 10）：PENDING，不改库存
+    const created = await request(app).post("/api/v1/stock/inventory-counts").set(auth(desktopToken)).send({
+      storeId: storeBId,
+      note: "月度盘点",
+      items: [{ goodsId: gid, countedQuantity: 8 }],
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.status).toBe("PENDING");
+    expect(created.body.data.countNo).toMatch(/^IC-\d{8}-\d{6}$/);
+    expect(created.body.data.source).toBe("desktop-workbench");
+    expect(created.body.data.items[0]).toMatchObject({
+      bookQuantity: 10, countedQuantity: 8, diff: -2, goodsName: "盘点测试原料", unit: "斤",
+    });
+    const countId = created.body.data.id as string;
+
+    const ledgerAfterCreate = await request(app)
+      .get(`/api/v1/stock/inventories?storeId=${storeBId}&keyword=盘点测试原料`).set(auth(superToken));
+    expect(ledgerAfterCreate.body.data.list[0].quantity).toBe(10);
+
+    // 驳回必须写原因
+    const rejectNoNote = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${countId}/review`)
+      .set(auth(superToken))
+      .send({ action: "REJECT" });
+    expect(rejectNoNote.status).toBe(400);
+
+    // 核对确认（管理端 web 令牌）：按差额 -2 调账到 8，写 COUNT_ADJUST 流水
+    const confirmed = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${countId}/review`)
+      .set(auth(superToken))
+      .send({ action: "CONFIRM", note: "核对无误" });
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    expect(confirmed.body.data.status).toBe("CONFIRMED");
+    expect(confirmed.body.data.reviewedByName).toBeTruthy();
+    expect(confirmed.body.data.reviewedSource).toBe("web");
+
+    const ledger = await request(app)
+      .get(`/api/v1/stock/inventories?storeId=${storeBId}&keyword=盘点测试原料`).set(auth(superToken));
+    expect(ledger.body.data.list[0].quantity).toBe(8);
 
     const moves = await request(app)
-      .get(`/api/v1/stock/inventory-movements?storeId=${storeBId}&goodsId=${goods2Id}&type=COUNT_ADJUST`)
+      .get(`/api/v1/stock/inventory-movements?storeId=${storeBId}&goodsId=${gid}&type=COUNT_ADJUST`)
       .set(auth(superToken));
-    expect(moves.status).toBe(200);
     expect(moves.body.data.total).toBe(1);
-    expect(moves.body.data.list[0].qtyDelta).toBe(-2);
-    expect(moves.body.data.list[0].reason).toBe("误审核纠正");
-
-    // 幂等：再次设成 8 不新增流水
-    await request(app).post("/api/v1/stock/inventories/adjust").set(auth(superToken)).send({
-      storeId: storeBId, goodsId: goods2Id, targetQuantity: 8, reason: "重复盘点",
+    expect(moves.body.data.list[0]).toMatchObject({
+      qtyDelta: -2, refType: "INVENTORY_COUNT", refId: countId, source: "web",
     });
-    const moves2 = await request(app)
-      .get(`/api/v1/stock/inventory-movements?storeId=${storeBId}&goodsId=${goods2Id}&type=COUNT_ADJUST`)
-      .set(auth(superToken));
-    expect(moves2.body.data.total).toBe(1);
+    expect(moves.body.data.list[0].reason).toContain("盘点核对");
+    expect(moves.body.data.list[0].reason).toContain(created.body.data.countNo);
+
+    // 已核对不可重复核对 → 409
+    const again = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${countId}/review`)
+      .set(auth(superToken))
+      .send({ action: "CONFIRM" });
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe(ERROR_CODES.CONFLICT);
+
+    // 再录入一张（实盘 9，账面 8）→ 驳回：不改库存，保留驳回原因
+    const second = await request(app).post("/api/v1/stock/inventory-counts").set(auth(desktopToken)).send({
+      storeId: storeBId,
+      items: [{ goodsId: gid, countedQuantity: 9 }],
+    });
+    expect(second.status).toBe(201);
+    expect(second.body.data.items[0]).toMatchObject({ bookQuantity: 8, countedQuantity: 9, diff: 1 });
+    const rejected = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${second.body.data.id}/review`)
+      .set(auth(superToken))
+      .send({ action: "REJECT", note: "实盘数与现场复核不一致" });
+    expect(rejected.status).toBe(200);
+    expect(rejected.body.data.status).toBe("REJECTED");
+    expect(rejected.body.data.reviewNote).toBe("实盘数与现场复核不一致");
+
+    const ledgerAfterReject = await request(app)
+      .get(`/api/v1/stock/inventories?storeId=${storeBId}&keyword=盘点测试原料`).set(auth(superToken));
+    expect(ledgerAfterReject.body.data.list[0].quantity).toBe(8);
+
+    // 列表按状态过滤 + 详情含明细
+    const pendingList = await request(app)
+      .get(`/api/v1/stock/inventory-counts?storeId=${storeBId}&status=REJECTED`).set(auth(superToken));
+    expect(pendingList.status).toBe(200);
+    expect(pendingList.body.data.list.every((r: { status: string }) => r.status === "REJECTED")).toBe(true);
+    const detail = await request(app)
+      .get(`/api/v1/stock/inventory-counts/${second.body.data.id}`).set(auth(superToken));
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.items).toHaveLength(1);
+  });
+
+  it("盘点单核对按差额调账：提交后发生的销售扣减不被覆盖", async () => {
+    // 新商品：入库 10；录入盘点（实盘 9，账面 10，差 -1）；期间卖掉 2 份；核对确认后应为 10-2-1=7
+    const g = await request(app).post("/api/v1/store/goods").set(auth(superToken)).send({
+      code: "STK_COUNT2", name: "盘点差额原料", pricingType: "FIXED", unit: "份",
+      guidePrice: 10, minPrice: 1, maxPrice: 20,
+    });
+    const gid = g.body.data.id as string;
+    const purchase = await request(app).post("/api/v1/stock/purchases").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ goodsId: gid, quantity: 10, unitCost: 5 }],
+    });
+    await request(app).post(`/api/v1/stock/purchases/${purchase.body.data.id}/approve`).set(auth(superToken));
+
+    const desktopToken = await activeEmployee(
+      "盘点差额店长A", [ROLE_CODES.STORE_MANAGER], storeAId, "Mgr@123456", "desktop-cashier",
+    );
+    const count = await request(app).post("/api/v1/stock/inventory-counts").set(auth(desktopToken)).send({
+      storeId: storeAId,
+      items: [{ goodsId: gid, countedQuantity: 9 }],
+    });
+    expect(count.status).toBe(201);
+
+    // 提交后发生销售扣减 2 份（挂门店商品 → 下单 → 收款）
+    const sg = await request(app).post(`/api/v1/store/stores/${storeAId}/goods`)
+      .set(auth(superToken)).send({ goodsId: gid, price: 10 });
+    expect(sg.status).toBe(201);
+    const order = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: sg.body.data.id, quantity: 2 }],
+    });
+    expect(order.status).toBe(201);
+    const paid = await request(app).post(`/api/v1/orders/${order.body.data.id}/pay`).set(auth(superToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 20 });
+    expect(paid.status).toBe(200);
+
+    const reviewed = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${count.body.data.id}/review`)
+      .set(auth(superToken))
+      .send({ action: "CONFIRM" });
+    expect(reviewed.status).toBe(200);
+    const ledger = await request(app)
+      .get(`/api/v1/stock/inventories?storeId=${storeAId}&keyword=盘点差额原料`).set(auth(superToken));
+    expect(ledger.body.data.list[0].quantity).toBe(7);
   });
 
   it("B4 品牌停用商品不可采购", async () => {

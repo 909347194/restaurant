@@ -1,5 +1,5 @@
 /**
- * 店长工作台独立窗口壳适配（与 kds.adapter 同范式，但走完整店长身份）：
+ * 门店工作台（店长工作台 / 厨师长工作台）独立窗口壳适配（与 kds.adapter 同范式）：
  *
  * - 凭证：auth:bootstrap 签发的短期 access token + 门店/角色/权限码，进内存，不落盘、不持有 refresh token；
  * - 准入：用主/渲染共用的 checkManagerWindowAccess 做三重门禁，未通过不污染会话；
@@ -14,7 +14,7 @@ import {
   type PermissionCode,
   type RoleCode,
 } from "@restaurant/shared";
-import { checkManagerWindowAccess } from "@ipc/manager-gate";
+import { checkManagerWindowAccess, type WorkbenchKind } from "@ipc/manager-gate";
 import type { HttpClient } from "@/api/http";
 import { desktop } from "@/shared/bridge";
 import { createDishApi } from "./dish.api";
@@ -23,12 +23,14 @@ import { createStoreApi } from "./store.api";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 const BASE_URL = `${API_BASE}/api/${API_VERSION}`;
 
-/** 店长设备会话：仅内存，窗口关闭即丢 */
+/** 门店工作台设备会话：仅内存，窗口关闭即丢 */
 export const managerDevice = {
   token: "",
   storeId: "",
   name: "",
   employeeNo: "",
+  /** 工作台形态：店长/经理=manager（店长工作台）；厨师长/副厨师长=chef（厨师长工作台） */
+  workbench: "" as WorkbenchKind | "",
   roles: [] as RoleCode[],
   permissions: [] as PermissionCode[],
 };
@@ -38,7 +40,7 @@ export interface ManagerBootstrapResult {
   reason?: string;
 }
 
-/** 向主进程取短期设备凭证；三重门禁不通过则不写内存会话，返回可读原因 */
+/** 向主进程取短期设备凭证；门禁不通过则不写内存会话，返回可读原因 */
 export async function bootstrapManagerDevice(): Promise<ManagerBootstrapResult> {
   const result = await desktop.auth.bootstrap();
   const gate = checkManagerWindowAccess(result.token, result.identity);
@@ -46,6 +48,7 @@ export async function bootstrapManagerDevice(): Promise<ManagerBootstrapResult> 
   const identity = result.identity!;
   managerDevice.token = result.token!;
   managerDevice.storeId = gate.storeId;
+  managerDevice.workbench = gate.workbench;
   managerDevice.name = identity.name;
   managerDevice.employeeNo = identity.employeeNo;
   managerDevice.roles = [...identity.roles];

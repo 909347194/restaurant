@@ -124,6 +124,18 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    // 盘点核对（端分工）：盘点单在桌面工作台录入、本页核对（确认按差额调账 / 驳回）
+    path: "stock/inventory-counts",
+    name: "stock-inventory-counts",
+    component: () => import("@/modules/stock/views/InventoryCountView.vue"),
+    meta: {
+      title: "盘点核对",
+      group: "资源管理",
+      roles: [...PAGE_ACCESS.stockAdjust],
+      permissions: PAGE_ACCESS_PERMISSION.stockAdjust,
+    },
+  },
+  {
     path: "print/printers",
     name: "print-printers",
     component: () => import("@/modules/print/views/PrintersView.vue"),

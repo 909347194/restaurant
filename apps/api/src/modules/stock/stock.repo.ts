@@ -8,6 +8,7 @@
  */
 import { and, asc, count, desc, eq, ilike, inArray, or } from "drizzle-orm";
 import type {
+  ListInventoryCountsQuery,
   ListInventoryMovementsQuery,
   ListInventoryQuery,
   ListPurchasesQuery,
@@ -15,10 +16,14 @@ import type {
 import { db } from "../../infra/db/client.js";
 import { goods, stores } from "../store/store.table.js";
 import {
+  inventoryCountItems,
+  inventoryCounts,
   inventoryMovements,
   inventories,
   purchaseOrderItems,
   purchaseOrders,
+  type InventoryCountItemRow,
+  type InventoryCountRow,
   type InventoryMovementRow,
   type InventoryRow,
   type PurchaseOrderItemRow,
@@ -129,5 +134,43 @@ export const inventoryMovementRepo = {
       .offset((query.page - 1) * query.pageSize);
     const [totalRow] = await db.select({ total: count() }).from(inventoryMovements).where(where);
     return { rows, total: totalRow?.total ?? 0 };
+  },
+};
+
+// ---------- 盘点单（迁移 0047） ----------
+
+export const inventoryCountRepo = {
+  async findById(id: string): Promise<InventoryCountRow | null> {
+    const [row] = await db.select().from(inventoryCounts).where(eq(inventoryCounts.id, id)).limit(1);
+    return row ?? null;
+  },
+
+  async list(
+    storeIds: string[],
+    query: ListInventoryCountsQuery,
+  ): Promise<{ rows: Array<{ count: InventoryCountRow; storeName: string }>; total: number }> {
+    const conditions = [inArray(inventoryCounts.storeId, storeIds)];
+    if (query.storeId) conditions.push(eq(inventoryCounts.storeId, query.storeId));
+    if (query.status) conditions.push(eq(inventoryCounts.status, query.status));
+    const where = and(...conditions)!;
+
+    const rows = await db
+      .select({ count: inventoryCounts, storeName: stores.name })
+      .from(inventoryCounts)
+      .innerJoin(stores, eq(stores.id, inventoryCounts.storeId))
+      .where(where)
+      .orderBy(desc(inventoryCounts.createdAt))
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize);
+    const [totalRow] = await db.select({ total: count() }).from(inventoryCounts).where(where);
+    return { rows, total: totalRow?.total ?? 0 };
+  },
+
+  async listItems(countId: string): Promise<InventoryCountItemRow[]> {
+    return db
+      .select()
+      .from(inventoryCountItems)
+      .where(eq(inventoryCountItems.countId, countId))
+      .orderBy(asc(inventoryCountItems.goodsName));
   },
 };

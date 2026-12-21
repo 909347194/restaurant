@@ -21,6 +21,13 @@ WITH recent_audit_rows AS (
   SELECT 'purchase_orders.approved_source', approved_source, COALESCE(approved_at, updated_at)
   FROM purchase_orders
   WHERE approved_source IS NOT NULL
+  UNION ALL
+  SELECT 'inventory_counts', source, created_at
+  FROM inventory_counts
+  UNION ALL
+  SELECT 'inventory_counts.reviewed_source', reviewed_source, COALESCE(reviewed_at, updated_at)
+  FROM inventory_counts
+  WHERE reviewed_source IS NOT NULL
 )
 SELECT COALESCE(table_name, 'TOTAL') AS table_name, count(*)::int AS unknown_rows
 FROM recent_audit_rows

@@ -1,5 +1,8 @@
 import { z } from "zod";
 import {
+  INVENTORY_COUNT_ITEMS_MAX,
+  INVENTORY_COUNT_REVIEW_ACTIONS,
+  INVENTORY_COUNT_STATUSES,
   INVENTORY_MOVEMENT_TYPES,
   PURCHASE_ORDER_STATUSES,
 } from "../constants/stock.js";
@@ -144,14 +147,95 @@ export const listInventoryMovementsQuerySchema = pageQuerySchema.extend({
 export type ListInventoryMovementsQuery = z.infer<typeof listInventoryMovementsQuerySchema>;
 
 /**
- * B3 盘点调整：把某店某商品的账面数量校正为实际盘点数量。
- * 采用「设目标值」而非「增减量」，避免并发下两次增量相互覆盖；
- * reason 必填，作为审计留痕（误审核纠正、盘盈、盘亏均需说明）。
+ * 盘点单（2026-12-21 起替代原「直接盘点调整」）：
+ * 门店在桌面工作台录入实盘数（收集信息）→ 管理端核对（确认调账 / 驳回）。
+ * 录入阶段只快照账面数量，**不改库存**；核对确认时按「实盘 − 提交时账面」的差额调账，
+ * 保留提交后发生的销售扣减等变动（不把账面硬设为实盘数）。
  */
-export const adjustInventorySchema = z.object({
-  storeId: z.string().uuid("门店 ID 须为 UUID"),
+export const inventoryCountItemInputSchema = z.object({
   goodsId: z.string().uuid("商品 ID 须为 UUID"),
-  targetQuantity: z.number().min(0, "盘点数量不得为负").max(999999999.999),
-  reason: z.string().trim().min(1, "盘点原因不能为空").max(200),
+  countedQuantity: z.number().min(0, "实盘数量不得为负").max(999999999.999),
 });
-export type AdjustInventoryInput = z.infer<typeof adjustInventorySchema>;
+export type InventoryCountItemInput = z.infer<typeof inventoryCountItemInputSchema>;
+
+export const createInventoryCountSchema = z
+  .object({
+    storeId: z.string().uuid("门店 ID 须为 UUID"),
+    note: z.string().trim().max(200).optional(),
+    items: z
+      .array(inventoryCountItemInputSchema)
+      .min(1, "至少录入一条盘点明细")
+      .max(INVENTORY_COUNT_ITEMS_MAX, `单张盘点单最多 ${INVENTORY_COUNT_ITEMS_MAX} 条明细`),
+  })
+  .superRefine((data, ctx) => {
+    const seen = new Set<string>();
+    data.items.forEach((item, i) => {
+      if (seen.has(item.goodsId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items", i, "goodsId"],
+          message: "同一商品只能录入一行",
+        });
+      }
+      seen.add(item.goodsId);
+    });
+  });
+export type CreateInventoryCountInput = z.infer<typeof createInventoryCountSchema>;
+
+/** 盘点单明细：bookQuantity 为提交时账面快照，diff = 实盘 − 账面（服务端算好落库）。 */
+export const inventoryCountItemSchema = z.object({
+  id: z.string(),
+  countId: z.string(),
+  goodsId: z.string(),
+  goodsName: z.string(),
+  unit: z.string(),
+  bookQuantity: z.number(),
+  countedQuantity: z.number(),
+  diff: z.number(),
+});
+export type InventoryCountItem = z.infer<typeof inventoryCountItemSchema>;
+
+export const inventoryCountSchema = z.object({
+  id: z.string(),
+  countNo: z.string(),
+  storeId: z.string(),
+  storeName: z.string().optional(),
+  status: z.enum(INVENTORY_COUNT_STATUSES),
+  note: z.string().nullable(),
+  createdById: z.string(),
+  createdByName: z.string(),
+  createdAt: z.string(),
+  reviewedByName: z.string().nullable(),
+  reviewedAt: z.string().nullable(),
+  /** 核对意见 / 驳回原因（驳回必填） */
+  reviewNote: z.string().nullable(),
+  /** 录入来源端（桌面工作台） */
+  source: writeSourceSchema,
+  /** 核对来源端（管理端 web）；未核对为空 */
+  reviewedSource: writeSourceSchema.nullable(),
+  items: z.array(inventoryCountItemSchema).optional(),
+});
+export type InventoryCount = z.infer<typeof inventoryCountSchema>;
+
+export const listInventoryCountsQuerySchema = pageQuerySchema.extend({
+  storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
+  status: z.enum(INVENTORY_COUNT_STATUSES).optional(),
+});
+export type ListInventoryCountsQuery = z.infer<typeof listInventoryCountsQuerySchema>;
+
+/** 管理端核对盘点单：CONFIRM 确认调账 / REJECT 驳回（驳回必须写原因）。 */
+export const reviewInventoryCountSchema = z
+  .object({
+    action: z.enum(INVENTORY_COUNT_REVIEW_ACTIONS),
+    note: z.string().trim().max(200).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.action === "REJECT" && !data.note?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["note"],
+        message: "驳回须填写原因",
+      });
+    }
+  });
+export type ReviewInventoryCountInput = z.infer<typeof reviewInventoryCountSchema>;

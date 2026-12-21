@@ -88,7 +88,7 @@ async function createGoods(code: string, name: string, guidePrice: number): Prom
 
 beforeAll(async () => {
   await pool.query(
-    "TRUNCATE TABLE print_task_events, print_tasks, print_printers, inventory_movements, purchase_order_items, purchase_orders, inventories, settlement_events, daily_settlements, operation_logs, orders, store_goods, goods_scope, goods, categories, stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE",
+    "TRUNCATE TABLE print_task_events, print_tasks, print_printers, inventory_count_items, inventory_counts, inventory_movements, purchase_order_items, purchase_orders, inventories, settlement_events, daily_settlements, operation_logs, orders, store_goods, goods_scope, goods, categories, stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE",
   );
   const hq = await seedHq();
   hqId = hq.id;
@@ -250,13 +250,19 @@ describe("库存：采购建单/审核、盘点调整的流水按来源端留痕
     expect(res.body.data.approvedSource).toBeNull();
   });
 
-  it("桌面端店长审核入库 → approvedSource=desktop-workbench，PURCHASE 流水 source=desktop-workbench", async () => {
-    const res = await request(app)
+  it("核对入库只在管理端：桌面端审核 403；网页端审核 → approvedSource=web，PURCHASE 流水 source=web", async () => {
+    const denied = await request(app)
       .post(`/api/v1/stock/purchases/${purchaseId}/approve`)
       .set(auth(managerDesktopToken));
+    expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+
+    const res = await request(app)
+      .post(`/api/v1/stock/purchases/${purchaseId}/approve`)
+      .set(auth(managerWebToken));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // 建单来源仍是桌面端（谁收集的），审核来源是管理端（谁核对的）
     expect(res.body.data.source).toBe(WRITE_SOURCE.DESKTOP_WORKBENCH);
-    expect(res.body.data.approvedSource).toBe(WRITE_SOURCE.DESKTOP_WORKBENCH);
+    expect(res.body.data.approvedSource).toBe(WRITE_SOURCE.WEB);
 
     const mv = await request(app)
       .get("/api/v1/stock/inventory-movements")
@@ -264,23 +270,47 @@ describe("库存：采购建单/审核、盘点调整的流水按来源端留痕
       .set(auth(superToken));
     expect(mv.status, JSON.stringify(mv.body)).toBe(200);
     const rows = mv.body.data.list as Array<{ source: string; refId: string }>;
-    expect(
-      rows.some((r) => r.refId === purchaseId && r.source === WRITE_SOURCE.DESKTOP_WORKBENCH),
-    ).toBe(true);
+    expect(rows.some((r) => r.refId === purchaseId && r.source === WRITE_SOURCE.WEB)).toBe(true);
   });
 
-  it("网页端超管盘点调整 → COUNT_ADJUST 流水 source=web", async () => {
-    const res = await request(app)
-      .post("/api/v1/stock/inventories/adjust")
+  it("盘点：桌面端录入 → source=desktop-workbench；管理端核对 → 盘点单 reviewedSource=web，COUNT_ADJUST 流水 source=web", async () => {
+    const created = await request(app)
+      .post("/api/v1/stock/inventory-counts")
+      .set(auth(managerDesktopToken))
+      .send({ storeId, note: "来源审计盘点", items: [{ goodsId: goodsAId, countedQuantity: 7 }] });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.source).toBe(WRITE_SOURCE.DESKTOP_WORKBENCH);
+    expect(created.body.data.status).toBe("PENDING");
+    const countId = created.body.data.id as string;
+
+    // 桌面端不能核对（核对只在管理端）→ 403
+    const desktopReview = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${countId}/review`)
+      .set(auth(managerDesktopToken))
+      .send({ action: "CONFIRM" });
+    expect(desktopReview.status, JSON.stringify(desktopReview.body)).toBe(403);
+
+    const reviewed = await request(app)
+      .post(`/api/v1/stock/inventory-counts/${countId}/review`)
       .set(auth(superToken))
-      .send({ storeId, goodsId: goodsAId, targetQuantity: 7, reason: "总部抽盘" });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
+      .send({ action: "CONFIRM", note: "核对无误" });
+    expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
+    expect(reviewed.body.data.status).toBe("CONFIRMED");
+    expect(reviewed.body.data.reviewedSource).toBe(WRITE_SOURCE.WEB);
+
     const mv = await request(app)
       .get("/api/v1/stock/inventory-movements")
       .query({ storeId, goodsId: goodsAId, type: "COUNT_ADJUST" })
       .set(auth(superToken));
-    const rows = mv.body.data.list as Array<{ source: string }>;
-    expect(rows[0]!.source).toBe(WRITE_SOURCE.WEB);
+    const rows = mv.body.data.list as Array<{ source: string; refType: string; refId: string }>;
+    expect(
+      rows.some(
+        (r) =>
+          r.refId === countId &&
+          r.refType === "INVENTORY_COUNT" &&
+          r.source === WRITE_SOURCE.WEB,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -492,6 +522,11 @@ describe("来源端审计巡检守卫", () => {
         UNION ALL
         SELECT 'purchase_orders.approved_source', approved_source, COALESCE(approved_at, updated_at)
         FROM purchase_orders WHERE approved_source IS NOT NULL
+        UNION ALL
+        SELECT 'inventory_counts', source, created_at FROM inventory_counts
+        UNION ALL
+        SELECT 'inventory_counts.reviewed_source', reviewed_source, COALESCE(reviewed_at, updated_at)
+        FROM inventory_counts WHERE reviewed_source IS NOT NULL
       )
       SELECT table_name, count(*)::int AS unknown_rows
       FROM recent_audit_rows

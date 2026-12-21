@@ -95,7 +95,8 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   reportCost: "/api/v1/reports/cost",
   stockPurchases: "/api/v1/stock/purchases",
   stockPurchasesRead: "/api/v1/stock/purchases",
-  stockAdjust: "/api/v1/stock/inventories/adjust",
+  /** 库存盘点（盘点单）：桌面端录入 + 管理端核对，同用本码；数据范围由 store.scope 控制 */
+  stockAdjust: "/api/v1/stock/inventory-counts",
   printManagement: "/api/v1/print/tasks",
   diningTables: "/api/v1/store/stores/:storeId/tables",
   storeMenuWrite: "/api/v1/store/stores/:storeId/goods",

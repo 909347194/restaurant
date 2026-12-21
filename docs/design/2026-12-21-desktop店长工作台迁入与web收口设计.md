@@ -32,10 +32,10 @@
 | 超时扫描          | `POST /print/tasks/scan-timeout`                   | `print:manage`                              | 可由页面「刷新」时顺带触发，或保留 web 定时                                                   |
 | 库存台账          | `GET /stock/inventories`                           | 登录即可 + 数据范围                         |                                                                                               |
 | 库存流水          | `GET /stock/inventory-movements`                   | 登录即可 + 数据范围                         |                                                                                               |
-| 盘点调整          | `POST /stock/inventories/adjust`                   | `stock:adjust:write`（超管 + 门店管理层）   |                                                                                               |
+| 盘点单录入        | `POST /stock/inventory-counts`                     | `stock:adjust:write`（超管 + 门店管理层）   | 2026-12-21 改两段式：只提交盘点单快照，不改库存；核对确认在 web       |
 | 采购单列表 / 详情 | `GET /stock/purchases`、`GET /stock/purchases/:id` | `stock:purchase:read`（超管 + 门店管理层 + 财务） |                                                                                               |
 | 采购建单          | `POST /stock/purchases`                            | `stock:purchase:write`（超管 + 门店管理层） |                                                                                               |
-| 采购审核          | `POST /stock/purchases/:id/approve`                | `stock:purchase:write`                      |                                                                                               |
+| 采购审核          | `POST /stock/purchases/:id/approve`                | `stock:purchase:write`                      | 已收口到 web 管理端核对；桌面端令牌调此接口 403（来源端硬拦）         |
 
 > 入参 / 返回体 / 校验：一律复用 `@restaurant/shared` 的 schema 与 `@restaurant/api-client` 的类型（与 web 现有页面同一份，不要在 desktop 另抄一份字段定义）。
 
@@ -88,12 +88,12 @@
 
 ### 3.3 库存（台账 / 采购入库 / 盘点调整）
 
-**目标**：货到了店长现场收货建单/审核；盘完直接调数。
+**目标（2026-12-21 更新）**：货到了门店现场收货建单、盘点录入（**只收集信息**）；审核入库与盘点核对在 web 管理端。
 
 - **台账**：`GET /stock/inventories` 列表（食材名、当前库存、单位），点行看流水 `GET /stock/inventory-movements`。
-- **采购入库**：列表（待审核/已审核）+ 「新建采购单」（选商品行、数量、单价，字段与校验复用 shared 的 stock schema）→ `POST /stock/purchases`；待审核单可「审核」→ `POST /stock/purchases/:id/approve`。
-- **盘点调整**：选品 → 实盘数量、差异自动算、原因必填 → `POST /stock/inventories/adjust`；成功刷新台账与流水。
-- **验收**：建采购单 → 审核 → 库存变化；盘点调整 → 流水留痕；全部锁本店。
+- **采购建单**：列表 + 「新建采购单」（选商品行、数量、单价，字段与校验复用 shared 的 stock schema）→ `POST /stock/purchases`（DRAFT，不影响库存）；审核入库收口到 web 管理端。
+- **盘点录入**：库存台账行「盘点录入」→ 实盘数量 + 备注（选填）→ `POST /stock/inventory-counts`（只快照提交时账面与实盘、不改库存）；「盘点单」页签可看状态/核对人/驳回原因；核对确认/驳回在 web 管理端「盘点核对」页。
+- **验收**：建采购单（DRAFT）→ web 审核入库 → 库存变化；盘点录入（PENDING）→ web 核对确认 → 差额调账 + COUNT_ADJUST 流水留痕；桌面令牌调核对接口 403、web 令牌调录入接口 403；全部锁本店。
 
 ## 4. web-management 收口：门店菜品对门店管理层只读
 

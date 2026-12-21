@@ -178,6 +178,7 @@ describe("静态回归：三套入口同源判定", () => {
       "modules/settlement/views/SettlementsView.vue",
       "modules/stock/views/InventoryView.vue",
       "modules/stock/views/PurchaseView.vue",
+      "modules/stock/views/InventoryCountView.vue",
       "modules/store/views/TableManageView.vue",
     ]) {
       const text = src(f);
