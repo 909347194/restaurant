@@ -7,6 +7,7 @@
  * - API：注入设备 client 复用 store / dish 的工厂，路径与拆包语义与主窗口完全一致。
  */
 import axios, { type AxiosRequestConfig } from "axios";
+import { reactive } from "vue";
 import {
   API_VERSION,
   SUCCESS_CODE,
@@ -23,8 +24,8 @@ import { createStoreApi } from "./store.api";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 const BASE_URL = `${API_BASE}/api/${API_VERSION}`;
 
-/** 门店工作台设备会话：仅内存，窗口关闭即丢 */
-export const managerDevice = {
+/** 门店工作台设备会话：仅内存，窗口关闭即丢；reactive 让视图 computed 响应 bootstrap 填充 */
+export const managerDevice = reactive({
   token: "",
   storeId: "",
   name: "",
@@ -33,7 +34,7 @@ export const managerDevice = {
   workbench: "" as WorkbenchKind | "",
   roles: [] as RoleCode[],
   permissions: [] as PermissionCode[],
-};
+});
 
 export interface ManagerBootstrapResult {
   ok: boolean;
