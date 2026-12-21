@@ -52,8 +52,11 @@ export const PERMISSIONS = {
   KDS_ACCESS: "kds:access",
   // 排班管理（店长 / 厨师长）：设置本店员工每天的班次与休息（副厨师长经继承获得）
   SCHEDULE_MANAGE: "schedule:manage",
-  // 考勤管理（超管 / 店长 / 经理 / 厨师长；副厨师长继承厨师长）：复核异常打卡（未排班/休息日/未做距离校验）+ 给漏打卡员工补卡
+  // 考勤管理·写（店长 / 经理 / 厨师长；副厨师长继承厨师长）：复核异常打卡（未排班/休息日/未做距离校验）+ 给漏打卡员工补卡。
+  // 2026-12-22 收口：超管不再持有（管理端不写入、不介入考勤）
   ATTENDANCE_MANAGE: "attendance:manage",
+  // 考勤查看·只读（总部职能域：超管 / 财务 / 未来总部角色）：管理端可查看、查询（看板 / 工时汇总），不补卡、不复核
+  ATTENDANCE_READ: "attendance:read",
   // 公告发布（店长 + 总部职能域；Web / App 均可发布，范围由数据范围收口：门店只能发本店）
   ANNOUNCEMENT_PUBLISH: "announcement:publish",
   // 日结
@@ -150,15 +153,16 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
     grant(role, PERMISSIONS.SCHEDULE_MANAGE);
   }
 
-  // 考勤管理（补卡 / 复核）：超管跨店；门店由店长 / 经理 / 厨师长管本店
-  // （副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）
-  for (const role of [
-    ROLE_CODES.SUPER_ADMIN,
-    ROLE_CODES.STORE_MANAGER,
-    ROLE_CODES.MANAGER,
-    ROLE_CODES.HEAD_CHEF,
-  ] as RoleCode[]) {
+  // 考勤管理·写（补卡 / 复核）：只归门店——店长 / 经理 / 厨师长管本店
+  // （副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）。
+  // 2026-12-22 用户口径：管理端不写入、不介入考勤（超管不再持有 attendance:manage），但可以查看、查询
+  for (const role of [ROLE_CODES.STORE_MANAGER, ROLE_CODES.MANAGER, ROLE_CODES.HEAD_CHEF] as RoleCode[]) {
     grant(role, PERMISSIONS.ATTENDANCE_MANAGE);
+  }
+
+  // 考勤查看·只读（看板 / 工时汇总）：总部职能域（超管 / 财务 / 未来总部角色，按 HQ_ROLE_CODES 派生自动跟随）
+  for (const role of HQ_ROLE_CODES) {
+    grant(role, PERMISSIONS.ATTENDANCE_READ);
   }
 
   // 后厨大屏浏览：任何登录工号都可看——授予全部角色。
@@ -276,6 +280,7 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
   [PERMISSIONS.KDS_ACCESS]: "后厨大屏查看",
   [PERMISSIONS.SCHEDULE_MANAGE]: "排班管理",
   [PERMISSIONS.ATTENDANCE_MANAGE]: "考勤管理（补卡/复核）",
+  [PERMISSIONS.ATTENDANCE_READ]: "考勤查看（只读）",
   [PERMISSIONS.ANNOUNCEMENT_PUBLISH]: "公告发布",
   [PERMISSIONS.SETTLEMENT_LOCK]: "日结锁定",
   [PERMISSIONS.SETTLEMENT_READ]: "日结单查看",
@@ -332,6 +337,7 @@ export const PERMISSION_GROUPS = [
       PERMISSIONS.KDS_ACCESS,
       PERMISSIONS.SCHEDULE_MANAGE,
       PERMISSIONS.ATTENDANCE_MANAGE,
+      PERMISSIONS.ATTENDANCE_READ,
     ],
   },
   {

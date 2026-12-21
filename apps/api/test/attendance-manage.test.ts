@@ -1,9 +1,11 @@
 /**
- * 集成测试：考勤管理端（店长 / 超管）——看板、工时汇总、补卡、复核。
+ * 集成测试：考勤管理端 —— 看板、工时汇总（门店管理层 + 总部职能域只读）、补卡、复核（仅门店管理层）。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
  *
  * 覆盖口径：
- * - 权限：店员 / 财务 403（无 attendance:manage）；店长只能管自己店（跨店 403）；超管跨店；
+ * - 权限（2026-12-22 拆分）：写 attendance:manage 只归门店（店长 / 经理 / 厨师长，副厨师长继承），店员 / 财务 / 超管 403；
+ *   读 attendance:read 归总部职能域（超管 / 财务跨店只读）——管理端不写入、不介入，但可以查看、查询；
+ *   店长只能管自己店（跨店 403）；
  * - 补卡：整天没记录补上班卡（可同补下班卡）/ 已有上班卡只能补下班卡 / 已有完整卡 409 /
  *         原因必填 / 时间必须落在当天 / 不能晚于当前 / 不能补未来日期 / 下班卡须晚于上班卡；
  *         补卡后按排班快照重算迟到早退（LATE_EARLY_LEAVE）、来源 MANUAL、留痕（补卡人/原因）、清旧复核；
@@ -38,6 +40,7 @@ let staffA2Id = "";
 let staffCId = "";
 let staffPunchToken = "";
 let staffPunchId = "";
+let financeToken = "";
 
 /** 门店时区的今天（与服务端口径一致） */
 function storeToday(): string {
@@ -195,6 +198,7 @@ beforeAll(async () => {
     .send({ latitude: STORE_LAT, longitude: STORE_LNG });
   expect(patched.status).toBe(200);
 
+  financeToken = (await activeEmployee("考勤财务", ROLE_CODES.FINANCE, null)).token;
   managerAToken = (await activeEmployee("考勤店长A", ROLE_CODES.STORE_MANAGER, storeAId)).token;
   managerBToken = (await activeEmployee("考勤店长B", ROLE_CODES.STORE_MANAGER, storeBId)).token;
   const staffA = await activeEmployee("考勤员工甲", ROLE_CODES.STAFF, storeAId);
@@ -228,6 +232,36 @@ describe("考勤管理端：权限与数据范围", () => {
       .set(auth(staffAToken))
       .send({ employeeId: staffAId, workDate: d1, clockInAt: at(d1, "09:30"), reason: "越权补卡" });
     expect(asStaffPatch.status).toBe(403);
+  });
+
+  it("管理端只读：超管 / 财务可查看看板与工时汇总（跨店），但不能补卡、复核（403）", async () => {
+    for (const token of [superToken, financeToken]) {
+      const board = await request(app)
+        .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`)
+        .set(auth(token));
+      expect(board.status).toBe(200);
+      const summary = await request(app)
+        .get(`/api/v1/attendance/manage/summary?storeId=${storeBId}&from=${d3}&to=${today}`)
+        .set(auth(token));
+      expect(summary.status).toBe(200);
+    }
+    for (const token of [superToken, financeToken]) {
+      const patch = await request(app)
+        .post("/api/v1/attendance/manage/patch")
+        .set(auth(token))
+        .send({
+          employeeId: staffAId,
+          workDate: d1,
+          clockInAt: at(d1, "09:30"),
+          reason: "管理端越权补卡",
+        });
+      expect(patch.status).toBe(403);
+      const review = await request(app)
+        .post("/api/v1/attendance/manage/review")
+        .set(auth(token))
+        .send({ recordId: "00000000-0000-4000-8000-000000000000" });
+      expect(review.status).toBe(403);
+    }
   });
 
   it("店长只能看自己店：A 店店长查 B 店 403；超管可跨店", async () => {

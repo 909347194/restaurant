@@ -17,7 +17,13 @@
  * 前端 routes.ts 的 meta.roles 与后端各路由的 requireRoles 均引用本矩阵，
  * 新增职能角色时改一处即可，杜绝两端白名单漂移。
  */
-import { ALL_ROLE_CODES, ROLE_CODES, STORE_MANAGEMENT_ROLES, type RoleCode } from "./roles.js";
+import {
+  ALL_ROLE_CODES,
+  HQ_ROLE_CODES,
+  ROLE_CODES,
+  STORE_MANAGEMENT_ROLES,
+  type RoleCode,
+} from "./roles.js";
 
 export const PAGE_ACCESS = {
   /** 员工管理：仅超管 */
@@ -156,6 +162,11 @@ export const PAGE_VISIBILITY = {
   operationLogs: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
+  /**
+   * 考勤查询（管理端只读）：总部职能域（超管 / 财务 / 未来总部角色）跨店只读 + 门店管理层本店；
+   * 数据范围由后端 resolveStoreScope 控制。写（补卡 / 复核）只在员工 App，归店长 / 经理 / 厨师长（attendance:manage）。
+   */
+  attendance: Object.freeze([...HQ_ROLE_CODES, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[]),
 } as const;
 
 export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;

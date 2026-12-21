@@ -1,12 +1,14 @@
 /**
- * 考勤管理端（超管 / 店长 / 经理 / 厨师长；副厨师长继承）：看板、工时汇总、补卡、复核。
+ * 考勤管理端：看板、工时汇总、补卡、复核。
+ * - 读（看板 / 工时汇总）：attendance:manage（门店：店长 / 经理 / 厨师长，副厨师长继承）或 attendance:read（总部职能域跨店只读）；
+ * - 写（补卡 / 复核）：只认 attendance:manage —— 管理端不写入、不介入（2026-12-22 口径）。
  *
  * 为什么单开一个文件而不是塞进 attendance.service.ts：
  * 打卡（本人视角）与考勤管理（管理者视角）的权限、数据范围、写入审计完全不同；
  * 共用的是「怎么判定迟到/早退/缺卡」那套纯规则（从 attendance.service 导出复用，口径不会分叉）。
  *
  * 口径（标准版）：
- * - 权限：路由层 requirePermission("attendance:manage")，service 内再 assertPermission 兜底；
+ * - 权限：路由层 requirePermission 声明，service 内再 assertPermission 兜底（读：manage 或 read；写：仅 manage）；
  * - 数据范围：看板/汇总按 storeId 校验门店在范围内；补卡按员工归属门店；复核按记录归属门店；
  * - 补卡：有权限的门店管理层直接补（无审批流），原因必填，来源记 MANUAL，清空旧复核标记，同事务写 ATTENDANCE_CHANGE 操作日志；
  * - 复核：对异常记录（未排班 / 休息日 / 缺卡 / 未做距离校验）点「已核对」，幂等，写复核人快照；
@@ -57,6 +59,7 @@ import {
 } from "./attendance.service.js";
 
 const MANAGE_PERMISSION_MESSAGE = "无考勤管理权限";
+const READ_PERMISSION_MESSAGE = "无考勤查看权限";
 
 /** 排班需要上班的班次（FULL / 两种半天班）；REST_FULL 是休全天 */
 function isWorkShift(shiftCode: string | null): boolean {
@@ -80,11 +83,11 @@ async function currentOperator(): Promise<Operator> {
   return { id: state.authUser.id, name: state.authUser.name };
 }
 
-/** 看板 / 汇总共用：校验权限 + 门店在数据范围内 + 门店存在 */
+/** 看板 / 汇总共用（只读）：校验查看权限（门店 manage 或 总部只读 read）+ 门店在数据范围内 + 门店存在 */
 async function resolveManageStore(storeId: string): Promise<StoreRow> {
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, storeId);
-  assertPermission(MANAGE_PERMISSION_MESSAGE, PERMISSIONS.ATTENDANCE_MANAGE);
+  assertPermission(READ_PERMISSION_MESSAGE, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_READ);
   const store = await storeRepo.findById(storeId);
   if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
   return store;

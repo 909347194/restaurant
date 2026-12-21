@@ -120,6 +120,28 @@ describe("工作台入口可见性（roles × entries）", () => {
     };
     expect(visibleWorkbenchKeys(legacy)).toEqual(["announcement", "salesReport"]);
   });
+  it("考勤：写（attendance:manage）只归门店店长 / 经理 / 厨师长（副厨师长继承）；总部职能域只有只读 attendance:read", () => {
+    for (const role of [
+      ROLE_CODES.STORE_MANAGER,
+      ROLE_CODES.MANAGER,
+      ROLE_CODES.HEAD_CHEF,
+      ROLE_CODES.DEPUTY_HEAD_CHEF,
+    ] as const) {
+      const user = userOf(role);
+      expect(user.permissions).toContain("attendance:manage");
+      expect(user.permissions).not.toContain("attendance:read");
+    }
+    for (const role of [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE] as const) {
+      const user = userOf(role);
+      expect(user.permissions).toContain("attendance:read");
+      expect(user.permissions).not.toContain("attendance:manage");
+      // 只读查看也进不了 App 的考勤管理（工作台入口按写权限 + 门店账号判定）
+      expect(visibleWorkbenchKeys(user)).not.toContain("attendanceManage");
+    }
+    const staff = userOf(ROLE_CODES.STAFF);
+    expect(staff.permissions).not.toContain("attendance:manage");
+    expect(staff.permissions).not.toContain("attendance:read");
+  });
 
   it("未登录（user = null）：没有任何入口", () => {
     expect(visibleWorkbenchKeys(null)).toEqual([]);

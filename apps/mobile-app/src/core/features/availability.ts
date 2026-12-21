@@ -52,7 +52,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "考勤管理",
     app: "ready",
     backend: "ready",
-    note: "考勤管理已上线（工作台入口，attendance:manage：默认超管/店长/经理/厨师长，副厨师长继承）：区间快捷（近 7 天/近 14 天/本月/上月，后端上限 62 天）；「工时汇总」GET /attendance/manage/summary 按人看应出勤/实出勤/迟到早退次数与分钟/缺卡/工时；「每日看板」GET /attendance/manage/board 按人逐日看状态与打卡时间，缺卡/整天无记录可「补卡」POST /attendance/manage/patch（HH:mm + 原因必填，按 +08:00 换算提交），未排班/休息日/缺卡/未做距离校验等异常记录可「复核」POST /attendance/manage/review。数据范围由后端按登录者收口；自己打卡与月历仍在「考勤」Tab。",
+    note: "考勤管理已上线（工作台入口，attendance:manage：店长/经理/厨师长，副厨师长继承；2026-12-22 起超管不再持写权限——管理端只读：attendance:read 可看板/汇总，不补卡、不复核）：区间快捷（近 7 天/近 14 天/本月/上月，后端上限 62 天）；「工时汇总」GET /attendance/manage/summary 按人看应出勤/实出勤/迟到早退次数与分钟/缺卡/工时；「每日看板」GET /attendance/manage/board 按人逐日看状态与打卡时间，缺卡/整天无记录可「补卡」POST /attendance/manage/patch（HH:mm + 原因必填，按 +08:00 换算提交），未排班/休息日/缺卡/未做距离校验等异常记录可「复核」POST /attendance/manage/review。数据范围由后端按登录者收口；自己打卡与月历仍在「考勤」Tab。",
   },
   schedule: {
     label: "我的排班",

@@ -41,6 +41,21 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    // 考勤查询（管理端只读，2026-12-22）：管理端不写入、不介入考勤——本页只有看板与工时汇总，没有补卡 / 复核；
+    // 写（attendance:manage）归门店（店长 / 经理 / 厨师长，副厨师长继承），总部职能域持 attendance:read 只读查看。
+    // 两个权限码任一即可进（门店管理层在 web 同样只读）；范围由后端 resolveStoreScope 收口。
+    path: "attendance/records",
+    name: "attendance-records",
+    component: () => import("@/modules/attendance/views/AttendanceQueryView.vue"),
+    meta: {
+      title: "考勤查询",
+      group: "组织与人员",
+      roles: [...PAGE_VISIBILITY.attendance],
+      permissions: [PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_READ],
+      requireStore: true,
+    },
+  },
+  {
     // 公告管理（总部职能域专用）：announcement:publish 已授予店长 + 总部职能域，
     // 但 web 公告页只对总部职能域开放（方案 A：店长在 web 保持「轻」，发公告走 App 工作台，范围锁本店）。
     // 判定 = 权限码 ∧ HQ 角色域，见 router/access.ts 的 roleDomain。
