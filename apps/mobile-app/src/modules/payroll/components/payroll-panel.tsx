@@ -158,11 +158,13 @@ function StatementBody({ statement }: { statement: PayrollStatement }) {
  */
 export function PayrollPanel({ className }: { className?: string }) {
   const user = useSessionStore((state) => state.user);
-  const [month, setMonth] = useState<string>(() => currentMonth());
+  // month=null 表示「跟随服务端最近一个有工资单的月」：默认进来先看最近这张，
+  // 避免「1 月打开看到 1 月还没出」的空态（工资条通常滞后一个月发放）。翻月后才锁到具体月份。
+  const [month, setMonth] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: payrollKeys.mine(user?.id ?? null, month),
-    queryFn: () => payrollApi.mine(month),
+    queryFn: () => payrollApi.mine(month ?? undefined),
     enabled: Boolean(user),
     staleTime: 60_000,
   });
@@ -170,7 +172,8 @@ export function PayrollPanel({ className }: { className?: string }) {
   const statement = query.data?.statement ?? null;
   const months = query.data?.months ?? [];
   const latestMonth = months[0] ?? null;
-  const isLatest = latestMonth === month;
+  const shownMonth = month ?? query.data?.month ?? currentMonth();
+  const isLatest = latestMonth === shownMonth;
 
   return (
     <View className={cn("mt-4", className)}>
@@ -180,14 +183,14 @@ export function PayrollPanel({ className }: { className?: string }) {
           accessibilityRole="button"
           accessibilityLabel="上一个月"
           hitSlop={8}
-          onPress={() => setMonth((value) => shiftMonth(value, -1))}
+          onPress={() => setMonth(shiftMonth(shownMonth, -1))}
           className="active:bg-accent h-9 w-9 items-center justify-center rounded-full"
         >
           <Icon as={ChevronLeft} size={18} className="text-foreground" />
         </Pressable>
         <View className="items-center">
           <Text className="text-foreground text-[14px] font-semibold">
-            {formatMonthTitle(month)}
+            {formatMonthTitle(shownMonth)}
           </Text>
           <Text className="text-muted-foreground mt-0.5 text-[10px]">
             {statement ? "工资条" : "暂无工资条"}
@@ -197,7 +200,7 @@ export function PayrollPanel({ className }: { className?: string }) {
           accessibilityRole="button"
           accessibilityLabel="下一个月"
           hitSlop={8}
-          onPress={() => setMonth((value) => shiftMonth(value, 1))}
+          onPress={() => setMonth(shiftMonth(shownMonth, 1))}
           className="active:bg-accent h-9 w-9 items-center justify-center rounded-full"
         >
           <Icon as={ChevronRight} size={18} className="text-foreground" />
@@ -222,7 +225,7 @@ export function PayrollPanel({ className }: { className?: string }) {
               <Icon as={Wallet} size={22} className="text-muted-foreground" />
             </View>
             <Text className="text-foreground mt-3 text-[14px] font-semibold">
-              {formatMonthTitle(month)} 的工资条还没出
+              {formatMonthTitle(shownMonth)} 的工资条还没出
             </Text>
             <Text className="text-muted-foreground mt-1 text-center text-[12px] leading-5">
               财务核算完成后会出现在这里，发放当日可查看实发与明细。
@@ -256,13 +259,13 @@ export function PayrollPanel({ className }: { className?: string }) {
                     onPress={() => setMonth(item)}
                     className={cn(
                       "active:bg-accent rounded-full px-3 py-1.5",
-                      item === month ? "bg-primary/10" : "bg-muted",
+                      item === shownMonth ? "bg-primary/10" : "bg-muted",
                     )}
                   >
                     <Text
                       className={cn(
                         "text-[12px] font-medium",
-                        item === month ? "text-primary" : "text-muted-foreground",
+                        item === shownMonth ? "text-primary" : "text-muted-foreground",
                       )}
                     >
                       {formatMonthTitle(item)}
