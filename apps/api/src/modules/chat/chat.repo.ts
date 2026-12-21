@@ -1,5 +1,5 @@
 /** chat 数据访问：消息落库（幂等）/ 按门店游标查询 / 在职成员数 / 已读状态与未读计数。 */
-import { and, count, desc, eq, gt, lt, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "../../infra/db/client.js";
 import { employees } from "../employee/employee.table.js";
 import { storeChatMessages, storeChatReadStates, type StoreChatMessageRow } from "./chat.table.js";
@@ -55,6 +55,87 @@ export const chatRepo = {
       .where(and(...conditions))
       .orderBy(desc(storeChatMessages.createdAt), desc(storeChatMessages.id))
       .limit(limit);
+  },
+
+  /**
+   * 多店批量：各店最新一条消息（PG DISTINCT ON (store_id)，每店按 created_at、id 倒序取第一条）。
+   * 总部群聊列表一次查询取全部门店最新消息，避免按门店循环 N+1。
+   */
+  async listLatestByStore(storeIds: readonly string[]): Promise<Map<string, StoreChatMessageRow>> {
+    const result = new Map<string, StoreChatMessageRow>();
+    if (storeIds.length === 0) return result;
+    const rows = await db
+      .selectDistinctOn([storeChatMessages.storeId])
+      .from(storeChatMessages)
+      .where(inArray(storeChatMessages.storeId, [...storeIds]))
+      .orderBy(
+        storeChatMessages.storeId,
+        desc(storeChatMessages.createdAt),
+        desc(storeChatMessages.id),
+      );
+    for (const row of rows) result.set(row.storeId, row);
+    return result;
+  },
+
+  /**
+   * 多店批量未读：只统计「有已读基线」的店，口径与 countUnreadSince 相同
+   * （上次已读之后、别人发的消息；自己的消息不算未读）。无基线的店不出现在结果里（=0）。
+   */
+  async countUnreadByStore(
+    employeeId: string,
+    storeIds: readonly string[],
+  ): Promise<Map<string, number>> {
+    const result = new Map<string, number>();
+    if (storeIds.length === 0) return result;
+    const rows = await db
+      .select({ storeId: storeChatMessages.storeId, total: count() })
+      .from(storeChatMessages)
+      .innerJoin(
+        storeChatReadStates,
+        and(
+          eq(storeChatReadStates.storeId, storeChatMessages.storeId),
+          eq(storeChatReadStates.employeeId, employeeId),
+        ),
+      )
+      .where(
+        and(
+          inArray(storeChatMessages.storeId, [...storeIds]),
+          gt(storeChatMessages.createdAt, storeChatReadStates.lastReadAt),
+          ne(storeChatMessages.senderId, employeeId),
+        ),
+      )
+      .groupBy(storeChatMessages.storeId);
+    for (const row of rows) result.set(row.storeId, Number(row.total));
+    return result;
+  },
+
+  /**
+   * 多店批量在职成员数：与 countActiveMembers 同一口径（挂门店 storeId 或挂门店组织节点 orgUnitId 均算本店员工），
+   * 一次取出相关在职员工的归属，在内存里按门店归并，避免按门店循环查询。
+   */
+  async countActiveMembersByStore(
+    stores: readonly { id: string; orgUnitId: string }[],
+  ): Promise<Map<string, number>> {
+    const result = new Map<string, number>();
+    if (stores.length === 0) return result;
+    const storeIds = stores.map((store) => store.id);
+    const orgUnitIds = [...new Set(stores.map((store) => store.orgUnitId))];
+    const rows = await db
+      .select({ storeId: employees.storeId, orgUnitId: employees.orgUnitId })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.status, "ACTIVE"),
+          or(inArray(employees.storeId, storeIds), inArray(employees.orgUnitId, orgUnitIds)),
+        ),
+      );
+    for (const store of stores) {
+      const memberCount = rows.filter(
+        (row) => row.storeId === store.id || row.orgUnitId === store.orgUnitId,
+      ).length;
+      result.set(store.id, memberCount);
+    }
+    return result;
   },
 
   /** 本店在职成员数：挂具体门店（storeId）或挂门店组织节点（orgUnitId）均算本店员工 */

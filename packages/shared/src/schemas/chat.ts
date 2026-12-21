@@ -26,10 +26,41 @@ export const storeChatGroupSchema = z.object({
   storeId: z.string(),
   storeName: z.string(),
   memberCount: z.number().int().nonnegative(),
-  /** 当前账号能否在本群发言（只读账号 / 跨店账号为 false） */
+  /** 当前账号能否在本群发言（本店在职员工；总部职能域账号可跨店发言，2026-12-21 定调） */
   canSend: z.boolean(),
 });
 export type StoreChatGroup = z.infer<typeof storeChatGroupSchema>;
+
+/** 群聊列表里的「最新一条消息」摘要（群主界面无需整条消息，只要预览/时间/发言人） */
+export const storeChatLastMessageSchema = z.object({
+  id: z.string(),
+  senderName: z.string(),
+  senderRoles: z.array(z.string()),
+  content: z.string(),
+  createdAt: z.string(),
+});
+export type StoreChatLastMessage = z.infer<typeof storeChatLastMessageSchema>;
+
+/** 群聊列表项：门店群 + 未读数 + 最新消息（总部首页「群聊列表」；门店员工只返回本店 1 条） */
+export const storeChatGroupSummarySchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  memberCount: z.number().int().nonnegative(),
+  /** 当前账号能否在该群发言（本店在职员工 / 总部职能域 = true；财务白名单外的店不会出现在列表里） */
+  canSend: z.boolean(),
+  /** 我「上次已读」之后别人发的消息数（无已读基线时为 0，首次打开群聊即建立基线） */
+  unreadCount: z.number().int().nonnegative(),
+  /** 最新一条消息；空群为 null */
+  lastMessage: storeChatLastMessageSchema.nullable(),
+});
+export type StoreChatGroupSummary = z.infer<typeof storeChatGroupSummarySchema>;
+
+/** 群聊列表响应：items 按最新消息时间倒序（无消息的群排在后面，按门店名）；totalUnread = 各群未读合计（首页角标） */
+export const storeChatGroupsSchema = z.object({
+  items: z.array(storeChatGroupSummarySchema),
+  totalUnread: z.number().int().nonnegative(),
+});
+export type StoreChatGroups = z.infer<typeof storeChatGroupsSchema>;
 
 /** 发消息：clientMsgId 用于弱网重试幂等（同人同店同 clientMsgId 只落一条） */
 export const sendStoreChatMessageSchema = z.object({

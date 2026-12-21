@@ -1,7 +1,8 @@
 /**
- * 集成测试：公告（Web 后台发布 → 员工 App 只读）。
- * 覆盖：仅超管可发（店长/厨师长/员工 403）；生效时间窗（未开始/生效中/已过期只在 active 里区分）；
- *       门店范围（全部门店 vs 指定门店）；已读回执幂等；撤回后立即消失；非法时间窗 400；未登录 401。
+ * 集成测试：公告（店长 + 总部职能域可发布，Web / App 共用接口；员工按范围只读）。
+ * 覆盖：普通员工 403；店长可发本店、不能发全公司/别店；总部发 ALL / 指定多店（STORES）；
+ *       署名快照（createdByTitle）、撤回留痕（revokedByName）、管理列表按数据范围；
+ *       生效时间窗（未开始/生效中/已过期只在 active 里区分）；已读回执幂等；撤回后立即消失；非法入参 400；未登录 401。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
  */
 import request from "supertest";
@@ -105,50 +106,93 @@ describe("公告：发布权限", () => {
     expect(res.status).toBe(401);
   });
 
-  it("店长 / 普通员工不能发布（403），即使带完整合法入参", async () => {
-    const body = { title: "店长想发", body: "内容", startAt: iso(-60_000), endAt: iso(3_600_000) };
-    for (const token of [managerAToken, staffAToken]) {
-      const res = await request(app).post("/api/v1/announcements").set(auth(token)).send(body);
-      expect(res.status).toBe(403);
-    }
+  it("普通员工不能发布（403），即使带完整合法入参", async () => {
+    // 2026-12-21 口径：发公告 = 店长 + 总部职能域；普通员工即使指定本店也 403
+    const body = {
+      title: "员工想发",
+      body: "内容",
+      storeId: storeAId,
+      startAt: iso(-60_000),
+      endAt: iso(3_600_000),
+    };
+    const res = await request(app).post("/api/v1/announcements").set(auth(staffAToken)).send(body);
+    expect(res.status).toBe(403);
   });
 
-  it("被账号例外委派 announcement:publish 的店长：只能发本店，跨店 / 全店公告 403", async () => {
-    // 发布权限可被「账号级权限例外」委派给非超管，此时必须靠数据范围收口，
-    // 否则店长能把自己的公告推到别家门店、甚至发全公司（范围外门店只能由总部发）。
-    await pool.query(
-      `update employees set permission_grants = array['announcement:publish']
-        where store_id = $1 and name = $2`,
-      [storeAId, "公告店长A"],
-    );
-    const post = (storeId: string | null) =>
+  it("店长默认拥有发布权限：只能发本店范围；不发门店（=全部门店）或显式 scopeType=ALL 一律 403", async () => {
+    const implicitAll = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(managerAToken))
+      .send({
+        title: "店长想发全公司",
+        body: "内容",
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(implicitAll.status).toBe(403);
+    expect(implicitAll.body.message).toContain("总部");
+
+    const explicitAll = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(managerAToken))
+      .send({
+        title: "店长想发全公司2",
+        body: "内容",
+        scopeType: "ALL",
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(explicitAll.status).toBe(403);
+    expect(explicitAll.body.message).toContain("总部");
+  });
+
+  it("店长发本店公告：201，范围与署名快照落库；跨店 / 混合多店 403（不做部分放行）", async () => {
+    const post = (payload: Record<string, unknown>) =>
       request(app)
         .post("/api/v1/announcements")
         .set(auth(managerAToken))
         .send({
-          title: "委派店长发布",
+          title: "店长发布本店通知",
           body: "内容",
-          storeId,
           startAt: iso(-60_000),
           endAt: iso(3_600_000),
+          ...payload,
         });
     try {
-      // 权限已被委派：本店发布成功
-      const own = await post(storeAId);
+      // 旧字段写法（storeId）兼容：本店发布成功
+      const own = await post({ storeId: storeAId });
       expect(own.status).toBe(201);
+      expect(own.body.data.scopeType).toBe("STORES");
+      expect(own.body.data.stores).toEqual([{ id: storeAId, name: "公告测试A店" }]);
+      expect(own.body.data.createdByName).toBe("公告店长A");
+      expect(own.body.data.createdByTitle).toBe("公告测试A店 · 店长");
+
+      // 新字段写法：scopeType=STORES + storeIds=[本店]
+      const ownNew = await post({
+        title: "店长发布本店通知2",
+        scopeType: "STORES",
+        storeIds: [storeAId],
+      });
+      expect(ownNew.status).toBe(201);
+      expect(ownNew.body.data.stores.map((s: { id: string }) => s.id)).toEqual([storeAId]);
+
       // 范围外门店：403（不得越店）
-      const other = await post(storeBId);
+      const other = await post({
+        title: "店长想发别店",
+        scopeType: "STORES",
+        storeIds: [storeBId],
+      });
       expect(other.status).toBe(403);
-      // 全部门店公告：403（只有总部/超管可发）
-      const all = await post(null);
-      expect(all.status).toBe(403);
-      expect(all.body.message).toContain("总部");
+      // 多门店里混入范围外门店：整体 403（不做部分放行）
+      const mixed = await post({
+        title: "店长想发多店",
+        scopeType: "STORES",
+        storeIds: [storeAId, storeBId],
+      });
+      expect(mixed.status).toBe(403);
     } finally {
-      await pool.query("update employees set permission_grants = null where store_id = $1", [
-        storeAId,
-      ]);
       // 本用例发出去的公告会进 A 店 active，必须清掉，否则污染后续「时间窗」用例的标题断言
-      await pool.query("delete from announcements where title = $1", ["委派店长发布"]);
+      await pool.query("delete from announcements where title like $1", ["店长发布本店通知%"]);
     }
   });
 
@@ -299,5 +343,166 @@ describe("公告：生效时间窗与门店范围", () => {
       .delete(`/api/v1/announcements/${id}`)
       .set(auth(managerAToken));
     expect(managerDelete.status).toBe(403);
+  });
+});
+
+describe("公告：多店范围、署名与撤回留痕（2026-12-21 新口径）", () => {
+  it("总部超管发指定多店公告：目标店可见、非目标店不可见；署名快照「总部 · 超级管理员」", async () => {
+    const storeCId = await newStore("ANN_C", "公告测试C店");
+    const staffCToken = await activeEmployee("公告员工C", ROLE_CODES.STAFF, storeCId);
+    const res = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(superToken))
+      .send({
+        title: "AB 两店联发",
+        body: "只发 A、B",
+        scopeType: "STORES",
+        storeIds: [storeAId, storeBId],
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.data.scopeType).toBe("STORES");
+    expect(res.body.data.createdByTitle).toBe("总部 · 超级管理员");
+    expect(res.body.data.stores.map((s: { id: string }) => s.id).sort()).toEqual(
+      [storeAId, storeBId].sort(),
+    );
+
+    for (const token of [staffAToken, staffBToken]) {
+      const active = await request(app).get("/api/v1/announcements/active").set(auth(token));
+      expect(active.body.data.items.some((i: { title: string }) => i.title === "AB 两店联发")).toBe(
+        true,
+      );
+    }
+    const cActive = await request(app).get("/api/v1/announcements/active").set(auth(staffCToken));
+    expect(cActive.body.data.items.some((i: { title: string }) => i.title === "AB 两店联发")).toBe(
+      false,
+    );
+
+    // 非目标店不能标记已读（按不存在 404，不泄露存在性）
+    const targetId = res.body.data.id as string;
+    const cRead = await request(app)
+      .post(`/api/v1/announcements/${targetId}/read`)
+      .set(auth(staffCToken));
+    expect(cRead.status).toBe(404);
+  });
+
+  it("范围入参校验：ALL 同时带 storeIds → 400；STORES 但 storeIds 为空 → 400", async () => {
+    const both = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(superToken))
+      .send({
+        title: "非法组合",
+        body: "x",
+        scopeType: "ALL",
+        storeIds: [storeAId],
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(both.status).toBe(400);
+
+    const empty = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(superToken))
+      .send({
+        title: "空范围",
+        body: "x",
+        scopeType: "STORES",
+        storeIds: [],
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(empty.status).toBe(400);
+  });
+
+  it("管理列表按数据范围：店长只看到自己店的 STORES 公告（不含全公司公告、不含别店公告）", async () => {
+    const own = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(managerAToken))
+      .send({
+        title: "店长管理范围验证",
+        body: "x",
+        scopeType: "STORES",
+        storeIds: [storeAId],
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(own.status).toBe(201);
+
+    const allRes = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(superToken))
+      .send({ title: "全公司置顶", body: "ALL", startAt: iso(-60_000), endAt: iso(3_600_000) });
+    const otherRes = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(superToken))
+      .send({
+        title: "仅B店通知",
+        body: "B only",
+        scopeType: "STORES",
+        storeIds: [storeBId],
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(allRes.status).toBe(201);
+    expect(otherRes.status).toBe(201);
+
+    const manage = await request(app).get("/api/v1/announcements/manage").set(auth(managerAToken));
+    expect(manage.status).toBe(200);
+    const titles = manage.body.data.items.map((i: { title: string }) => i.title);
+    expect(titles).toContain("店长管理范围验证");
+    expect(titles).not.toContain("全公司置顶");
+    expect(titles).not.toContain("仅B店通知");
+
+    // 总部跨店管理列表能看到全部
+    const hqManage = await request(app).get("/api/v1/announcements/manage").set(auth(superToken));
+    const hqTitles = hqManage.body.data.items.map((i: { title: string }) => i.title);
+    expect(hqTitles).toContain("全公司置顶");
+    expect(hqTitles).toContain("仅B店通知");
+  });
+
+  it("撤回留痕：店长不能撤回全公司公告（403）；超管撤回记撤回人；店长可撤回本店公告", async () => {
+    const allRes = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(superToken))
+      .send({ title: "待撤回全公司", body: "x", startAt: iso(-60_000), endAt: iso(3_600_000) });
+    expect(allRes.status).toBe(201);
+    const allId = allRes.body.data.id as string;
+
+    const notAllowed = await request(app)
+      .delete(`/api/v1/announcements/${allId}`)
+      .set(auth(managerAToken));
+    expect(notAllowed.status).toBe(403);
+
+    const revoked = await request(app)
+      .delete(`/api/v1/announcements/${allId}`)
+      .set(auth(superToken));
+    expect(revoked.status).toBe(200);
+    expect(typeof revoked.body.data.revokedByName).toBe("string");
+    expect(revoked.body.data.revokedByName.length).toBeGreaterThan(0);
+
+    const manage = await request(app).get("/api/v1/announcements/manage").set(auth(superToken));
+    const row = manage.body.data.items.find((i: { id: string }) => i.id === allId);
+    expect(row.status).toBe("REVOKED");
+    expect(row.revokedByName).toBe(revoked.body.data.revokedByName);
+
+    // 店长撤回自己发的本店公告：成功且记撤回人
+    const ownRes = await request(app)
+      .post("/api/v1/announcements")
+      .set(auth(managerAToken))
+      .send({
+        title: "店长待撤回本店",
+        body: "x",
+        scopeType: "STORES",
+        storeIds: [storeAId],
+        startAt: iso(-60_000),
+        endAt: iso(3_600_000),
+      });
+    expect(ownRes.status).toBe(201);
+    const ownRevoked = await request(app)
+      .delete(`/api/v1/announcements/${ownRes.body.data.id}`)
+      .set(auth(managerAToken));
+    expect(ownRevoked.status).toBe(200);
+    expect(ownRevoked.body.data.revokedByName).toBe("公告店长A");
   });
 });

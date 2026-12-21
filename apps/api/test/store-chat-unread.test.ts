@@ -177,9 +177,10 @@ describe("门店群未读：口径", () => {
 });
 
 describe("门店群未读：边界与校验", () => {
-  it("非本店员工（总部财务）不能标记本店已读：403", async () => {
+  it("总部职能域（财务）可标记任意门店群已读：200（2026-12-21 起总部可看全部门店群并发言）", async () => {
     const res = await markRead(financeToken, storeAId);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+    expect(res.body.data.unreadCount).toBe(0);
   });
 
   it("别店员工不能标记别店已读：403（A 店员工标 B 店）", async () => {

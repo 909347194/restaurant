@@ -8,6 +8,7 @@ import { authenticate, requirePasswordChanged } from "../auth/auth.middleware.js
 import {
   getStoreGroupHandler,
   getStoreUnreadHandler,
+  listStoreChatGroupsHandler,
   listStoreChatMessagesHandler,
   markStoreChatReadHandler,
   sendStoreChatMessageHandler,
@@ -16,6 +17,8 @@ import {
 export const chatRouter: Router = Router();
 chatRouter.use(authenticate, requirePasswordChanged);
 chatRouter.get("/store", getStoreGroupHandler);
+// 群聊列表：门店员工只返回本店 1 条；总部职能域返回数据范围内全部门店群（未读 + 最新消息）
+chatRouter.get("/groups", listStoreChatGroupsHandler);
 chatRouter.get("/messages", listStoreChatMessagesHandler);
 chatRouter.post("/messages", sendStoreChatMessageHandler);
 // 未读：GET 只读查询（无门店群时返回 unreadCount=0，不报错）；POST 标记已读到服务端当前时刻

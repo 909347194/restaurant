@@ -9,6 +9,7 @@ import {
 import {
   getStoreGroup,
   getStoreUnread,
+  listStoreChatGroups,
   listStoreChatMessages,
   markStoreChatRead,
   sendStoreChatMessage,
@@ -16,6 +17,10 @@ import {
 
 export async function getStoreGroupHandler(_req: Request, res: Response): Promise<void> {
   success(res, await getStoreGroup());
+}
+
+export async function listStoreChatGroupsHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await listStoreChatGroups());
 }
 
 export async function listStoreChatMessagesHandler(req: Request, res: Response): Promise<void> {

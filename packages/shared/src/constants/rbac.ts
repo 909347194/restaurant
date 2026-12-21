@@ -15,7 +15,13 @@
  * 运行时有效权限集由后端按配置表计算并缓存；这里是"代码里的默认配置"，用于 seed 与测试基线。
  * 改权限优先改配置表，不在这里硬编码业务判断。
  */
-import { ROLE_CODES, ALL_ROLE_CODES, type RoleCode } from "./roles.js";
+import {
+  ROLE_CODES,
+  ALL_ROLE_CODES,
+  ROLE_DEFINITIONS,
+  HQ_ROLE_CODES,
+  type RoleCode,
+} from "./roles.js";
 import { PAGE_ACCESS, POS_ACCESS, type PageAccessKey, type PosAccessKey } from "./permissions.js";
 
 /** 全部权限码。联合类型让 requirePermission 的参数获得拼写检查。 */
@@ -48,7 +54,7 @@ export const PERMISSIONS = {
   SCHEDULE_MANAGE: "schedule:manage",
   // 考勤管理（店长 / 超管）：复核异常打卡（未排班/休息日/未做距离校验）+ 给漏打卡员工补卡
   ATTENDANCE_MANAGE: "attendance:manage",
-  // 公告发布（仅 Web 管理后台）：员工 App 只读，店长/厨师长等门店角色一律不能发
+  // 公告发布（店长 + 总部职能域；Web / App 均可发布，范围由数据范围收口：门店只能发本店）
   ANNOUNCEMENT_PUBLISH: "announcement:publish",
   // 日结
   SETTLEMENT_LOCK: "settlement:lock",
@@ -131,8 +137,12 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
   }
   // 总部配置写：仅超管（由原 18 处硬编码 ROLE_CODES.SUPER_ADMIN 收敛而来）
   grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.STORE_CONFIG_WRITE);
-  // 公告发布：仅超管（用户口径：公告只在 Web 管理后台发，店长不能发；可通过账号权限例外单独授予）
-  grant(ROLE_CODES.SUPER_ADMIN, PERMISSIONS.ANNOUNCEMENT_PUBLISH);
+  // 公告发布：店长 + 总部职能域（2026-12-21 用户口径：发公告是店长与总部职能人员的功能）。
+  // 按 HQ_ROLE_CODES 派生授予：未来新增的总部职能角色自动获得，不需要回来加角色码；
+  // 范围由数据范围收口：门店账号只能发本店（单店 STORES），总部域可发全部门店或指定门店。
+  for (const role of [...HQ_ROLE_CODES, ROLE_CODES.STORE_MANAGER] as RoleCode[]) {
+    grant(role, PERMISSIONS.ANNOUNCEMENT_PUBLISH);
+  }
 
   // 排班管理（用户口径：店长与厨师长设置本店排班与休息；副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）
   for (const role of [
@@ -190,20 +200,11 @@ export const ROLE_DIRECT_PERMISSIONS: Record<RoleCode, readonly PermissionCode[]
  * - 店长不进单链，用多条边汇聚所有门店角色——等价于"门店角色权限并集 + 独有特权"。
  * - 超管/财务不进门店继承树。
  */
-export const ROLE_INHERITS: Record<RoleCode, readonly RoleCode[]> = {
-  [ROLE_CODES.STAFF]: [],
-  [ROLE_CODES.MANAGER]: [ROLE_CODES.STAFF],
-  [ROLE_CODES.HEAD_CHEF]: [ROLE_CODES.STAFF],
-  [ROLE_CODES.DEPUTY_HEAD_CHEF]: [ROLE_CODES.HEAD_CHEF],
-  [ROLE_CODES.STORE_MANAGER]: [
-    ROLE_CODES.STAFF,
-    ROLE_CODES.MANAGER,
-    ROLE_CODES.HEAD_CHEF,
-    ROLE_CODES.DEPUTY_HEAD_CHEF,
-  ],
-  [ROLE_CODES.FINANCE]: [],
-  [ROLE_CODES.SUPER_ADMIN]: [],
-};
+// 继承边由 ROLE_DEFINITIONS.inherits 派生（角色元数据唯一事实源在 roles.ts）：
+// 新增/调整角色继承只改 ROLE_DEFINITIONS 一处，seed 与权限基线自动跟随。
+export const ROLE_INHERITS: Record<RoleCode, readonly RoleCode[]> = Object.fromEntries(
+  ALL_ROLE_CODES.map((role) => [role, ROLE_DEFINITIONS[role].inherits ?? []]),
+) as Record<RoleCode, readonly RoleCode[]>;
 
 /**
  * 静态基线：按配置算某角色的有效权限（防环）。

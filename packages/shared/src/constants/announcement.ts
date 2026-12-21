@@ -1,14 +1,29 @@
 /**
- * 公告口径（Web 管理后台发布 → 员工 App 只读）。
+ * 公告口径（2026-12-21 更新：店长 + 总部职能域可发布，Web / App 均可署名发布）。
  *
- * 业务规则（用户 2026-12-21 确认）：
- * - **只在 Web 管理后台发布**（权限 `announcement:publish`，默认仅超管持有；店长/厨师长等门店角色一律不能发）；
- * - **展示位置**：员工 App 首页（门店群聊）顶部的悬浮条；员工端只加载、按服务端时间窗渲染，不做编辑入口；
- * - **时效**：每条公告都有 `startAt ~ endAt`；到 `endAt` 自动过期消失（服务端按当前时间过滤，不依赖客户端定时任务）；
- *   未到 `startAt` 的公告不展示（定时生效）；
- * - 发布对象：`storeId = null` 表示全部门店；填门店 id 只对该门店员工可见；
- * - 撤回：管理端可撤回（`revokedAt`），撤回后立即消失。
+ * 业务规则：
+ * - **谁能发**：权限 `announcement:publish` —— 默认授予 `店长 + 总部职能域（ROLE_DEFINITIONS.domain = HQ）`；
+ *   未来新增的总部职能角色自动获得（见 rbac.ts 种子）；普通员工只读；
+ * - **发给谁**（范围，服务端按数据范围收口）：`scopeType = ALL` 全部门店（仅总部域/跨店范围可发）
+ *   或 `STORES` 指定门店 1..N（每个门店都要在发布者的数据范围内，店长天然只能选本店）；
+ * - **署名**：发布人姓名 + 身份（`createdByName` / `createdByTitle`，发布时快照，不随调岗改名漂移）；
+ * - **时间**：`startAt ~ endAt` 生效窗口（到点自动过期消失、未到点不展示，服务端按当前时间过滤，不依赖客户端定时任务）
+ *   + `createdAt` 发布时刻 + `revokedAt` 撤回时刻；
+ * - **可追溯**：发布/撤回写操作日志（含来源端 mobile-app / web-management）；撤回记撤回人（`revokedByName`）；
+ * - **展示位置**：员工 App 首页（门店群聊）顶部的悬浮条（只显示生效中）；公告列表/详情带署名与范围。
  */
+
+/** 公告范围：ALL = 全部门店；STORES = 指定门店集合（见 announcement_stores 关联表） */
+export const ANNOUNCEMENT_SCOPE_TYPES = ["ALL", "STORES"] as const;
+export type AnnouncementScopeType = (typeof ANNOUNCEMENT_SCOPE_TYPES)[number];
+
+export const ANNOUNCEMENT_SCOPE_LABELS: Record<AnnouncementScopeType, string> = {
+  ALL: "全部门店",
+  STORES: "指定门店",
+};
+
+/** 指定门店公告最多选多少家门店（防误操作把请求撑爆） */
+export const ANNOUNCEMENT_STORES_MAX = 500;
 
 /** 公告状态（服务端按当前时间与撤回时间计算，客户端不自行推断） */
 export const ANNOUNCEMENT_STATUSES = ["SCHEDULED", "ACTIVE", "EXPIRED", "REVOKED"] as const;

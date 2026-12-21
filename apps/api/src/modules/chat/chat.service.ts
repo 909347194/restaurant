@@ -1,18 +1,23 @@
 /**
  * 门店群业务：一个门店一个全员群（群 ID 即门店 ID），无需建群/拉人/成员表。
- * 规则：
+ * 规则（2026-12-21 更新：总部职能域可看全部门店群并发言）：
  * - 读：门店数据范围（resolveStoreScope）覆盖该门店即可；范围为空一律拒绝，不得退化成查全部；
- * - 写：仅本店在职员工且数据范围可写（财务只读、跨店总部账号不在群内）；
+ * - 写：本店在职员工且数据范围可写；或总部职能域（ROLE_DEFINITIONS.domain = HQ，可在数据范围内的任意门店群发言）；
+ *   财务白名单时只能在白名单门店发言（范围由 resolveStoreScope 收口）；
+ * - 群聊列表（GET /chat/groups）：门店员工只返回本店 1 条；总部返回数据范围内全部门店群（最新消息 + 未读）；
  * - 发送人姓名/角色取服务端身份并快照落库，不信任客户端传值；
  * - 新消息落库后向门店 Room 广播 STORE_CHAT_MESSAGE，在线员工毫秒级收到（对讲机体验）。
  */
 import {
   ERROR_CODES,
   SOCKET_EVENTS,
+  isHqRole,
   type ListStoreChatMessagesQuery,
   type MarkStoreChatReadInput,
   type SendStoreChatMessageInput,
   type StoreChatGroup,
+  type StoreChatGroupSummary,
+  type StoreChatGroups,
   type StoreChatMessage,
   type StoreChatMessageList,
   type StoreChatUnread,
@@ -46,6 +51,21 @@ function isMemberOfStore(ctx: RequestContext, store: { id: string; orgUnitId: st
   return false;
 }
 
+/** 是否总部职能域（按角色域判定：新增总部职能角色自动生效，不列角色码） */
+function isHeadquartersAccount(ctx: RequestContext): boolean {
+  return (ctx.roles ?? []).some((role) => isHqRole(role));
+}
+
+/** 能否在该门店群发言：总部职能域可跨店发言；门店账号需本店在职 + 数据范围可写 */
+function canSendInStore(
+  ctx: RequestContext,
+  store: { id: string; orgUnitId: string },
+  scope: { dataScopeWritable: boolean },
+): boolean {
+  if (isHeadquartersAccount(ctx)) return true;
+  return scope.dataScopeWritable && isMemberOfStore(ctx, store);
+}
+
 /** 当前登录者所在门店的全员群信息（群名 = 门店名，头像由门店名派生） */
 export async function getStoreGroup(): Promise<StoreChatGroup> {
   const ctx = getContext();
@@ -64,8 +84,60 @@ export async function getStoreGroup(): Promise<StoreChatGroup> {
     storeId,
     storeName: store.name,
     memberCount,
-    canSend: scope.dataScopeWritable && isMemberOfStore(ctx, store),
+    canSend: canSendInStore(ctx, store, scope),
   };
+}
+
+/**
+ * 群聊列表（App 首页）：门店员工只有本店 1 条；总部职能域返回数据范围内全部门店群。
+ * 每条带：成员数、未读数（我上次已读之后别人发的消息，无已读基线为 0）、最新一条消息摘要、能否发言；
+ * totalUnread = 各群未读合计（首页 Tab 角标）。排序：有消息的按最新消息时间倒序，空群按门店名排后面。
+ */
+export async function listStoreChatGroups(): Promise<StoreChatGroups> {
+  const ctx = getContext();
+  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+  const scope = await resolveStoreScope();
+  if (scope.storeIds.length === 0) return { items: [], totalUnread: 0 };
+
+  const stores = await storeRepo.listByIds([...scope.storeIds]);
+  const storeIds = stores.map((store) => store.id);
+  const [latestByStore, unreadByStore, memberCountByStore] = await Promise.all([
+    chatRepo.listLatestByStore(storeIds),
+    chatRepo.countUnreadByStore(ctx.userId, storeIds),
+    chatRepo.countActiveMembersByStore(stores),
+  ]);
+
+  const items: StoreChatGroupSummary[] = stores.map((store) => {
+    const latest = latestByStore.get(store.id);
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      memberCount: memberCountByStore.get(store.id) ?? 0,
+      canSend: canSendInStore(ctx, store, scope),
+      unreadCount: unreadByStore.get(store.id) ?? 0,
+      lastMessage: latest
+        ? {
+            id: latest.id,
+            senderName: latest.senderName,
+            senderRoles: latest.senderRoles,
+            content: latest.content,
+            createdAt: latest.createdAt.toISOString(),
+          }
+        : null,
+    };
+  });
+
+  items.sort((a, b) => {
+    const at = a.lastMessage ? Date.parse(a.lastMessage.createdAt) : null;
+    const bt = b.lastMessage ? Date.parse(b.lastMessage.createdAt) : null;
+    if (at !== null && bt !== null && at !== bt) return bt - at;
+    if (at !== null && bt === null) return -1;
+    if (at === null && bt !== null) return 1;
+    return a.storeName.localeCompare(b.storeName, "zh-Hans-CN");
+  });
+
+  const totalUnread = items.reduce((sum, item) => sum + item.unreadCount, 0);
+  return { items, totalUnread };
 }
 
 /**
@@ -104,8 +176,12 @@ export async function markStoreChatRead(input: MarkStoreChatReadInput): Promise<
   }
   const store = await storeRepo.findById(input.storeId);
   if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
-  if (!isMemberOfStore(ctx, store)) {
-    throw new BusinessError(ERROR_CODES.FORBIDDEN, "只有本店在职员工可以标记门店群已读", 403);
+  if (!isMemberOfStore(ctx, store) && !isHeadquartersAccount(ctx)) {
+    throw new BusinessError(
+      ERROR_CODES.FORBIDDEN,
+      "只有本店在职员工或总部账号可以标记门店群已读",
+      403,
+    );
   }
   await chatRepo.markRead(input.storeId, ctx.userId, new Date());
   return { storeId: input.storeId, unreadCount: 0 };
@@ -139,13 +215,17 @@ export async function sendStoreChatMessage(
   if (!scope.storeIds.includes(input.storeId)) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权访问该门店", 403);
   }
-  if (!scope.dataScopeWritable) {
-    throw new BusinessError(ERROR_CODES.FORBIDDEN, "当前账号为只读权限，不能在门店群发言", 403);
-  }
   const store = await storeRepo.findById(input.storeId);
   if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
-  if (!isMemberOfStore(ctx, store)) {
-    throw new BusinessError(ERROR_CODES.FORBIDDEN, "只有本店在职员工可以在门店群发言", 403);
+  // 总部职能域可跨店发言（聊天不是业务数据写，不受财务只读限制；白名单范围仍由上面的 scope 校验收口）；
+  // 门店账号需本店在职 + 数据范围可写
+  if (!isHeadquartersAccount(ctx)) {
+    if (!scope.dataScopeWritable) {
+      throw new BusinessError(ERROR_CODES.FORBIDDEN, "当前账号为只读权限，不能在门店群发言", 403);
+    }
+    if (!isMemberOfStore(ctx, store)) {
+      throw new BusinessError(ERROR_CODES.FORBIDDEN, "只有本店在职员工可以在门店群发言", 403);
+    }
   }
   const state = await getAuthState(ctx.userId);
   if (!state || state.status !== "ACTIVE") {

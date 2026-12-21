@@ -201,26 +201,77 @@ describe("门店群：隔离与写门槛", () => {
     expect(send.status).toBe(403);
   });
 
-  it("财务只读：不能发言（403）", async () => {
+  it("总部职能域（财务）可跨店发言：201，发送人按服务端身份快照（2026-12-21 口径）", async () => {
     const send = await request(app)
       .post("/api/v1/chat/messages")
       .set(auth(financeToken))
       .send({ storeId: storeAId, content: "财务发言", clientMsgId: "client-msg-0006" });
-    expect(send.status).toBe(403);
-    expect(send.body.message).toContain("只读");
+    expect(send.status).toBe(201);
+    expect(send.body.data.senderName).toBe("群聊财务");
+    expect(send.body.data.senderRoles).toContain(ROLE_CODES.FINANCE);
+    expect(send.body.data.storeId).toBe(storeAId);
   });
 
-  it("超管不在门店群内：不能以「本店员工」身份发言（403）", async () => {
+  it("超管可在任意可见门店群发言：201（2026-12-21 口径）", async () => {
     const send = await request(app)
       .post("/api/v1/chat/messages")
       .set(auth(superToken))
       .send({ storeId: storeAId, content: "超管发言", clientMsgId: "client-msg-0007" });
-    expect(send.status).toBe(403);
-    expect(send.body.message).toContain("本店在职员工");
+    expect(send.status).toBe(201);
+    expect(send.body.data.storeId).toBe(storeAId);
   });
 
   it("未登录不可访问", async () => {
     const res = await request(app).get("/api/v1/chat/store");
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("群聊列表 GET /chat/groups（总部视角）", () => {
+  it("门店员工：只返回本店 1 条，canSend=true，带成员数", async () => {
+    const res = await request(app).get("/api/v1/chat/groups").set(auth(staffAToken));
+    expect(res.status).toBe(200);
+    expect(res.body.data.items).toHaveLength(1);
+    expect(res.body.data.items[0].storeId).toBe(storeAId);
+    expect(res.body.data.items[0].storeName).toBe("群聊测试A店");
+    expect(res.body.data.items[0].canSend).toBe(true);
+    expect(res.body.data.items[0].memberCount).toBe(2);
+    expect(typeof res.body.data.totalUnread).toBe("number");
+  });
+
+  it("总部职能域（财务 / 超管）：返回全部门店群，每条 canSend=true（可跨店发言）", async () => {
+    for (const token of [financeToken, superToken]) {
+      const res = await request(app).get("/api/v1/chat/groups").set(auth(token));
+      expect(res.status).toBe(200);
+      const ids = res.body.data.items.map((i: { storeId: string }) => i.storeId).sort();
+      expect(ids).toEqual([storeAId, storeBId].sort());
+      for (const item of res.body.data.items) {
+        expect(item.canSend).toBe(true);
+        expect(typeof item.memberCount).toBe("number");
+        expect(typeof item.unreadCount).toBe("number");
+      }
+    }
+  });
+
+  it("最新消息摘要与排序：A 店有新消息 → 列表能看到摘要，且 A 店排在前面", async () => {
+    const send = await request(app)
+      .post("/api/v1/chat/messages")
+      .set(auth(staffAToken))
+      .send({ storeId: storeAId, content: "列表摘要验证", clientMsgId: "groups-msg-0001" });
+    expect(send.status).toBe(201);
+
+    const res = await request(app).get("/api/v1/chat/groups").set(auth(financeToken));
+    expect(res.status).toBe(200);
+    expect(res.body.data.items[0].storeId).toBe(storeAId);
+    const a = res.body.data.items[0];
+    expect(a.lastMessage.content).toBe("列表摘要验证");
+    expect(a.lastMessage.senderName).toBe("群聊员工A");
+    const b = res.body.data.items.find((i: { storeId: string }) => i.storeId === storeBId);
+    expect(b.lastMessage === null || typeof b.lastMessage === "object").toBe(true);
+  });
+
+  it("未登录 401", async () => {
+    const res = await request(app).get("/api/v1/chat/groups");
     expect(res.status).toBe(401);
   });
 });
