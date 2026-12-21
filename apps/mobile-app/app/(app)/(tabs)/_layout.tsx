@@ -1,6 +1,6 @@
 import { Tabs } from "expo-router";
 import type { BottomTabBarProps } from "expo-router/js-tabs";
-import { ClipboardCheck, MessageCircle, ScanLine, Store, UserRound } from "lucide-react-native";
+import { ClipboardCheck, MessageCircle, Plus, Store, UserRound } from "lucide-react-native";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { Icon } from "@/components/ui/icon";
@@ -95,7 +95,7 @@ function FloatingTabBar({ state, descriptors, emitter, navigateToTab, insets }: 
                   ]}
                   className="bg-primary -mt-6 h-[54px] w-[54px] items-center justify-center rounded-full border-2"
                 >
-                  <Icon as={ScanLine} size={24} className="text-primary-foreground" />
+                  <Icon as={Plus} size={28} strokeWidth={2.6} className="text-primary-foreground" />
                 </View>
                 <Text
                   className={cn(
@@ -205,7 +205,7 @@ export default function TabsLayout() {
         name="ordering"
         options={{
           title: "点单",
-          tabBarIcon: ({ color, size }) => <Icon as={ScanLine} size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Icon as={Plus} size={size} color={color} />,
         }}
       />
       <Tabs.Screen
