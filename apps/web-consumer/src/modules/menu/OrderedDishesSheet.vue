@@ -88,7 +88,7 @@ function specText(dish: ConsumerOrderedDish): string {
 
       <div class="mt-4 grid grid-cols-2 gap-2.5">
         <button class="btn-secondary" @click="emit('goOrders')">查看订单明细</button>
-        <button v-if="cartCount > 0" class="btn-primary" @click="emit('goCart')">
+        <button v-if="cartCount > 0" class="btn-primary whitespace-nowrap" @click="emit('goCart')">
           去购物车 · {{ formatMoney(cartAmount) }}
         </button>
         <button v-else class="btn-primary" @click="emit('close')">继续看菜单</button>
