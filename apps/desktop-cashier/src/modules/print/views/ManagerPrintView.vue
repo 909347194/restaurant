@@ -191,7 +191,7 @@ function onFilterChange(): void {
         <p class="mt-1 max-w-3xl text-xs text-muted-foreground">{{ PRINT_SCOPE_NOTE }}</p>
       </div>
       <button
-        class="h-9 shrink-0 rounded-md border px-3 text-xs disabled:opacity-40"
+        class="h-10 shrink-0 rounded-lg border px-3 text-sm disabled:opacity-40"
         :disabled="scanning || isFetching"
         @click="refresh"
       >
@@ -205,7 +205,7 @@ function onFilterChange(): void {
         <span class="text-muted-foreground">状态</span>
         <select
           v-model="filterStatus"
-          class="h-9 rounded-md border bg-background px-2 text-sm"
+          class="h-10 rounded-lg border bg-background px-2 text-sm"
           aria-label="任务状态"
           @change="onFilterChange"
         >
@@ -262,15 +262,15 @@ function onFilterChange(): void {
             <td class="px-3 py-2 text-xs">{{ formatDateTime(row.createdAt) }}</td>
             <td class="px-3 py-2">
               <div class="flex flex-wrap gap-1">
-                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openDetail(row)">详情</button>
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="openDetail(row)">详情</button>
                 <button
                   v-if="canResolve(row)"
-                  class="rounded border px-2 py-1 text-xs hover:bg-muted"
+                  class="h-10 rounded-lg border px-3 text-sm hover:bg-muted"
                   @click="openResolve(row)"
                 >异常确认</button>
                 <button
                   v-if="canReprint(row)"
-                  class="rounded border px-2 py-1 text-xs hover:bg-muted"
+                  class="h-10 rounded-lg border px-3 text-sm hover:bg-muted"
                   @click="openReprint(row)"
                 >补打</button>
               </div>
@@ -283,11 +283,11 @@ function onFilterChange(): void {
     <div class="flex items-center justify-between text-xs text-muted-foreground">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
       <div class="flex gap-2">
-        <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
+        <button class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
           上一页
         </button>
         <button
-          class="rounded border px-2 py-1 disabled:opacity-40"
+          class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40"
           :disabled="page * 20 >= total"
           @click="page += 1"
         >下一页</button>
@@ -334,12 +334,12 @@ function onFilterChange(): void {
           >
             <button
               v-if="canResolve(detailTask)"
-              class="h-9 rounded-md border px-4 text-sm"
+              class="h-10 rounded-lg border px-4 text-sm"
               @click="openResolve(detailTask)"
             >异常确认</button>
             <button
               v-if="canReprint(detailTask)"
-              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+              class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground"
               @click="openReprint(detailTask)"
             >补打</button>
           </DialogFooter>
@@ -359,7 +359,7 @@ function onFilterChange(): void {
         <form class="space-y-4" @submit.prevent="submitResolve">
           <label class="flex flex-col gap-1 text-sm">
             <span>实际情况</span>
-            <select v-model="resolveDecision" class="h-9 rounded-md border bg-background px-2">
+            <select v-model="resolveDecision" class="h-10 rounded-lg border bg-background px-2">
               <option value="PRINTED">已确认出纸（关闭任务）</option>
               <option value="FAILED">确认未出纸（转失败待补打）</option>
             </select>
@@ -368,17 +368,17 @@ function onFilterChange(): void {
             <span>确认说明（必填，审计留痕）</span>
             <input
               v-model="resolveNote"
-              class="h-9 rounded-md border px-3"
+              class="h-10 rounded-lg border px-3"
               placeholder="如：顾客确认小票已出 / 打印机缺纸未出"
             />
           </label>
           <DialogFooter>
-            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="resolveOpen = false">
+            <button type="button" class="h-10 rounded-lg border px-4 text-sm" @click="resolveOpen = false">
               取消
             </button>
             <button
               type="submit"
-              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
+              class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
               :disabled="resolving || !resolveNote.trim()"
             >提交确认</button>
           </DialogFooter>
@@ -399,7 +399,7 @@ function onFilterChange(): void {
         <span>补打说明（可选）</span>
         <input
           v-model="reprintNote"
-          class="h-9 rounded-md border px-3"
+          class="h-10 rounded-lg border px-3"
           placeholder="如：顾客联撕坏，补打一张"
         />
       </label>

@@ -138,11 +138,11 @@ async function submitCount(): Promise<void> {
     <div class="flex flex-wrap items-center gap-2 text-sm">
       <input
         v-model="keyword"
-        class="h-9 w-56 rounded-md border px-3"
+        class="h-10 w-56 rounded-lg border px-3"
         placeholder="商品名 / 编码"
         @keyup.enter="search"
       />
-      <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="search">
+      <button class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground" @click="search">
         查询
       </button>
       <span class="text-xs text-muted-foreground">本店 · 共 {{ total }} 条</span>
@@ -186,12 +186,12 @@ async function submitCount(): Promise<void> {
             <td class="px-3 py-2 text-xs">{{ formatDateTime(row.updatedAt) }}</td>
             <td class="px-3 py-2">
               <div class="flex gap-1">
-                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openMovements(row)">
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="openMovements(row)">
                   流水
                 </button>
                 <button
                   v-if="canAdjust"
-                  class="rounded border px-2 py-1 text-xs hover:bg-muted"
+                  class="h-10 rounded-lg border px-3 text-sm hover:bg-muted"
                   @click="openCount(row)"
                 >盘点录入</button>
               </div>
@@ -204,11 +204,11 @@ async function submitCount(): Promise<void> {
     <div class="flex items-center justify-between text-xs text-muted-foreground">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
       <div class="flex gap-2">
-        <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
+        <button class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
           上一页
         </button>
         <button
-          class="rounded border px-2 py-1 disabled:opacity-40"
+          class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40"
           :disabled="page * 20 >= total"
           @click="page += 1"
         >下一页</button>
@@ -222,7 +222,7 @@ async function submitCount(): Promise<void> {
           <DialogTitle>库存流水 · {{ movementTarget?.goodsName ?? '' }}</DialogTitle>
         </DialogHeader>
         <div class="flex-1 overflow-y-auto px-6 py-5">
-          <div class="rounded-md border">
+          <div class="rounded-lg border">
             <table class="w-full text-left text-sm">
               <thead class="sticky top-0 border-b bg-muted/50 text-xs text-muted-foreground">
                 <tr>
@@ -279,25 +279,25 @@ async function submitCount(): Promise<void> {
               type="number"
               step="0.001"
               min="0"
-              class="h-9 rounded-md border px-3"
+              class="h-10 rounded-lg border px-3"
             />
           </label>
           <label class="flex flex-col gap-1 text-sm">
             <span>备注（选填，随盘点单提交，供核对参考）</span>
             <input
               v-model="countNote"
-              class="h-9 rounded-md border px-3"
+              class="h-10 rounded-lg border px-3"
               placeholder="如：月末盘点 / 盘亏说明"
             />
           </label>
           <p v-if="countError" class="text-xs text-destructive">{{ countError }}</p>
           <DialogFooter>
-            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="countOpen = false">
+            <button type="button" class="h-10 rounded-lg border px-4 text-sm" @click="countOpen = false">
               取消
             </button>
             <button
               type="submit"
-              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
+              class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
               :disabled="submitting"
             >提交盘点单</button>
           </DialogFooter>

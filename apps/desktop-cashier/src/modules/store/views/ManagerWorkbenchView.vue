@@ -86,7 +86,7 @@ onMounted(async () => {
         </div>
       </div>
       <button
-        class="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+        class="h-10 flex items-center gap-1.5 rounded-lg border px-3 text-sm hover:bg-muted"
         title="关闭本窗口（不影响收银台）"
         @click="desktop.window.closeManager()"
       >
@@ -103,7 +103,7 @@ onMounted(async () => {
       <button
         v-for="tab in tabs"
         :key="tab.key"
-        class="relative px-3 py-2.5 text-xs font-medium transition-colors"
+        class="relative flex h-10 items-center px-4 text-sm font-medium transition-colors"
         :class="tab.key === activeTab ? 'text-primary' : 'text-muted-foreground hover:text-foreground'"
         :aria-current="tab.key === activeTab ? 'page' : undefined"
         @click="activeTab = tab.key"

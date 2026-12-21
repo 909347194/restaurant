@@ -201,18 +201,18 @@ function statusClass(status: PurchaseOrderStatus): string {
       </div>
       <button
         v-if="canWrite"
-        class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+        class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground"
         :disabled="!storeId"
         @click="openCreate"
       >新建采购单</button>
     </div>
 
-    <p class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{{ WEIGHTED_AVERAGE_COST_NOTE }}</p>
+    <p class="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{{ WEIGHTED_AVERAGE_COST_NOTE }}</p>
 
     <div class="flex flex-wrap items-center gap-3 text-sm">
       <select
         v-model="filterStatus"
-        class="h-9 rounded-md border px-2"
+        class="h-10 rounded-lg border px-2"
         aria-label="采购单状态"
         @change="onFilterChange"
       >
@@ -260,7 +260,7 @@ function statusClass(status: PurchaseOrderStatus): string {
             <td class="px-3 py-2 text-xs">{{ formatDateTime(row.createdAt) }}</td>
             <td class="px-3 py-2">
               <div class="flex gap-1 text-xs">
-                <button class="rounded border px-2 py-1 hover:bg-muted" @click="openDetail(row)">详情</button>
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="openDetail(row)">详情</button>
               </div>
             </td>
           </tr>
@@ -271,11 +271,11 @@ function statusClass(status: PurchaseOrderStatus): string {
     <div class="flex items-center justify-between text-xs text-muted-foreground">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
       <div class="flex gap-2">
-        <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
+        <button class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
           上一页
         </button>
         <button
-          class="rounded border px-2 py-1 disabled:opacity-40"
+          class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40"
           :disabled="page * 20 >= total"
           @click="page += 1"
         >下一页</button>
@@ -294,17 +294,17 @@ function statusClass(status: PurchaseOrderStatus): string {
           <div class="flex flex-wrap gap-3">
             <label class="flex flex-1 flex-col gap-1 text-sm">
               <span>供应商（选填）</span>
-              <input v-model="supplierName" class="h-9 rounded-md border px-3" placeholder="供应商名称" />
+              <input v-model="supplierName" class="h-10 rounded-lg border px-3" placeholder="供应商名称" />
             </label>
           </div>
 
           <div class="mt-4 flex items-center justify-between">
             <span class="text-sm font-medium">入库明细</span>
-            <button type="button" class="rounded border px-2 py-1 text-xs" @click="addItem">+ 添加一行</button>
+            <button type="button" class="h-10 rounded-lg border px-3 text-sm" @click="addItem">+ 添加一行</button>
           </div>
           <input
             v-model="goodsKeyword"
-            class="mt-2 h-9 rounded-md border px-3 text-sm"
+            class="mt-2 h-10 rounded-lg border px-3 text-sm"
             placeholder="搜索商品名/编码，供下方选择"
           />
           <button
@@ -321,9 +321,9 @@ function statusClass(status: PurchaseOrderStatus): string {
             <div
               v-for="(item, index) in items"
               :key="index"
-              class="flex items-center gap-2 rounded-md border p-2"
+              class="flex items-center gap-2 rounded-lg border p-2"
             >
-              <select v-model="item.goodsId" class="h-9 min-w-0 flex-1 rounded-md border px-2 text-sm">
+              <select v-model="item.goodsId" class="h-10 min-w-0 flex-1 rounded-lg border px-2 text-sm">
                 <option value="">选择商品</option>
                 <option v-for="g in goodsList" :key="g.id" :value="g.id">{{ g.name }}（{{ g.unit }}）</option>
               </select>
@@ -332,7 +332,7 @@ function statusClass(status: PurchaseOrderStatus): string {
                 type="number"
                 step="0.001"
                 min="0"
-                class="h-9 w-24 rounded-md border px-2 text-sm"
+                class="h-10 w-24 rounded-lg border px-2 text-sm"
                 placeholder="数量"
               />
               <input
@@ -340,7 +340,7 @@ function statusClass(status: PurchaseOrderStatus): string {
                 type="number"
                 step="0.01"
                 min="0"
-                class="h-9 w-24 rounded-md border px-2 text-sm"
+                class="h-10 w-24 rounded-lg border px-2 text-sm"
                 placeholder="单价"
               />
               <span class="w-20 shrink-0 text-right text-xs text-muted-foreground">
@@ -348,7 +348,7 @@ function statusClass(status: PurchaseOrderStatus): string {
               </span>
               <button
                 type="button"
-                class="rounded border px-2 py-1 text-xs"
+                class="h-10 rounded-lg border px-3 text-sm"
                 :disabled="items.length <= 1"
                 @click="removeItem(index)"
               >删</button>
@@ -357,18 +357,18 @@ function statusClass(status: PurchaseOrderStatus): string {
 
           <label class="mt-3 flex flex-col gap-1 text-sm">
             <span>备注（选填）</span>
-            <input v-model="note" class="h-9 rounded-md border px-3" placeholder="采购备注" />
+            <input v-model="note" class="h-10 rounded-lg border px-3" placeholder="采购备注" />
           </label>
             <p v-if="createError" class="mt-2 text-xs text-destructive">{{ createError }}</p>
           </div>
 
           <DialogFooter class="border-t px-6 py-4">
-            <button type="button" class="h-9 rounded-md border px-4 text-sm" @click="createOpen = false">
+            <button type="button" class="h-10 rounded-lg border px-4 text-sm" @click="createOpen = false">
               取消
             </button>
             <button
               type="submit"
-              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
+              class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40"
               :disabled="creating"
             >保存草稿</button>
           </DialogFooter>
@@ -400,7 +400,7 @@ function statusClass(status: PurchaseOrderStatus): string {
               <span v-if="detail.approvedByName">核对人：{{ detail.approvedByName }}</span>
               <span v-if="detail.approvedAt">核对时间：{{ formatDateTime(detail.approvedAt) }}</span>
             </div>
-            <div class="rounded-md border">
+            <div class="rounded-lg border">
               <table class="w-full text-left text-sm">
                 <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
                   <tr>

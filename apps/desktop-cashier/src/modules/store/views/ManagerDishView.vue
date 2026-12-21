@@ -167,8 +167,8 @@ onMounted(() => {
     </div>
 
     <div class="flex items-center gap-2 text-sm">
-      <input v-model="keyword" class="h-9 w-56 rounded-md border px-3" placeholder="菜名 / 编码" @keyup.enter="page = 1" />
-      <button class="h-9 rounded-md border px-3" @click="page = 1">查询</button>
+      <input v-model="keyword" class="h-10 w-56 rounded-lg border px-3" placeholder="菜名 / 编码" @keyup.enter="page = 1" />
+      <button class="h-10 rounded-lg border px-3 text-sm" @click="page = 1">查询</button>
     </div>
 
     <div class="overflow-x-auto rounded-lg border bg-card">
@@ -200,8 +200,8 @@ onMounted(() => {
             <td class="px-3 py-2 text-xs">{{ (profileByGoods.get(sg.goodsId)?.saleWindows ?? []).length }} 段</td>
             <td class="px-3 py-2">
               <div class="flex gap-1">
-                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openEdit(sg)">经营信息</button>
-                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="toggleSoldOut(sg)">
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="openEdit(sg)">经营信息</button>
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="toggleSoldOut(sg)">
                   {{ sg.status === 'SOLD_OUT' ? '恢复在售' : '沽清' }}
                 </button>
               </div>
@@ -213,8 +213,8 @@ onMounted(() => {
 
     <div class="flex items-center justify-end gap-3 text-xs text-muted-foreground">
       <span>共 {{ data?.total ?? 0 }} 条 · 第 {{ page }} 页</span>
-      <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">上一页</button>
-      <button class="rounded border px-2 py-1" @click="page += 1">下一页</button>
+      <button class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">上一页</button>
+      <button class="h-10 rounded-lg border px-3 text-sm" @click="page += 1">下一页</button>
     </div>
 
     <!-- 编辑弹窗 -->
@@ -229,15 +229,15 @@ onMounted(() => {
           <div class="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-sm">
             <div class="grid grid-cols-2 gap-3">
               <label class="flex flex-col gap-1"><span>售价（元）*</span>
-                <input v-model.number="price" type="number" step="0.01" class="h-9 rounded-md border px-3" /></label>
+                <input v-model.number="price" type="number" step="0.01" class="h-10 rounded-lg border px-3" /></label>
               <label class="flex flex-col gap-1"><span>售卖状态</span>
-                <select v-model="goodsStatus" class="h-9 rounded-md border px-2">
+                <select v-model="goodsStatus" class="h-10 rounded-lg border px-2">
                   <option v-for="(label, val) in STORE_GOODS_STATUS_LABELS" :key="val" :value="val">{{ label }}</option>
                 </select></label>
               <label class="flex flex-col gap-1"><span>规格/份量</span>
-                <input v-model="form.spec" class="h-9 rounded-md border px-3" placeholder="如 大份 / 500ml" /></label>
+                <input v-model="form.spec" class="h-10 rounded-lg border px-3" placeholder="如 大份 / 500ml" /></label>
               <label class="flex flex-col gap-1"><span>单位</span>
-                <input v-model="form.unit" class="h-9 rounded-md border px-3" placeholder="份 / 份" /></label>
+                <input v-model="form.unit" class="h-10 rounded-lg border px-3" placeholder="份 / 份" /></label>
             </div>
 
             <section>
@@ -247,21 +247,21 @@ onMounted(() => {
                 <button class="text-destructive" @click="removeWindow(i)">删除</button>
               </div>
               <div class="flex items-center gap-2">
-                <input v-model="windowStart" class="h-8 w-24 rounded border px-2 text-xs" />
+                <input v-model="windowStart" class="h-10 w-24 rounded border px-2 text-xs" />
                 <span class="text-xs">至</span>
-                <input v-model="windowEnd" class="h-8 w-24 rounded border px-2 text-xs" />
-                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="addWindow">+ 添加时段</button>
+                <input v-model="windowEnd" class="h-10 w-24 rounded border px-2 text-xs" />
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="addWindow">+ 添加时段</button>
               </div>
             </section>
 
             <label class="flex flex-col gap-1"><span>本店做法差异（仅授权员工可见）</span>
-              <textarea v-model="form.practiceNote" rows="2" class="rounded-md border px-3 py-2" placeholder="如：本店少辣、外加香菜" /></label>
+              <textarea v-model="form.practiceNote" rows="2" class="rounded-lg border px-3 py-2" placeholder="如：本店少辣、外加香菜" /></label>
 
             <!-- 品牌层事实只读 -->
-            <section class="rounded-md border bg-muted/30 p-3">
+            <section class="rounded-lg border bg-muted/30 p-3">
               <div class="mb-2 flex items-center justify-between">
                 <h4 class="font-medium">品牌层事实（只读）</h4>
-                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="loadFacts(editing.goodsId)">查看</button>
+                <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="loadFacts(editing.goodsId)">查看</button>
               </div>
               <p v-if="factsLoading" class="text-xs text-muted-foreground">加载中…</p>
               <p v-else-if="!facts" class="text-xs text-muted-foreground">暂无已发布事实（未发布/无档案时不展示，不拿草稿当事实）</p>
@@ -276,8 +276,8 @@ onMounted(() => {
           </div>
 
           <DialogFooter class="border-t px-6 py-4">
-            <button class="h-9 rounded-md border px-4 text-sm" @click="editing = null">取消</button>
-            <button class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40" :disabled="saving" @click="save">保存</button>
+            <button class="h-10 rounded-lg border px-4 text-sm" @click="editing = null">取消</button>
+            <button class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground disabled:opacity-40" :disabled="saving" @click="save">保存</button>
           </DialogFooter>
         </template>
       </DialogContent>

@@ -187,7 +187,7 @@ function canUnlock(row: Settlement): boolean {
         <input
           v-model="filterFrom"
           type="date"
-          class="h-9 rounded-md border px-2 text-sm"
+          class="h-10 rounded-lg border px-2 text-sm"
           @change="onFilterChange"
         />
       </label>
@@ -196,7 +196,7 @@ function canUnlock(row: Settlement): boolean {
         <input
           v-model="filterTo"
           type="date"
-          class="h-9 rounded-md border px-2 text-sm"
+          class="h-10 rounded-lg border px-2 text-sm"
           @change="onFilterChange"
         />
       </label>
@@ -204,7 +204,7 @@ function canUnlock(row: Settlement): boolean {
         <span>状态</span>
         <select
           v-model="filterStatus"
-          class="h-9 rounded-md border bg-background px-2 text-sm"
+          class="h-10 rounded-lg border bg-background px-2 text-sm"
           @change="onFilterChange"
         >
           <option value="">全部</option>
@@ -262,15 +262,15 @@ function canUnlock(row: Settlement): boolean {
               <template v-else>—</template>
             </td>
             <td class="px-3 py-2 text-right">
-              <button class="text-sm text-primary hover:underline" @click="openDetail(row)">详情</button>
+              <button class="h-10 rounded-lg px-3 text-sm font-medium text-primary hover:bg-muted" @click="openDetail(row)">详情</button>
               <button
                 v-if="canLock(row)"
-                class="ml-3 text-sm text-primary hover:underline"
+                class="ml-1 h-10 rounded-lg px-3 text-sm font-medium text-primary hover:bg-muted"
                 @click="openLock(row)"
               >锁定日结</button>
               <button
                 v-if="canUnlock(row)"
-                class="ml-3 text-sm text-destructive hover:underline"
+                class="ml-1 h-10 rounded-lg px-3 text-sm font-medium text-destructive hover:bg-muted"
                 @click="openUnlock(row)"
               >反结</button>
             </td>
@@ -280,11 +280,11 @@ function canUnlock(row: Settlement): boolean {
       <div class="flex items-center justify-between border-t px-3 py-2 text-xs text-muted-foreground">
         <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
         <div class="flex gap-2">
-          <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page--">
+          <button class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40" :disabled="page <= 1" @click="page--">
             上一页
           </button>
           <button
-            class="rounded border px-2 py-1 disabled:opacity-40"
+            class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40"
             :disabled="page * 20 >= total"
             @click="page++"
           >下一页</button>
@@ -357,12 +357,12 @@ function canUnlock(row: Settlement): boolean {
           >
             <button
               v-if="canLock(detailData)"
-              class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
+              class="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground"
               @click="openLock(detailData)"
             >锁定日结</button>
             <button
               v-if="canUnlock(detailData)"
-              class="h-9 rounded-md bg-destructive px-4 text-sm text-white"
+              class="h-10 rounded-lg bg-destructive px-4 text-sm text-white"
               @click="openUnlock(detailData)"
             >反结解锁</button>
           </DialogFooter>
@@ -381,7 +381,7 @@ function canUnlock(row: Settlement): boolean {
     >
       <label class="mt-3 flex flex-col gap-1 text-sm">
         <span>锁定说明（可选，审计留痕）</span>
-        <input v-model="lockNote" class="h-9 rounded-md border px-3" placeholder="如：今日营业结束正常日结" />
+        <input v-model="lockNote" class="h-10 rounded-lg border px-3" placeholder="如：今日营业结束正常日结" />
       </label>
     </ConfirmDialog>
 
@@ -400,7 +400,7 @@ function canUnlock(row: Settlement): boolean {
         <textarea
           v-model="unlockReason"
           rows="3"
-          class="rounded-md border px-3 py-2 text-sm"
+          class="rounded-lg border px-3 py-2 text-sm"
           placeholder="如：补录漏单 / 财务更正"
         />
       </label>

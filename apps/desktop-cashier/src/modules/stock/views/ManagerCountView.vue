@@ -83,7 +83,7 @@ function openDetail(row: InventoryCount): void {
     <div class="flex flex-wrap items-center gap-3 text-sm">
       <select
         v-model="filterStatus"
-        class="h-9 rounded-md border px-2"
+        class="h-10 rounded-lg border px-2"
         aria-label="盘点单状态"
         @change="onFilterChange"
       >
@@ -131,7 +131,7 @@ function openDetail(row: InventoryCount): void {
             <td class="px-3 py-2 text-xs">{{ formatDateTime(row.createdAt) }}</td>
             <td class="px-3 py-2 text-xs">{{ row.reviewedByName ?? '—' }}</td>
             <td class="px-3 py-2">
-              <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openDetail(row)">
+              <button class="h-10 rounded-lg border px-3 text-sm hover:bg-muted" @click="openDetail(row)">
                 详情
               </button>
             </td>
@@ -143,11 +143,11 @@ function openDetail(row: InventoryCount): void {
     <div class="flex items-center justify-between text-xs text-muted-foreground">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
       <div class="flex gap-2">
-        <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
+        <button class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">
           上一页
         </button>
         <button
-          class="rounded border px-2 py-1 disabled:opacity-40"
+          class="h-10 rounded-lg border px-3 text-sm disabled:opacity-40"
           :disabled="page * 20 >= total"
           @click="page += 1"
         >下一页</button>
@@ -178,7 +178,7 @@ function openDetail(row: InventoryCount): void {
               <span v-if="detail.note" class="col-span-2">备注：{{ detail.note }}</span>
               <span v-if="detail.reviewNote" class="col-span-2">核对意见：{{ detail.reviewNote }}</span>
             </div>
-            <div class="rounded-md border">
+            <div class="rounded-lg border">
               <table class="w-full text-left text-sm">
                 <thead class="border-b bg-muted/50 text-xs text-muted-foreground">
                   <tr>
