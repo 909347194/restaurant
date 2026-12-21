@@ -5,6 +5,7 @@ import {
   listStoreChatMessagesQuerySchema,
   markStoreChatReadSchema,
   sendStoreChatMessageSchema,
+  storeChatGroupQuerySchema,
 } from "@restaurant/shared";
 import {
   getStoreGroup,
@@ -15,8 +16,9 @@ import {
   sendStoreChatMessage,
 } from "./chat.service.js";
 
-export async function getStoreGroupHandler(_req: Request, res: Response): Promise<void> {
-  success(res, await getStoreGroup());
+export async function getStoreGroupHandler(req: Request, res: Response): Promise<void> {
+  const query = storeChatGroupQuerySchema.parse(req.query);
+  success(res, await getStoreGroup(query));
 }
 
 export async function listStoreChatGroupsHandler(_req: Request, res: Response): Promise<void> {

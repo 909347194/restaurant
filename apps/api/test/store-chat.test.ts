@@ -275,3 +275,27 @@ describe("群聊列表 GET /chat/groups（总部视角）", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("门店群信息 GET /chat/store?storeId=（总部进入指定门店群）", () => {
+  it("总部职能域按 storeId 查看任意门店群：返回该店群信息且可发言", async () => {
+    for (const token of [financeToken, superToken]) {
+      const res = await request(app).get(`/api/v1/chat/store?storeId=${storeBId}`).set(auth(token));
+      expect(res.status).toBe(200);
+      expect(res.body.data.storeId).toBe(storeBId);
+      expect(res.body.data.storeName).toBe("群聊测试B店");
+      expect(res.body.data.canSend).toBe(true);
+    }
+  });
+
+  it("门店员工只能查看本店：指定他店 403，指定本店 200", async () => {
+    const other = await request(app)
+      .get(`/api/v1/chat/store?storeId=${storeBId}`)
+      .set(auth(staffAToken));
+    expect(other.status).toBe(403);
+    const own = await request(app)
+      .get(`/api/v1/chat/store?storeId=${storeAId}`)
+      .set(auth(staffAToken));
+    expect(own.status).toBe(200);
+    expect(own.body.data.storeId).toBe(storeAId);
+  });
+});

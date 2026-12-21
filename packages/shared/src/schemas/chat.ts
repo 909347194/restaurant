@@ -31,6 +31,12 @@ export const storeChatGroupSchema = z.object({
 });
 export type StoreChatGroup = z.infer<typeof storeChatGroupSchema>;
 
+/** 群信息查询：传 storeId 查看指定门店群（总部从群聊列表进入 `/chat/[storeId]`）；不传默认当前账号所属门店 */
+export const storeChatGroupQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
+});
+export type StoreChatGroupQuery = z.infer<typeof storeChatGroupQuerySchema>;
+
 /** 群聊列表里的「最新一条消息」摘要（群主界面无需整条消息，只要预览/时间/发言人） */
 export const storeChatLastMessageSchema = z.object({
   id: z.string(),

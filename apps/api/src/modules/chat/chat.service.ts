@@ -16,6 +16,7 @@ import {
   type MarkStoreChatReadInput,
   type SendStoreChatMessageInput,
   type StoreChatGroup,
+  type StoreChatGroupQuery,
   type StoreChatGroupSummary,
   type StoreChatGroups,
   type StoreChatMessage,
@@ -66,11 +67,15 @@ function canSendInStore(
   return scope.dataScopeWritable && isMemberOfStore(ctx, store);
 }
 
-/** 当前登录者所在门店的全员群信息（群名 = 门店名，头像由门店名派生） */
-export async function getStoreGroup(): Promise<StoreChatGroup> {
+/**
+ * 门店群信息（群名 = 门店名，头像由门店名派生）。
+ * 不传 storeId：当前登录者所属门店（门店员工首页 Tab）；
+ * 传 storeId：指定门店（总部从群聊列表进入 `/chat/[storeId]`），仍须在数据范围内。
+ */
+export async function getStoreGroup(query: StoreChatGroupQuery = {}): Promise<StoreChatGroup> {
   const ctx = getContext();
   const scope = await resolveStoreScope();
-  const storeId = ctx.storeId;
+  const storeId = query.storeId ?? ctx.storeId;
   if (!storeId) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "总部账号未绑定门店，暂无门店群", 403);
   }
