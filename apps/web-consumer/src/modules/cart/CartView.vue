@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
@@ -47,6 +47,14 @@ const blockReason = computed(() =>
   session.value ? sessionOrderBlockReason(session.value, 'detail') : '',
 )
 const payNotice = computed(() => orderTimingNotice(session.value?.settings.orderTiming))
+
+// 确认单打开期间若同桌清空/提交了购物车：自动关闭并提示，避免停留在空清单上
+watch(items, (next) => {
+  if (submitConfirmOpen.value && next.length === 0 && !submitting.value) {
+    submitConfirmOpen.value = false
+    toast('同桌刚清空了购物车，请重新选择菜品', 'error')
+  }
+})
 
 function setCart(next: ConsumerCart): void {
   queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next)
@@ -425,6 +433,12 @@ function goMenu(): void {
         <p class="text-[12.5px] leading-relaxed text-[var(--c-muted)]">
           将提交全桌共享购物车中的全部菜品，同桌伙伴会同步看到这笔订单。
         </p>
+        <div
+          v-if="unavailableItems.length > 0"
+          class="mt-3 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12px] leading-relaxed text-red-700"
+        >
+          有菜品刚变为不可点（{{ unavailableItems.map((item) => item.goodsName).join('、') }}），请先返回购物车移除后再提交。
+        </div>
         <div class="mt-3 max-h-[220px] space-y-2 overflow-y-auto rounded-2xl bg-[var(--c-surface-2)] p-3">
           <div
             v-for="item in items"

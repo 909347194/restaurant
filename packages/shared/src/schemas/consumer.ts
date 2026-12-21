@@ -252,6 +252,20 @@ export const consumerCallStaffResultSchema = z.object({
 });
 export type ConsumerCallStaffResult = z.infer<typeof consumerCallStaffResultSchema>;
 
+const consumerAnalyticsPropsSchema = z
+  .record(z.unknown())
+  .refine((props) => Object.keys(props).length <= 20, {
+    message: "事件属性字段最多 20 个",
+  })
+  .refine(
+    (props) =>
+      Object.keys(props).every((key) => /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(key)),
+    { message: "事件属性名只允许字母、数字与下划线，且以字母开头" },
+  )
+  .refine((props) => JSON.stringify(props).length <= 1024, {
+    message: "事件属性内容过长",
+  });
+
 export const consumerAnalyticsEventSchema = z.object({
   name: z
     .string()
@@ -260,7 +274,7 @@ export const consumerAnalyticsEventSchema = z.object({
     .max(64)
     .regex(/^[a-z][a-z0-9_]*$/, "事件名只允许小写字母、数字与下划线"),
   platform: z.enum(CONSUMER_CLIENT_PLATFORMS).optional(),
-  props: z.record(z.unknown()).optional(),
+  props: consumerAnalyticsPropsSchema.optional(),
   at: z.string().datetime().optional(),
 });
 export type ConsumerAnalyticsEvent = z.infer<typeof consumerAnalyticsEventSchema>;

@@ -412,13 +412,17 @@ describe("同一桌多人扫码实时同步", () => {
     expect(cart2.body.data.items[0]).toMatchObject({ storeGoodsId: fixedSgId, quantity: 2 });
 
     // 重连后的新连接仍在同一个会话房间，能收到后续实时事件
-    const eventAfterReconnect = onceEvent(socket1, SOCKET_EVENTS.CONSUMER_CART_UPDATED);
+    const eventAfterReconnect = onceEvent<{ actorGuestId?: string | null; reason?: string }>(
+      socket1,
+      SOCKET_EVENTS.CONSUMER_CART_UPDATED,
+    );
     const clear = await request(app)
       .delete("/api/v1/consumer/cart?opId=sync-clear-1")
       .set(auth(guest2Token));
     expect(clear.status).toBe(200);
     expect(clear.body.data.items).toHaveLength(0);
-    await eventAfterReconnect;
+    const clearEvent = await eventAfterReconnect;
+    expect(clearEvent).toMatchObject({ actorGuestId: guest2Id, reason: "CART_CHANGED" });
     socket2b.disconnect();
   });
 
@@ -441,6 +445,22 @@ describe("同一桌多人扫码实时同步", () => {
 
       const session2 = await request(app).get("/api/v1/consumer/session").set(auth(guest2Token));
       expect(session2.body.data.partySize).toBe(5);
+
+      // 人数未变化不重复广播，避免同桌收到无意义的协同提示
+      let unchangedEvents = 0;
+      const countUnchanged = () => {
+        unchangedEvents += 1;
+      };
+      liveGuest2.on(SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, countUnchanged);
+      const sameAgain = await request(app)
+        .patch("/api/v1/consumer/session/party-size")
+        .set(auth(guest1Token))
+        .send({ partySize: 5 });
+      expect(sameAgain.status).toBe(200);
+      expect(sameAgain.body.data.partySize).toBe(5);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      liveGuest2.off(SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, countUnchanged);
+      expect(unchangedEvents).toBe(0);
 
       const invalid = await request(app)
         .patch("/api/v1/consumer/session/party-size")
@@ -577,6 +597,33 @@ describe("同一桌多人扫码实时同步", () => {
       guest_id: guest1Id,
       platform: "WECHAT_MINI",
     });
+
+    // 客户端时钟明显偏差（伪造未来时间）时落服务端当前时间，属性过大/非法字段被拒
+    const skewedEvent = await request(app)
+      .post("/api/v1/consumer/events")
+      .send({
+        events: [
+          {
+            name: "call_staff",
+            platform: "H5",
+            props: { deduped: false },
+            at: "2099-01-01T00:00:00.000Z",
+          },
+        ],
+      });
+    expect(skewedEvent.status).toBe(200);
+    const skewedRow = await pool.query(
+      "SELECT created_at FROM consumer_analytics_events WHERE event_name = 'call_staff' ORDER BY created_at DESC LIMIT 1",
+    );
+    expect(Math.abs(new Date(skewedRow.rows[0].created_at).getTime() - Date.now())).toBeLessThan(60_000);
+
+    const oversizedProps = Object.fromEntries(
+      Array.from({ length: 21 }, (_, i) => [`field${i}`, i]),
+    );
+    const rejected = await request(app)
+      .post("/api/v1/consumer/events")
+      .send({ events: [{ name: "call_staff", props: oversizedProps }] });
+    expect(rejected.status).toBe(400);
   });
 
   it("无效游客令牌连接实时通道被拒绝（UNAUTHORIZED）", async () => {

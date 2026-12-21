@@ -37,6 +37,7 @@ export async function updateConsumerPartySize(
   input: ConsumerSessionPartySizeUpdateInput,
 ): Promise<ConsumerSession> {
   const guest = requireGuestContext();
+  let changed = false;
   await db.transaction(async (tx) => {
     const [session] = await tx
       .select()
@@ -60,14 +61,18 @@ export async function updateConsumerPartySize(
       .update(tableSessions)
       .set({ partySize: input.partySize, updatedAt: new Date() })
       .where(eq(tableSessions.id, session.id));
+    changed = true;
   });
 
-  emitToConsumerSession(guest.sessionId, SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, {
-    storeId: guest.storeId,
-    sessionId: guest.sessionId,
-    status: "OPEN",
-    actorGuestId: guest.guestId,
-  });
+  // 人数未变化时不广播，避免同桌收到无意义的「同桌刚更新了本桌信息」提示
+  if (changed) {
+    emitToConsumerSession(guest.sessionId, SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, {
+      storeId: guest.storeId,
+      sessionId: guest.sessionId,
+      status: "OPEN",
+      actorGuestId: guest.guestId,
+    });
+  }
   return buildConsumerSession(guest.sessionId);
 }
 
@@ -84,7 +89,6 @@ export async function callConsumerStaff(
     throw new BusinessError(ERROR_CODES.SESSION_NOT_OPEN, "本次用餐已结束，请重新扫码", 409);
   }
 
-  const since = new Date(Date.now() - CONSUMER_SERVICE_REQUEST_DEDUPE_SECONDS * 1000);
   const note = input.note?.trim() || null;
   const result = await db.transaction(async (tx) => {
     // 锁桌会话行，串行化同会话并发呼叫，避免短时间内插入多条重复请求
@@ -96,6 +100,11 @@ export async function callConsumerStaff(
     if (!session || session.storeId !== guest.storeId) {
       throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "桌台会话不存在或已失效，请重新扫码", 401);
     }
+    // 锁内再次校验状态：防止预检查后、拿锁前会话刚好被结账/关闭
+    if (session.status !== "OPEN" && session.status !== "SETTLED") {
+      throw new BusinessError(ERROR_CODES.SESSION_NOT_OPEN, "本次用餐已结束，请重新扫码", 409);
+    }
+    const since = new Date(Date.now() - CONSUMER_SERVICE_REQUEST_DEDUPE_SECONDS * 1000);
     const [existing] = await tx
       .select()
       .from(consumerServiceRequests)
@@ -156,17 +165,27 @@ export async function trackConsumerEvents(
 ): Promise<ConsumerAnalyticsBatchResult> {
   const claims = auth?.guestClaims ?? null;
   const now = new Date();
-  const rows = input.events.map((event) => ({
-    eventName: event.name,
-    storeId: claims?.storeId ?? null,
-    tableSessionId: claims?.sessionId ?? null,
-    guestId: claims?.sub ?? null,
-    memberId: claims?.mid ?? auth?.memberId ?? null,
-    channel: claims?.channel ?? event.platform ?? null,
-    platform: event.platform ?? claims?.channel ?? null,
-    props: event.props ?? {},
-    createdAt: event.at ? new Date(event.at) : now,
-  }));
+  const nowMs = now.getTime();
+  // 客户端时间只作为参考：与服务端偏差超过 24 小时的（时钟错误/恶意伪造）统一落服务端时间
+  const MAX_CLIENT_SKEW_MS = 24 * 60 * 60 * 1000;
+  const rows = input.events.map((event) => {
+    const reportedMs = event.at ? new Date(event.at).getTime() : NaN;
+    const createdAt =
+      Number.isFinite(reportedMs) && Math.abs(nowMs - reportedMs) <= MAX_CLIENT_SKEW_MS
+        ? new Date(reportedMs)
+        : now;
+    return {
+      eventName: event.name,
+      storeId: claims?.storeId ?? null,
+      tableSessionId: claims?.sessionId ?? null,
+      guestId: claims?.sub ?? null,
+      memberId: claims?.mid ?? auth?.memberId ?? null,
+      channel: claims?.channel ?? event.platform ?? null,
+      platform: event.platform ?? claims?.channel ?? null,
+      props: event.props ?? {},
+      createdAt,
+    };
+  });
   if (rows.length > 0) {
     await db.insert(consumerAnalyticsEvents).values(rows);
   }

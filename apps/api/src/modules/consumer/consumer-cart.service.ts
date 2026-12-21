@@ -275,8 +275,9 @@ export async function priceCartRows(
       lineAmount: 0,
       available: false,
       unavailableReason: null as string | null,
-      // 行添加人归属：合并过多人的行 createdByGuest 置空，避免误标为某一人添加
-      addedBySelf: row.createdByGuest ? row.createdByGuest === viewerGuestId : null,
+      // 行添加人归属：合并过多人的行 createdByGuest 置空，避免误标为某一人添加；
+      // 内部读取未提供 viewerGuestId 时返回 null，不能误判为「同桌添加」
+      addedBySelf: viewerGuestId && row.createdByGuest ? row.createdByGuest === viewerGuestId : null,
     };
     if (!found || found.g.status === "DISABLED" || found.sg.status === "OFF_SALE") {
       return { ...base, unavailableReason: "商品已下架，请移除" };
@@ -521,6 +522,8 @@ export async function clearConsumerCart(opId: string): Promise<ConsumerCart> {
     await bumpCartTx(tx, guest.sessionId, cart);
     return true;
   });
-  return changed ? emitCartUpdated(guest.storeId, guest.sessionId) : readCart(guest.storeId, guest.sessionId);
+  return changed
+    ? emitCartUpdated(guest.storeId, guest.sessionId, guest.guestId)
+    : readCart(guest.storeId, guest.sessionId, guest.guestId);
 }
 

@@ -7,7 +7,8 @@
  * - 必须先把会员/公开路由注册在 authenticateGuest 之前，避免 /me 被游客中间件误拦；
  * - 员工接口不受影响；禁止在顾客路由复用员工鉴权/数据范围逻辑。
  */
-import { Router } from "express";
+import { createHash } from "node:crypto";
+import { Router, type Request } from "express";
 import rateLimit from "express-rate-limit";
 import { ERROR_CODES } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
@@ -36,6 +37,22 @@ import {
 
 export const consumerRouter: Router = Router();
 
+/**
+ * 限流键：优先按游客令牌（哈希后取前缀，避免明文令牌进入内存键），无令牌再回退 IP。
+ * 餐厅 WiFi 下多桌顾客共用公网 IP，仅按 IP 限流会让正常多桌点单/埋点互相挤占。
+ */
+function consumerRateLimitKey(prefix: string, req: Request): string {
+  const authorization = req.headers.authorization ?? "";
+  const token = authorization.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length).trim()
+    : "";
+  if (token) {
+    const digest = createHash("sha256").update(token).digest("hex").slice(0, 16);
+    return `${prefix}:token:${digest}`;
+  }
+  return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+}
+
 /** 公开扫码解析限流：防止刷接口探测桌码/门店；测试环境跳过 */
 const qrResolveRateLimiter = rateLimit({
   windowMs: 60_000,
@@ -50,13 +67,13 @@ const qrResolveRateLimiter = rateLimit({
   skip: () => env.NODE_ENV === "test",
 });
 
-/** 呼叫服务员限流：单 IP 每分钟最多 10 次（另有同会话 30 秒去重）；测试环境跳过 */
+/** 呼叫服务员限流：单个游客令牌每分钟最多 10 次（另有同会话 30 秒去重，无令牌回退 IP）；测试环境跳过 */
 const callStaffRateLimiter = rateLimit({
   windowMs: 60_000,
   limit: 10,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  keyGenerator: (req) => `consumer-call-staff:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
+  keyGenerator: (req) => consumerRateLimitKey("consumer-call-staff", req),
   handler: (_req, res, _next, options) => {
     res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
     fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
@@ -64,13 +81,13 @@ const callStaffRateLimiter = rateLimit({
   skip: () => env.NODE_ENV === "test",
 });
 
-/** 埋点事件限流：单 IP 每分钟最多 120 次批量上报；测试环境跳过 */
+/** 埋点事件限流：携带游客令牌按令牌每分钟最多 120 次批量上报，公开无令牌按 IP；测试环境跳过 */
 const analyticsRateLimiter = rateLimit({
   windowMs: 60_000,
   limit: 120,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  keyGenerator: (req) => `consumer-events:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
+  keyGenerator: (req) => consumerRateLimitKey("consumer-events", req),
   handler: (_req, res, _next, options) => {
     res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
     fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ScrollView, Text, Textarea, View } from "@tarojs/components";
 import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@tarojs/taro";
@@ -73,6 +73,15 @@ export default function CartPage() {
   const canOrder = orderable;
   const blockReason = session ? sessionOrderBlockReason(session, "detail") : "";
   const payNotice = orderTimingNotice(session?.settings.orderTiming);
+  const itemsLength = items.length;
+
+  // 确认单打开期间若同桌清空/提交了购物车：自动关闭并提示，避免停留在空清单上
+  useEffect(() => {
+    if (submitConfirmOpen && itemsLength === 0 && !submittingRef.current) {
+      setSubmitConfirmOpen(false);
+      toast("同桌刚清空了购物车，请重新选择菜品");
+    }
+  }, [submitConfirmOpen, itemsLength]);
 
   function setCart(next: ConsumerCart): void {
     queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next);
@@ -552,6 +561,14 @@ export default function CartPage() {
           <Text className="block text-[12.5px] leading-relaxed text-[var(--c-muted)]">
             将提交全桌共享购物车中的全部菜品，同桌伙伴会同步看到这笔订单。
           </Text>
+          {unavailableItems.length > 0 ? (
+            <View className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5">
+              <Text className="text-[12px] leading-relaxed text-red-700">
+                有菜品刚变为不可点（{unavailableItems.map((item) => item.goodsName).join("、")}
+                ），请先返回购物车移除后再提交。
+              </Text>
+            </View>
+          ) : null}
           <ScrollView scrollY className="mt-3 max-h-[220px] rounded-2xl bg-[var(--c-surface-2)] p-3">
             <View className="flex flex-col gap-2">
               {items.map((item) => (
