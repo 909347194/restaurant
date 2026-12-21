@@ -289,7 +289,7 @@ start_one_tunnel() { # start_one_tunnel <name>
   launch_daemon "$STATE_DIR/tunnel-${name}.pid" "$STATE_DIR/tunnel-${name}.log" "$ROOT" \
     ssh \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes \
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=80 -o TCPKeepAlive=yes -o ExitOnForwardFailure=yes \
     -o ConnectTimeout=15 \
     -p 443 -R0:localhost:"$target" a.pinggy.io >/dev/null
 }
