@@ -98,11 +98,27 @@ describe("工作台入口可见性（roles × entries）", () => {
     }
   });
 
-  it("超管虽带 schedule:manage，工作台也不给排班入口（总部账号未绑定门店，进来只会是空页）", () => {
+  it("排班（schedule:manage）只授店长 / 厨师长（副厨师长继承）：超管与财务都不持有", () => {
+    const storeManager = userOf(ROLE_CODES.STORE_MANAGER);
+    const headChef = userOf(ROLE_CODES.HEAD_CHEF);
+    const deputy = userOf(ROLE_CODES.DEPUTY_HEAD_CHEF);
+    const manager = userOf(ROLE_CODES.MANAGER);
+    for (const user of [storeManager, headChef, deputy]) {
+      expect(user.permissions).toContain("schedule:manage");
+    }
+    for (const user of [userOf(ROLE_CODES.SUPER_ADMIN), userOf(ROLE_CODES.FINANCE), manager]) {
+      expect(user.permissions).not.toContain("schedule:manage");
+    }
+  });
+
+  it("总部账号即便被单独授予 schedule:manage（旧令牌 / 账号级例外），工作台也不给排班入口", () => {
     const superAdmin = userOf(ROLE_CODES.SUPER_ADMIN);
-    expect(superAdmin.permissions).toContain("schedule:manage");
     expect(superAdmin.storeId).toBeNull();
-    expect(keysOf(ROLE_CODES.SUPER_ADMIN)).not.toContain("shiftRequest");
+    const legacy = {
+      ...superAdmin,
+      permissions: [...(superAdmin.permissions ?? []), "schedule:manage"],
+    };
+    expect(visibleWorkbenchKeys(legacy)).toEqual(["announcement", "salesReport"]);
   });
 
   it("未登录（user = null）：没有任何入口", () => {

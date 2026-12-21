@@ -1,4 +1,4 @@
-import { ROLE_LABELS, type RoleCode } from "@restaurant/shared";
+import { ROLE_LABELS, isHqRole, type RoleCode } from "@restaurant/shared";
 
 /** 聊天时间线：今天只显示 HH:mm，昨天加「昨天」，更早带月日（参考微信聊天时间分隔） */
 export function formatChatTime(iso: string, now: Date = new Date()): string {
@@ -22,24 +22,31 @@ export function needsTimeDivider(prevIso: string | null, currentIso: string): bo
   return current - prev > 5 * 60_000;
 }
 
-/** 角色展示优先级：管理层优先，避免多角色员工被标成「员工」 */
-const ROLE_PRIORITY: readonly RoleCode[] = [
-  "SUPER_ADMIN",
-  "FINANCE",
-  "STORE_MANAGER",
-  "HEAD_CHEF",
-  "DEPUTY_HEAD_CHEF",
-  "MANAGER",
-  "STAFF",
-];
+/** 总部职能角色的群聊短名（与用户口径一致：总部-超管 / 总部-财务 / 未来的总部-人事） */
+const HQ_ROLE_SHORT: Partial<Record<RoleCode, string>> = {
+  SUPER_ADMIN: "超管",
+  FINANCE: "财务",
+};
 
-/** 取最「高」的一个角色标签用于气泡姓名旁的身份角标 */
-export function primaryRoleLabel(roles: readonly string[] | undefined): string | null {
+/** 多总部角色时取「高」的那个（正常一个账号只有一个总部角色，防御性兜底） */
+const HQ_ROLE_PRIORITY: readonly RoleCode[] = ["SUPER_ADMIN", "FINANCE"];
+
+/**
+ * 群聊气泡里只给「总部职能部门」挂身份角标：`总部-超管` / `总部-财务`（未来新增总部角色如「人事」自动走 `总部-${ROLE_LABELS}`）。
+ *
+ * 门店侧的角色职称（店长 / 厨师长 / 经理 / 副厨师长 / 员工）一律不显示：
+ * 同店同事天天在一个群里，每条消息都顶一个职称角标只是噪音（微信 / 飞书群聊也只标「外部」这类跨组织身份）。
+ * 总部账号不绑定门店、来门店群是跨店身份，才值得用一个低干扰角标交代「谁在说话」。
+ * 角标只认账号创建时就定下的角色（消息里服务端的 senderRoles 快照），不做任何动态推断。
+ */
+export function hqRoleBadge(roles: readonly string[] | undefined): string | null {
   if (!roles || roles.length === 0) return null;
-  for (const role of ROLE_PRIORITY) {
-    if (roles.includes(role)) return ROLE_LABELS[role];
+  for (const role of HQ_ROLE_PRIORITY) {
+    if (roles.includes(role)) return `总部-${HQ_ROLE_SHORT[role] ?? ROLE_LABELS[role]}`;
   }
-  return null;
+  // 未来新增的总部职能角色（如「人事」）：按 ROLE_DEFINITIONS.domain === HQ 自动命中，这里不用再改
+  const otherHq = roles.find((role) => isHqRole(role));
+  return otherHq ? `总部-${ROLE_LABELS[otherHq as RoleCode] ?? otherHq}` : null;
 }
 
 /** 生成幂等 clientMsgId（>= 8 位；不依赖 crypto.randomUUID，兼容 Hermes 老环境） */

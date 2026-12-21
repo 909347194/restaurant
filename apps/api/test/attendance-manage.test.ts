@@ -116,9 +116,10 @@ async function newStore(code: string, name: string): Promise<string> {
   return store.body.data.id as string;
 }
 
+// 排班（schedule:manage）2026-12-22 起只授店长 / 厨师长（副厨师长继承），超管不再持有 → 用 A 店店长来排
 async function putSchedules(
   entries: { employeeId: string; workDate: string; shiftCode: string }[],
-  token = superToken,
+  token = managerAToken,
 ): Promise<void> {
   const res = await request(app)
     .put("/api/v1/schedules")

@@ -1,6 +1,6 @@
 /**
  * 集成测试：员工排班（按天班次：早/中/晚/休）。
- * 覆盖：店长/厨师长/副厨师长可写（schedule:manage），经理/员工/财务不行；只能给本店在职员工排班；
+ * 覆盖：店长/厨师长/副厨师长可写（schedule:manage），经理/员工/财务/超管不行（2026-12-22 收口：超管不排班）；只能给本店在职员工排班；
  *       跨店 403；本人只能读自己的排班；upsert 覆盖与清空；时间快照；重复键/非法日期校验；
  *       操作日志 SCHEDULE_CHANGE 留痕。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
@@ -175,8 +175,8 @@ describe("排班：写入权限", () => {
     expect(deputy.status).toBe(200);
   });
 
-  it("经理 / 普通员工 / 财务无排班管理权限（403）", async () => {
-    for (const token of [managerAToken, staffAToken, financeToken]) {
+  it("经理 / 普通员工 / 财务 / 超管无排班管理权限（403）", async () => {
+    for (const token of [managerAToken, staffAToken, financeToken, superToken]) {
       const res = await request(app)
         .put("/api/v1/schedules")
         .set(auth(token))

@@ -64,7 +64,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "排班与休息安排",
     app: "ready",
     backend: "ready",
-    note: "管理者排班已上线（schedule:manage：店长/厨师长，副厨师长经继承；超管可排）：选日期 → 当天本店在职员工逐人选 上班/休上午/休下午/休全天/未 → 暂存 → 批量保存 PUT /schedules（整批事务 + 操作日志 SCHEDULE_CHANGE）。只有上班和休息两种状态：休息分半天或全天——休上午=只上下午段、休下午=只上上午段、休全天=管理者直接排休（无需审批流）；普通员工只能看本人排班。",
+    note: "管理者排班已上线（schedule:manage：店长/厨师长，副厨师长经继承；超管不排班——2026-12-22 收口，总部不绑定门店）：选日期 → 当天本店在职员工逐人选 上班/休上午/休下午/休全天/未 → 暂存 → 批量保存 PUT /schedules（整批事务 + 操作日志 SCHEDULE_CHANGE）。只有上班和休息两种状态：休息分半天或全天——休上午=只上下午段、休下午=只上上午段、休全天=管理者直接排休（无需审批流）；普通员工只能看本人排班。",
   },
   payroll: {
     label: "工资",

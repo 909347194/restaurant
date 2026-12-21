@@ -144,12 +144,9 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
     grant(role, PERMISSIONS.ANNOUNCEMENT_PUBLISH);
   }
 
-  // 排班管理（用户口径：店长与厨师长设置本店排班与休息；副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）
-  for (const role of [
-    ROLE_CODES.SUPER_ADMIN,
-    ROLE_CODES.STORE_MANAGER,
-    ROLE_CODES.HEAD_CHEF,
-  ] as RoleCode[]) {
+  // 排班管理（用户口径：排班就是店长与厨师长的工作——2026-12-22 再确认「超管本就不应该排班」；
+  // 副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予。超管属总部职能域、不绑定门店，不授予）
+  for (const role of [ROLE_CODES.STORE_MANAGER, ROLE_CODES.HEAD_CHEF] as RoleCode[]) {
     grant(role, PERMISSIONS.SCHEDULE_MANAGE);
   }
 

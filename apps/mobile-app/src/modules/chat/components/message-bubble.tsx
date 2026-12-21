@@ -3,12 +3,12 @@ import type { StoreChatMessage } from "@restaurant/shared";
 
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { formatChatTime, primaryRoleLabel } from "../lib/format";
+import { formatChatTime, hqRoleBadge } from "../lib/format";
 import { NameAvatar } from "./name-avatar";
 
 /**
  * 群聊消息气泡（对讲机式轻量展示，不做已读/回复/表情等复杂 IM 能力）：
- * - 别人：左侧文字头像 + 姓名/角色角标 + 白底气泡；
+ * - 别人：左侧文字头像 + 姓名（仅总部职能账号带「总部-超管 / 总部-财务」角标，门店角色不标职称）+ 白底气泡；
  * - 自己：右侧深绿气泡（白字），头像仍在最右，信息层级与微信一致；
  * - 时间分隔只在首条或间隔 > 5 分钟时出现，避免短句刷屏。
  */
@@ -25,7 +25,8 @@ export function ChatMessageBubble({
   showTime,
   pending = false,
 }: ChatMessageBubbleProps) {
-  const roleLabel = own ? null : primaryRoleLabel(message.senderRoles);
+  // 只给总部职能部门挂角标；门店侧职称（店长/厨师长/经理/员工…）不显示
+  const roleLabel = own ? null : hqRoleBadge(message.senderRoles);
 
   return (
     <View>
@@ -49,8 +50,10 @@ export function ChatMessageBubble({
                 {message.senderName}
               </Text>
               {roleLabel ? (
-                <View className="bg-primary/10 rounded-md px-1.5 py-0.5">
-                  <Text className="text-primary text-[10px] font-medium">{roleLabel}</Text>
+                <View className="border-primary/25 bg-primary/5 rounded-[5px] border px-1.5 py-[1px]">
+                  <Text className="text-primary text-[10px] font-medium leading-[15px]">
+                    {roleLabel}
+                  </Text>
                 </View>
               ) : null}
             </View>
