@@ -34,6 +34,8 @@ const partySize = ref(2)
 const customParty = ref('')
 const useCustomParty = ref(false)
 const submitting = ref(false)
+/** 同步在途标记：防止连续点击/重试在 DOM 禁用更新前重复发起开台请求 */
+let resolveInFlight = false
 /** 记住用户已选人数，开台失败后重试无需重新点选 */
 const lastPartySize = ref<number | undefined>(undefined)
 
@@ -57,7 +59,8 @@ function applyResolved(result: Extract<ConsumerQrResolveResult, { needPartySize:
 }
 
 async function resolve(party?: number): Promise<void> {
-  if (!params.value) return
+  if (!params.value || resolveInFlight) return
+  resolveInFlight = true
   if (stage.value !== 'party') stage.value = 'resolving'
   submitting.value = true
   errorMessage.value = ''
@@ -83,6 +86,7 @@ async function resolve(party?: number): Promise<void> {
     stage.value = 'error'
   } finally {
     submitting.value = false
+    resolveInFlight = false
   }
 }
 

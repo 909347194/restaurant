@@ -2,6 +2,7 @@ import { Image, Text, View } from "@tarojs/components";
 import Taro, { useDidShow } from "@tarojs/taro";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { isCredentialExpired } from "@restaurant/consumer-core";
 import { Button } from "@restaurant/ui-react";
 
 import defaultAvatar from "@/assets/avatar-default.png";
@@ -70,7 +71,11 @@ export default function ProfilePage() {
     });
   }
 
-  const hasCurrentSession = Boolean(currentSessionId && currentCredential);
+  const hasCurrentSession = Boolean(
+    currentSessionId &&
+      currentCredential &&
+      !isCredentialExpired(currentCredential.expiresAt),
+  );
 
   return (
     <PageRoot theme={session?.store ?? "CLASSIC"} className="pb-10">

@@ -47,6 +47,10 @@ export default function CartPage() {
   const [clearing, setClearing] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const pendingOrderOpIdRef = useRef<string | null>(null);
+  // 同步在途锁：React state 更新前的连续点击也要挡住
+  const busyItemIdsRef = useRef<Set<string>>(new Set());
+  const submittingRef = useRef(false);
+  const clearingRef = useRef(false);
 
   useInvalidateOnShow(sessionId, true);
 
@@ -72,7 +76,8 @@ export default function CartPage() {
   }
 
   async function mutateItem(itemId: string, action: () => Promise<ConsumerCart>): Promise<void> {
-    if (busyItemIds.has(itemId)) return;
+    if (busyItemIdsRef.current.has(itemId)) return;
+    busyItemIdsRef.current.add(itemId);
     setBusyItemIds((current) => new Set(current).add(itemId));
     try {
       setCart(await action());
@@ -81,6 +86,7 @@ export default function CartPage() {
       void cartQuery.refetch();
       void sessionQuery.refetch();
     } finally {
+      busyItemIdsRef.current.delete(itemId);
       setBusyItemIds((current) => {
         const next = new Set(current);
         next.delete(itemId);
@@ -116,7 +122,8 @@ export default function CartPage() {
   }
 
   async function clearCart(): Promise<void> {
-    if (clearing || items.length === 0) return;
+    if (clearingRef.current || items.length === 0) return;
+    clearingRef.current = true;
     setClearConfirmOpen(false);
     setClearing(true);
     try {
@@ -126,18 +133,20 @@ export default function CartPage() {
       toast(error instanceof Error ? error.message : "清空失败");
       void cartQuery.refetch();
     } finally {
+      clearingRef.current = false;
       setClearing(false);
     }
   }
 
   async function submit(): Promise<void> {
-    if (submitting) return;
+    if (submittingRef.current) return;
     const current = cart;
     if (!current || !canSubmitCart(current)) return;
     if (!canOrder) {
       toast(blockReason || "当前暂不可下单");
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     if (!pendingOrderOpIdRef.current) pendingOrderOpIdRef.current = newOpId();
     try {
@@ -174,6 +183,7 @@ export default function CartPage() {
       void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId) });
       void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId) });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }

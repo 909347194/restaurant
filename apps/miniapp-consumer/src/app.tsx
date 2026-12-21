@@ -27,10 +27,18 @@ function App({ children }: PropsWithChildren) {
     useGuestStore.getState().hydrateCurrent();
     useMemberStore.getState().hydrate();
 
+    let unauthorizedHandling = false;
     setUnauthorizedHandler(() => {
+      // 页面并发查询可能同时 401：只清理/重启一次，避免重复 reLaunch
+      if (unauthorizedHandling) return;
+      unauthorizedHandling = true;
       useGuestStore.getState().clear();
       queryClient.clear();
-      void Taro.reLaunch({ url: "/modules/scan/index?expired=1" });
+      void Taro.reLaunch({ url: "/modules/scan/index?expired=1" }).finally(() => {
+        setTimeout(() => {
+          unauthorizedHandling = false;
+        }, 1000);
+      });
     });
     setMemberUnauthorizedHandler(() => {
       useMemberStore.getState().clear();

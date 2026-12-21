@@ -19,7 +19,7 @@ import { API_BASE_URL, SOCKET_URL } from "@/shared/config/env";
  * 小程序实时通道适配器：用 Taro.connectSocket 直连后端 Socket.IO v4（Engine.IO v4 WebSocket 传输）。
  * - 握手：收到 Engine.IO OPEN 后发送 `40{"token"}`，服务端回 `40` 才算 connected；
  * - 心跳：回应服务端 `2` → `3`，超过 pingInterval + pingTimeout 无心跳则主动断开重连；
- * - 重连：指数退避 800ms → 5s，鉴权失败同样退避重试（令牌失效时 HTTP 401 会清凭据并离开页面）；
+ * - 重连：指数退避 800ms → 5s；鉴权失败（UNAUTHORIZED）不重试，等待令牌刷新重建连接或 HTTP 401 清理凭据；
  * - 事件：只透传顾客相关事件，由 consumer-core 的 connectConsumerRealtime 翻译成缓存失效范围。
  */
 const CONSUMER_EVENT_NAMES = new Set<string>([
@@ -176,6 +176,11 @@ export const realtimeAdapter: RealtimeAdapter = {
                 }
                 break;
               case "connect_error":
+                dropSocket();
+                report("disconnected");
+                // 令牌无效/过期时重试无意义，避免后台持续握手刷请求；令牌更新会由 Hook 以新 token 重建连接
+                if (!/UNAUTHORIZED/i.test(frame.message)) scheduleReconnect();
+                break;
               case "disconnect":
                 dropSocket();
                 report("disconnected");

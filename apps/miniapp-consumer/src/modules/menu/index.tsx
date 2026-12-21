@@ -55,6 +55,11 @@ export default function MenuPage() {
   const lastSpyAtRef = useRef(0);
   const sheetItemRef = useRef<ConsumerMenuItem | null>(null);
   sheetItemRef.current = sheetItem;
+  // 同步在途锁：React setState 在下一次渲染才生效，连续点击时用 ref 先挡住
+  const addingIdsRef = useRef<Set<string>>(new Set());
+  const sheetSubmittingRef = useRef(false);
+  // 加购幂等键重试缓存：网络超时但服务端已落库时，同配置重试复用 opId，避免重复累加数量
+  const failedAddOpsRef = useRef<Map<string, string>>(new Map());
 
   useInvalidateOnShow(sessionId, true);
 
@@ -152,6 +157,34 @@ export default function MenuPage() {
     queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next);
   }
 
+  function addPayloadKey(input: {
+    storeGoodsId: string;
+    skuId?: string;
+    optionIds?: string[];
+    quantity: number;
+    remark?: string;
+  }): string {
+    return JSON.stringify([
+      input.storeGoodsId,
+      input.skuId ?? "",
+      [...(input.optionIds ?? [])].sort(),
+      input.quantity,
+      input.remark ?? "",
+    ]);
+  }
+
+  function retryableAddOpId(key: string): string {
+    const existing = failedAddOpsRef.current.get(key);
+    if (existing) return existing;
+    const opId = newOpId();
+    failedAddOpsRef.current.set(key, opId);
+    return opId;
+  }
+
+  function markAddSucceeded(key: string): void {
+    failedAddOpsRef.current.delete(key);
+  }
+
   async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
     if (!orderable) {
       toast(cartDisabledReason || "当前暂不可点单");
@@ -165,16 +198,22 @@ export default function MenuPage() {
       setSheetItem(item);
       return;
     }
-    if (addingIds.has(item.storeGoodsId)) return;
+    if (addingIdsRef.current.has(item.storeGoodsId)) return;
+    addingIdsRef.current.add(item.storeGoodsId);
     setAddingIds((current) => new Set(current).add(item.storeGoodsId));
+    const firstSku = item.skus[0];
+    const payload = {
+      storeGoodsId: item.storeGoodsId,
+      ...(firstSku ? { skuId: firstSku.id } : {}),
+      quantity: 1,
+    };
+    const opKey = addPayloadKey(payload);
     try {
-      const firstSku = item.skus[0];
       const next = await consumerApi.addCartItem(token, {
-        opId: newOpId(),
-        storeGoodsId: item.storeGoodsId,
-        ...(firstSku ? { skuId: firstSku.id } : {}),
-        quantity: 1,
+        opId: retryableAddOpId(opKey),
+        ...payload,
       });
+      markAddSucceeded(opKey);
       setCartCache(next);
       toast("已加入购物车", "success");
     } catch (error) {
@@ -182,6 +221,7 @@ export default function MenuPage() {
       void cartQuery.refetch();
       void menuQuery.refetch();
     } finally {
+      addingIdsRef.current.delete(item.storeGoodsId);
       setAddingIds((current) => {
         const next = new Set(current);
         next.delete(item.storeGoodsId);
@@ -192,17 +232,23 @@ export default function MenuPage() {
 
   async function handleSheetAdd(payload: OptionSheetAddPayload): Promise<void> {
     const item = sheetItemRef.current;
-    if (!item || sheetSubmitting) return;
+    if (!item || sheetSubmittingRef.current) return;
+    sheetSubmittingRef.current = true;
     setSheetSubmitting(true);
+    const input = {
+      storeGoodsId: item.storeGoodsId,
+      ...(payload.skuId ? { skuId: payload.skuId } : {}),
+      ...(payload.optionIds.length ? { optionIds: payload.optionIds } : {}),
+      quantity: payload.quantity,
+      ...(payload.remark ? { remark: payload.remark } : {}),
+    };
+    const opKey = addPayloadKey(input);
     try {
       const next = await consumerApi.addCartItem(token, {
-        opId: newOpId(),
-        storeGoodsId: item.storeGoodsId,
-        ...(payload.skuId ? { skuId: payload.skuId } : {}),
-        ...(payload.optionIds.length ? { optionIds: payload.optionIds } : {}),
-        quantity: payload.quantity,
-        ...(payload.remark ? { remark: payload.remark } : {}),
+        opId: retryableAddOpId(opKey),
+        ...input,
       });
+      markAddSucceeded(opKey);
       setCartCache(next);
       setSheetItem(null);
       toast("已加入购物车", "success");
@@ -211,6 +257,7 @@ export default function MenuPage() {
       void cartQuery.refetch();
       void menuQuery.refetch();
     } finally {
+      sheetSubmittingRef.current = false;
       setSheetSubmitting(false);
     }
   }

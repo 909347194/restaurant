@@ -60,6 +60,8 @@ export default function ScanPage() {
   const [submitting, setSubmitting] = useState(false);
   const lastPartySizeRef = useRef<number | undefined>();
   const startedRef = useRef(false);
+  /** 同步在途标记：防止自动解析/重新扫码/确认人数并发触发多次开台请求 */
+  const resolvingRef = useRef(false);
 
   const { themeClass, themeStyle } = useStoreTheme(previewStore ?? "CLASSIC");
 
@@ -84,6 +86,8 @@ export default function ScanPage() {
 
   const resolve = useCallback(
     async (target: TableQrParams, party?: number) => {
+      if (resolvingRef.current) return;
+      resolvingRef.current = true;
       setQrParams(target);
       setSubmitting(true);
       setErrorMessage("");
@@ -121,6 +125,7 @@ export default function ScanPage() {
         setErrorCode(apiError?.code ?? null);
         setStage("error");
       } finally {
+        resolvingRef.current = false;
         setSubmitting(false);
       }
     },

@@ -51,9 +51,12 @@ export function useGuestSession(sessionId: string): GuestSessionState {
     setHydrated(true);
   }, [sessionId]);
 
+  // 过期凭据在本次渲染就视为无效，避免首屏用过期令牌发请求触发全局 401
+  const validCredential =
+    credential && !isCredentialExpired(credential.expiresAt) ? credential : null;
   return {
-    credential: credential ?? null,
-    token: credential?.sessionToken ?? "",
+    credential: validCredential,
+    token: validCredential?.sessionToken ?? "",
     hydrated,
   };
 }

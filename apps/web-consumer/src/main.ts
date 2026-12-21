@@ -26,11 +26,19 @@ app.use(pinia)
 app.use(VueQueryPlugin, { queryClient })
 app.use(router)
 
+let unauthorizedHandling = false
 setUnauthorizedHandler(() => {
+  // 页面并发查询可能同时 401：只清理/跳转一次
+  if (unauthorizedHandling) return
+  unauthorizedHandling = true
   const guest = useGuestStore()
   guest.clearCurrent()
   queryClient.clear()
-  void router.replace({ path: '/scan', query: { expired: '1' } })
+  void router.replace({ path: '/scan', query: { expired: '1' } }).finally(() => {
+    window.setTimeout(() => {
+      unauthorizedHandling = false
+    }, 1000)
+  })
 })
 
 app.mount('#app')

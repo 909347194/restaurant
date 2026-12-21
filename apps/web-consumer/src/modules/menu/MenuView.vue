@@ -36,6 +36,8 @@ let scrollTicking = false
 const sheetItem = ref<ConsumerMenuItem | null>(null)
 const addingIds = ref<Set<string>>(new Set())
 const sheetSubmitting = ref(false)
+/** 加购幂等键重试缓存：网络超时但服务端已落库时，同配置重试复用 opId，避免重复累加数量 */
+const failedAddOps = new Map<string, string>()
 const announcementDismissed = ref(
   sessionStorage.getItem(`consumer_announcement:${sessionId}`) === '1',
 )
@@ -139,6 +141,34 @@ function setCartCache(next: ConsumerCart): void {
   queryClient.setQueryData(consumerQueryKeys.cart(sessionId), next)
 }
 
+function addPayloadKey(input: {
+  storeGoodsId: string
+  skuId?: string
+  optionIds?: string[]
+  quantity: number
+  remark?: string
+}): string {
+  return JSON.stringify([
+    input.storeGoodsId,
+    input.skuId ?? '',
+    [...(input.optionIds ?? [])].sort(),
+    input.quantity,
+    input.remark ?? '',
+  ])
+}
+
+function retryableAddOpId(key: string): string {
+  const existing = failedAddOps.get(key)
+  if (existing) return existing
+  const opId = newOpId()
+  failedAddOps.set(key, opId)
+  return opId
+}
+
+function markAddSucceeded(key: string): void {
+  failedAddOps.delete(key)
+}
+
 async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
   if (!canOrder.value) {
     toast(cartDisabledReason.value || '当前暂不可点单')
@@ -155,13 +185,18 @@ async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
   }
   if (addingIds.value.has(item.storeGoodsId)) return
   addingIds.value.add(item.storeGoodsId)
+  const payload = {
+    storeGoodsId: item.storeGoodsId,
+    ...(item.skus[0] ? { skuId: item.skus[0].id } : {}),
+    quantity: 1,
+  }
+  const opKey = addPayloadKey(payload)
   try {
     const next = await consumerApi.addCartItem(token.value, {
-      opId: newOpId(),
-      storeGoodsId: item.storeGoodsId,
-      ...(item.skus[0] ? { skuId: item.skus[0].id } : {}),
-      quantity: 1,
+      opId: retryableAddOpId(opKey),
+      ...payload,
     })
+    markAddSucceeded(opKey)
     setCartCache(next)
     toast('已加入购物车', 'success')
   } catch (err) {
@@ -182,15 +217,20 @@ async function handleSheetAdd(payload: {
   const item = sheetItem.value
   if (!item || sheetSubmitting.value) return
   sheetSubmitting.value = true
+  const input = {
+    storeGoodsId: item.storeGoodsId,
+    ...(payload.skuId ? { skuId: payload.skuId } : {}),
+    ...(payload.optionIds.length ? { optionIds: payload.optionIds } : {}),
+    quantity: payload.quantity,
+    ...(payload.remark ? { remark: payload.remark } : {}),
+  }
+  const opKey = addPayloadKey(input)
   try {
     const next = await consumerApi.addCartItem(token.value, {
-      opId: newOpId(),
-      storeGoodsId: item.storeGoodsId,
-      ...(payload.skuId ? { skuId: payload.skuId } : {}),
-      ...(payload.optionIds.length ? { optionIds: payload.optionIds } : {}),
-      quantity: payload.quantity,
-      ...(payload.remark ? { remark: payload.remark } : {}),
+      opId: retryableAddOpId(opKey),
+      ...input,
     })
+    markAddSucceeded(opKey)
     setCartCache(next)
     sheetItem.value = null
     toast('已加入购物车', 'success')

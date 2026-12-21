@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import ToastHost from '@/shared/ui/ToastHost.vue'
+import { useGuestStore } from '@/stores/guest'
+
+// 刷新/重新打开首页时恢复最近一次有效桌会话（会话路由另有 beforeEach 校验）
+useGuestStore().hydrateCurrent()
 </script>
 
 <template>

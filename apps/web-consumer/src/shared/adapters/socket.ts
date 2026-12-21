@@ -24,17 +24,32 @@ export const socketAdapter: RealtimeAdapter = {
       reconnectionDelayMax: 5000,
     })
 
-    let firstConnect = true
+    let stoppedByAuth = false
     const report = (status: RealtimeStatus) => handlers.onStatus?.(status)
 
     socket.on('connect', () => {
-      const status: RealtimeStatus = firstConnect ? 'connected' : 'connected'
-      firstConnect = false
-      report(status)
+      stoppedByAuth = false
+      report('connected')
     })
-    socket.on('disconnect', () => report('disconnected'))
+    socket.on('disconnect', (reason) => {
+      report('disconnected')
+      // 服务端主动断开（io server disconnect）socket.io 不会自动重连；除非是鉴权失败主动停止
+      if (reason === 'io server disconnect' && !stoppedByAuth) {
+        report('reconnecting')
+        socket.connect()
+      }
+    })
     socket.io.on('reconnect_attempt', () => report('reconnecting'))
-    socket.on('connect_error', () => report('reconnecting'))
+    socket.on('connect_error', (err: Error) => {
+      // 令牌无效/过期时停止重连，等待账号/游客令牌刷新或 HTTP 401 清理凭据
+      if (/UNAUTHORIZED/i.test(err?.message ?? '')) {
+        stoppedByAuth = true
+        socket.disconnect()
+        report('disconnected')
+        return
+      }
+      report('reconnecting')
+    })
 
     for (const event of CONSUMER_EVENTS) {
       socket.on(event, (payload: unknown) => handlers.onEvent(event, payload))

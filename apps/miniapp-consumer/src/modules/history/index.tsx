@@ -7,6 +7,7 @@ import {
   CONSUMER_MEMBER_QUERY_TIMING,
   consumerMemberQueryKeys,
   formatMoney,
+  isCredentialExpired,
 } from "@restaurant/consumer-core";
 import {
   CONSUMER_ORDER_STATUS_LABELS,
@@ -82,7 +83,11 @@ export default function HistoryPage() {
     });
   });
 
-  const hasCurrentSession = Boolean(currentSessionId && currentCredential);
+  const hasCurrentSession = Boolean(
+    currentSessionId &&
+      currentCredential &&
+      !isCredentialExpired(currentCredential.expiresAt),
+  );
   const orders = ordersQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
   function goScanOrCurrent(): void {

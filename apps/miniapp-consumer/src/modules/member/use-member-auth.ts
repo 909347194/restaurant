@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -29,9 +29,12 @@ import {
 export function useMemberAuth() {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<"login" | "logout" | null>(null);
+  // 同步在途锁：busy 状态更新前连续点击登录/登出也只发一次请求
+  const busyRef = useRef(false);
 
   async function login(): Promise<boolean> {
-    if (busy) return false;
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy("login");
     try {
       const payload = await authAdapter.login();
@@ -68,14 +71,16 @@ export function useMemberAuth() {
       toast(error instanceof Error ? error.message : PLATFORM_TEXT.loginFailFallback);
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(null);
     }
   }
 
   async function logout(): Promise<boolean> {
-    if (busy) return false;
+    if (busyRef.current) return false;
     const member = useMemberStore.getState().session;
     if (!member) return true;
+    busyRef.current = true;
     setBusy("logout");
     try {
       const guestState = useGuestStore.getState();
@@ -104,6 +109,7 @@ export function useMemberAuth() {
       toast(error instanceof Error ? error.message : "退出失败，请稍后重试");
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(null);
     }
   }
