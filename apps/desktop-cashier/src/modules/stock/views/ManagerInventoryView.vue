@@ -19,6 +19,7 @@ import {
 import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
 import { formatMoney } from '@/shared/utils/money'
+import ErrorState from '@/shared/feedback/ErrorState.vue'
 import { createStockApi } from '../api/stock.api'
 
 const props = withDefaults(
@@ -44,7 +45,7 @@ const params = computed(() => ({
   keyword: keyword.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isFetching, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-inventories', props.storeId, params.value]),
   queryFn: () => stockApi.inventories(params.value),
   enabled: computed(() => !!props.storeId),
@@ -60,7 +61,12 @@ function search(): void {
 const movementsOpen = ref(false)
 const movementTarget = ref<Inventory | null>(null)
 const movements = computed<InventoryMovement[]>(() => movementData.value?.list ?? [])
-const { data: movementData, isPending: movementPending } = useQuery({
+const {
+  data: movementData,
+  isPending: movementPending,
+  isError: movementError,
+  refetch: refetchMovements,
+} = useQuery({
   queryKey: computed(() => [
     'manager-inventory-movements',
     props.storeId,
@@ -159,6 +165,11 @@ async function submitCount(): Promise<void> {
           <tr v-if="isPending">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
           </tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8">
+              <ErrorState message="库存台账加载失败" hint="请检查网络后重试" @retry="() => refetch()" />
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
               暂无库存数据，采购审核入库后自动生成
@@ -205,7 +216,7 @@ async function submitCount(): Promise<void> {
     </div>
 
     <!-- 流水下钻 -->
-    <Dialog :open="movementsOpen && !!movementTarget" @update:open="movementsOpen = $event">
+    <Dialog v-model:open="movementsOpen">
       <DialogContent class="flex max-h-[80vh] w-[640px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
         <DialogHeader class="border-b px-6 py-4">
           <DialogTitle>库存流水 · {{ movementTarget?.goodsName ?? '' }}</DialogTitle>
@@ -226,6 +237,11 @@ async function submitCount(): Promise<void> {
               <tbody>
                 <tr v-if="movementPending">
                   <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+                </tr>
+                <tr v-else-if="movementError">
+                  <td colspan="6" class="px-3 py-8">
+                    <ErrorState message="库存流水加载失败" card @retry="() => refetchMovements()" />
+                  </td>
                 </tr>
                 <tr v-else-if="movements.length === 0">
                   <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无流水</td>

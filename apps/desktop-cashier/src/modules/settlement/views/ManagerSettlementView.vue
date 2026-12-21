@@ -22,6 +22,7 @@ import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
 import { formatMoney } from '@/shared/utils/money'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
+import ErrorState from '@/shared/feedback/ErrorState.vue'
 import { createSettlementApi } from '../api/settlement.api'
 
 const props = withDefaults(
@@ -58,7 +59,7 @@ const params = computed<Partial<ListSettlementsQuery>>(() => ({
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending } = useQuery({
+const { data, isPending, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-settlements', props.storeId, params.value]),
   queryFn: () => api.list(params.value),
   enabled: computed(() => !!props.storeId),
@@ -79,7 +80,12 @@ function statusVariant(status: Settlement['status']): string {
 // ---------- 详情 ----------
 const detailOpen = ref(false)
 const detailTarget = ref<Settlement | null>(null)
-const { data: detailData, isPending: detailPending, refetch: refetchDetail } = useQuery({
+const {
+  data: detailData,
+  isPending: detailPending,
+  isError: detailError,
+  refetch: refetchDetail,
+} = useQuery({
   queryKey: computed(() => ['manager-settlement', detailTarget.value?.id]),
   queryFn: () =>
     detailTarget.value ? api.detail(detailTarget.value.id) : Promise.resolve(null),
@@ -228,6 +234,11 @@ function canUnlock(row: Settlement): boolean {
           <tr v-if="isPending">
             <td colspan="5" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
           </tr>
+          <tr v-else-if="isError">
+            <td colspan="5" class="px-3 py-8">
+              <ErrorState message="日结单加载失败" hint="请检查网络后重试" @retry="() => refetch()" />
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="5" class="px-3 py-8 text-center text-muted-foreground">该区间暂无日结单</td>
           </tr>
@@ -282,18 +293,19 @@ function canUnlock(row: Settlement): boolean {
     </div>
 
     <!-- 详情：当日汇总 + 审计链 -->
-    <Dialog :open="detailOpen && !!detailData" @update:open="detailOpen = $event">
+    <Dialog v-model:open="detailOpen">
       <DialogContent class="flex max-h-[85vh] w-[620px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[620px]">
-        <template v-if="detailData">
+        <template v-if="detailData || detailError">
           <DialogHeader class="border-b px-6 py-4">
-            <DialogTitle>{{ detailData.bizDate }} · 本店日结</DialogTitle>
+            <DialogTitle>{{ detailData?.bizDate ?? '' }} · 本店日结</DialogTitle>
             <DialogDescription>
-              状态 {{ SETTLEMENT_STATUS_LABELS[detailData.status] }} · 汇总取资金日报同口径
+              状态 {{ detailData ? SETTLEMENT_STATUS_LABELS[detailData.status] : '—' }} · 汇总取资金日报同口径
             </DialogDescription>
           </DialogHeader>
           <div class="flex-1 space-y-5 overflow-y-auto px-6 py-5">
             <div v-if="detailPending" class="py-6 text-center text-sm text-muted-foreground">加载中…</div>
-            <template v-else>
+            <ErrorState v-else-if="detailError" message="日结详情加载失败" card @retry="() => refetchDetail()" />
+            <template v-else-if="detailData">
               <div v-if="detailData.summary" class="grid grid-cols-3 gap-3">
                 <div class="rounded-lg border p-3">
                   <p class="text-xs text-muted-foreground">订单数</p>
@@ -340,7 +352,7 @@ function canUnlock(row: Settlement): boolean {
             </template>
           </div>
           <DialogFooter
-            v-if="canLock(detailData) || canUnlock(detailData)"
+            v-if="detailData && (canLock(detailData) || canUnlock(detailData))"
             class="border-t px-6 py-4"
           >
             <button

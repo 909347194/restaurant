@@ -22,6 +22,7 @@ import {
 import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
 import { formatMoney } from '@/shared/utils/money'
+import ErrorState from '@/shared/feedback/ErrorState.vue'
 import { createStoreApi } from '@/modules/store/api/store.api'
 import { createStockApi } from '../api/stock.api'
 
@@ -49,7 +50,7 @@ const params = computed(() => ({
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isFetching, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-purchases', props.storeId, params.value]),
   queryFn: () => stockApi.purchases(params.value),
   enabled: computed(() => !!props.storeId),
@@ -68,14 +69,21 @@ async function invalidate(): Promise<void> {
 
 // ---------- 详情 ----------
 const detailOpen = ref(false)
-const detail = ref<PurchaseOrder | null>(null)
-async function openDetail(row: PurchaseOrder): Promise<void> {
-  try {
-    detail.value = await stockApi.purchase(row.id)
-    detailOpen.value = true
-  } catch {
-    // 请求层统一 toast
-  }
+const detailTarget = ref<PurchaseOrder | null>(null)
+const {
+  data: detail,
+  isPending: detailPending,
+  isError: detailError,
+  refetch: refetchDetail,
+} = useQuery({
+  queryKey: computed(() => ['manager-purchase-detail', detailTarget.value?.id]),
+  queryFn: () =>
+    detailTarget.value ? stockApi.purchase(detailTarget.value.id) : Promise.resolve(null),
+  enabled: computed(() => detailOpen.value && !!detailTarget.value),
+})
+function openDetail(row: PurchaseOrder): void {
+  detailTarget.value = row
+  detailOpen.value = true
 }
 
 // ---------- 新建采购单 ----------
@@ -233,6 +241,11 @@ function statusClass(status: PurchaseOrderStatus): string {
           <tr v-if="isPending">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
           </tr>
+          <tr v-else-if="isError">
+            <td colspan="7" class="px-3 py-8">
+              <ErrorState message="采购单加载失败" hint="请检查网络后重试" @retry="() => refetch()" />
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无采购单</td>
           </tr>
@@ -364,13 +377,21 @@ function statusClass(status: PurchaseOrderStatus): string {
     </Dialog>
 
     <!-- 详情 -->
-    <Dialog :open="detailOpen && !!detail" @update:open="detailOpen = $event">
+    <Dialog v-model:open="detailOpen">
       <DialogContent class="flex max-h-[80vh] w-[600px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[600px]">
-        <template v-if="detail">
+        <template v-if="detail || detailError">
           <DialogHeader class="border-b px-6 py-4">
-            <DialogTitle>采购单详情 · {{ detail.orderNo }}</DialogTitle>
+            <DialogTitle>采购单详情{{ detail ? ` · ${detail.orderNo}` : '' }}</DialogTitle>
           </DialogHeader>
           <div class="flex-1 overflow-y-auto px-6 py-5">
+            <p v-if="detailPending" class="py-8 text-center text-sm text-muted-foreground">加载中…</p>
+            <ErrorState
+              v-else-if="detailError"
+              message="采购单详情加载失败"
+              card
+              @retry="() => refetchDetail()"
+            />
+            <template v-else-if="detail">
             <div class="mb-4 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
               <span>状态：{{ PURCHASE_ORDER_STATUS_LABELS[detail.status] }}</span>
               <span>金额：{{ formatMoney(detail.totalAmount) }}</span>
@@ -399,6 +420,7 @@ function statusClass(status: PurchaseOrderStatus): string {
                 </tbody>
               </table>
             </div>
+            </template>
           </div>
         </template>
       </DialogContent>

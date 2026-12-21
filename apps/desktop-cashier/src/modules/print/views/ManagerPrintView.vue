@@ -22,6 +22,7 @@ import {
 import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
+import ErrorState from '@/shared/feedback/ErrorState.vue'
 import { createPrintApi } from '@/modules/print/api/print.api'
 
 const props = defineProps<{
@@ -41,7 +42,7 @@ const params = computed<Partial<ListPrintTasksQuery>>(() => ({
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending, isFetching, refetch } = useQuery({
+const { data, isPending, isFetching, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-print-tasks', props.storeId, params.value]),
   queryFn: () => api.tasks(params.value),
   enabled: computed(() => !!props.storeId),
@@ -87,7 +88,12 @@ async function refresh(): Promise<void> {
 // ---------- 详情时间线 ----------
 const detailOpen = ref(false)
 const detailTask = ref<PrintTask | null>(null)
-const { data: detailData, isPending: detailPending, refetch: refetchDetail } = useQuery({
+const {
+  data: detailData,
+  isPending: detailPending,
+  isError: detailError,
+  refetch: refetchDetail,
+} = useQuery({
   queryKey: computed(() => ['manager-print-task', detailTask.value?.id]),
   queryFn: () => (detailTask.value ? api.task(detailTask.value.id) : Promise.resolve(null)),
   enabled: computed(() => detailOpen.value && !!detailTask.value),
@@ -230,6 +236,11 @@ function onFilterChange(): void {
           <tr v-if="isPending">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
           </tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8">
+              <ErrorState message="打印任务加载失败" hint="请检查网络后重试" @retry="() => refetch()" />
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无打印任务</td>
           </tr>
@@ -284,7 +295,7 @@ function onFilterChange(): void {
     </div>
 
     <!-- 详情时间线 -->
-    <Dialog :open="detailOpen && !!detailTask" @update:open="detailOpen = $event">
+    <Dialog v-model:open="detailOpen">
       <DialogContent class="flex max-h-[80vh] w-[640px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]">
         <template v-if="detailTask">
           <DialogHeader class="border-b px-6 py-4">
@@ -297,6 +308,12 @@ function onFilterChange(): void {
           <div class="flex-1 overflow-y-auto px-6 py-5">
             <p class="mb-2 text-xs font-medium text-muted-foreground">状态流转</p>
             <div v-if="detailPending" class="py-4 text-center text-sm text-muted-foreground">加载中…</div>
+            <ErrorState
+              v-else-if="detailError"
+              message="任务详情加载失败"
+              card
+              @retry="() => refetchDetail()"
+            />
             <ol v-else class="space-y-3 border-l pl-4">
               <li v-for="e in detailEvents" :key="e.id" class="relative text-sm">
                 <span class="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary"></span>

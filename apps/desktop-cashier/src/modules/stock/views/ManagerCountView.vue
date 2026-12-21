@@ -16,6 +16,7 @@ import {
 } from '@restaurant/shared'
 import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
+import ErrorState from '@/shared/feedback/ErrorState.vue'
 import { createStockApi } from '../api/stock.api'
 
 const props = defineProps<{
@@ -34,7 +35,7 @@ const params = computed(() => ({
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isFetching, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-counts', props.storeId, params.value]),
   queryFn: () => stockApi.counts(params.value),
   enabled: computed(() => !!props.storeId),
@@ -54,21 +55,21 @@ function statusClass(status: InventoryCountStatus): string {
 
 // ---------- 详情 ----------
 const detailOpen = ref(false)
-const detail = ref<InventoryCount | null>(null)
-const detailPending = ref(false)
-const detailError = ref('')
-async function openDetail(row: InventoryCount): Promise<void> {
+const detailTarget = ref<InventoryCount | null>(null)
+const {
+  data: detail,
+  isPending: detailPending,
+  isError: detailError,
+  refetch: refetchDetail,
+} = useQuery({
+  queryKey: computed(() => ['manager-count-detail', detailTarget.value?.id]),
+  queryFn: () =>
+    detailTarget.value ? stockApi.count(detailTarget.value.id) : Promise.resolve(null),
+  enabled: computed(() => detailOpen.value && !!detailTarget.value),
+})
+function openDetail(row: InventoryCount): void {
+  detailTarget.value = row
   detailOpen.value = true
-  detail.value = null
-  detailError.value = ''
-  detailPending.value = true
-  try {
-    detail.value = await stockApi.count(row.id)
-  } catch (err) {
-    detailError.value = err instanceof Error ? err.message : '盘点单详情加载失败'
-  } finally {
-    detailPending.value = false
-  }
 }
 </script>
 
@@ -110,6 +111,11 @@ async function openDetail(row: InventoryCount): Promise<void> {
         <tbody>
           <tr v-if="isPending">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+          </tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8">
+              <ErrorState message="盘点单加载失败" hint="请检查网络后重试" @retry="() => refetch()" />
+            </td>
           </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
@@ -156,7 +162,12 @@ async function openDetail(row: InventoryCount): Promise<void> {
         </DialogHeader>
         <div class="flex-1 overflow-y-auto px-6 py-5">
           <p v-if="detailPending" class="py-8 text-center text-sm text-muted-foreground">加载中…</p>
-          <p v-else-if="detailError" class="py-8 text-center text-sm text-destructive">{{ detailError }}</p>
+          <ErrorState
+            v-else-if="detailError"
+            message="盘点单详情加载失败"
+            card
+            @retry="() => refetchDetail()"
+          />
           <template v-else-if="detail">
             <div class="mb-3 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
               <span>状态：{{ INVENTORY_COUNT_STATUS_LABELS[detail.status] }}</span>

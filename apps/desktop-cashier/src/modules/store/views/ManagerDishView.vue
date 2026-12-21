@@ -18,6 +18,7 @@ import {
   type UpsertStoreDishProfileInput,
 } from '@restaurant/shared'
 import { http, type HttpClient } from '@/api/http'
+import ErrorState from '@/shared/feedback/ErrorState.vue'
 import { createStoreApi } from '@/modules/store/api/store.api'
 import { createDishApi } from '@/modules/store/api/dish.api'
 
@@ -38,7 +39,7 @@ const storeId = computed(() => props.storeId)
 const keyword = ref('')
 const page = ref(1)
 const params = computed(() => ({ page: page.value, pageSize: 50, keyword: keyword.value || undefined }))
-const { data, isPending, isError } = useQuery({
+const { data, isPending, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-dish', storeId.value, params.value]),
   queryFn: () => storeApi.storeGoods(storeId.value, params.value),
   enabled: computed(() => !!storeId.value),
@@ -185,7 +186,11 @@ onMounted(() => {
         <tbody>
           <tr v-if="!storeId"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">请先选择门店</td></tr>
           <tr v-else-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
-          <tr v-else-if="isError"><td colspan="6" class="px-3 py-8 text-center text-destructive">加载失败</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8">
+              <ErrorState message="本店菜品加载失败" hint="请检查网络后重试" @retry="() => refetch()" />
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无上架菜品</td></tr>
           <tr v-for="sg in rows" :key="sg.id" class="border-b last:border-b-0">
             <td class="px-3 py-2">{{ sg.goods?.name ?? sg.goodsId }}</td>
