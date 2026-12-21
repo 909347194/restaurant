@@ -10,16 +10,11 @@ import {
   Wallet,
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
-import { PERMISSIONS, type AuthUser } from "@restaurant/shared";
+import type { AuthUser } from "@restaurant/shared";
 
 import type { FeatureKey } from "@/src/core/features/availability";
-import {
-  canManageSchedule,
-  canUsePos,
-  canViewSalesReport,
-  hasPermission,
-  isHeadquarters,
-} from "@/src/core/permissions/access";
+
+import { WORKBENCH_VISIBILITY } from "./visibility";
 
 /**
  * 工作台入口表（App 的"首页导航"唯一事实源）。
@@ -50,9 +45,6 @@ export interface WorkbenchEntry {
   visible: (user: AuthUser | null) => boolean;
 }
 
-const everyone = (): boolean => true;
-const notHeadquarters = (user: AuthUser | null): boolean => !isHeadquarters(user);
-
 export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   {
     key: "attendance",
@@ -62,7 +54,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/attendance",
     feature: "attendance",
     group: "today",
-    visible: notHeadquarters,
+    visible: WORKBENCH_VISIBILITY.attendance,
   },
   {
     key: "schedule",
@@ -72,7 +64,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/schedule",
     feature: "schedule",
     group: "today",
-    visible: notHeadquarters,
+    visible: WORKBENCH_VISIBILITY.schedule,
   },
   {
     key: "attendanceManage",
@@ -83,8 +75,8 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     feature: "attendanceManage",
     group: "today",
     // 与后端 attendance:manage 同口径：超管 / 店长 / 经理 / 厨师长（副厨师长继承）；
-    // 总部职能域不做店内考勤管理（入口对总部隐藏）
-    visible: (user) => notHeadquarters(user) && hasPermission(user, PERMISSIONS.ATTENDANCE_MANAGE),
+    // 总部职能域不做店内考勤管理（入口对总部隐藏，见 visibility.ts）
+    visible: WORKBENCH_VISIBILITY.attendanceManage,
   },
   {
     key: "shiftRequest",
@@ -94,7 +86,9 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/schedule-manage",
     feature: "shiftRequest",
     group: "today",
-    visible: canManageSchedule,
+    // 排班是店内作业：只给绑定了门店的管理者（店长 / 厨师长，副厨师长继承）。
+    // 超管虽带 schedule:manage，但总部账号不绑定门店，进来只会看到「当前账号未绑定门店」的空页，入口对总部隐藏
+    visible: WORKBENCH_VISIBILITY.shiftRequest,
   },
   {
     key: "announcement",
@@ -104,7 +98,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/announcements",
     feature: "announcement",
     group: "today",
-    visible: everyone,
+    visible: WORKBENCH_VISIBILITY.announcement,
   },
   {
     key: "posTables",
@@ -115,7 +109,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     feature: "posTables",
     group: "floor",
     // 总部职能域不做店内作业（总部看全店走门店 Tab / 数据 Tab）
-    visible: (user) => notHeadquarters(user) && canUsePos(user, "floor"),
+    visible: WORKBENCH_VISIBILITY.posTables,
   },
   {
     key: "posCheckout",
@@ -125,7 +119,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/pos/tables",
     feature: "posCheckout",
     group: "floor",
-    visible: (user) => notHeadquarters(user) && canUsePos(user, "cashier"),
+    visible: WORKBENCH_VISIBILITY.posCheckout,
   },
   {
     key: "ordering",
@@ -136,7 +130,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     feature: "ordering",
     group: "floor",
     // 顾客点单 / 代客点单只属于门店视角；总部账号无需点单
-    visible: notHeadquarters,
+    visible: WORKBENCH_VISIBILITY.ordering,
   },
   {
     key: "salesReport",
@@ -147,7 +141,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     feature: "salesReport",
     group: "me",
     // 与后端 report:sales:read 同口径：门店管理层 + 财务/总部（跨店视角）
-    visible: canViewSalesReport,
+    visible: WORKBENCH_VISIBILITY.salesReport,
   },
   {
     key: "payroll",
@@ -157,7 +151,7 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/payroll",
     feature: "payroll",
     group: "me",
-    visible: notHeadquarters,
+    visible: WORKBENCH_VISIBILITY.payroll,
   },
 ];
 

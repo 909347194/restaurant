@@ -43,6 +43,7 @@ const STATUS_LABELS: Record<string, string> = {
 export function ProfileScreen() {
   const user = useSessionStore((state) => state.user);
   const storeName = useStoreName(user?.storeId ?? null);
+  const headquarters = isHeadquarters(user);
   const [signingOut, setSigningOut] = useState(false);
 
   function confirmSignOut(): void {
@@ -95,8 +96,8 @@ export function ProfileScreen() {
 
             <InfoRow label="工号" value={user?.employeeNo} />
             <InfoRow label="手机号" value={user?.phone} />
-            <InfoRow label="所属门店" value={storeName} />
-            {isHeadquarters(user) ? (
+            {/* 总部账号不绑定单店（storeName 会是「总部/未绑定门店」），改为只显示数据范围 */}
+            {headquarters ? (
               <InfoRow
                 label="数据范围"
                 value={
@@ -105,17 +106,29 @@ export function ProfileScreen() {
                     : "全部门店（只读）"
                 }
               />
-            ) : null}
+            ) : (
+              <InfoRow label="所属门店" value={storeName} />
+            )}
           </View>
 
           <ListGroup title="我的工作">
-            <ListRow icon={LayoutGrid} title="工作台" onPress={() => router.push("/workbench")} />
             <ListRow
-              icon={CalendarDays}
-              title="我的排班"
-              onPress={() => router.push("/schedule")}
+              icon={LayoutGrid}
+              title="工作台"
+              onPress={() => router.push("/workbench")}
+              last={headquarters}
             />
-            <ListRow icon={Wallet} title="工资" onPress={() => router.push("/payroll")} last />
+            {/* 我的排班 / 工资是门店视角页面（StoreStaffOnly 守卫），总部账号点了会被弹回首页，不给死入口 */}
+            {headquarters ? null : (
+              <>
+                <ListRow
+                  icon={CalendarDays}
+                  title="我的排班"
+                  onPress={() => router.push("/schedule")}
+                />
+                <ListRow icon={Wallet} title="工资" onPress={() => router.push("/payroll")} last />
+              </>
+            )}
           </ListGroup>
 
           <ListGroup title="账号与安全">
@@ -149,7 +162,9 @@ export function ProfileScreen() {
           </View>
 
           <Text className="text-muted-foreground mt-6 text-center text-[11px] leading-5">
-            所有数据以门店服务端为准。遇到账目或权限问题请联系店长。
+            {headquarters
+              ? "数据范围由系统按账号授权。需要调整可见门店请联系系统管理员。"
+              : "所有数据以门店服务端为准。遇到账目或权限问题请联系店长。"}
           </Text>
         </View>
       </ScrollView>

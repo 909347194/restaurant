@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import {
+  ROLE_CODES,
+  effectivePermissionsOf,
+  type AuthUser,
+  type RoleCode,
+} from "@restaurant/shared";
+
+import { visibleWorkbenchKeys } from "@/src/modules/workbench/visibility";
+
+/**
+ * 工作台 角色 × 入口 矩阵（纯函数，node 环境直接跑）。
+ *
+ * 用 effectivePermissionsOf(role) 当服务端下发的 permissions（与后端 loadPermissions 同一份角色基线），
+ * 因此这里锁住的是「按真实 RBAC 算出来，各角色在工作台能看到哪些入口」。
+ * 任何入口的 visible 谓词被改宽/改窄，这张表都会红。
+ */
+function userOf(role: RoleCode): AuthUser {
+  const headquarters = role === ROLE_CODES.SUPER_ADMIN || role === ROLE_CODES.FINANCE;
+  return {
+    id: `u-${role}`,
+    employeeNo: "10000000001",
+    name: "测试用户",
+    phone: "13800000000",
+    roles: [role],
+    permissions: [...effectivePermissionsOf(role)],
+    // 门店角色绑定门店；总部职能域不绑定单店（与后端账号模型一致）
+    storeId: headquarters ? null : "store-1",
+    orgUnitId: null,
+    scopeStoreIds: [],
+    status: "ACTIVE",
+    mustChangePassword: false,
+  };
+}
+
+const keysOf = (role: RoleCode): string[] => visibleWorkbenchKeys(userOf(role));
+
+describe("工作台入口可见性（roles × entries）", () => {
+  it("员工：签到打卡 / 我的排班 / 公告 / 门店现场 / 顾客点单 / 工资；无任何管理入口与经营数据", () => {
+    expect(keysOf(ROLE_CODES.STAFF)).toEqual([
+      "attendance",
+      "schedule",
+      "announcement",
+      "posTables",
+      "ordering",
+      "payroll",
+    ]);
+  });
+
+  it("经理：+ 考勤管理、移动结账、经营数据；不排班（schedule:manage 属店长/厨师长线）", () => {
+    expect(keysOf(ROLE_CODES.MANAGER)).toEqual([
+      "attendance",
+      "schedule",
+      "attendanceManage",
+      "announcement",
+      "posTables",
+      "posCheckout",
+      "ordering",
+      "salesReport",
+      "payroll",
+    ]);
+  });
+
+  it("厨师长 / 副厨师长：+ 考勤管理、排班与休息安排、经营数据；不收款（无 pos:cashier:write）", () => {
+    const expected = [
+      "attendance",
+      "schedule",
+      "attendanceManage",
+      "shiftRequest",
+      "announcement",
+      "posTables",
+      "ordering",
+      "salesReport",
+      "payroll",
+    ];
+    expect(keysOf(ROLE_CODES.HEAD_CHEF)).toEqual(expected);
+    expect(keysOf(ROLE_CODES.DEPUTY_HEAD_CHEF)).toEqual(expected);
+  });
+
+  it("店长：门店入口全开（含排班、收款、经营数据）", () => {
+    expect(keysOf(ROLE_CODES.STORE_MANAGER)).toEqual([
+      "attendance",
+      "schedule",
+      "attendanceManage",
+      "shiftRequest",
+      "announcement",
+      "posTables",
+      "posCheckout",
+      "ordering",
+      "salesReport",
+      "payroll",
+    ]);
+  });
+
+  it("总部（财务 / 超管）：只保留公告 + 经营数据，不出现任何门店作业入口（含超管的 schedule:manage 排班入口）", () => {
+    for (const role of [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]) {
+      expect(keysOf(role)).toEqual(["announcement", "salesReport"]);
+    }
+  });
+
+  it("超管虽带 schedule:manage，工作台也不给排班入口（总部账号未绑定门店，进来只会是空页）", () => {
+    const superAdmin = userOf(ROLE_CODES.SUPER_ADMIN);
+    expect(superAdmin.permissions).toContain("schedule:manage");
+    expect(superAdmin.storeId).toBeNull();
+    expect(keysOf(ROLE_CODES.SUPER_ADMIN)).not.toContain("shiftRequest");
+  });
+
+  it("未登录（user = null）：没有任何入口", () => {
+    expect(visibleWorkbenchKeys(null)).toEqual([]);
+  });
+});

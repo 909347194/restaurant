@@ -200,6 +200,8 @@ export function TableDetailSheet({
   const queryClient = useQueryClient();
   const canFloor = canUsePos(user, "floor");
   const canCashier = canUsePos(user, "cashier");
+  /** 只读巡检账号（总部财务 / 超管，或任何没有前厅、收银写权限的账号）：不渲染开台表单与操作按钮，也不给「去开通权限」式的员工文案 */
+  const readOnly = !canFloor && !canCashier;
 
   const [partySize, setPartySize] = useState(2);
   const [remark, setRemark] = useState("");
@@ -528,8 +530,10 @@ export function TableDetailSheet({
               <View className="gap-2">
                 <Text className="text-muted-foreground text-[12px] leading-5">
                   {zonePrefix}
-                  {table.capacity} 座空闲中。选好人数开台后即可看单、收款、结账；代客点单 /
-                  加菜走底部「点单」Tab。
+                  {table.capacity} 座空闲中。
+                  {readOnly
+                    ? null
+                    : "选好人数开台后即可看单、收款、结账；代客点单 / 加菜走底部「点单」Tab。"}
                 </Text>
               </View>
             )}
@@ -544,7 +548,11 @@ export function TableDetailSheet({
             ) : null}
             <InlineError message={actionError} className="mb-2.5 mt-0" />
 
-            {!sessionId ? (
+            {readOnly ? (
+              <Text className="text-muted-foreground py-1 text-center text-[12px]">
+                总部只读视角 · 开台、收款、结账由门店端完成
+              </Text>
+            ) : !sessionId ? (
               <View>
                 {/* 开台表单：人数档位（shared 1–12 + 桌容量）+ 备注，与「点单」Tab 选桌开台共用同一组件 */}
                 <TableOpenFields

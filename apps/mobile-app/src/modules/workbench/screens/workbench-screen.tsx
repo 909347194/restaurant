@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { router } from "expo-router";
-import { Bell, ChevronLeft, MapPin } from "lucide-react-native";
+import { ChevronLeft, MapPin } from "lucide-react-native";
 import { Pressable } from "react-native";
 
 import { Icon } from "@/components/ui/icon";
@@ -24,9 +24,9 @@ function greeting(): string {
 }
 
 /**
- * 工作台 · 视觉参考霸王茶姬 / 星巴克首页（入口聚合页，从「首页」右上或「我」进入）：
- * 顶上是整块深绿品牌头图区（品牌标 + 门店 + 问候语 + 身份胶囊），
- * 下面是叠在头图上的米白圆角内容页（"Sheet"），入口宫格落在内容页里。
+ * 工作台 · 入口聚合页（从门店群聊右上或「我」进入）：
+ * 紧凑头部（返回 + 标题 + 门店 pill［仅门店账号］）→ 问候 + 角色 → 身份胶囊 → 入口宫格。
+ * 不放无行为的装饰性按钮（铃铛等）；总部账号不显示门店 pill（不绑定单店）。
  *
  * 一个页面服务老板/店长/厨师长/经理/财务/员工/超管全部角色：入口由 entries.ts 的
  * visible 谓词裁剪，页面本身不写任何 if (role === ...)，避免随角色增加而长成沼泽。
@@ -35,6 +35,7 @@ export function WorkbenchScreen() {
   const user = useSessionStore((state) => state.user);
   const storeName = useStoreName(user?.storeId ?? null);
   const [refreshing, setRefreshing] = useState(false);
+  const headquarters = isHeadquarters(user);
   const sections = buildWorkbench(user);
 
   const onRefresh = useCallback(async () => {
@@ -74,18 +75,17 @@ export function WorkbenchScreen() {
             <Text className="text-foreground flex-1 text-[22px] font-bold tracking-tight">
               工作台
             </Text>
-            <View className="border-border bg-card flex-row items-center gap-1 rounded-full border px-2.5 py-1">
-              <Icon as={MapPin} size={11} className="text-muted-foreground" />
-              <Text
-                className="text-foreground max-w-[120px] text-[12px] font-medium"
-                numberOfLines={1}
-              >
-                {storeName}
-              </Text>
-            </View>
-            <View className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border">
-              <Icon as={Bell} size={16} className="text-foreground" />
-            </View>
+            {headquarters ? null : (
+              <View className="border-border bg-card flex-row items-center gap-1 rounded-full border px-2.5 py-1">
+                <Icon as={MapPin} size={11} className="text-muted-foreground" />
+                <Text
+                  className="text-foreground max-w-[120px] text-[12px] font-medium"
+                  numberOfLines={1}
+                >
+                  {storeName}
+                </Text>
+              </View>
+            )}
           </View>
 
           <View className="mt-3 flex-row items-center gap-2">
@@ -133,10 +133,6 @@ export function WorkbenchScreen() {
               </View>
             </View>
           ))}
-
-          <Text className="text-muted-foreground mt-7 text-center text-[11px] leading-5">
-            带「待接入」角标的功能，后端接口尚未落地，页面会明确说明缺什么。
-          </Text>
         </View>
       </ScrollView>
     </Screen>
