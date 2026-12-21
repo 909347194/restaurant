@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { env } from "@/src/core/config/env";
-import { isAllowedOrderingUrl, orderingOrigin } from "../lib/scan-payload";
+import { isAllowedOrderingUrl, orderingOrigin, orderingRequestHeaders } from "../lib/scan-payload";
 
 export interface OrderingWebViewProps {
   /** 已通过 resolveOrderingUrl 校验并规范化的点单页地址（含 /scan?...） */
@@ -37,6 +37,8 @@ export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
   const [reloadKey, setReloadKey] = useState(0);
 
   const origin = orderingOrigin(env.consumerAppUrl);
+  // 仅当点单页是 pinggy 隧道域名时带（跳过 pinggy 的「Caution…」英文警告页，详见 scan-payload.ts）
+  const requestHeaders = orderingRequestHeaders(env.consumerAppUrl);
 
   useFocusEffect(
     useCallback(() => {
@@ -64,7 +66,7 @@ export function OrderingWebView({ url, onRescan }: OrderingWebViewProps) {
       <WebView<Record<never, never>>
         key={reloadKey}
         ref={webViewRef}
-        source={{ uri: url }}
+        source={{ uri: url, ...(requestHeaders ? { headers: requestHeaders } : {}) }}
         style={{ flex: 1 }}
         originWhitelist={origin ? [origin] : []}
         onShouldStartLoadWithRequest={(request) => {

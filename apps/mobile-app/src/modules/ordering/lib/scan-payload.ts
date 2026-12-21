@@ -78,3 +78,21 @@ export function buildStaffEntryUrl(consumerAppUrl: string, entryPath: string): O
   }
   return { ok: true, url };
 }
+
+/**
+ * WebView 首屏请求要带的额外请求头（没有就是 undefined）。
+ *
+ * 为什么需要：云主机真机调试走 pinggy 免费隧道时，pinggy 会对**浏览器文档请求**插一页英文警告
+ * （「Caution: Make sure you trust this website before entering / Enter site」），WebView 首次打开
+ * 点单页会先看到它、点一下 Enter site 才继续。pinggy 官方给的跳过方式就是带
+ * `X-Pinggy-No-Screen: 任意值`。该页只拦文档导航、不拦接口请求，所以只需给 WebView 的 source 带。
+ *
+ * 只在点单页是 pinggy 隧道域名时才带：正式域名不带这个陌生头。
+ */
+export function orderingRequestHeaders(consumerAppUrl: string): Record<string, string> | undefined {
+  const origin = orderingOrigin(consumerAppUrl);
+  if (!origin) return undefined;
+  const host = origin.replace(/^https?:\/\//, "");
+  const isPinggy = /(^|\.)pinggy\.(io|net)$/.test(host) || /(^|\.)pinggy-free\.link$/.test(host);
+  return isPinggy ? { "X-Pinggy-No-Screen": "1" } : undefined;
+}

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildStaffEntryUrl,
   isAllowedOrderingUrl,
+  orderingRequestHeaders,
   resolveOrderingUrl,
 } from "@/src/modules/ordering/lib/scan-payload";
 
@@ -37,6 +38,24 @@ describe("代客点单换票地址拼接", () => {
     const result = buildStaffEntryUrl(BASE, "/s/session-1/menu");
     expect(result.ok).toBe(true);
     if (result.ok) expect(isAllowedOrderingUrl(result.url, BASE)).toBe(true);
+  });
+});
+
+describe("WebView 首屏请求头（跳过 pinggy 免费隧道警告页）", () => {
+  it("点单页是 pinggy 隧道域名时带 X-Pinggy-No-Screen", () => {
+    expect(orderingRequestHeaders("https://wwdgx-101-126-53-222.free.pinggy.net")).toEqual({
+      "X-Pinggy-No-Screen": "1",
+    });
+    expect(orderingRequestHeaders("https://abc.pinggy-free.link")).toEqual({
+      "X-Pinggy-No-Screen": "1",
+    });
+  });
+
+  it("本机 / 正式域名不带陌生头；非法地址返回 undefined", () => {
+    expect(orderingRequestHeaders("http://localhost:5175")).toBeUndefined();
+    expect(orderingRequestHeaders("https://order.example.com")).toBeUndefined();
+    expect(orderingRequestHeaders("https://notpinggy.net")).toBeUndefined();
+    expect(orderingRequestHeaders("not a url")).toBeUndefined();
   });
 });
 

@@ -353,6 +353,7 @@ if (( CLEAR == 1 )); then CLEAR_ARG="--clear"; fi
 launch_daemon "$STATE_DIR/metro.pid" "$STATE_DIR/expo.log" "$ROOT/apps/mobile-app" \
   env \
   CI=1 \
+  NODE_OPTIONS="${METRO_NODE_OPTIONS:---max-old-space-size=2560}" \
   APP_VARIANT=development \
   EXPO_NO_TELEMETRY=1 \
   EXPO_PUBLIC_API_URL="${API_TUNNEL}/api/v1" \
