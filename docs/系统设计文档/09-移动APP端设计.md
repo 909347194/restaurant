@@ -1,18 +1,18 @@
 # 移动 APP 端设计
 
-> 定位：**每个员工人手一个的原生 RN 应用**，一个 APP 承载两种能力——员工模式与点单模式。状态：**员工模式已可用**（工程、5 格底栏、门店群聊、门店现场作业、排班、考勤打卡、工资、公告均已落地；点单模式仍是 WebView 壳，其业务规则只设计不实现，见 §2.2）。
+> 定位：**每个员工人手一个的原生 RN 应用**，一个 APP 承载两种能力——员工模式与点单模式。状态（2026-12-21）：**员工模式已可用**（工程、5 格底栏、门店群聊 + 未读、门店现场作业、排班/排休、考勤打卡 + 店长考勤管理、工资、公告、经营数据速览均已落地；点单模式仍是 WebView 壳 + 堂食/外带入口壳，其业务规则只设计不实现，见 §2.2）。
 > 端总览见《餐饮管理系统架构设计》8.1、8.3；门店群规则见《业务场景与领域设计》3.1。
 
 ## 1. 基本信息
 
-| 项           | 内容                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| 定位         | 员工端（员工模式）+ 顾客端（点单模式），同处一应用                                                                              |
-| 端（应用）   | 移动 APP（原生 React Native）                                                                                                   |
-| 使用者       | 每个员工；点单模式下顾客/店员也可用                                                                                             |
-| 技术栈       | React Native 0.85 + Expo SDK 56（托管工作流）+ TypeScript；expo-router + NativeWind v4 + React Native Reusables；EAS Build 分发 |
-| 状态         | 员工模式已落地可用（群聊/现场作业/排班/考勤/工资/公告）；点单模式为 WebView 壳，等点单实现方接入                                |
-| 总览表对应行 | 员工端 · 移动 APP 的员工模式；顾客端 · 移动 APP 的点单模式                                                                      |
+| 项           | 内容                                                                                                                                                                  |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 定位         | 员工端（员工模式）+ 顾客端（点单模式），同处一应用                                                                                                                    |
+| 端（应用）   | 移动 APP（原生 React Native）                                                                                                                                         |
+| 使用者       | 每个员工；点单模式下顾客/店员也可用                                                                                                                                   |
+| 技术栈       | React Native 0.85 + Expo SDK 56（托管工作流）+ TypeScript；expo-router + NativeWind v4 + React Native Reusables；EAS Build 分发                                       |
+| 状态         | 员工模式已落地可用（群聊/现场作业/排班/考勤打卡/考勤管理/工资/公告/经营数据速览）；点单模式为 WebView 壳（堂食/外带两张入口卡待后端换票与外带接口），等点单实现方接入 |
+| 总览表对应行 | 员工端 · 移动 APP 的员工模式；顾客端 · 移动 APP 的点单模式                                                                                                            |
 
 ## 2. 定位与职责
 
@@ -41,6 +41,8 @@
 | 5    | 我                 | 个人信息、工作台入口、我的排班/工资、修改密码、退出                                                                                                                        | 对标微信/京东的「我」                                                   |
 
 > 首页（群聊）顶部还有一条**公告时效悬浮条**：只在有「当前生效」公告时出现，显示最新一条标题 + 未读红点 +（多条时）条数 + 剩余时效，点开是只读详情浮层；公告只在 Web 管理后台发布，到期服务端不再返回、悬浮条自动消失（见 §6）。
+>
+> 工作台（`/workbench`）的入口是数据不是布局：唯一事实源 `src/modules/workbench/entries.ts`（`WORKBENCH_ENTRIES`，按 `today / floor / me` 分组，每个入口带 `feature` 与 `visible(user)` 权限谓词）。加一个功能 = 加一行 + 在 `availability.ts` 登记 `FeatureKey`；页面本身不写角色判断。店长（`attendance:manage`）在「今日」组看到「考勤管理」（工时汇总 / 每日看板 / 补卡 / 复核）。
 >
 > 视觉基调（2026-12-21 改版 v3）：清爽白灰底 `#F3F4F7` + 纯白卡片 + 品牌绿 `#089151` 点缀（参考 iOS / 微信 / 支付宝 / 京东，暗色为中性深灰）；白底悬浮胶囊底栏；各页顶部不放与底栏重复的页面名大标题。5 个 Tab 都是真实路由，无 Modal、无「＋」；「点单」是唯一的凸起圆形按钮（业务核心动作）。工作台（签到/排班/公告/店内作业聚合）降为二级页 `/workbench`，从「首页」右上宫格按钮与「我 → 工作台」进入。
 
@@ -84,27 +86,34 @@
 
 ### 6.1 里程碑与代码位置
 
-| 里程碑 | 能力                                | App 侧代码                                                                                                    | 后端 / 契约                                                                                                                 | 状态                         |
-| ------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| M0     | 工程骨架、底栏 5 格、登录、我、改密 | `src/app`、`src/modules/{auth,profile}`                                                                       | 复用既有员工登录接口                                                                                                        | 已完成                       |
-| M0     | 门店群（对讲机式）                  | `src/modules/chat`                                                                                            | `apps/api/src/modules/chat`、迁移 `0034_store_chat_messages`                                                                | 已完成                       |
-| M1     | 门店现场写操作                      | `src/modules/pos/screens/store-overview-screen.tsx` + 桌台详情浮层                                            | 复用既有 `table-sessions` / `orders` 员工接口                                                                               | 已完成                       |
-| M2     | 点单 Tab 壳 + 点单设计交付          | `src/modules/ordering`                                                                                        | 仅设计文档，无后端改动                                                                                                      | 已完成                       |
-| M3     | 排班与休息安排                      | `src/modules/schedule`                                                                                        | `apps/api/src/modules/schedule`、迁移 `0035_schedule` + `0036_schedule_half_day_rest`                                       | 已完成                       |
-| M4     | 考勤打卡                            | `src/modules/attendance`                                                                                      | `apps/api/src/modules/attendance`、迁移 `0037_attendance`（PostGIS 围栏）                                                   | 已完成（打卡列由协作方实现） |
-| M5     | 工资本人                            | `src/modules/payroll`（`PayrollPanel` 一份 UI 两处入口）                                                      | `apps/api/src/modules/payroll`、迁移 `0037_payroll_statement`、`packages/shared/src/{constants,schemas}/payroll.ts`         | 已完成                       |
-| M6     | 公告（Web 后台唯一发布入口）        | `src/modules/announcement`（群聊顶部悬浮条 + 详情浮层 + 列表页）                                              | `apps/api/src/modules/announcement`、迁移 `0038_announcement`、`apps/web-management/src/modules/announcement`               | 已完成                       |
-| M7     | 经营数据 / 门店群未读 / 推送增强    | `src/modules/report`（经营数据页：净销售额 + 趋势自绘柱图 + 门店对比 + 商品排行）、`src/modules/chat`（未读） | `apps/api/src/modules/report`（复用 `/reports/sales`）、迁移 `0039_store_chat_read_state`；推送 token 与前台提示音/震动未做 | 进行中                       |
-| M8     | 收尾与验收                          | 待办                                                                                                          | 待办                                                                                                                        | 待办                         |
+| 里程碑 | 能力                                | App 侧代码                                                                                                                                                                              | 后端 / 契约                                                                                                                                                 | 状态                                     |
+| ------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| M0     | 工程骨架、底栏 5 格、登录、我、改密 | `src/app`、`src/modules/{auth,profile}`                                                                                                                                                 | 复用既有员工登录接口                                                                                                                                        | 已完成                                   |
+| M0     | 门店群（对讲机式）                  | `src/modules/chat`                                                                                                                                                                      | `apps/api/src/modules/chat`、迁移 `0034_store_chat_messages`                                                                                                | 已完成                                   |
+| M1     | 门店现场写操作                      | `src/modules/pos/screens/store-overview-screen.tsx` + 桌台详情浮层                                                                                                                      | 复用既有 `table-sessions` / `orders` 员工接口                                                                                                               | 已完成                                   |
+| M2     | 点单 Tab 壳 + 点单设计交付          | `src/modules/ordering`                                                                                                                                                                  | 仅设计文档，无后端改动                                                                                                                                      | 已完成                                   |
+| M3     | 排班与休息安排                      | `src/modules/schedule`                                                                                                                                                                  | `apps/api/src/modules/schedule`、迁移 `0035_schedule` + `0036_schedule_half_day_rest`                                                                       | 已完成                                   |
+| M4     | 考勤打卡（本人员工端）              | `src/modules/attendance`（考勤 Tab 打卡列：定位 + 签到/签退 + 月历）                                                                                                                    | `apps/api/src/modules/attendance`、迁移 `0037_attendance`（PostGIS 100 米围栏，任意门店可打卡）                                                             | 已完成                                   |
+| M4 补  | 门店位置（地图选点，管理端）        | —（web-management「组织与门店」MapLibre 选点）                                                                                                                                          | `stores.location`（PostGIS，WGS84）；坐标只读回显不手填                                                                                                     | 已完成（`123baae`）                      |
+| M4 补  | 考勤管理（补卡 / 复核 / 工时汇总）  | `src/modules/attendance/screens/attendance-manage-screen.tsx` + `components/patch-sheet.tsx` + `lib/attendance-manage.ts`（工作台入口 `attendanceManage`，按 `attendance:manage` 显隐） | `apps/api/src/modules/attendance/attendance-manage.service.ts`、迁移 `0040_attendance_manage.sql`；`/api/v1/attendance/manage/{board,summary,patch,review}` | 已完成（`94c1361` 后端 / `26f97ff` App） |
+| M5     | 工资本人                            | `src/modules/payroll`（`PayrollPanel` 一份 UI 两处入口）                                                                                                                                | `apps/api/src/modules/payroll`、迁移 `0037_payroll_statement`、`packages/shared/src/{constants,schemas}/payroll.ts`                                         | 已完成                                   |
+| M6     | 公告（Web 后台唯一发布入口）        | `src/modules/announcement`（群聊顶部悬浮条 + 详情浮层 + 列表页）                                                                                                                        | `apps/api/src/modules/announcement`、迁移 `0038_announcement`、`apps/web-management/src/modules/announcement`                                               | 已完成                                   |
+| M7     | 经营数据（速览）                    | `src/modules/report`（净销售额 + 趋势自绘柱图 + 门店对比 + 商品排行；定位为速览，不再加分析维度，深入分析去 web 销售报表）                                                              | 复用 `GET /reports/sales`                                                                                                                                   | 已完成                                   |
+| M7     | 门店群未读 + 前台提示               | `src/modules/chat`（`useChatUnread` 首页 Tab 角标；停留群聊即已读并合并上报；停在别的 Tab 有新消息轻触感提示）                                                                          | `GET /api/v1/chat/unread`、`POST /api/v1/chat/read`、迁移 `0039_store_chat_read_state`（一人一店一行 `last_read_at`）                                       | 已完成                                   |
+| M7     | 远程推送（push token 注册）         | 未做（`expo-notifications` 已在依赖）                                                                                                                                                   | `notification` 模块未建；Expo Go（SDK 53+）不支持 Android 远程推送，需 Dev Build / EAS Build（要用户 Expo 账号）                                            | 不做（阻塞，见 §5 风险）                 |
+| M8     | 收尾与验收                          | 文档对齐已完成（本文 + `availability.ts` 全量核对）；真机验收 / EAS 预览包需真机与用户 Expo 账号                                                                                        | —                                                                                                                                                           | 进行中（待真机）                         |
 
 ### 6.2 已落地的员工端接口（App 只读这些，不自造数据）
 
-| 能力 | 接口                                                                                                            | 口径要点                                                                                                                                           |
-| ---- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 排班 | `GET /api/v1/schedules/my`、`GET /api/v1/schedules/store`、`PUT /api/v1/schedules`                              | 一天一条：`FULL 上班` / `REST_AM 休上午` / `REST_PM 休下午` / `REST_FULL 休全天`；写权限 `schedule:manage`（店长、厨师长），员工只读本人           |
-| 考勤 | `POST /api/v1/attendance/clock-in                                                                               | clock-out`、`GET /api/v1/attendance/me/today`、`GET /api/v1/attendance/me/records`                                                                 | 任意门店 100 米内可打卡（借调/跨店支援），迟到/早退/缺卡按当日排班推导 |
-| 工资 | `GET /api/v1/payroll/me?month=YYYY-MM`                                                                          | 不带 `month` = 最近有工资单的月，同时返回近 12 个可翻月份；**接口无员工参数**，只查当前登录者；`statement=null` 表示该月还没出（不是错误）         |
-| 公告 | 员工端 `GET /api/v1/announcements/active`、`/`、`POST /:id/read`；管理端 `POST /`、`DELETE /:id`、`GET /manage` | 发布权限 `announcement:publish` 默认仅超管，店长/员工 403；每条必带 `startAt~endAt`（≤31 天），过期服务端不再返回；不可见公告一律 404 不泄露存在性 |
+| 能力             | 接口                                                                                                                                                                            | 口径要点                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 排班             | `GET /api/v1/schedules/my`、`GET /api/v1/schedules/store`、`PUT /api/v1/schedules`                                                                                              | 一天一条：`FULL 上班` / `REST_AM 休上午` / `REST_PM 休下午` / `REST_FULL 休全天`；写权限 `schedule:manage`（店长、厨师长），员工只读本人                                                                                                                                                                                                                           |
+| 考勤（本人）     | `POST /api/v1/attendance/clock-in`、`POST /api/v1/attendance/clock-out`、`GET /api/v1/attendance/me/today`、`GET /api/v1/attendance/me/records?from&to`                         | 任意门店 100 米内可打卡（借调/跨店支援；记录归属就近门店），迟到 = 上班卡晚于班次开始 + 5 分钟宽限，早退 = 下班卡早于班次结束 − 宽限，缺卡 = 有排班且班次已过仍无下班卡（读取时推导）；时间只认服务端                                                                                                                                                              |
+| 考勤管理（店长） | `GET /api/v1/attendance/manage/board?storeId&from&to`、`GET /api/v1/attendance/manage/summary`、`POST /api/v1/attendance/manage/patch`、`POST /api/v1/attendance/manage/review` | 权限 `attendance:manage`（默认店长 + 超管，厨师长未授）+ service 内数据范围收口；区间 ≤62 天；补卡 `{employeeId, workDate, clockInAt?, clockOutAt?, reason(1..100)}`，不能补未来 / 两张卡齐了不能补 / 整天没记录必须先补上班卡；复核 `{recordId}` 幂等，只对 shared `isAttendanceRecordAbnormal` 判定的异常记录有效；写操作日志 `ATTENDANCE_CHANGE` / `ATTENDANCE` |
+| 工资             | `GET /api/v1/payroll/me?month=YYYY-MM`                                                                                                                                          | 不带 `month` = 最近有工资单的月，同时返回近 12 个可翻月份；**接口无员工参数**，只查当前登录者；`statement=null` 表示该月还没出（不是错误）                                                                                                                                                                                                                         |
+| 公告             | 员工端 `GET /api/v1/announcements/active`、`/`、`POST /:id/read`；管理端 `POST /`、`DELETE /:id`、`GET /manage`                                                                 | 发布权限 `announcement:publish` 默认仅超管，店长/员工 403；每条必带 `startAt~endAt`（≤31 天），过期服务端不再返回；不可见公告一律 404 不泄露存在性                                                                                                                                                                                                                 |
+| 门店群           | `GET /api/v1/chat/store`、`GET/POST /api/v1/chat/messages`、`GET /api/v1/chat/unread`、`POST /api/v1/chat/read` + Socket `STORE_CHAT_MESSAGE`                                   | 按门店自动派生群（无群表/成员表）；未读按「上次已读时间」现算（`store_chat_read_states` 一人一店一行，自己的消息不算未读，无已读基线不报未读）                                                                                                                                                                                                                     |
+| 经营数据         | `GET /api/v1/reports/sales?startDate&endDate`                                                                                                                                   | 按 `report:sales:read` + 组织子树范围过滤；App 只做速览（近 7 天 / 近 30 天 / 本月 / 上月），无权限渲染「没有查看权限」                                                                                                                                                                                                                                            |
 
 ### 6.3 设计与协作相关文档
 
@@ -112,6 +121,8 @@
 - 门店群自动建群：`docs/design/2026-12-20-移动APP门店群自动建群设计.md`（§0 实施现状、§8 Socket 事件）
 - 点单（只设计不实现）：`docs/design/2026-12-21-顾客点单员工入口与H5外带模式设计.md`
 - 剩余任务与进度：`docs/design/2026-12-21-移动APP剩余任务总体规划.md`
+- 店长功能与三端归属基线（稳定文档，新功能先查表）：`docs/design/2026-12-21-店长功能与三端归属基线.md`（desktop 管门店 / App 管员工 / web 要轻）
+- desktop 店长工作台迁入与 web 收口（只设计不实现）：`docs/design/2026-12-21-desktop店长工作台迁入与web收口设计.md`
 - 本地环境：`docs/开发环境搭建.md`；容器被重置后一条命令补库：`bash scripts/dev/setup-postgres.sh`
 
 ### 6.4 工程约定与已知坑（排查时先看这里）
@@ -119,5 +130,8 @@
 - **依赖的前置能力**：员工角色与门店归属数据、门店群消息通道、点单模式接口（同顾客端）。
 - **迁移编号可重号**：迁移器按**文件名**排序执行并记录文件名（`schema_migrations.name`），仓库里 `0033`/`0034`/`0035`/`0037` 都有两个不同名的文件，这是既有现状；**不要重命名已推送的迁移**（会让已执行过的库重复执行），新迁移从 `0039` 起。
 - **集成测试跑在真实 PostgreSQL 上**：`apps/api/vitest.config.ts` 默认 `postgres://restaurant:restaurant@127.0.0.1:5432/restaurant_test`，`global-setup` 自动迁移 + seed RBAC，`fileParallelism: false`（共用同一个库，必须串行）。
-- **`availability.ts` 是唯一的完成度事实源**：模块从「待接入」变「可用」时必须同步改它，否则页面会继续显示 PendingFeature。
+- **`availability.ts` 是唯一的完成度事实源**：模块从「待接入」变「可用」时必须同步改它，否则页面会继续显示 PendingFeature。当前仅点单两项（`posDineInEntry` / `posTakeoutEntry`）为 `pending`，均被后端换票 / 外带接口阻塞。
+- **工作台入口是数据**：`src/modules/workbench/entries.ts` 的 `WORKBENCH_ENTRIES` 是 App 首页导航唯一事实源（`key / title / icon / href / feature / group / visible(user)`）；新增入口 = 加一行 + 在 `availability.ts` 加 `FeatureKey`，页面本身不写角色判断。
+- **日期与时区**：所有「日期」是门店时区（Asia/Shanghai，无夏令时）的本地日历日 `YYYY-MM-DD`，一律不走 `toISOString()` 推日期（会按 UTC 偏移串日）；补卡 `HH:mm` 用 `+08:00` 拼 ISO 提交，由服务端做权威校验。
+- **纯函数必须可测**：区间快捷、时间换算、工时文案、权限/状态判定这类「算错了没人看得出来」的逻辑放模块 `lib/`，在 `apps/mobile-app/test/*.test.ts` 用 vitest（node 环境，不挂 RN/NativeWind）覆盖；组件与交互靠真机验收。
 - **视觉 token 只用语义色**（`bg-card`、`text-muted-foreground`、`bg-primary/8` 一类），不写死 hex；顶部不放大标题、不与底栏文案重复。

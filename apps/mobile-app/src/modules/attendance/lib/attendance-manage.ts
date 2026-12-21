@@ -8,14 +8,22 @@ import type { AttendanceBoardRow } from "@restaurant/shared";
  * - 后台区间上限 62 天，这里的快捷项（近 7 / 近 14 / 本月 / 上月）都远小于上限；
  * - 补卡时间在端上按「日历日 + HH:mm」录入，转成带 +08:00 偏移的 ISO 再提交，由服务端做最终校验。
  */
-export type ManageRangeKey = "DAYS_7" | "DAYS_14" | "THIS_MONTH" | "LAST_MONTH";
+export type ManageRangeKey = "TODAY" | "DAYS_7" | "DAYS_14" | "THIS_MONTH" | "LAST_MONTH";
 
+/**
+ * 区间快捷（一行五格，标签保持短词：手机上 375 宽也放得下）。
+ * 「今天」放第一个——店长每天最高频的问题就是「现在谁到了、谁缺卡」。
+ */
 export const MANAGE_RANGE_OPTIONS: readonly { key: ManageRangeKey; label: string }[] = [
-  { key: "DAYS_7", label: "近 7 天" },
-  { key: "DAYS_14", label: "近 14 天" },
+  { key: "TODAY", label: "今天" },
+  { key: "DAYS_7", label: "近7天" },
+  { key: "DAYS_14", label: "近14天" },
   { key: "THIS_MONTH", label: "本月" },
   { key: "LAST_MONTH", label: "上月" },
 ];
+
+/** 打开页面默认看近 7 天（有工时、有历史，比只看今天有信息量）；随时可切「今天」 */
+export const DEFAULT_MANAGE_RANGE: ManageRangeKey = "DAYS_7";
 
 const STORE_TIME_ZONE = "Asia/Shanghai";
 const HM_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -67,6 +75,8 @@ export function resolveManageRange(
   const today = storeToday(now);
   const todayKey = toKey(today.year, today.month, today.day);
   switch (key) {
+    case "TODAY":
+      return { from: todayKey, to: todayKey };
     case "DAYS_7":
       return { from: shiftDays(today, -6), to: todayKey };
     case "DAYS_14":

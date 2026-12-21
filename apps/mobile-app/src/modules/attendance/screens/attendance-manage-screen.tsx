@@ -26,6 +26,7 @@ import { attendanceApi, attendanceKeys } from "../api";
 import { PatchSheet } from "../components/patch-sheet";
 import { ATTENDANCE_STATUS_STYLES, minutesText, statusLabel } from "../lib/attendance-style";
 import {
+  DEFAULT_MANAGE_RANGE,
   MANAGE_RANGE_OPTIONS,
   PATCH_MODE_LABELS,
   formatClock,
@@ -66,7 +67,7 @@ export function AttendanceManageScreen() {
   const queryClient = useQueryClient();
   const today = todayString();
 
-  const [rangeKey, setRangeKey] = useState<ManageRangeKey>("DAYS_7");
+  const [rangeKey, setRangeKey] = useState<ManageRangeKey>(DEFAULT_MANAGE_RANGE);
   const [view, setView] = useState<ManageView>("summary");
   const [patchRow, setPatchRow] = useState<AttendanceBoardRow | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -197,7 +198,7 @@ export function AttendanceManageScreen() {
           }
         >
           {/* 区间快捷：手机上一秒切换才是刚需，不做日期选择器（后端上限 62 天） */}
-          <View className="mb-3 flex-row gap-2 px-1">
+          <View className="mb-3 flex-row gap-1.5 px-0.5">
             {MANAGE_RANGE_OPTIONS.map((option) => {
               const active = option.key === rangeKey;
               return (
@@ -213,7 +214,7 @@ export function AttendanceManageScreen() {
                 >
                   <Text
                     className={cn(
-                      "text-[12px] font-semibold",
+                      "text-[11px] font-semibold",
                       active ? "text-primary-foreground" : "text-muted-foreground",
                     )}
                   >

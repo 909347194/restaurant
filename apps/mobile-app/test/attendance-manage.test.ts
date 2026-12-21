@@ -62,6 +62,14 @@ function makeRow(overrides: Partial<AttendanceBoardRow> = {}): AttendanceBoardRo
 describe("考勤管理区间快捷", () => {
   const now = new Date("2026-12-21T10:00:00+08:00");
 
+  it("今天 = 当天的单日区间（按门店时区）", () => {
+    expect(resolveManageRange("TODAY", now)).toEqual({ from: "2026-12-21", to: "2026-12-21" });
+    expect(resolveManageRange("TODAY", new Date("2026-12-21T16:30:00.000Z"))).toEqual({
+      from: "2026-12-22",
+      to: "2026-12-22",
+    });
+  });
+
   it("近 7 天含今天", () => {
     expect(resolveManageRange("DAYS_7", now)).toEqual({ from: "2026-12-15", to: "2026-12-21" });
   });
