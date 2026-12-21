@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { env } from "@/src/core/config/env";
+import { useHideTabBar } from "@/src/core/navigation/tab-bar-visibility";
 import { Screen } from "@/src/core/ui/screen";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { useStoreName } from "@/src/modules/profile/api";
@@ -78,16 +79,25 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   const [stage, setStage] = useState<OrderingStage>({ kind: "idle" });
   const [scanError, setScanError] = useState<string | null>(null);
 
-  // Android 硬件返回：子流程（选桌 / 外带快单）里先退回点单首屏，而不是直接离开底栏 Tab
+  // 子流程（选桌 / 外带快单 / 扫码 / 顾客点单）都是整屏界面：Tab 页里隐藏悬浮底栏，
+  // 否则选桌弹层底部的「刷新桌态 / 开台并点单」动作行会落进底栏背后、紧贴屏幕底部。
+  // 栈路由 `/ordering`（工作台入口）本身没有底栏，不需要也不该去动底栏状态。
+  useHideTabBar(embedded && stage.kind !== "idle");
+
+  // Android 硬件返回：子流程里先退回点单首屏，而不是直接离开底栏 Tab
   useFocusEffect(
     useCallback(() => {
-      if (stage.kind !== "dineIn" && stage.kind !== "takeout") return undefined;
+      const inSubStage =
+        stage.kind === "dineIn" ||
+        stage.kind === "takeout" ||
+        (embedded && stage.kind === "ordering");
+      if (!inSubStage) return undefined;
       const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
         setStage({ kind: "idle" });
         return true;
       });
       return () => subscription.remove();
-    }, [stage.kind]),
+    }, [embedded, stage.kind]),
   );
 
   const openScanner = useCallback(() => {
@@ -198,10 +208,18 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
               : "顾客视角 · 由门店点单页承载"
           }
           right={
-            <Button variant="outline" size="sm" onPress={openScanner}>
-              <Icon as={ScanLine} size={16} className="text-foreground" />
-              <Text>重新扫码</Text>
-            </Button>
+            <View className="flex-row items-center gap-2">
+              {/* Tab 页里底栏在子流程中被隐藏：WebView 态必须留一个明确的「返回」出口 */}
+              {embedded ? (
+                <Button variant="outline" size="sm" onPress={() => setStage({ kind: "idle" })}>
+                  <Text>返回</Text>
+                </Button>
+              ) : null}
+              <Button variant="outline" size="sm" onPress={openScanner}>
+                <Icon as={ScanLine} size={16} className="text-foreground" />
+                <Text>重新扫码</Text>
+              </Button>
+            </View>
           }
         />
         <OrderingWebView url={stage.url} onRescan={openScanner} />

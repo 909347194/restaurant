@@ -145,7 +145,9 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
       <View
         className="bg-card rounded-t-3xl px-5 pt-5"
         style={[
-          { paddingBottom: Math.max(insets.bottom, 12) + 8, maxHeight: "86%" },
+          // 底部动作行（刷新桌态 / 开台并点单）离屏幕底边留够呼吸位：安全区（≥16）+ 12；
+          // Tab 页里进入选桌时底栏会被隐藏（见 tab-bar-visibility.ts），这里按自身安全区贴底即可
+          { paddingBottom: Math.max(insets.bottom, 16) + 12, maxHeight: "86%" },
           sheetFrameStyle(isWide, insets.bottom),
         ]}
       >

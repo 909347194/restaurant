@@ -19,6 +19,7 @@ import { TAB_COLORS } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { TAB_SPECS, visibleTabs, type TabIconKey } from "@/src/core/navigation/tabs";
+import { isTabBarHidden, useTabBarVisibility } from "@/src/core/navigation/tab-bar-visibility";
 import { unreadBadgeText } from "@/src/modules/chat/lib/format";
 import { useChatUnread } from "@/src/modules/chat/hooks";
 
@@ -58,7 +59,11 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
   const user = useSessionStore((s) => s.user);
   // 首页 = 对讲/群聊：离开它期间别人发的消息，以未读数角标提示（停在群聊页时即时标已读）
   const chatUnread = useChatUnread();
+  // 子流程（点单选桌 / 外带快单 / 扫码 / 顾客点单）与贴底弹层要把底栏让出来，否则动作行被浮层压住
+  const tabBarHidden = useTabBarVisibility(isTabBarHidden);
   const activeRoute = state.routes[state.index]?.name;
+
+  if (tabBarHidden) return null;
 
   return (
     <View
