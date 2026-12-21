@@ -6,6 +6,10 @@
  * - mobile-app：员工 App 令牌 src=mobile-app
  * - system：系统自动写入（打印派发/ACK/超时、无员工上下文的内部流转）
  * - unknown：仅用于迁移前的历史数据 / 未显式写来源的兜底（正常不应新增）
+ *
+ * 命名约定：本枚举与 `WriteSource` / `writeSource` 只用于「写入来源端」审计；
+ * `orders.source`（`OrderSource` = STAFF / CUSTOMER_QR / CUSTOMER_MINI）是「订单业务来源」，
+ * 两者语义不同、报表层严禁混用或互相分组。
  */
 export const WRITE_SOURCE = Object.freeze({
   WEB: "web",

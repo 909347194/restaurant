@@ -61,11 +61,11 @@ export function sessionStatusLabel(status: ConsumerSession["status"]): string {
   return (CONSUMER_SESSION_STATUS_LABELS as Record<string, string>)[status] ?? status;
 }
 
-/** 生成客户端幂等 opId（每次用户操作生成一次，重试复用） */
+/** 生成客户端幂等 opId（每次用户操作生成一次，重试复用）；带 consumer: 命名空间避免与其他端撞键 */
 export function newOpId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c?.randomUUID) return c.randomUUID();
-  return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  if (c?.randomUUID) return `consumer:${c.randomUUID()}`;
+  return `consumer:op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /** 菜单项起售展示价：基础价 + 最低规格差价（规格同价或单选按最低价提示，实际以服务端为准） */

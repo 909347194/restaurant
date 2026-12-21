@@ -265,10 +265,13 @@ describe("购物车摘要与可提交判断", () => {
     expect(canSubmitCart(cart({ itemCount: 2, hasUnavailable: true, items: [cartItem({ quantity: 2 })] }))).toBe(false);
   });
 
-  it("客户端幂等 opId 非空且每次不同", () => {
+  it("客户端幂等 opId 带 consumer: 命名空间、非空且每次不同", () => {
     const a = newOpId();
     const b = newOpId();
     expect(a.length).toBeGreaterThanOrEqual(8);
+    expect(a.length).toBeLessThanOrEqual(64);
+    expect(a.startsWith("consumer:")).toBe(true);
+    expect(b.startsWith("consumer:")).toBe(true);
     expect(a).not.toBe(b);
   });
 });

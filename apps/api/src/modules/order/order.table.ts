@@ -32,7 +32,7 @@ export const orders = pgTable(
     totalAmount: numeric("total_amount", { precision: 10, scale: 2 }).notNull(),
     /** 下单员工；顾客扫码/小程序自助下单为 null（迁移 0026） */
     createdBy: uuid("created_by").references(() => employees.id),
-    /** 订单来源：STAFF / CUSTOMER_QR / CUSTOMER_MINI（迁移 0026） */
+    /** 订单业务来源：STAFF / CUSTOMER_QR / CUSTOMER_MINI（迁移 0026）；不是写入来源端 WRITE_SOURCE */
     source: varchar("source", { length: 16 }).notNull().default("STAFF"),
     /** 顾客匿名标识（仅顾客单有值，无个人身份含义） */
     guestId: uuid("guest_id"),

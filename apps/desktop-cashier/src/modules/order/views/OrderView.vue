@@ -278,10 +278,11 @@ const submitting = ref(false);
 let submitIntent: { sig: string; key: string } | null = null;
 function resolveRequestKey(sig: string): string {
   if (!submitIntent || submitIntent.sig !== sig) {
-    const key =
+    const raw =
       typeof crypto !== "undefined" && "randomUUID" in crypto
         ? crypto.randomUUID()
-        : `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const key = `pos:${raw}`;
     submitIntent = { sig, key };
   }
   return submitIntent.key;

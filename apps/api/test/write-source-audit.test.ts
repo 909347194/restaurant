@@ -435,6 +435,14 @@ describe("POST /orders 幂等键（clientRequestId）", () => {
     expect(second.body.data.id).toBe(orderId);
     expect(second.body.data.orderNo).toBe(first.body.data.orderNo);
 
+    // 契约边界：同 key 但不同 payload 也静默返回原单（靠客户端同意图同 key、换意图换 key）
+    const sameKeyDifferentPayload = await request(app)
+      .post("/api/v1/orders")
+      .set(auth(managerDesktopToken))
+      .send({ ...body, remark: "不同载荷但仍复用旧键", clientRequestId: "audit-idem-key-1" });
+    expect(sameKeyDifferentPayload.status).toBe(201);
+    expect(sameKeyDifferentPayload.body.data.id).toBe(orderId);
+
     const otherKey = await request(app)
       .post("/api/v1/orders")
       .set(auth(managerDesktopToken))
@@ -465,5 +473,32 @@ describe("POST /orders 幂等键（clientRequestId）", () => {
         clientRequestId: "x".repeat(65),
       });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("来源端审计巡检守卫", () => {
+  it("关键写流程结束后：近 24 小时各来源审计表无 source=unknown", async () => {
+    const res = await pool.query(`
+      WITH recent_audit_rows AS (
+        SELECT 'operation_logs'::text AS table_name, source, created_at AS occurred_at FROM operation_logs
+        UNION ALL
+        SELECT 'settlement_events', source, created_at FROM settlement_events
+        UNION ALL
+        SELECT 'print_task_events', source, created_at FROM print_task_events
+        UNION ALL
+        SELECT 'inventory_movements', source, created_at FROM inventory_movements
+        UNION ALL
+        SELECT 'purchase_orders', source, created_at FROM purchase_orders
+        UNION ALL
+        SELECT 'purchase_orders.approved_source', approved_source, COALESCE(approved_at, updated_at)
+        FROM purchase_orders WHERE approved_source IS NOT NULL
+      )
+      SELECT table_name, count(*)::int AS unknown_rows
+      FROM recent_audit_rows
+      WHERE source = 'unknown' AND occurred_at >= now() - interval '24 hours'
+      GROUP BY table_name
+      ORDER BY table_name
+    `);
+    expect(res.rows, `发现未标注写入来源端的审计行: ${JSON.stringify(res.rows)}`).toEqual([]);
   });
 });

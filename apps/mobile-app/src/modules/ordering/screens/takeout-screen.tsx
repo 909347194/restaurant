@@ -148,7 +148,7 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
       if (!submitIntentRef.current || submitIntentRef.current.sig !== sig) {
         submitIntentRef.current = {
           sig,
-          key: `tk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+          key: `takeout:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
         };
       }
       return posApi.createOrder({ ...input, clientRequestId: submitIntentRef.current.key });

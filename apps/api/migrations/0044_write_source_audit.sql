@@ -1,3 +1,6 @@
+-- 上线预检：本迁移会重建 refresh_tokens_client_check（允许 web/desktop-cashier/mobile-app）。
+-- 执行前请先跑 scripts/ops/preflight-refresh-client.sql，确认无非法 client 值，否则迁移失败。
+
 -- 多端写入口的「来源端」审计（多端写入不可怕，不可排查才可怕）：
 -- 每条关键写留痕除操作人/时间/事由/前后值外，再记录「请求来自哪一端」。
 -- 来源端由服务端从访问令牌来源（jwt src：desktop-workbench / mobile-app，缺省 web）或
