@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Armchair, Users, X } from "lucide-react-native";
@@ -10,9 +10,12 @@ import type { DiningTable, TableSession, TableSessionEntryTicket } from "@restau
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { useSessionStore } from "@/src/core/auth/session.store";
+import { canUsePos } from "@/src/core/permissions/access";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { posApi, posKeys } from "@/src/modules/pos/api";
+import { TableOpenFields } from "@/src/modules/pos/components/table-open-fields";
 import { readableError } from "@/src/modules/pos/lib/format";
 
 export interface DineInSheetProps {
@@ -55,17 +58,28 @@ const STATE_DOT: Record<TableState, string> = {
  *
  * 三种桌态的处理（与设计文档 §3.4 一致）：
  * - 用餐中（OPEN 会话）：直接换票进入本桌，代客点单就是加菜（同一会话新一轮订单，出「加菜」标记）；
- * - 空闲：先开台（默认 2 人，可改）再换票——不额外要求服务员先去收银台开台；
- * - 待清台（SETTLED，顾客结完账还没走又要加菜）：先重新开台（`POST /table-sessions/:id/reopen`，
- *   SETTLED → OPEN，同会话续点）再换票，加完菜按正常流程重新收款 + 结账。已清台（CLOSED）桌不出现。
+ * - 空闲：先开台（默认 2 人，可改，可填开台备注）再换票——开台表单与「门店」Tab 桌卡开台
+ *   共用同一个组件（TableOpenFields），人数档位 / 备注口径一致；
+ * - 待清台（SETTLED，顾客结完账还没走又要加菜）：**先确认**，再重新开台（`POST /table-sessions/:id/reopen`，
+ *   SETTLED → OPEN，同会话续点）并换票，加完菜按正常流程重新收款 + 结账。已清台（CLOSED）桌不出现。
+ * 权限：开台、重新开台、换票（entry-ticket）都要求前厅 `pos:floor:write`——无权限账号看不到开台表单、
+ * 主按钮不可用，只提示「请让有前厅权限的同事开台」（设计 §3.4-2 / 验收清单）。
  * 停用桌不展示：停用桌本就不该有生意。
  */
 export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   const insets = useSafeAreaInsets();
   const { isWide } = useResponsive();
+  const user = useSessionStore((state) => state.user);
+  /** 前厅写权限：开台 / 重新开台 / 换票都要它；没有就只给提示，不摆开台表单 */
+  const canFloor = canUsePos(user, "floor");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [partySize, setPartySize] = useState(2);
+  const [remark, setRemark] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** 待清台桌点主按钮：先出确认条（重新开台会把已结账会话重新激活，有账务影响，与门店现场口径一致） */
+  const [confirmReopen, setConfirmReopen] = useState(false);
+  /** 同步在途标记：防连点（连点两次会重复 createSession → 第二次 409） */
+  const pendingRef = useRef(false);
 
   // 桌态静默自动更新：每 10 秒在后台刷一次（弹层卸载即停，App 退后台时 react-query 自动暂停），
   // 不摆「刷新」按钮让服务员分心——看到的就是当下桌态，选桌期间桌被开台/结账也会自己跟上
@@ -117,7 +131,11 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
       }
       let sessionId = row.session?.id;
       if (row.state === "IDLE" || !sessionId) {
-        const created = await posApi.createSession({ tableId: row.table.id, partySize });
+        const created = await posApi.createSession({
+          tableId: row.table.id,
+          partySize,
+          remark: remark.trim() || undefined,
+        });
         sessionId = created.id;
       }
       return posApi.entryTicket(sessionId);
@@ -147,9 +165,20 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   };
 
   const submit = () => {
-    if (!selected) return;
+    if (!selected || pendingRef.current || !canFloor) return;
+    if (selected.state === "TO_CLEAR" && !confirmReopen) {
+      setError(null);
+      setConfirmReopen(true);
+      return;
+    }
     setError(null);
-    startMutation.mutate(selected);
+    setConfirmReopen(false);
+    pendingRef.current = true;
+    startMutation.mutate(selected, {
+      onSettled: () => {
+        pendingRef.current = false;
+      },
+    });
   };
 
   return (
@@ -205,7 +234,7 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
         ) : (
           <ScrollView
             className="mt-4"
-            style={{ maxHeight: 300 }}
+            style={{ maxHeight: 300, flexShrink: 1 }}
             contentContainerStyle={{ paddingBottom: 4 }}
             showsVerticalScrollIndicator={false}
           >
@@ -222,6 +251,7 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
                     onPress={() => {
                       setSelectedId(row.table.id);
                       setError(null);
+                      setConfirmReopen(false);
                     }}
                     className={`flex-row items-center gap-3 rounded-2xl border p-3.5 active:opacity-85 ${
                       active ? "border-primary bg-primary/10" : STATE_CARD[row.state]
@@ -261,32 +291,44 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
           </ScrollView>
         )}
 
-        {/* 空闲桌要同时开台：人数只在「待开台」时才有意义 */}
-        {selected?.state === "IDLE" ? (
+        {/* 空闲桌要同时开台：开台表单（人数 + 备注）与「门店」Tab 桌卡开台共用同一组件 */}
+        {selected?.state === "IDLE" && canFloor ? (
           <View className="border-border/70 bg-background mt-3 rounded-2xl border px-4 py-3">
-            <Text className="text-foreground text-[13px] font-semibold">开台人数</Text>
-            <View className="mt-2 flex-row flex-wrap gap-2">
-              {[1, 2, 3, 4, 5, 6, 8, 10].map((size) => (
-                <Pressable
-                  key={size}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${size} 人`}
-                  accessibilityState={{ selected: partySize === size }}
-                  disabled={pending}
-                  onPress={() => setPartySize(size)}
-                  className={`h-9 min-w-[44px] items-center justify-center rounded-full px-3 active:opacity-85 ${
-                    partySize === size ? "bg-primary" : "bg-muted"
-                  }`}
-                >
-                  <Text
-                    className={`text-[13px] font-semibold ${
-                      partySize === size ? "text-primary-foreground" : "text-foreground"
-                    }`}
-                  >
-                    {size}
-                  </Text>
-                </Pressable>
-              ))}
+            <TableOpenFields
+              partySize={partySize}
+              onPartySizeChange={(size) => {
+                setPartySize(size);
+                setError(null);
+              }}
+              remark={remark}
+              onRemarkChange={(text) => {
+                setRemark(text);
+                setError(null);
+              }}
+              capacity={selected.table.capacity}
+              disabled={pending}
+            />
+          </View>
+        ) : null}
+
+        {/* 待清台桌重新开台前的确认（与门店现场桌卡的「确认重新开台」同一口径） */}
+        {selected?.state === "TO_CLEAR" && confirmReopen && canFloor ? (
+          <View className="bg-muted mt-3 rounded-2xl p-3">
+            <Text className="text-foreground text-[13px] leading-5">
+              这桌已结账待清台。重新开台后可继续加菜，加完需重新收款并结账。
+            </Text>
+            <View className="mt-3 flex-row gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                disabled={pending}
+                onPress={() => setConfirmReopen(false)}
+              >
+                <Text>取消</Text>
+              </Button>
+              <Button className="flex-1" disabled={pending} onPress={submit}>
+                <Text>{pending ? "正在进入…" : "确认重新开台"}</Text>
+              </Button>
             </View>
           </View>
         ) : null}
@@ -294,22 +336,28 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
         {error ? <InlineError message={error} /> : null}
 
         {/* 底部只留一个主按钮：桌态已在后台静默刷新（见上面的 refetchInterval），不再摆「刷新」按钮。
-            待清台（已结账未清台）也能直接走「重新开台并加菜」，不用服务员先跑去门店页清台 */}
-        <View className="mt-4 flex-row items-center gap-3">
-          <Button className="flex-1" onPress={submit} disabled={!selected || pending}>
-            <Text>
-              {pending
-                ? "正在进入…"
-                : selected?.state === "IDLE"
-                  ? `开台 ${partySize} 人并点单`
-                  : selected?.state === "OPEN"
-                    ? "进入本桌加菜"
-                    : selected?.state === "TO_CLEAR"
-                      ? "重新开台并加菜"
-                      : "开始代客点单"}
-            </Text>
-          </Button>
-        </View>
+            待清台桌先出确认条、由确认条里的「确认重新开台」走 submit；无前厅权限时不摆按钮只给提示 */}
+        {!canFloor ? (
+          <Text className="text-muted-foreground mt-4 text-center text-[12px] leading-5">
+            当前账号没有前厅点单权限，请让有前厅权限的同事开台 / 代客点单。
+          </Text>
+        ) : selected?.state === "TO_CLEAR" && confirmReopen ? null : (
+          <View className="mt-4 flex-row items-center gap-3">
+            <Button className="flex-1" onPress={submit} disabled={!selected || pending}>
+              <Text>
+                {pending
+                  ? "正在进入…"
+                  : selected?.state === "IDLE"
+                    ? `开台 ${partySize} 人并点单`
+                    : selected?.state === "OPEN"
+                      ? "进入本桌加菜"
+                      : selected?.state === "TO_CLEAR"
+                        ? "重新开台并加菜"
+                        : "开始代客点单"}
+              </Text>
+            </Button>
+          </View>
+        )}
       </View>
     </View>
   );

@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Clock, ReceiptText, RefreshCw, Users, X } from "lucide-react-native";
+import { CircleAlert, Clock, ReceiptText, RefreshCw, X } from "lucide-react-native";
 import type { Order, TableSession } from "@restaurant/shared";
 import {
   ORDER_DINE_TYPE_LABELS,
   ORDER_SOURCE_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
-  TABLE_SESSION_QUICK_PARTY_SIZES,
 } from "@restaurant/shared";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -16,7 +15,6 @@ import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
@@ -26,6 +24,7 @@ import { formatMoney } from "@/src/shared/format/money";
 import { posApi, posKeys } from "../api";
 import { formatClock, formatDuration, readableError, shortOrderNo } from "../lib/format";
 import { PayOrderSheet } from "./pay-order-sheet";
+import { TableOpenFields } from "./table-open-fields";
 
 export interface SelectedTable {
   id: string;
@@ -330,13 +329,6 @@ export function TableDetailSheet({
     [refreshAfterWrite],
   );
 
-  const partyOptions = useMemo(() => {
-    const options: number[] = [...TABLE_SESSION_QUICK_PARTY_SIZES];
-    if (table && table.capacity > 12 && !options.includes(table.capacity))
-      options.push(table.capacity);
-    return options;
-  }, [table]);
-
   const handleClose = useCallback(() => {
     if (busy) return;
     onClose();
@@ -554,52 +546,20 @@ export function TableDetailSheet({
 
             {!sessionId ? (
               <View>
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-foreground text-[13px] font-semibold">就餐人数</Text>
-                  <View className="flex-row items-center gap-1">
-                    <Icon as={Users} size={13} className="text-muted-foreground" />
-                    <Text className="text-muted-foreground text-[11px]">
-                      已选 {partySize} 人 · {table.capacity} 座
-                    </Text>
-                  </View>
-                </View>
-                <View className="mt-2 flex-row flex-wrap gap-2">
-                  {partyOptions.map((count) => {
-                    const selected = count === partySize;
-                    return (
-                      <Pressable
-                        key={count}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${count} 人`}
-                        accessibilityState={{ selected }}
-                        disabled={!canFloor || busy}
-                        onPress={() => {
-                          setPartySize(count);
-                          setActionError(null);
-                        }}
-                        className={`h-10 w-10 items-center justify-center rounded-xl active:opacity-80 ${
-                          selected ? "bg-primary" : "bg-muted"
-                        }`}
-                      >
-                        <Text
-                          className={`text-[14px] font-semibold ${
-                            selected ? "text-primary-foreground" : "text-foreground"
-                          }`}
-                        >
-                          {count}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <Input
-                  className="mt-2.5"
-                  placeholder="备注（选填，如：靠窗、有小孩）"
-                  value={remark}
-                  onChangeText={setRemark}
-                  maxLength={200}
-                  editable={canFloor && !busy}
-                  accessibilityLabel="开台备注"
+                {/* 开台表单：人数档位（shared 1–12 + 桌容量）+ 备注，与「点单」Tab 选桌开台共用同一组件 */}
+                <TableOpenFields
+                  partySize={partySize}
+                  onPartySizeChange={(size) => {
+                    setPartySize(size);
+                    setActionError(null);
+                  }}
+                  remark={remark}
+                  onRemarkChange={(text) => {
+                    setRemark(text);
+                    setActionError(null);
+                  }}
+                  capacity={table.capacity}
+                  disabled={!canFloor || busy}
                 />
                 <Button
                   size="lg"
