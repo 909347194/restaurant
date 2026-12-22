@@ -734,6 +734,35 @@ image {
   border-bottom: 0.22em solid currentColor;
   transform: rotate(42deg);
 }
+.glyph-image::before {
+  inset: 0.1em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.16em;
+}
+.glyph-image::after {
+  top: 0.26em;
+  right: 0.28em;
+  width: 0.16em;
+  height: 0.16em;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+.glyph-service::before {
+  top: 0.1em;
+  left: 0.08em;
+  width: 0.84em;
+  height: 0.62em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.26em;
+}
+.glyph-service::after {
+  top: 0.6em;
+  left: 0.2em;
+  width: 0;
+  height: 0;
+  border-left: 0.16em solid currentColor;
+  border-bottom: 0.24em solid transparent;
+}
 .glyph-bag::before {
   left: 0.16em;
   bottom: 0.08em;

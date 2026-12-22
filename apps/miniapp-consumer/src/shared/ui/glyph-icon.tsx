@@ -7,7 +7,9 @@ export type GlyphIconName =
   | "close"
   | "chevron-right"
   | "chevron-left"
-  | "refresh";
+  | "refresh"
+  | "service"
+  | "image";
 
 /** 小程序统一线性图标：纯 CSS 绘制，尺寸跟随字号（1em），颜色继承 currentColor。 */
 export function GlyphIcon({

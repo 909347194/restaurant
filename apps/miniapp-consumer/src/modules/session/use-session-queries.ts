@@ -11,7 +11,10 @@ import {
   isSessionOrderable,
 } from "@restaurant/consumer-core";
 
-import { useSessionRealtime } from "@/modules/session/use-session-realtime";
+import {
+  useSessionRealtime,
+  type SessionRealtimeEvent,
+} from "@/modules/session/use-session-realtime";
 
 import { consumerApi } from "@/shared/api";
 
@@ -66,7 +69,12 @@ export function useGuestSession(sessionId: string): GuestSessionState {
  * 直接复用 consumer-core 的 query key、queryFn、staleTime 与轮询节奏（CONSUMER_QUERY_TIMING），
  * 与 H5 的 useSession 共用同一套口径，不在页面里另写数字。
  */
-export function useSessionQueries(sessionId: string) {
+export interface SessionQueriesOptions {
+  /** 聊天页订阅：chat 事件（新消息/关闭）与实时重连（connected） */
+  onRealtimeEvent?: (event: SessionRealtimeEvent) => void;
+}
+
+export function useSessionQueries(sessionId: string, hookOptions?: SessionQueriesOptions) {
   const { credential, token, hydrated } = useGuestSession(sessionId);
   const enabled = Boolean(sessionId && token);
 
@@ -78,7 +86,12 @@ export function useSessionQueries(sessionId: string) {
   const sessionQuery = useQuery({ ...options.session, enabled });
   const menuQuery = useQuery({ ...options.menu, enabled });
   const cartQuery = useQuery({ ...options.cart, enabled });
-  const realtimeStatus = useSessionRealtime(sessionId, token, credential?.guestId ?? null);
+  const realtimeStatus = useSessionRealtime(
+    sessionId,
+    token,
+    credential?.guestId ?? null,
+    hookOptions?.onRealtimeEvent,
+  );
 
   const session = sessionQuery.data ?? null;
   const orderable = session ? isSessionOrderable(session) : false;

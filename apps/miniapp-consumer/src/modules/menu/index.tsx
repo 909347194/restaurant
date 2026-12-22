@@ -33,6 +33,8 @@ import { EmptyView, ErrorView, LoadingView } from "@/shared/ui/states";
 import { MenuItemCard } from "./components/menu-item-card";
 import { OptionSheet, type OptionSheetAddPayload } from "./components/option-sheet";
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
+import { ServiceButton } from "@/modules/session/components/service-button";
+import { ServiceSheet } from "@/modules/session/components/service-sheet";
 
 const ANNOUNCEMENT_STORAGE_PREFIX = "consumer_miniapp:announcement:";
 const QUICK_PARTY_SIZES = [1, 2, 3, 4, 5, 6, 8, 10, 12];
@@ -54,8 +56,7 @@ export default function MenuPage() {
   const [announcementDismissed, setAnnouncementDismissed] = useState(() =>
     Boolean(storageAdapter.getItem(`${ANNOUNCEMENT_STORAGE_PREFIX}${sessionId}`)),
   );
-  const [callingStaff, setCallingStaff] = useState(false);
-  const callingStaffRef = useRef(false);
+  const [serviceOpen, setServiceOpen] = useState(false);
   const [partyEditOpen, setPartyEditOpen] = useState(false);
   const [partyDraft, setPartyDraft] = useState(2);
   const [partyCustom, setPartyCustom] = useState("");
@@ -295,22 +296,6 @@ export default function MenuPage() {
     }
   }
 
-  async function callStaff(): Promise<void> {
-    if (callingStaffRef.current || !token || !sessionId) return;
-    callingStaffRef.current = true;
-    setCallingStaff(true);
-    try {
-      const result = await consumerApi.callStaff(token, {});
-      toast(result.deduped ? "已提醒过服务员，请稍候" : "已通知服务员，请稍候", "success");
-      track("call_staff", { deduped: result.deduped }, token);
-    } catch (error) {
-      toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
-    } finally {
-      callingStaffRef.current = false;
-      setCallingStaff(false);
-    }
-  }
-
   function openPartyEdit(): void {
     if (!session || session.status !== "OPEN") return;
     setPartyDraft(session.partySize);
@@ -446,6 +431,7 @@ export default function MenuPage() {
 
   if (!menu) return null;
 
+  const serviceVisible = session.status === "OPEN" || session.status === "SETTLED";
   const latestOrder = session.orders.length
     ? session.orders[session.orders.length - 1]
     : undefined;
@@ -474,13 +460,20 @@ export default function MenuPage() {
                 </View>
               ) : null}
             </View>
+            {serviceVisible ? (
+              <ServiceButton
+                sessionId={sessionId}
+                token={token}
+                onClick={() => setServiceOpen(true)}
+              />
+            ) : null}
             <View className="c-icon-btn c-press c-hit h-8 w-8" onClick={refreshAll}>
               <GlyphIcon name="refresh" className="text-[28rpx]" />
             </View>
           </View>
         </View>
-        <View className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--c-border)] pt-2.5">
-          <View className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[24rpx] text-[var(--c-muted)]">
+        <View className="mt-2.5 flex items-center gap-2 border-t border-[var(--c-border)] pt-2.5">
+          <View className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[24rpx] text-[var(--c-muted)]">
             <Text className="c-serif shrink-0 rounded-[10rpx] border border-[var(--c-primary)] px-2 py-0.5 text-[24rpx] font-semibold leading-snug text-[var(--c-primary)]">
               {session.tableName}
             </Text>
@@ -504,17 +497,6 @@ export default function MenuPage() {
               <Text>同桌实时同步</Text>
             </View>
           </View>
-          <Button
-            variant="outline"
-            size="sm"
-            className="c-press h-8 min-h-0 shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-0 text-[23rpx] font-medium text-[var(--c-primary)] shadow-none"
-            disabled={callingStaff}
-            onClick={() => {
-              if (!callingStaff) void callStaff();
-            }}
-          >
-            {callingStaff ? "呼叫中" : "呼叫"}
-          </Button>
         </View>
       </View>
 
@@ -524,17 +506,16 @@ export default function MenuPage() {
             <Text className="block text-[25rpx] leading-relaxed">
               当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜或帮助可呼叫服务员。
             </Text>
-            <Button
-              variant="outline"
-              size="sm"
-              className="c-press mt-2 h-auto rounded-[18rpx] border border-[var(--c-primary)] bg-transparent px-3 py-1.5 text-[23rpx] font-semibold text-[var(--c-primary)] shadow-none"
-              disabled={callingStaff}
-              onClick={() => {
-                if (!callingStaff) void callStaff();
-              }}
-            >
-              {callingStaff ? "呼叫中…" : "呼叫服务员"}
-            </Button>
+            {serviceVisible ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="c-press mt-2 h-auto rounded-[18rpx] border border-[var(--c-primary)] bg-transparent px-3 py-1.5 text-[23rpx] font-semibold text-[var(--c-primary)] shadow-none"
+                onClick={() => setServiceOpen(true)}
+              >
+                呼叫服务员 / 联系门店
+              </Button>
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -836,6 +817,18 @@ export default function MenuPage() {
           </View>
         </View>
       </Sheet>
+
+      {serviceVisible ? (
+        <ServiceSheet
+          open={serviceOpen}
+          sessionId={sessionId}
+          token={token}
+          storeName={session.store.name}
+          tableName={session.tableName}
+          partySize={session.partySize}
+          onClose={() => setServiceOpen(false)}
+        />
+      ) : null}
 
       <OptionSheet
         open={!!sheetItem}

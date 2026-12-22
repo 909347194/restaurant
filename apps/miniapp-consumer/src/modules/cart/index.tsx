@@ -34,6 +34,8 @@ import { PageRoot } from "@/shared/ui/page-root";
 import { ErrorView, LoadingView } from "@/shared/ui/states";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
+import { ServiceButton } from "@/modules/session/components/service-button";
+import { ServiceSheet } from "@/modules/session/components/service-sheet";
 
 export default function CartPage() {
   const { params } = useRouter();
@@ -42,6 +44,7 @@ export default function CartPage() {
   const { token, hydrated, sessionQuery, cartQuery, session, orderable } =
     useSessionQueries(sessionId);
 
+  const [serviceOpen, setServiceOpen] = useState(false);
   const [orderRemark, setOrderRemark] = useState("");
   const [busyItemIds, setBusyItemIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -298,6 +301,8 @@ export default function CartPage() {
     );
   }
 
+  const serviceVisible =
+    !!session && (session.status === "OPEN" || session.status === "SETTLED") && !!token;
   const canSubmit = cart ? canSubmitCart(cart) : false;
   const showSubmitDisabled = submitting || !canSubmit || !canOrder;
 
@@ -317,9 +322,17 @@ export default function CartPage() {
         ) : null}
         <View className="flex items-center gap-2.5 border-y border-[var(--c-border)] py-2.5">
           <View className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--c-accent)]" />
-          <Text className="text-[23rpx] leading-relaxed tracking-[0.02em] text-[var(--c-muted)]">
+          <Text className="min-w-0 flex-1 text-[23rpx] leading-relaxed tracking-[0.02em] text-[var(--c-muted)]">
             同桌共享购物车，伙伴加入或修改会实时同步
           </Text>
+          {/* 服务入口放在顶部信息区右侧：不占底部提交栏、不加悬浮球 */}
+          {serviceVisible ? (
+            <ServiceButton
+              sessionId={sessionId}
+              token={token}
+              onClick={() => setServiceOpen(true)}
+            />
+          ) : null}
         </View>
 
         {unavailableItems.length > 0 ? (
@@ -642,6 +655,18 @@ export default function CartPage() {
           </View>
         </View>
       </Sheet>
+
+      {serviceVisible ? (
+        <ServiceSheet
+          open={serviceOpen}
+          sessionId={sessionId}
+          token={token}
+          storeName={session?.store.name}
+          tableName={session?.tableName}
+          partySize={session?.partySize}
+          onClose={() => setServiceOpen(false)}
+        />
+      ) : null}
 
       <Sheet
         open={clearConfirmOpen}

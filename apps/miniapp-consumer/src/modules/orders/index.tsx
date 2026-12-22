@@ -5,7 +5,6 @@ import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@taroj
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
-  consumerErrorMessage,
   consumerQueryKeys,
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
@@ -24,12 +23,12 @@ import type {
   PaymentMethod,
 } from "@restaurant/shared";
 
-import { consumerApi, track } from "@/shared/api";
-import { toast } from "@/shared/lib/toast";
 import { PageRoot } from "@/shared/ui/page-root";
 import { ErrorView, LoadingView } from "@/shared/ui/states";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
+import { ServiceButton } from "@/modules/session/components/service-button";
+import { ServiceSheet } from "@/modules/session/components/service-sheet";
 
 const STATUS_CLASS: Record<string, string> = {
   CREATED: "c-status-created",
@@ -61,8 +60,7 @@ export default function OrdersPage() {
 
   const { hydrated, token, sessionQuery, session, orderable } = useSessionQueries(sessionId);
   const [refreshing, setRefreshing] = useState(false);
-  const [callingStaff, setCallingStaff] = useState(false);
-  const callingStaffRef = useRef(false);
+  const [serviceOpen, setServiceOpen] = useState(false);
   const submittedHandledRef = useRef(false);
 
   useInvalidateOnShow(sessionId, true);
@@ -92,22 +90,6 @@ export default function OrdersPage() {
       await sessionQuery.refetch();
     } finally {
       setRefreshing(false);
-    }
-  }
-
-  async function callStaff(): Promise<void> {
-    if (callingStaffRef.current || !token || !sessionId) return;
-    callingStaffRef.current = true;
-    setCallingStaff(true);
-    try {
-      const result = await consumerApi.callStaff(token, {});
-      toast(result.deduped ? "已提醒过服务员，请稍候" : "已通知服务员，请稍候", "success");
-      track("call_staff", { deduped: result.deduped }, token);
-    } catch (error) {
-      toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
-    } finally {
-      callingStaffRef.current = false;
-      setCallingStaff(false);
     }
   }
 
@@ -180,6 +162,8 @@ export default function OrdersPage() {
   const payNotice =
     session.totals.unpaidAmount > 0 ? orderTimingNotice(session.settings.orderTiming) : null;
 
+  const serviceVisible = !!token && (session.status === "OPEN" || session.status === "SETTLED");
+
   return (
     <PageRoot theme={session.store} className="pb-32">
       <View className="px-4 pt-4">
@@ -193,10 +177,19 @@ export default function OrdersPage() {
               <Text className="c-eyebrow" style={{ color: "rgba(251, 246, 236, 0.58)" }}>
                 Table Bill
               </Text>
-              <View className="rounded-full border border-[rgba(251,246,236,0.35)] px-2.5 py-0.5">
-                <Text className="text-[22rpx] tracking-[0.04em] text-[var(--c-on-primary)]">
-                  {sessionStatusLabel(session.status)}
-                </Text>
+              <View className="flex shrink-0 items-center gap-2">
+                {serviceVisible ? (
+                  <ServiceButton
+                    sessionId={sessionId}
+                    token={token}
+                    onClick={() => setServiceOpen(true)}
+                  />
+                ) : null}
+                <View className="rounded-full border border-[rgba(251,246,236,0.35)] px-2.5 py-0.5">
+                  <Text className="text-[22rpx] tracking-[0.04em] text-[var(--c-on-primary)]">
+                    {sessionStatusLabel(session.status)}
+                  </Text>
+                </View>
               </View>
             </View>
             <Text className="mt-3 block text-[24rpx] tracking-[0.04em] text-[var(--c-on-primary)] opacity-70">
@@ -426,22 +419,9 @@ export default function OrdersPage() {
         </View>
       </View>
 
-      {/* 底部操作 */}
+      {/* 底部操作：呼叫服务员统一收进顶部「服务」入口，底栏只保留主操作 */}
       <View className="c-bottom-bar c-safe-bottom fixed inset-x-0 bottom-0 z-30 px-4 pt-3">
-        <View className="flex gap-2.5">
-          <View
-            className={`c-press flex shrink-0 items-center justify-center rounded-[24rpx] border border-[var(--c-primary)] px-4 ${
-              callingStaff ? "opacity-45" : ""
-            }`}
-            style={{ height: "100rpx" }}
-            onClick={() => {
-              if (!callingStaff) void callStaff();
-            }}
-          >
-            <Text className="text-[25rpx] font-semibold text-[var(--c-primary)]">
-              {callingStaff ? "呼叫中…" : "呼叫服务员"}
-            </Text>
-          </View>
+        <View className="flex">
           {orderable ? (
             <View className="c-press c-btn-primary flex-1" onClick={goMenu}>
               <Text>继续加菜</Text>
@@ -465,6 +445,18 @@ export default function OrdersPage() {
           )}
         </View>
       </View>
+
+      {serviceVisible ? (
+        <ServiceSheet
+          open={serviceOpen}
+          sessionId={sessionId}
+          token={token}
+          storeName={session.store.name}
+          tableName={session.tableName}
+          partySize={session.partySize}
+          onClose={() => setServiceOpen(false)}
+        />
+      ) : null}
     </PageRoot>
   );
 }

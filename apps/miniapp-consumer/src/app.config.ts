@@ -13,6 +13,7 @@ export default defineAppConfig({
     "modules/cart/index",
     "modules/orders/index",
     "modules/history/index",
+    "modules/chat/index",
   ],
   window: {
     backgroundTextStyle: "light",
