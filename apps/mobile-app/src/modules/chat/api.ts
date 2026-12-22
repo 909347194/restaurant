@@ -40,6 +40,27 @@ export const chatApi = {
     http.post<StoreChatMessage>("/chat/images", input, { timeoutMs: 30_000 }),
 
   /**
+   * 发图片（流式二进制）：客户端压缩成 JPEG 文件后直接以 image/jpeg 原始请求体上传，
+   * 不再走 Base64 编码；hasOriginal=true 时服务端消息初始 originalStatus=PENDING。
+   */
+  sendImageBinary: (input: {
+    storeId: string;
+    clientMsgId: string;
+    uri: string;
+    width: number;
+    height: number;
+    hasOriginal: boolean;
+  }) =>
+    http.uploadFile<StoreChatMessage>(
+      `/chat/images/binary?storeId=${encodeURIComponent(input.storeId)}` +
+        `&clientMsgId=${encodeURIComponent(input.clientMsgId)}` +
+        `&width=${input.width}&height=${input.height}` +
+        `&hasOriginal=${input.hasOriginal ? "true" : "false"}`,
+      new File(input.uri),
+      "image/jpeg",
+    ),
+
+  /**
    * 补传原图（消息发送成功后在后台调用）：走原生二进制上传，不经过 Base64。
    * 返回更新后的消息（含 originalUrl）；失败不阻塞消息，长按保存自动回退压缩图。
    */

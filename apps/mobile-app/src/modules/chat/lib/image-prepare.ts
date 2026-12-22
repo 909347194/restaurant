@@ -8,6 +8,12 @@ export interface PreparedChatImage {
   height: number;
 }
 
+export interface PreparedChatImageFile {
+  uri: string;
+  width: number;
+  height: number;
+}
+
 export interface PreparedChatOriginal {
   uri: string;
   mimeType: "image/jpeg" | "image/png" | "image/webp";
@@ -38,6 +44,27 @@ function resizeActions(width: number, height: number, maxDimension: number): Act
  * - 最长边压到 1280px，JPEG 0.72 质量；
  * - 仍超过服务端 Base64 上限时自动二次压到 960px / 0.52；
  * - 仍过大则本地拦截，不把失败请求发到服务端。
+ */
+export async function prepareChatImageFileForUpload(
+  uri: string,
+  width: number,
+  height: number,
+): Promise<PreparedChatImageFile> {
+  let result = await manipulateAsync(uri, resizeActions(width, height, 1280), {
+    compress: 0.72,
+    format: SaveFormat.JPEG,
+  });
+  if (result.width * result.height > 1_500_000) {
+    result = await manipulateAsync(uri, resizeActions(width, height, 960), {
+      compress: 0.52,
+      format: SaveFormat.JPEG,
+    });
+  }
+  return { uri: result.uri, width: result.width, height: result.height };
+}
+
+/**
+ * 旧版 Base64 压缩上传（保留给未切换流式二进制接口的调用方/兜底）。
  */
 export async function prepareChatImageForUpload(
   uri: string,
