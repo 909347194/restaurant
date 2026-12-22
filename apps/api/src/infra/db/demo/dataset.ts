@@ -406,6 +406,46 @@ export const DEMO_TABLES: ReadonlyArray<{ name: string; zone: string; capacity: 
   { name: "C02", zone: "露台", capacity: 6 },
 ];
 
+/**
+ * 顾客扫码点单演示配置：三家门店分别启用不同的主题与布局模板，
+ * 用来走查多门店差异化 UI、桌码点单与桌台自助开台。
+ */
+export interface DemoConsumerSettingsSpec {
+  storeIndex: number;
+  themePreset: "CLASSIC" | "TEA" | "COFFEE" | "BISTRO" | "BBQ" | "HOTPOT";
+  templateKey: "QUICK_ORDER" | "GROUP_DINING";
+  heroTitle: string;
+  announcement: string;
+  accentColor: string;
+}
+
+export const DEMO_CONSUMER_SETTINGS: readonly DemoConsumerSettingsSpec[] = [
+  {
+    storeIndex: 0,
+    themePreset: "BBQ",
+    templateKey: "GROUP_DINING",
+    heroTitle: "光谷店 · 围炉烧烤",
+    announcement: "炭火现烤 · 扫桌码加菜不用等",
+    accentColor: "#C2410C",
+  },
+  {
+    storeIndex: 1,
+    themePreset: "HOTPOT",
+    templateKey: "GROUP_DINING",
+    heroTitle: "江汉路 · 热辣火锅",
+    announcement: "鲜切现涮 · 同桌多人一起点单",
+    accentColor: "#B91C1C",
+  },
+  {
+    storeIndex: 2,
+    themePreset: "BISTRO",
+    templateKey: "QUICK_ORDER",
+    heroTitle: "长沙五一 · 小馆",
+    announcement: "扫码点单 · 出餐更快",
+    accentColor: "#0F766E",
+  },
+];
+
 /** 公告：覆盖「全部门店 / 指定门店」两种范围、跨总部与门店两种署名、含一条已撤回样本 */
 export interface DemoAnnouncementSpec {
   title: string;

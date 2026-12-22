@@ -33,6 +33,7 @@ import { employees } from "../../../modules/employee/employee.table.js";
 import { orderItems, orders } from "../../../modules/order/order.table.js";
 import { employeeSchedules } from "../../../modules/schedule/schedule.table.js";
 import { tableSessions } from "../../../modules/session/table-session.table.js";
+import { storeConsumerSettings } from "../../../modules/consumer/consumer.table.js";
 import { orgClosure, orgUnits, stores } from "../../../modules/store/store.table.js";
 import {
   categories,
@@ -45,6 +46,7 @@ import {
   DEMO_ANNOUNCEMENTS,
   DEMO_CATEGORIES,
   DEMO_CHAT,
+  DEMO_CONSUMER_SETTINGS,
   DEMO_EMPLOYEES,
   DEMO_GOODS,
   DEMO_PASSWORD,
@@ -271,6 +273,7 @@ export async function seedDemoData(): Promise<{
   announcements: number;
   chatMessages: number;
   attendance: number;
+  consumerSettings: number;
 }> {
   if (process.env.NODE_ENV === "production") {
     throw new Error("演示数据禁止写入生产库（NODE_ENV=production）");
@@ -321,6 +324,25 @@ export async function seedDemoData(): Promise<{
       longitude: spec.longitude,
       index,
     });
+  }
+
+  // ---------- 顾客扫码点单配置（每店不同主题与布局） ----------
+  let consumerSettingsCount = 0;
+  for (const spec of DEMO_CONSUMER_SETTINGS) {
+    const store = seededStores[spec.storeIndex];
+    if (!store) continue;
+    await db.insert(storeConsumerSettings).values({
+      storeId: store.id,
+      orderingEnabled: true,
+      acceptingOrders: true,
+      allowSelfOpen: true,
+      announcement: spec.announcement,
+      themePreset: spec.themePreset,
+      templateKey: spec.templateKey,
+      heroTitle: spec.heroTitle,
+      accentColor: spec.accentColor,
+    });
+    consumerSettingsCount += 1;
   }
 
   // ---------- 员工 ----------
@@ -699,6 +721,7 @@ export async function seedDemoData(): Promise<{
     announcements: announcementCount,
     chatMessages: chatCount,
     attendance: attendanceCount,
+    consumerSettings: consumerSettingsCount,
   };
 }
 
@@ -714,7 +737,8 @@ if (isMain) {
     const result = await seedDemoData();
     console.warn(
       `[demo] 完成：门店 ${result.stores} 家、员工 ${result.employees} 人、商品 ${result.goods} 个、` +
-        `订单 ${result.orders} 单、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条`,
+        `订单 ${result.orders} 单、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
+        `顾客点单配置 ${result.consumerSettings} 家（均启用扫码点单）`,
     );
     console.warn(`[demo] 登录工号 10000000002~10000000015，密码统一 ${DEMO_PASSWORD}`);
   } catch (err) {
