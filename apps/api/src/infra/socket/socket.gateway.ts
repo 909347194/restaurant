@@ -11,6 +11,7 @@
  *   所有 print 事件处理器包 try/catch（避免异步 unhandled rejection），失败回 ack(false)。
  */
 import type { Server as HttpServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { Server as SocketServer, type Socket } from "socket.io";
 import {
   SOCKET_CLIENT_EVENTS,
@@ -18,6 +19,7 @@ import {
   printAckPayloadSchema,
   printClientRoom,
   registerPrintClientSchema,
+  sendStoreChatVoiceSchema,
   consumerSessionRoom,
   consumerStoreRoom,
   storeRoom,
@@ -25,11 +27,14 @@ import {
   type ConsumerServiceRequestedEventPayload,
   type PrintAckPayload,
   type RoleCode,
+  type StoreChatVoiceSendAck,
 } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
 import { verifyGuestToken } from "../../core/auth/guest-jwt.js";
 import { als, type RequestContext } from "../../core/context/als.js";
+import { BusinessError } from "../../core/errors/business.error.js";
 import { getAuthState } from "../../modules/employee/employee.service.js";
+import { resolveStoreChatSender } from "../../modules/chat/chat.auth.js";
 import {
   dispatchPending,
   findTaskStoreByTaskNo,
@@ -43,6 +48,7 @@ import { pinoLogger } from "../../core/middleware/logger.js";
 interface SocketIdentity {
   userId: string;
   storeId: string | null;
+  orgUnitId: string | null;
   roles: RoleCode[];
   storeIds: string[];
 }
@@ -107,7 +113,7 @@ function extractToken(socket: Socket): string {
  * 在 ALS 上下文里执行门店范围解析（resolveStoreScope 依赖 getContext 读身份）。
  */
 async function withIdentity<T>(
-  identity: Pick<SocketIdentity, "userId" | "storeId" | "roles">,
+  identity: Pick<SocketIdentity, "userId" | "storeId" | "orgUnitId" | "roles">,
   fn: () => Promise<T>,
 ): Promise<T> {
   const ctx: RequestContext = {
@@ -115,6 +121,7 @@ async function withIdentity<T>(
     userId: identity.userId,
     identityType: "employee",
     storeId: identity.storeId ?? undefined,
+    orgUnitId: identity.orgUnitId ?? undefined,
     roles: identity.roles,
   };
   return als.run(ctx, fn);
@@ -177,13 +184,19 @@ export function initSocket(httpServer: HttpServer): SocketServer {
       }
       const authUser = state.authUser;
       const scope = await withIdentity(
-        { userId: authUser.id, storeId: authUser.storeId, roles: authUser.roles },
+        {
+          userId: authUser.id,
+          storeId: authUser.storeId,
+          orgUnitId: authUser.orgUnitId,
+          roles: authUser.roles,
+        },
         () => resolveStoreScope(),
       );
 
       const identity: SocketIdentity = {
         userId: authUser.id,
         storeId: authUser.storeId,
+        orgUnitId: authUser.orgUnitId,
         roles: authUser.roles,
         storeIds: scope.storeIds,
       };
@@ -258,7 +271,12 @@ export function initSocket(httpServer: HttpServer): SocketServer {
           // 重连补发：只取本客户端声明能处理的 PENDING 任务；dispatchPending 原子置 SENT 并返回 payload。
           // 未声明 printerCodes 的老客户端传 undefined → 不过滤（兼容），但只推给注册的这台。
           const payloads = await withIdentity(
-            { userId: identity.userId, storeId: identity.storeId, roles: identity.roles },
+            {
+              userId: identity.userId,
+              storeId: identity.storeId,
+              orgUnitId: identity.orgUnitId,
+              roles: identity.roles,
+            },
             () => dispatchPending(storeId, printerCodes),
           );
           for (const p of payloads) {
@@ -292,6 +310,64 @@ export function initSocket(httpServer: HttpServer): SocketServer {
           }
           await handlePrintAck(payload);
           ack?.({ ok: true });
+        });
+      },
+    );
+
+    /**
+     * 门店群语音对讲：鉴权口径与 HTTP 发消息一致（复用 resolveStoreChatSender）；
+     * 只做格式/大小校验并瞬时广播给同店其他在线连接，不写数据库、不落文件存储。
+     * 发送者当前连接不重复收包，由 ack 返回服务端生成的消息 id/时间用于替换乐观气泡。
+     */
+    socket.on(
+      SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND,
+      (raw: unknown, ack?: (result: StoreChatVoiceSendAck) => void) => {
+        safeAsync(SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND, async () => {
+          const parsed = sendStoreChatVoiceSchema.safeParse(raw);
+          if (!parsed.success) {
+            ack?.({
+              ok: false,
+              error: parsed.error.issues[0]?.message ?? "语音消息格式无效",
+            });
+            return;
+          }
+          const input = parsed.data;
+          try {
+            const sender = await withIdentity(
+              {
+                userId: identity.userId,
+                storeId: identity.storeId,
+                orgUnitId: identity.orgUnitId,
+                roles: identity.roles,
+              },
+              () => resolveStoreChatSender(input.storeId),
+            );
+            const id = `voice-${randomUUID()}`;
+            const createdAt = new Date().toISOString();
+            const voiceMessage = {
+              id,
+              storeId: input.storeId,
+              senderId: sender.userId,
+              senderName: sender.senderName,
+              senderRoles: sender.senderRoles,
+              clientMsgId: input.clientMsgId,
+              createdAt,
+              durationMs: input.durationMs,
+              mimeType: input.mimeType,
+              audioBase64: input.audioBase64,
+            };
+            // socket.to(room) 排除当前连接；同账号另一台在线设备仍会收到（多端同步这是期望行为）
+            socket.to(storeRoom(input.storeId)).emit(SOCKET_EVENTS.STORE_CHAT_VOICE, voiceMessage);
+            ack?.({ ok: true, id, createdAt });
+          } catch (err) {
+            if (!(err instanceof BusinessError)) {
+              pinoLogger.error({ err }, "store chat voice send failed");
+            }
+            ack?.({
+              ok: false,
+              error: err instanceof BusinessError ? err.message : "语音发送失败，请稍后重试",
+            });
+          }
         });
       },
     );

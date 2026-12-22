@@ -93,30 +93,63 @@ export type GuestChatMessagesQuery = z.infer<typeof guestChatMessagesQuerySchema
  * - TEXT → content trim 后 1..500；
  * - IMAGE → mediaId 必填（且必须属于当前会话，由服务端校验）。
  */
-export const guestChatSendInputSchema = z
-  .object({
-    kind: guestChatKindSchema,
-    content: z.string().max(GUEST_CHAT_CONTENT_MAX * 4).optional(),
-    mediaId: z.string().uuid().optional(),
-    clientMsgId: z.string().min(1).max(GUEST_CHAT_CLIENT_MSG_ID_MAX),
-  })
-  .superRefine((input, ctx) => {
-    if (input.kind === "TEXT") {
-      const text = (input.content ?? "").trim();
-      if (text.length < 1) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message: "消息内容不能为空" });
-      } else if (text.length > GUEST_CHAT_CONTENT_MAX) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["content"],
-          message: `消息最多 ${GUEST_CHAT_CONTENT_MAX} 字`,
-        });
-      }
-    } else if (!input.mediaId) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["mediaId"], message: "图片消息缺 mediaId" });
+const guestChatSendBaseSchema = z.object({
+  kind: guestChatKindSchema,
+  content: z.string().max(GUEST_CHAT_CONTENT_MAX * 4).optional(),
+  mediaId: z.string().uuid().optional(),
+  clientMsgId: z.string().min(1).max(GUEST_CHAT_CLIENT_MSG_ID_MAX),
+});
+
+function refineGuestChatSend(
+  input: { kind: "TEXT" | "IMAGE"; content?: string; mediaId?: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (input.kind === "TEXT") {
+    const text = (input.content ?? "").trim();
+    if (text.length < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message: "消息内容不能为空" });
+    } else if (text.length > GUEST_CHAT_CONTENT_MAX) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["content"],
+        message: `消息最多 ${GUEST_CHAT_CONTENT_MAX} 字`,
+      });
     }
-  });
+  } else if (!input.mediaId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["mediaId"], message: "图片消息缺 mediaId" });
+  }
+}
+
+export const guestChatSendInputSchema = guestChatSendBaseSchema.superRefine(refineGuestChatSend);
 export type GuestChatSendInput = z.infer<typeof guestChatSendInputSchema>;
+
+/** 员工端 `POST /chat/guest/messages` 入参：必须绑定目标桌台 sessionId，引用消息须同会话 */
+export const guestChatStaffSendInputSchema = guestChatSendBaseSchema
+  .extend({
+    sessionId: z.string().uuid("桌台会话 ID 须为 UUID"),
+    replyToMessageId: z.string().uuid("引用消息 ID 须为 UUID").optional(),
+  })
+  .superRefine(refineGuestChatSend);
+export type GuestChatStaffSendInput = z.infer<typeof guestChatStaffSendInputSchema>;
+
+/** 员工端单桌历史查询：sessionId 必填；before = 上一页最早一条 createdAt；limit 默认 30 最大 50 */
+export const guestChatStaffMessagesQuerySchema = z.object({
+  sessionId: z.string().uuid("桌台会话 ID 须为 UUID"),
+  before: z.string().min(1).optional(),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(GUEST_CHAT_PAGE_SIZE_MAX)
+    .default(GUEST_CHAT_PAGE_SIZE_DEFAULT),
+});
+export type GuestChatStaffMessagesQuery = z.infer<typeof guestChatStaffMessagesQuerySchema>;
+
+/** 员工端标记某桌已读 */
+export const guestChatStaffReadInputSchema = z.object({
+  sessionId: z.string().uuid("桌台会话 ID 须为 UUID"),
+});
+export type GuestChatStaffReadInput = z.infer<typeof guestChatStaffReadInputSchema>;
 
 /** `POST /consumer/chat/media`（multipart 字段 `file`）返回 */
 export const guestChatMediaUploadResultSchema = z.object({

@@ -51,6 +51,14 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "字段加密密钥须为 32 字节 hex")
     .default(DEV_FIELD_KEY),
+  /** 门店群文字/图片消息保留天数（默认 90 天≈一个季度，定时任务清理过期消息与图片文件） */
+  STORE_CHAT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  /** 门店群图片本地上传目录；缺省为 API 进程工作目录下 uploads/chat */
+  CHAT_UPLOAD_DIR: z.string().optional(),
+  /** 顾客接待聊天图片临时目录；缺省为 API 进程工作目录下 uploads/guest-chat（每日 02:00 清空） */
+  GUEST_CHAT_UPLOAD_DIR: z.string().optional(),
+  /** 顾客接待聊天域每日清空定时（Asia/Shanghai；默认每天 02:00，当前支持 `分 时 * * *`） */
+  GUEST_CHAT_DAILY_RESET_CRON: z.string().default("0 2 * * *"),
 });
 
 const parsed = envSchema.safeParse(process.env);

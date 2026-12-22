@@ -14,6 +14,7 @@ import { ERROR_CODES } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { fail } from "../../core/response/index.js";
 import { authenticateGuest, authenticateMember } from "./consumer.auth.js";
+import { guestChatConsumerRouter } from "../guest-chat/guest-chat.index.js";
 import {
   getConsumerMeHandler,
   listConsumerMemberOrdersHandler,
@@ -124,6 +125,9 @@ consumerRouter.get("/me", authenticateMember, getConsumerMeHandler);
 consumerRouter.get("/me/orders", authenticateMember, listConsumerMemberOrdersHandler);
 
 consumerRouter.use(authenticateGuest);
+
+// 顾客桌台聊天（仅游客令牌绑定本桌；路由内再按 sessionId 限流）
+consumerRouter.use("/chat", guestChatConsumerRouter);
 
 consumerRouter.get("/session", getConsumerSessionHandler);
 consumerRouter.patch("/session/party-size", updateConsumerPartySizeHandler);

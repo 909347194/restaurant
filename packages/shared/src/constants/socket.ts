@@ -29,6 +29,10 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_SERVICE_REQUESTED: "consumer:service:requested",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
+/** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */
+  STORE_CHAT_VOICE: "store:chat:voice",
+  /** 门店员工端：图片原图后台上传完成（只通知客户端补 originalUrl，不算新消息/不触发未读） */
+  STORE_CHAT_IMAGE_ORIGINAL: "store:chat:image-original",
   /** 顾客端：本桌聊天新消息（本桌顾客新消息同步给同桌其他设备；员工回复本桌）→ consumer-session:{sessionId} */
   CONSUMER_CHAT_MESSAGE: "consumer:chat:message",
   /** 顾客端：本桌聊天会话已关闭（清台 CLOSED / 超时 ABANDONED）→ consumer-session:{sessionId} */
@@ -48,6 +52,8 @@ export const SOCKET_CLIENT_EVENTS = Object.freeze({
   REGISTER_PRINT_CLIENT: "print:client:register",
   /** 门店 Electron 回报打印结果（按 taskNo 幂等推进状态机） */
   PRINT_TASK_ACK: "print:task:ack",
+  /** 门店员工端发送语音对讲（服务端鉴权、校验后只向同店其他在线连接广播，不落库；ack 回执 message id） */
+  STORE_CHAT_VOICE_SEND: "store:chat:voice:send",
 } as const);
 export type SocketClientEvent = (typeof SOCKET_CLIENT_EVENTS)[keyof typeof SOCKET_CLIENT_EVENTS];
 
@@ -116,6 +122,21 @@ export interface ConsumerOrderEventPayload {
 export interface ConsumerMenuEventPayload {
   storeId: string;
   at: string;
+}
+
+/** 门店群图片原图就绪事件载荷：客户端据此把对应消息的 originalUrl 补成服务端原图地址 */
+export interface StoreChatImageOriginalPayload {
+  storeId: string;
+  messageId: string;
+  originalUrl: string;
+}
+
+/** 门店群语音对讲发送 ack：成功返回服务端生成的 id 与时间，失败给出可读原因 */
+export interface StoreChatVoiceSendAck {
+  ok: boolean;
+  id?: string;
+  createdAt?: string;
+  error?: string;
 }
 
 /** 门店员工端：门店群新消息载荷（与 storeChatMessageSchema 同构） */

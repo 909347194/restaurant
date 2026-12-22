@@ -1,5 +1,5 @@
-/** chat 数据访问：消息落库（幂等）/ 按门店游标查询 / 在职成员数 / 已读状态与未读计数。 */
-import { and, count, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
+/** chat 数据访问：消息落库（幂等）/ 按门店游标查询 / 在职成员数 / 已读状态与未读计数 / 过期清理。 */
+import { and, count, desc, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "../../infra/db/client.js";
 import { employees } from "../employee/employee.table.js";
 import { storeChatMessages, storeChatReadStates, type StoreChatMessageRow } from "./chat.table.js";
@@ -14,7 +14,12 @@ export const chatRepo = {
     senderId: string;
     senderName: string;
     senderRoles: string[];
+    kind?: "TEXT" | "IMAGE";
     content: string;
+    imageUrl?: string | null;
+    imageWidth?: number | null;
+    imageHeight?: number | null;
+    originalUrl?: string | null;
     clientMsgId: string;
   }): Promise<{ row: StoreChatMessageRow; inserted: boolean }> {
     const [insertedRow] = await db
@@ -45,10 +50,68 @@ export const chatRepo = {
     return { row: existing, inserted: false };
   },
 
-  /** 按时间倒序取最近 limit 条（before 为游标，只取更早的）；调用方负责反转成正序 */
-  async listLatest(storeId: string, limit: number, before?: Date): Promise<StoreChatMessageRow[]> {
+  /** 按门店 + 发送人 + clientMsgId 回查已有消息（图片接口幂等重试时避免重复写文件） */
+  async findByClientMsgId(
+    storeId: string,
+    senderId: string,
+    clientMsgId: string,
+  ): Promise<StoreChatMessageRow | null> {
+    const [row] = await db
+      .select()
+      .from(storeChatMessages)
+      .where(
+        and(
+          eq(storeChatMessages.storeId, storeId),
+          eq(storeChatMessages.senderId, senderId),
+          eq(storeChatMessages.clientMsgId, clientMsgId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  },
+
+  /** 按消息 ID 查询（原图补传鉴权 / 过期判断用） */
+  async findById(id: string): Promise<StoreChatMessageRow | null> {
+    const [row] = await db
+      .select()
+      .from(storeChatMessages)
+      .where(eq(storeChatMessages.id, id))
+      .limit(1);
+    return row ?? null;
+  },
+
+  /**
+   * 写入原图 URL（只写一次：WHERE original_url IS NULL）。
+   * 返回更新后的行；并发/重复上传时返回已有行（调用方对比 originalUrl 决定是否删除重复文件）。
+   */
+  async setOriginalUrl(id: string, originalUrl: string): Promise<StoreChatMessageRow | null> {
+    const [updated] = await db
+      .update(storeChatMessages)
+      .set({ originalUrl })
+      .where(and(eq(storeChatMessages.id, id), isNull(storeChatMessages.originalUrl)))
+      .returning();
+    if (updated) return updated;
+    const [existing] = await db
+      .select()
+      .from(storeChatMessages)
+      .where(eq(storeChatMessages.id, id))
+      .limit(1);
+    return existing ?? null;
+  },
+
+  /**
+   * 按时间倒序取最近 limit 条（before 为游标，只取更早的；since 为保留期下界）；
+   * 调用方负责反转成正序。
+   */
+  async listLatest(
+    storeId: string,
+    limit: number,
+    before?: Date,
+    since?: Date,
+  ): Promise<StoreChatMessageRow[]> {
     const conditions = [eq(storeChatMessages.storeId, storeId)];
     if (before) conditions.push(lt(storeChatMessages.createdAt, before));
+    if (since) conditions.push(gte(storeChatMessages.createdAt, since));
     return db
       .select()
       .from(storeChatMessages)
@@ -61,13 +124,18 @@ export const chatRepo = {
    * 多店批量：各店最新一条消息（PG DISTINCT ON (store_id)，每店按 created_at、id 倒序取第一条）。
    * 总部群聊列表一次查询取全部门店最新消息，避免按门店循环 N+1。
    */
-  async listLatestByStore(storeIds: readonly string[]): Promise<Map<string, StoreChatMessageRow>> {
+  async listLatestByStore(
+    storeIds: readonly string[],
+    since?: Date,
+  ): Promise<Map<string, StoreChatMessageRow>> {
     const result = new Map<string, StoreChatMessageRow>();
     if (storeIds.length === 0) return result;
+    const conditions = [inArray(storeChatMessages.storeId, [...storeIds])];
+    if (since) conditions.push(gte(storeChatMessages.createdAt, since));
     const rows = await db
       .selectDistinctOn([storeChatMessages.storeId])
       .from(storeChatMessages)
-      .where(inArray(storeChatMessages.storeId, [...storeIds]))
+      .where(and(...conditions))
       .orderBy(
         storeChatMessages.storeId,
         desc(storeChatMessages.createdAt),
@@ -84,9 +152,16 @@ export const chatRepo = {
   async countUnreadByStore(
     employeeId: string,
     storeIds: readonly string[],
+    since?: Date,
   ): Promise<Map<string, number>> {
     const result = new Map<string, number>();
     if (storeIds.length === 0) return result;
+    const conditions = [
+      inArray(storeChatMessages.storeId, [...storeIds]),
+      gt(storeChatMessages.createdAt, storeChatReadStates.lastReadAt),
+      ne(storeChatMessages.senderId, employeeId),
+    ];
+    if (since) conditions.push(gte(storeChatMessages.createdAt, since));
     const rows = await db
       .select({ storeId: storeChatMessages.storeId, total: count() })
       .from(storeChatMessages)
@@ -97,13 +172,7 @@ export const chatRepo = {
           eq(storeChatReadStates.employeeId, employeeId),
         ),
       )
-      .where(
-        and(
-          inArray(storeChatMessages.storeId, [...storeIds]),
-          gt(storeChatMessages.createdAt, storeChatReadStates.lastReadAt),
-          ne(storeChatMessages.senderId, employeeId),
-        ),
-      )
+      .where(and(...conditions))
       .groupBy(storeChatMessages.storeId);
     for (const row of rows) result.set(row.storeId, Number(row.total));
     return result;
@@ -171,18 +240,37 @@ export const chatRepo = {
    * 未读计数：since 之后别人发的消息（自己的消息不算未读）。
    * 直接对消息表现算，不维护计数字段：计数字段一旦与消息表不同步就要靠补偿修。
    */
-  async countUnreadSince(storeId: string, employeeId: string, since: Date): Promise<number> {
+  async countUnreadSince(
+    storeId: string,
+    employeeId: string,
+    since: Date,
+    notBefore?: Date,
+  ): Promise<number> {
+    const conditions = [
+      eq(storeChatMessages.storeId, storeId),
+      gt(storeChatMessages.createdAt, since),
+      ne(storeChatMessages.senderId, employeeId),
+    ];
+    if (notBefore) conditions.push(gte(storeChatMessages.createdAt, notBefore));
     const [row] = await db
       .select({ total: count() })
       .from(storeChatMessages)
-      .where(
-        and(
-          eq(storeChatMessages.storeId, storeId),
-          gt(storeChatMessages.createdAt, since),
-          ne(storeChatMessages.senderId, employeeId),
-        ),
-      );
+      .where(and(...conditions));
     return Number(row?.total ?? 0);
+  },
+
+  /** 删除保留期之前的消息行，返回删除条数与全部图片 URL（压缩图 + 原图，供定时任务同步清理文件） */
+  async deleteOlderThan(cutoff: Date): Promise<{ removed: number; imageUrls: string[] }> {
+    const rows = await db
+      .delete(storeChatMessages)
+      .where(lt(storeChatMessages.createdAt, cutoff))
+      .returning({ imageUrl: storeChatMessages.imageUrl, originalUrl: storeChatMessages.originalUrl });
+    return {
+      removed: rows.length,
+      imageUrls: rows
+        .flatMap((row) => [row.imageUrl, row.originalUrl])
+        .filter((url): url is string => typeof url === "string" && url.length > 0),
+    };
   },
 
   /**

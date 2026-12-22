@@ -11,9 +11,9 @@
 import {
   ERROR_CODES,
   SOCKET_EVENTS,
-  isHqRole,
   type ListStoreChatMessagesQuery,
   type MarkStoreChatReadInput,
+  type SendStoreChatImageInput,
   type SendStoreChatMessageInput,
   type StoreChatGroup,
   type StoreChatGroupQuery,
@@ -23,14 +23,32 @@ import {
   type StoreChatMessageList,
   type StoreChatUnread,
 } from "@restaurant/shared";
-import { getContext, type RequestContext } from "../../core/context/als.js";
+import { env } from "../../core/config/env.js";
+import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { emitToStore } from "../../infra/socket/socket.gateway.js";
-import { getAuthState } from "../employee/employee.service.js";
 import { storeRepo } from "../store/store.repo.js";
 import { resolveStoreScope } from "../store/store.scope.js";
+import {
+  canSendInStore,
+  isHeadquartersAccount,
+  isMemberOfStore,
+  resolveStoreChatSender,
+} from "./chat.auth.js";
+import {
+  decodeChatImageBase64,
+  decodeChatOriginalImage,
+  deleteChatImageByUrl,
+  saveChatImageBuffer,
+  saveChatOriginalBuffer,
+} from "./chat.media.js";
 import { chatRepo } from "./chat.repo.js";
 import type { StoreChatMessageRow } from "./chat.table.js";
+
+/** 保留期下界：早于此刻的文字/图片消息不再返回，也会被定时任务清理（语音不落库） */
+export function chatRetentionCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - env.STORE_CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+}
 
 function toDto(row: StoreChatMessageRow): StoreChatMessage {
   return {
@@ -39,33 +57,19 @@ function toDto(row: StoreChatMessageRow): StoreChatMessage {
     senderId: row.senderId,
     senderName: row.senderName,
     senderRoles: row.senderRoles,
+    kind: row.kind === "IMAGE" ? "IMAGE" : "TEXT",
     content: row.content,
+    imageUrl: row.kind === "IMAGE" ? (row.imageUrl ?? null) : null,
+    imageWidth: row.kind === "IMAGE" ? (row.imageWidth ?? null) : null,
+    imageHeight: row.kind === "IMAGE" ? (row.imageHeight ?? null) : null,
+    originalUrl: row.kind === "IMAGE" ? (row.originalUrl ?? null) : null,
     clientMsgId: row.clientMsgId,
     createdAt: row.createdAt.toISOString(),
   };
 }
 
 /** 该登录者是否属于这家门店（挂门店或挂该门店的组织节点） */
-function isMemberOfStore(ctx: RequestContext, store: { id: string; orgUnitId: string }): boolean {
-  if (ctx.storeId && ctx.storeId === store.id) return true;
-  if (ctx.orgUnitId && ctx.orgUnitId === store.orgUnitId) return true;
-  return false;
-}
-
-/** 是否总部职能域（按角色域判定：新增总部职能角色自动生效，不列角色码） */
-function isHeadquartersAccount(ctx: RequestContext): boolean {
-  return (ctx.roles ?? []).some((role) => isHqRole(role));
-}
-
-/** 能否在该门店群发言：总部职能域可跨店发言；门店账号需本店在职 + 数据范围可写 */
-function canSendInStore(
-  ctx: RequestContext,
-  store: { id: string; orgUnitId: string },
-  scope: { dataScopeWritable: boolean },
-): boolean {
-  if (isHeadquartersAccount(ctx)) return true;
-  return scope.dataScopeWritable && isMemberOfStore(ctx, store);
-}
+// 权限口径统一在 chat.auth.ts，HTTP 与 Socket 语音共用
 
 /**
  * 门店群信息（群名 = 门店名，头像由门店名派生）。
@@ -104,11 +108,12 @@ export async function listStoreChatGroups(): Promise<StoreChatGroups> {
   const scope = await resolveStoreScope();
   if (scope.storeIds.length === 0) return { items: [], totalUnread: 0 };
 
+  const cutoff = chatRetentionCutoff();
   const stores = await storeRepo.listByIds([...scope.storeIds]);
   const storeIds = stores.map((store) => store.id);
   const [latestByStore, unreadByStore, memberCountByStore] = await Promise.all([
-    chatRepo.listLatestByStore(storeIds),
-    chatRepo.countUnreadByStore(ctx.userId, storeIds),
+    chatRepo.listLatestByStore(storeIds, cutoff),
+    chatRepo.countUnreadByStore(ctx.userId, storeIds, cutoff),
     chatRepo.countActiveMembersByStore(stores),
   ]);
 
@@ -164,7 +169,12 @@ export async function getStoreUnread(): Promise<StoreChatUnread> {
 
   const lastReadAt = await chatRepo.getLastReadAt(storeId, ctx.userId);
   if (!lastReadAt) return { storeId, unreadCount: 0 };
-  const unreadCount = await chatRepo.countUnreadSince(storeId, ctx.userId, lastReadAt);
+  const unreadCount = await chatRepo.countUnreadSince(
+    storeId,
+    ctx.userId,
+    lastReadAt,
+    chatRetentionCutoff(),
+  );
   return { storeId, unreadCount };
 }
 
@@ -204,49 +214,133 @@ export async function listStoreChatMessages(
   if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
 
   const before = query.before ? new Date(query.before) : undefined;
-  const rows = await chatRepo.listLatest(query.storeId, query.limit + 1, before);
+  const rows = await chatRepo.listLatest(
+    query.storeId,
+    query.limit + 1,
+    before,
+    chatRetentionCutoff(),
+  );
   const hasMore = rows.length > query.limit;
   const page = hasMore ? rows.slice(0, query.limit) : rows;
   return { messages: page.reverse().map(toDto), hasMore };
 }
 
-/** 向门店群发一条消息：幂等写入 + 广播给同店在线员工 */
+/** 向门店群发一条文字消息：幂等写入 + 广播给同店在线员工 */
 export async function sendStoreChatMessage(
   input: SendStoreChatMessageInput,
 ): Promise<StoreChatMessage> {
-  const ctx = getContext();
-  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
-  const scope = await resolveStoreScope();
-  if (!scope.storeIds.includes(input.storeId)) {
-    throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权访问该门店", 403);
-  }
-  const store = await storeRepo.findById(input.storeId);
-  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
-  // 总部职能域可跨店发言（聊天不是业务数据写，不受财务只读限制；白名单范围仍由上面的 scope 校验收口）；
-  // 门店账号需本店在职 + 数据范围可写
-  if (!isHeadquartersAccount(ctx)) {
-    if (!scope.dataScopeWritable) {
-      throw new BusinessError(ERROR_CODES.FORBIDDEN, "当前账号为只读权限，不能在门店群发言", 403);
-    }
-    if (!isMemberOfStore(ctx, store)) {
-      throw new BusinessError(ERROR_CODES.FORBIDDEN, "只有本店在职员工可以在门店群发言", 403);
-    }
-  }
-  const state = await getAuthState(ctx.userId);
-  if (!state || state.status !== "ACTIVE") {
-    throw new BusinessError(ERROR_CODES.FORBIDDEN, "仅在职员工可以在门店群发言", 403);
-  }
+  const sender = await resolveStoreChatSender(input.storeId);
 
   const { row, inserted } = await chatRepo.insertIdempotent({
     storeId: input.storeId,
-    senderId: ctx.userId,
-    senderName: state.authUser.name,
-    senderRoles: [...state.authUser.roles],
+    senderId: sender.userId,
+    senderName: sender.senderName,
+    senderRoles: sender.senderRoles,
+    kind: "TEXT",
     content: input.content,
     clientMsgId: input.clientMsgId,
   });
   const dto = toDto(row);
   // 幂等重试（inserted=false）不再重复广播，避免在线成员看到重复气泡
   if (inserted) emitToStore(input.storeId, SOCKET_EVENTS.STORE_CHAT_MESSAGE, dto);
+  return dto;
+}
+
+/**
+ * 向门店群发一张拍照图片：
+ * 1. 与文字消息同一套发言鉴权；
+ * 2. 同 clientMsgId 重试先查已有行，直接返回旧消息，不重复写文件；
+ * 3. 校验 JPEG 魔数后写入本地临时目录，DB 只存相对 URL 与宽高；
+ * 4. 落库失败/并发幂等冲突时删除刚写入的文件，避免孤儿文件。
+ */
+export async function sendStoreChatImage(
+  input: SendStoreChatImageInput,
+): Promise<StoreChatMessage> {
+  const sender = await resolveStoreChatSender(input.storeId);
+  const existing = await chatRepo.findByClientMsgId(
+    input.storeId,
+    sender.userId,
+    input.clientMsgId,
+  );
+  if (existing) return toDto(existing);
+
+  const buffer = decodeChatImageBase64(input.imageBase64);
+  const saved = await saveChatImageBuffer(buffer);
+  try {
+    const { row, inserted } = await chatRepo.insertIdempotent({
+      storeId: input.storeId,
+      senderId: sender.userId,
+      senderName: sender.senderName,
+      senderRoles: sender.senderRoles,
+      kind: "IMAGE",
+      content: "[图片]",
+      imageUrl: saved.url,
+      imageWidth: input.width,
+      imageHeight: input.height,
+      clientMsgId: input.clientMsgId,
+    });
+    if (!inserted) {
+      // 并发重试：另一请求已先落库，当前文件是重复的，删掉并返回已有消息
+      await deleteChatImageByUrl(saved.url).catch(() => undefined);
+      return toDto(row);
+    }
+    const dto = toDto(row);
+    emitToStore(input.storeId, SOCKET_EVENTS.STORE_CHAT_MESSAGE, dto);
+    return dto;
+  } catch (err) {
+    await deleteChatImageByUrl(saved.url).catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
+ * 补传图片原图（供长按保存到手机相册时保存原图，聊天流仍只展示 imageUrl 压缩图）：
+ * - 只允许原消息发送人补传（一次写入，幂等：已有原图直接返回旧消息，不重复写文件）；
+ * - 校验 JPEG/PNG/WebP 魔数与大小后写本地目录 `<uuid>-orig.<ext>`；
+ * - 成功后广播 STORE_CHAT_IMAGE_ORIGINAL（静默补 originalUrl，不算新消息/不触发未读）；
+ * - 原图上传失败不影响已发送的压缩图消息，客户端保存相册自动回退到压缩图。
+ */
+export async function uploadStoreChatImageOriginal(
+  messageId: string,
+  rawBody: unknown,
+): Promise<StoreChatMessage> {
+  const ctx = getContext();
+  if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
+
+  const row = await chatRepo.findById(messageId);
+  if (!row || row.kind !== "IMAGE" || row.createdAt < chatRetentionCutoff()) {
+    throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片消息不存在或已过期", 404);
+  }
+  if (row.senderId !== ctx.userId) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "只能补充自己发送的图片原图", 403);
+  }
+  // 发送人身份之外再校验「当前仍可在该门店群发言」（调店/停用/只读后旧令牌不可继续写旧群）
+  await resolveStoreChatSender(row.storeId);
+  if (row.originalUrl) return toDto(row);
+
+  const decoded = decodeChatOriginalImage(rawBody);
+  const saved = await saveChatOriginalBuffer(decoded.buffer, decoded.ext);
+  let updated: StoreChatMessageRow | null;
+  try {
+    updated = await chatRepo.setOriginalUrl(row.id, saved.url);
+  } catch (err) {
+    await deleteChatImageByUrl(saved.url).catch(() => undefined);
+    throw err;
+  }
+  if (!updated) {
+    await deleteChatImageByUrl(saved.url).catch(() => undefined);
+    throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片消息不存在或已过期", 404);
+  }
+  if (updated.originalUrl !== saved.url) {
+    // 并发/重复上传：已有原图，删除本次多写的文件并返回已有消息
+    await deleteChatImageByUrl(saved.url).catch(() => undefined);
+    return toDto(updated);
+  }
+  const dto = toDto(updated);
+  emitToStore(row.storeId, SOCKET_EVENTS.STORE_CHAT_IMAGE_ORIGINAL, {
+    storeId: row.storeId,
+    messageId: row.id,
+    originalUrl: saved.url,
+  });
   return dto;
 }

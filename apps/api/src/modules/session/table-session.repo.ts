@@ -148,13 +148,16 @@ export const sessionRepo = {
     return rows.map((r) => r.id);
   },
 
-  async abandonByIdsInTx(tx: Tx, ids: string[], now: Date): Promise<number> {
-    if (ids.length === 0) return 0;
-    const rows = await tx
+  async abandonByIdsInTx(
+    tx: Tx,
+    ids: string[],
+    now: Date,
+  ): Promise<Array<{ id: string; storeId: string }>> {
+    if (ids.length === 0) return [];
+    return tx
       .update(tableSessions)
       .set({ status: "ABANDONED", closedAt: now, updatedAt: now })
       .where(and(inArray(tableSessions.id, ids), eq(tableSessions.status, "OPEN")))
-      .returning({ id: tableSessions.id });
-    return rows.length;
+      .returning({ id: tableSessions.id, storeId: tableSessions.storeId });
   },
 };

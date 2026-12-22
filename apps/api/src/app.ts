@@ -17,6 +17,8 @@ import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
 import { chatRouter } from "./modules/chat/chat.index.js";
+import { chatUploadDir } from "./modules/chat/chat.media.js";
+import { guestChatStaffRouter } from "./modules/guest-chat/guest-chat.index.js";
 import { dishRouter } from "./modules/dish/dish.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { consumerRouter } from "./modules/consumer/consumer.index.js";
@@ -75,9 +77,25 @@ export function createApp(): Express {
   });
 
   // 4. 请求上下文、Cookie 解析、请求体解析、业务路由（API 版本在 URL 上：/api/v1/...）
+  // 门店群图片先压缩成 JPEG 再以 Base64 上传（上限约 1.5MB），JSON 解析上限相应放宽到 4MB；
+  // 语音对讲走 Socket 不经过这里。
   app.use(requestContext);
   app.use(cookieParser());
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "4mb" }));
+  // 门店群图片静态访问：文件名为随机 UUID，只读、禁止列目录；响应头禁嗅探/禁脚本执行
+  app.use(
+    "/uploads/chat",
+    express.static(chatUploadDir(), {
+      index: false,
+      dotfiles: "deny",
+      maxAge: "90d",
+      immutable: true,
+      setHeaders: (res) => {
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'");
+      },
+    }),
+  );
   const api = `/api/${API_VERSION}`;
   app.use(`${api}/auth`, authRouter);
   app.use(`${api}/employees`, employeeRouter);
@@ -96,6 +114,8 @@ export function createApp(): Express {
   app.use(`${api}/cash-shifts`, cashShiftRouter);
   app.use(`${api}/rbac`, rbacRouter);
   app.use(`${api}/operation-logs`, operationLogRouter);
+  // 顾客接待聊天（员工端）必须先于通用 /chat 挂载，避免 /chat/guest/* 落入门店群路由
+  app.use(`${api}/chat/guest`, guestChatStaffRouter);
   app.use(`${api}/chat`, chatRouter);
   app.use(`${api}/schedules`, scheduleRouter);
   app.use(`${api}/payroll`, payrollRouter);
