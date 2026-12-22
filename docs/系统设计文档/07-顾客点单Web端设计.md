@@ -58,3 +58,38 @@
 - 设计稿：`docs/design/2026-12-20-顾客扫码点单web-consumer设计.md`。
 - 依赖的前置能力：桌会话与购物车接口、订单项状态机与进度推送（二期）、线上支付（如启用）。
 - **当前实现（2026-12-21）**：`apps/web-consumer` 已落地，采用「纸本食单」视觉（暖纸底、单一深色主调、哑光黄铜点睛、宋体标题 + 黑体正文、字徽占位），范围先聚焦正餐堂食；详见 `docs/design/2026-12-21-顾客端纸本食单视觉升级与范围约定.md`。
+
+## 7. 桌台聊天与服务入口（顾客端 H5 + 小程序）
+
+> 设计依据：`docs/design/2026-12-22-顾客扫码聊天与门店接待设计.md`、`docs/design/2026-12-22-顾客聊天Consumer端实施计划.md`。H5 与小程序共用 `@restaurant/consumer-core` 的同一套状态机，只换壳层。
+
+### 7.1 分层
+
+| 层 | 位置 | 职责 |
+| --- | --- | --- |
+| 契约 | `packages/shared`（`constants/guest-chat.ts`、`schemas/guest-chat.ts`、`constants/socket.ts`） | 路径常量、字数/大小上限、mime 白名单、消息/状态/分页/发送入参 Zod、`consumer:chat:message` / `consumer:chat:closed` 事件与 payload |
+| 核心 | `packages/consumer-core`（`guest-chat.ts`、`guest-chat-session.ts`） | 纯函数（乐观气泡、合并去重、未读计数、预览摘要、lastSeenAt 前进）+ 框架无关控制器 `createGuestChatController`（start / refreshState / loadOlder / sendText / sendImage / retry / markSeen / socket 入口 / 媒体缓存）|
+| 图片适配 | H5 `apps/web-consumer/src/modules/chat/media.ts`；小程序 `apps/miniapp-consumer/src/platform/media.ts` | H5：canvas 压缩 → multipart 上传；带令牌读 blob → objectURL → revoke。小程序：`chooseMedia` → 必要时 `compressImage` → `Taro.uploadFile`（解析字符串信封）；`Taro.downloadFile` 取 `tempFilePath` |
+| 壳层 | H5 `stores/guest-chat.ts` + `modules/session/SessionServiceButton.vue` + `modules/chat/*`；小程序 `shared/stores/guest-chat.ts` + `modules/session/components/service-{button,sheet}.tsx` + `modules/chat/*` | 响应式桥接快照、服务面板、聊天页 UI、呼叫服务员 30s 冷却、未读角标 |
+
+### 7.2 入口与落位（终稿）
+
+- 顾客端只有一个「服务」入口（图标 + 未读数字角标）：H5 菜单页头 `[门店][桌号][人数][订单][服务•]`，子页（购物车/订单/门店信息）子页头复用 `SessionServiceButton`；小程序菜单顶部操作组 `[订单][服务•][刷新]`，购物车信息行右侧、订单页 hero 右上角挂 `ServiceButton`；订单页底部不再重复放「呼叫服务员」。
+- 点击服务入口弹底部面板，两项：① **呼叫服务员到桌**（复用 `POST /consumer/call-staff`，服务端 30s 去重 + 本机 30s 冷却，跨组件/刷新共享）② **发消息给门店**（仅当聊天能力开启时显示，带未读角标与最新员工回复摘要）。
+- 聊天页：H5 `/s/:sessionId/chat`（name `chat`）；小程序 `modules/chat/index`（`navigateTo`，会话取当前游客凭据 `currentSessionId`，不接受外部传 sessionId）。只有聊天页推进 `lastSeenAt`（`markSeen`），打开面板/中间页不清未读。
+- 代客点单（`staffMode`）与已结束会话（`CLOSED` / `ABANDONED`，或状态 `canSend=false`）隐藏服务入口；聊天页只读展示已加载消息并隐藏输入区。
+
+### 7.3 状态与数据流
+
+- 控制器状态：`idle → loading → ready | error`；`enabled=false`（后端未开启 / 404 / 403 降级）只留呼叫服务员；`closed=true` 冷切关闭态（输入区收起、SENDING→FAILED）。
+- 发送：先插入乐观气泡（`id=pending:{clientMsgId}`，图片带 localPreview）→ 图片先上传拿 `mediaId` → `POST /consumer/chat/messages`（`clientMsgId` 幂等）→ 服务端消息按 `clientMsgId` 替换乐观项；失败 `FAILED` 可点击重试，重试复用同一 `clientMsgId`、已拿到的 `mediaId` 不重传。
+- 分页：首屏/重连拉最新一页（默认 30，上限 50），向上 `before=最早一条 createdAt` 加载更早；`40909` 表示会话已结束，转关闭态而不是报错。
+- 实时：顾客端 socket 白名单补 `consumer:chat:message` / `consumer:chat:closed`；这两条事件不进 `mapRealtimeEvent`（不进 query 失效），由控制器的 `onSocketMessage/onSocketClosed` 合并到气泡列表（按 `id` 去重、`(createdAt,id)` 排序、忽略其他 `sessionId`、关闭后不再追加）。重连/回前台只对 `session/menu/cart` 白名单失效 + `controller.refreshState()`，不再全量失效（避免已关闭会话重拉 409）。
+- 图片读取一律带游客令牌：H5 走 blob URL（媒体缓存上限 60，淘汰/卸载时 `revokeObjectURL`）；小程序走 `tempFilePath`（平台托管）。消息 DTO 的 `media` 只含 `id/mime/width/height`，没有公开 URL。
+- 呼叫服务员：`use-service-call`（H5 composable / 小程序 hook）统一封装 `callStaff` + 冷却倒计时，服务面板、聊天页快捷按钮、状态提示条共用一份实现。
+
+### 7.4 当前落地状态（2026-12-22）
+
+- 已实现并通过检查：`packages/shared`（单测 6 例）、`packages/consumer-core`（单测 30 例，包内 66 例全绿）、`apps/web-consumer`（`vue-tsc` / `eslint` / `vite build` 通过）、`apps/miniapp-consumer`（`tsc` / `eslint` / `build:weapp` 通过）。
+- 后端 `apps/api` 的 `guest-chat` 模块尚在并行线实现（迁移止于 `0053`），A 段未与真实接口联调；上线前需在微信侧补齐 `chooseMedia` 隐私保护指引声明与 `uploadFile/downloadFile` 合法域名。
+
