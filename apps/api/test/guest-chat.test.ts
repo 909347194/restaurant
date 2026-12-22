@@ -26,6 +26,8 @@ import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
 import { closeRedis, getGuestChatRedis } from "../src/infra/cache/redis.client.js";
 import {
+  __setGuestChatMediaStorageForTest,
+  getGuestChatMediaStorage,
   msUntilNextShanghaiReset,
   parseGuestChatResetSchedule,
   resetGuestChatPushState,
@@ -872,6 +874,40 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
     expect(gone.status).toBe(404);
   });
 
+  it("磁盘水位低于阈值：上传直接 429，且恢复后仍可正常上传（无残留预占）", async () => {
+    const original = getGuestChatMediaStorage();
+    __setGuestChatMediaStorageForTest({
+      putObject: (key, buffer, type) => original.putObject(key, buffer, type),
+      getObject: (key) => original.getObject(key),
+      deleteObjects: (keys) => original.deleteObjects(keys),
+      freeSpaceRatio: async () => 0.01,
+    });
+    try {
+      const rejected = await request(app)
+        .post("/api/v1/consumer/chat/media")
+        .set(auth(guestA2Token))
+        .field("sessionId", sessionA2Id)
+        .attach("file", fakeJpeg(200, 400, 300), {
+          filename: "disk-full.jpg",
+          contentType: "image/jpeg",
+        });
+      expect(rejected.status).toBe(429);
+      expect(rejected.body.message).toContain("存储空间不足");
+    } finally {
+      __setGuestChatMediaStorageForTest(original);
+    }
+
+    // 水位恢复后同一会话还能上传：说明熔断发生在预占配额之前，没有把额度占死
+    const ok = await request(app)
+      .post("/api/v1/consumer/chat/media")
+      .set(auth(guestA2Token))
+      .field("sessionId", sessionA2Id)
+      .attach("file", fakeJpeg(201, 400, 300), {
+        filename: "disk-ok.jpg",
+        contentType: "image/jpeg",
+      });
+    expect(ok.status).toBe(201);
+  });
   it("每日 sweep 调度按 Asia/Shanghai 04:00 计算，cron 可配置", () => {
     const schedule = parseGuestChatResetSchedule("0 4 * * *");
     // 03:30 -> 04:00 还有 30 分钟（UTC 19:30 对应东八区次日 03:30）
