@@ -21,6 +21,7 @@ import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
+import { closeRedis } from "../src/infra/cache/redis.client.js";
 import { runChatRetentionOnce } from "../src/core/jobs/chat-retention.js";
 import { decodeChatImageBase64, deleteChatImageByUrl } from "../src/modules/chat/chat.media.js";
 
@@ -186,6 +187,7 @@ afterAll(async () => {
   }
   await closeSocket();
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  await closeRedis();
   await pool.end();
 });
 
