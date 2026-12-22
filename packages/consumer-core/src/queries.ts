@@ -6,6 +6,9 @@ export const consumerQueryKeys = {
   session: (sessionId: string) => ["consumer", sessionId, "session"] as const,
   menu: (sessionId: string) => ["consumer", sessionId, "menu"] as const,
   cart: (sessionId: string) => ["consumer", sessionId, "cart"] as const,
+  /** 顾客桌台聊天：状态与消息（消息列表本体在 guest-chat-session 控制器里，这里供壳层需失效/轮询时使用） */
+  guestChatState: (sessionId: string) => ["consumer", sessionId, "guest-chat", "state"] as const,
+  guestChatMessages: (sessionId: string) => ["consumer", sessionId, "guest-chat", "messages"] as const,
 };
 
 /** 会员账号（我的/我的订单）query key：与桌会话 key 分树，不影响游客缓存 */
@@ -59,6 +62,8 @@ export const CONSUMER_QUERY_TIMING = {
   menuStaleMs: 30_000,
   menuPollMs: 60_000,
   cartPollMs: 15_000,
+  /** 仅断线兜底轮询聊天状态；消息由 socket 追加，不轮询 */
+  guestChatStatePollMs: 15_000,
 } as const;
 
 export function createConsumerQueryOptions(api: ConsumerApi, token: string, sessionId: string) {

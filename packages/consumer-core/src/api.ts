@@ -1,4 +1,9 @@
 import type {
+  GuestChatMediaUploadResult,
+  GuestChatMessage,
+  GuestChatMessagesPage,
+  GuestChatSendInput,
+  GuestChatState,
   ConsumerAnalyticsBatchInput,
   ConsumerAnalyticsBatchResult,
   ConsumerAnalyticsEvent,
@@ -24,7 +29,9 @@ import type {
   ConsumerSubmitOrderInput,
   ConsumerSubmitOrderResult,
 } from "@restaurant/shared";
-import type { ConsumerAuthKind, HttpAdapter } from "./adapters.js";
+import { ERROR_CODES } from "@restaurant/shared/constants";
+import type { ConsumerAuthKind, GuestChatMediaAdapter, HttpAdapter } from "./adapters.js";
+import { ConsumerApiError } from "./errors.js";
 
 export const CONSUMER_API_PREFIX = "/api/v1/consumer";
 
@@ -75,13 +82,36 @@ export interface ConsumerApi {
     events: ConsumerAnalyticsEvent[],
     guestToken?: string | null,
   ): Promise<ConsumerAnalyticsBatchResult>;
+
+  // ---------- 顾客桌台聊天（设计 2026-12-22 §6.1） ----------
+
+  /** 本桌聊天状态：关闭态也返回 200（canSend=false），会话失效才 401 */
+  getGuestChat(token: string): Promise<GuestChatState>;
+  /** 本桌历史（正序）；before = 上一页最早一条 createdAt；关闭后返回 GUEST_CHAT_SESSION_CLOSED */
+  listGuestChatMessages(
+    token: string,
+    query?: { before?: string; limit?: number },
+  ): Promise<GuestChatMessagesPage>;
+  /** 发文字/图片消息；clientMsgId 幂等键，重试必须复用同一个 */
+  sendGuestChatMessage(token: string, input: GuestChatSendInput): Promise<GuestChatMessage>;
+  /** 上传单张聊天图片（依赖壳层注入的 GuestChatMediaAdapter；未注入时抛 GUEST_CHAT_MEDIA_INVALID） */
+  uploadGuestChatMedia(token: string, file: unknown): Promise<GuestChatMediaUploadResult>;
+  /** 读取聊天图片的可展示 src（带令牌；同样依赖壳层适配器） */
+  resolveGuestChatMedia(token: string, mediaId: string): Promise<string>;
+  /** 当前壳是否具备图片收发能力（未注入媒体适配器 = false，壳层应隐藏图片按钮） */
+  readonly supportsGuestChatMedia: boolean;
+}
+
+/** createConsumerApi 可选依赖：聊天图片适配器由各壳注入 */
+export interface ConsumerApiOptions {
+  media?: GuestChatMediaAdapter;
 }
 
 /**
  * 注：HttpAdapter 负责注入 Authorization（游客令牌）与统一拆包/错误映射。
  * 公开 resolveQr 不携带令牌；其余方法由壳层 HttpAdapter 读取当前会话令牌。
  */
-export function createConsumerApi(http: HttpAdapter): ConsumerApi {
+export function createConsumerApi(http: HttpAdapter, options?: ConsumerApiOptions): ConsumerApi {
   const auth = (token: string, kind: ConsumerAuthKind | null): void => {
     http.setAuthToken?.(token);
     http.setAuthKind?.(kind);
@@ -182,6 +212,43 @@ export function createConsumerApi(http: HttpAdapter): ConsumerApi {
       const body: ConsumerAnalyticsBatchInput = { events };
       return http.post<ConsumerAnalyticsBatchResult>(`${CONSUMER_API_PREFIX}/events`, body);
     },
+    getGuestChat(token) {
+      auth(token, "guest");
+      return http.get<GuestChatState>(`${CONSUMER_API_PREFIX}/chat`);
+    },
+    listGuestChatMessages(token, query) {
+      auth(token, "guest");
+      const params = new URLSearchParams();
+      if (query?.before) params.set("before", query.before);
+      if (query?.limit !== undefined) params.set("limit", String(query.limit));
+      const qs = params.toString();
+      return http.get<GuestChatMessagesPage>(
+        `${CONSUMER_API_PREFIX}/chat/messages${qs ? `?${qs}` : ""}`,
+      );
+    },
+    sendGuestChatMessage(token, input) {
+      auth(token, "guest");
+      return http.post<GuestChatMessage>(`${CONSUMER_API_PREFIX}/chat/messages`, input);
+    },
+    uploadGuestChatMedia(token, file) {
+      auth(token, "guest");
+      if (!options?.media) {
+        return Promise.reject(
+          new ConsumerApiError("当前版本暂不支持图片消息", ERROR_CODES.GUEST_CHAT_MEDIA_INVALID, 400),
+        );
+      }
+      return options.media.upload(token, file);
+    },
+    resolveGuestChatMedia(token, mediaId) {
+      auth(token, "guest");
+      if (!options?.media) {
+        return Promise.reject(
+          new ConsumerApiError("当前版本暂不支持图片消息", ERROR_CODES.GUEST_CHAT_MEDIA_INVALID, 400),
+        );
+      }
+      return options.media.resolve(token, mediaId);
+    },
+    supportsGuestChatMedia: Boolean(options?.media),
   };
 }
 

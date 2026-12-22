@@ -1,5 +1,7 @@
 import {
   SOCKET_EVENTS,
+  type ConsumerChatClosedEventPayload,
+  type ConsumerChatMessageEventPayload,
 } from "@restaurant/shared/constants";
 import type { RealtimeAdapter, RealtimeConnection, RealtimeStatus } from "./adapters.js";
 
@@ -53,6 +55,13 @@ export function mapRealtimeEvent(event: string): ConsumerRealtimeScope[] | null 
 export interface ConsumerRealtimeCallbacks {
   onInvalidate(scopes: ConsumerRealtimeScope[], event: string, payload: unknown): void;
   onStatus?(status: RealtimeStatus): void;
+  /**
+   * 本桌聊天新消息（consumer:chat:message）。
+   * 注意：chat 事件**不走** onInvalidate / mapRealtimeEvent——每条消息都整页失效会重拉列表并冲掉乐观气泡。
+   */
+  onChatMessage?(payload: ConsumerChatMessageEventPayload): void;
+  /** 本桌聊天会话已关闭（consumer:chat:closed） */
+  onChatClosed?(payload: ConsumerChatClosedEventPayload): void;
 }
 
 /** 建立顾客实时通道：只做事件翻译与连接生命周期，具体缓存刷新由壳层注入 */
@@ -63,6 +72,14 @@ export function connectConsumerRealtime(
 ): RealtimeConnection {
   return adapter.connect(token, {
     onEvent(event, payload) {
+      if (event === SOCKET_EVENTS.CONSUMER_CHAT_MESSAGE) {
+        callbacks.onChatMessage?.(payload as ConsumerChatMessageEventPayload);
+        return;
+      }
+      if (event === SOCKET_EVENTS.CONSUMER_CHAT_CLOSED) {
+        callbacks.onChatClosed?.(payload as ConsumerChatClosedEventPayload);
+        return;
+      }
       const scopes = mapRealtimeEvent(event);
       if (scopes) callbacks.onInvalidate(scopes, event, payload);
     },

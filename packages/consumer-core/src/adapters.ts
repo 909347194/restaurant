@@ -38,3 +38,15 @@ export interface RealtimeAdapter {
   /** 使用游客令牌建立实时通道；重连由适配器负责 */
   connect(token: string, handlers: RealtimeHandlers): RealtimeConnection;
 }
+
+/**
+ * 顾客聊天图片适配器（壳层注入，consumer-core 不依赖 File / Blob / Taro）：
+ * - upload：上传单张图片（H5=FormData / 小程序=Taro.uploadFile），必须带游客令牌；
+ * - resolve：换取可直接给 <img>/<Image> 用的 src（H5=带令牌取 blob→objectURL；小程序=downloadFile→tempFilePath）；
+ * - release：可选，H5 用来 revokeObjectURL，避免缓存淘汰/卸载后泄漏。
+ */
+export interface GuestChatMediaAdapter {
+  upload(token: string, file: unknown): Promise<import("@restaurant/shared").GuestChatMediaUploadResult>;
+  resolve(token: string, mediaId: string): Promise<string>;
+  release?(src: string): void;
+}

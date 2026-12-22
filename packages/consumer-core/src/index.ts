@@ -8,3 +8,5 @@ export * from "./realtime.js";
 export * from "./socketio.js";
 export * from "./templates.js";
 export * from "./theme.js";
+export * from "./guest-chat.js";
+export * from "./guest-chat-session.js";
