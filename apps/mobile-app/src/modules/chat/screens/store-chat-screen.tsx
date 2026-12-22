@@ -12,7 +12,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, LayoutGrid, Radio, Send, Store } from "lucide-react-native";
 import { NotificationBell } from "@/src/modules/notification/components/notification-bell";
-import * as Haptics from "expo-haptics";
+import { lightTap } from "@/src/modules/notification/lib/feedback";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -204,7 +204,7 @@ export function StoreChatScreen({
           const nowMs = Date.now();
           if (nowMs - lastMessageHapticAt.current >= 3_000) {
             lastMessageHapticAt.current = nowMs;
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            lightTap();
           }
         }
       },

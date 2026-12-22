@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Pressable, View } from "react-native";
-import * as Haptics from "expo-haptics";
+import { lightTap } from "@/src/modules/notification/lib/feedback";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Megaphone } from "lucide-react-native";
 import type { Announcement } from "@restaurant/shared";
@@ -60,9 +60,7 @@ export function AnnouncementBanner({ onOpen, className }: AnnouncementBannerProp
     if (fresh.length === 0) return;
     for (const id of fresh) seenAnnouncementIds.add(id);
     // 新公告生效：一次轻触感（不发声；公告本身有顶部悬浮条 + 未读红点 + 铃铛角标三重可见提示）
-    if (!hasRecentSystemAlert()) {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
+    if (!hasRecentSystemAlert()) lightTap();
   }, [query.data]);
 
   const first = items[0];
