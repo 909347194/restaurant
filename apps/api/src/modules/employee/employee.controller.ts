@@ -5,7 +5,9 @@ import { page, success } from "../../core/response/index.js";
 import {
   createEmployeeSchema,
   listEmployeesQuerySchema,
+  payrollRosterQuerySchema,
   resetPasswordSchema,
+  setEmployeePermissionsSchema,
   setFundPinSchema,
   updateEmployeeSchema,
 } from "./employee.schema.js";
@@ -15,8 +17,12 @@ import {
   disableEmployee,
   enableEmployee,
   getEmployee,
+  getEmployeePermissions,
+  getMyProfile,
+  getPayrollRoster,
   listEmployees,
   resetEmployeePassword,
+  setEmployeePermissions,
   setFundPin,
   updateEmployee,
 } from "./employee.service.js";
@@ -44,10 +50,37 @@ export async function getEmployeeHandler(req: Request, res: Response): Promise<v
   success(res, profile);
 }
 
+/**
+ * 我的档案：员工 id 只取登录上下文，不接受任何入参——
+ * 路由形如 GET /employees/me，无法通过改参数看别人的档案。
+ */
+export async function getMyProfileHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await getMyProfile(currentEmployeeId()));
+}
+
+/** 发薪名册（财务/超管只读）：门店范围在 service 里按 resolveStoreScope 收口 */
+export async function getPayrollRosterHandler(req: Request, res: Response): Promise<void> {
+  const query = payrollRosterQuerySchema.parse(req.query);
+  success(res, await getPayrollRoster(query));
+}
+
 export async function updateEmployeeHandler(req: Request, res: Response): Promise<void> {
   const input = updateEmployeeSchema.parse(req.body);
-  const profile = await updateEmployee(String(req.params.id), input);
+  // 传操作人：service 用它拦「移除自己的超管角色 / 改自己的权限例外」这类自锁操作
+  const profile = await updateEmployee(String(req.params.id), input, currentEmployeeId());
   success(res, profile);
+}
+
+/** 员工权限明细：角色基线 + 账号例外 + 合并后的生效集合 */
+export async function getEmployeePermissionsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getEmployeePermissions(String(req.params.id)));
+}
+
+/** 覆盖式保存账号级权限例外（独立「权限」弹窗） */
+export async function setEmployeePermissionsHandler(req: Request, res: Response): Promise<void> {
+  const input = setEmployeePermissionsSchema.parse(req.body);
+  const result = await setEmployeePermissions(String(req.params.id), input, currentEmployeeId());
+  success(res, result);
 }
 
 export async function disableEmployeeHandler(req: Request, res: Response): Promise<void> {

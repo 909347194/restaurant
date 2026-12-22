@@ -9,3 +9,5 @@ coverage/
 .env.*.local
 .DS_Store
 *.tsbuildinfo
+# 门店群图片本地上传目录（运行期生成，不提交）
+uploads/

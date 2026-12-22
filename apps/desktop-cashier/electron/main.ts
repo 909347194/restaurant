@@ -13,6 +13,7 @@ import { extname, join, normalize, sep } from "node:path";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -34,6 +35,7 @@ import {
 import { normalizeBridgeConfig } from "./print-bridge/config";
 import { PrintBridge } from "./print-bridge";
 import { pickKdsPlacement } from "./kds-window";
+import { WORKBENCH_TITLES, checkManagerWindowAccess } from "@ipc/manager-gate";
 import { AuthSession } from "./services/auth-session";
 import { BridgeConfigStore } from "./services/config-store";
 import { LocalAuditStore } from "./services/local-audit-store";
@@ -48,6 +50,7 @@ const isDev = !app.isPackaged;
 
 let mainWindow: BrowserWindow | null = null;
 let kdsWindow: BrowserWindow | null = null;
+let managerWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let bridge: PrintBridge | null = null;
 let authSession: AuthSession | null = null;
@@ -391,6 +394,76 @@ async function openKdsWindow(): Promise<void> {
   await win.loadURL(`${rendererUrl}#/kds`);
 }
 
+// ---------- 门店工作台（店长工作台 / 厨师长工作台）独立窗口 ----------
+
+/**
+ * 打开/聚焦门店工作台：与收银主窗口平级的独立 BrowserWindow，共用主进程设备身份。
+ * 准入校验（门店 / 门店管理层角色：店长·经理·厨师长·副厨师长 / 至少一项可用权限），
+ * 任一不满足直接拒绝并给出可读原因；标题按身份区分「店长工作台」/「厨师长工作台」；
+ * 渲染层不再依赖主窗口的 PosLayout 与 Pinia 会话，凭证由 auth:bootstrap 注入。
+ * 登出/会话清除时主动关闭，避免残留上一账号的本店经营数据。
+ */
+async function openManagerWindow(): Promise<void> {
+  if (managerWindow && !managerWindow.isDestroyed()) {
+    if (managerWindow.isMinimized()) managerWindow.restore();
+    managerWindow.show();
+    managerWindow.focus();
+    return;
+  }
+
+  const token = (await authSession?.getAccessToken()) ?? null;
+  const identity = (await authSession?.getIdentity()) ?? null;
+  const gate = checkManagerWindowAccess(token, identity);
+  if (!gate.ok) throw new Error(gate.reason);
+
+  const win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 700,
+    autoHideMenuBar: true,
+    show: false,
+    backgroundColor: "#f7f8fa",
+    title: WORKBENCH_TITLES[gate.workbench],
+    icon: resolveAsset("icon.png"),
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      spellcheck: false,
+      devTools: isDev,
+    },
+  });
+  managerWindow = win;
+
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+  win.on("closed", () => {
+    managerWindow = null;
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://")) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isTrustedUrl(url)) event.preventDefault();
+  });
+  win.webContents.on("will-attach-webview", (event) => event.preventDefault());
+
+  // hash 路由：dev 走 Vite dev server，打包走 app://pos/index.html，两者同为 #/manager-workbench
+  await win.loadURL(`${rendererUrl}#/manager-workbench`);
+}
+
+/** 会话结束（登出/失效）时关闭独立窗口，避免残留上一账号的本店数据 */
+function closeManagerWindow(): void {
+  if (managerWindow && !managerWindow.isDestroyed()) managerWindow.close();
+  managerWindow = null;
+}
+
 // ---------- 托盘 ----------
 
 function bridgeTrayLabel(status: BridgeStatus | null): string {
@@ -418,6 +491,20 @@ function updateTrayMenu(): void {
         click: () => {
           void openKdsWindow().catch((err: unknown) => {
             log.warn("[main] 打开后厨第二屏失败", err);
+          });
+        },
+      },
+      {
+        label: "门店工作台（店长 / 厨师长）",
+        click: () => {
+          void openManagerWindow().catch((err: unknown) => {
+            const message = err instanceof Error ? err.message : "打不开门店工作台";
+            log.warn("[main] 打不开门店工作台", message);
+            void dialog.showMessageBox({
+              type: "warning",
+              title: "门店工作台",
+              message,
+            });
           });
         },
       },
@@ -544,23 +631,37 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.authRefresh, () => requireAuth().refresh());
   handle(IPC_CHANNELS.authClear, () => {
     requireAuth().clear();
+    closeManagerWindow();
   });
-  handle(IPC_CHANNELS.authLogout, () => requireAuth().logout());
+  handle(IPC_CHANNELS.authLogout, async () => {
+    await requireAuth().logout();
+    closeManagerWindow();
+  });
   handle(IPC_CHANNELS.authMarkLogin, () => {
     requireAuth().markLogin();
   });
   handle(IPC_CHANNELS.authGetLoginAt, () => requireAuth().getLoginAt());
-  // 第二屏引导：只把短期 access token 与门店身份交给渲染层，不暴露 refresh token
+  // 独立窗口引导：只把短期 access token 与设备身份（含角色/权限码）交给渲染层，不暴露 refresh token
   handle(IPC_CHANNELS.authBootstrap, async () => {
     const token = await requireAuth().getAccessToken();
     const identity = await requireAuth().getIdentity();
     return {
       token,
-      identity: identity ? { storeId: identity.storeId, name: identity.name } : null,
+      identity: identity
+        ? {
+            storeId: identity.storeId,
+            name: identity.name,
+            employeeNo: identity.employeeNo,
+            roles: identity.roles,
+            permissions: identity.permissions,
+          }
+        : null,
     };
   });
 
   handle(IPC_CHANNELS.windowOpenKds, () => openKdsWindow());
+  handle(IPC_CHANNELS.windowOpenManager, () => openManagerWindow());
+  handle(IPC_CHANNELS.windowCloseManager, () => closeManagerWindow());
 
   handle(IPC_CHANNELS.bridgeStatus, () => requireBridge().getStatus());
   handle(IPC_CHANNELS.bridgeGetConfig, () => requireBridge().getConfig());

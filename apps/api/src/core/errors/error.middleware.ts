@@ -21,6 +21,16 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     });
     return;
   }
+  // body-parser（express.json / express.raw）请求体超限：明确返回 413，而不是落成 500
+  const bodyError = err as { type?: unknown; status?: unknown } | null;
+  if (bodyError?.type === "entity.too.large" || bodyError?.status === 413) {
+    res.status(413).json({
+      code: ERROR_CODES.VALIDATION_FAILED,
+      data: null,
+      message: "上传内容过大，请重试或更换图片",
+    });
+    return;
+  }
   pinoLogger.error({ err }, "unhandled error");
   const message = process.env.NODE_ENV === "production" ? "服务异常，请稍后再试" : String(err);
   res.status(500).json({ code: ERROR_CODES.INTERNAL_ERROR, data: null, message });

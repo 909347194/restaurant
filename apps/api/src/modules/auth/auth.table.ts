@@ -13,6 +13,8 @@ export const refreshTokens = pgTable(
     /** 会话家族：登录时新建，刷新时沿用；重放检测触发时吊销整个家族 */
     familyId: uuid("family_id").notNull(),
     tokenVersion: integer("token_version").notNull(),
+    /** 登录客户端来源（web / desktop-cashier）：决定该会话家族签发的 access token 是否带来源标记 */
+    client: text("client").notNull().default("web"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

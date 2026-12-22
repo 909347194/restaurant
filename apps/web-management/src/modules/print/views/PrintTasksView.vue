@@ -4,11 +4,11 @@
  * 对「结果未知」任务做人工确认（已打印/未打印）与补打审批。
  * 管理端不直连门店硬件：补打经 API 落库后由云端 Socket.IO 下发到桌面端。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   PRINT_BIZ_TYPE_LABELS,
   PRINT_SCOPE_NOTE,
   PRINT_TASK_STATUS,
@@ -18,28 +18,29 @@ import {
   type PrintTaskStatus,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-/** 打印管理为静态角色门槛（超管 + 店长），与后端 PAGE_ACCESS.printManagement 一致 */
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.printManagement))
+/** 打印管理按功能权限码判定（print:manage，与后端 requirePermission 同源，账号例外生效） */
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.printManagement))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-
-const filterStoreId = ref('')
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const filterStatus = ref<PrintTaskStatus | ''>('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed<Partial<ListPrintTasksQuery>>(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
 }))
 
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['print-tasks', params.value]),
   queryFn: () => printApi.tasks(params.value),
   refetchInterval: 15_000,
@@ -58,7 +59,7 @@ function statusVariant(status: PrintTaskStatus): string {
 }
 
 function formatTime(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN') : '—'
+  return formatBeijingDateTime(value)
 }
 
 // ---------- 详情时间线 ----------
@@ -157,9 +158,9 @@ function canReprint(row: PrintTask): boolean {
 
     <!-- 筛选 -->
     <div class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
-      <label class="flex items-center gap-2 text-sm">
+      <label v-if="isCrossStore" class="flex items-center gap-2 text-sm">
         <span class="text-muted-foreground">门店</span>
-        <select v-model="filterStoreId" class="h-9 rounded-md border bg-background px-2 text-sm" @change="page = 1">
+        <select v-model="storeId" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="门店">
           <option value="">全部门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
@@ -190,6 +191,12 @@ function canReprint(row: PrintTask): boolean {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="7" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无打印任务</td>
           </tr>
@@ -255,7 +262,10 @@ function canReprint(row: PrintTask): boolean {
                 <span class="text-xs text-muted-foreground">{{ formatTime(e.createdAt) }}</span>
               </div>
               <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
-              <p v-if="e.actor" class="text-xs text-muted-foreground">操作：{{ e.actor }}</p>
+              <p v-if="e.actor || e.source" class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span v-if="e.actor">操作：{{ e.actor }}</span>
+                <WriteSourceBadge :source="e.source" />
+              </p>
             </li>
           </ol>
         </div>

@@ -1,20 +1,22 @@
 /**
  * 顾客提交订单：
- * - 把当前桌共享购物车整单提交为一笔订单（挂桌会话，source=CUSTOMER_QR，created_by=null）；
+ * - 把当前桌共享购物车整单提交为一笔订单（挂桌会话，source 按会话令牌 channel 推导，created_by=null）；
  * - 幂等：opId 写 orders.client_request_id（门店内唯一），重复提交返回原订单，不重复扣/不重复打印；
  * - 并发：事务内锁桌会话行，与员工收款/结账/清台/reopen 串行；提交成功后清空购物车并版本 +1；
  * - 落单复用订单核心 createOrderInTx（定价/规格/选项/沽清/称重/出单时机一套规则）；
  * - 提交后推送：打印任务（ON_ORDER 已入队）、顾客端购物车/订单/会话事件、门店员工端新单提醒。
  */
 import {
+  consumerOrderSourceForChannel,
   ERROR_CODES,
   SELF_SERVICE_NAME,
   SOCKET_EVENTS,
+  STORE_CONSUMER_SETTINGS_DEFAULTS,
   type ConsumerSubmitOrderInput,
   type ConsumerSubmitOrderResult,
   type CreateOrderItemInput,
 } from "@restaurant/shared";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import {
@@ -23,6 +25,7 @@ import {
   pushPendingToStore,
 } from "../../infra/socket/socket.gateway.js";
 import { createOrderInTx } from "../order/order.index.js";
+import { categories, goods, storeGoods } from "../store/store.table.js";
 import { orderRepo } from "../order/order.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { tableSessions } from "../session/table-session.table.js";
@@ -52,8 +55,12 @@ async function buildResultByOrderId(orderId: string): Promise<ConsumerSubmitOrde
 }
 
 /** 游客提交当前桌购物车 */
-export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Promise<ConsumerSubmitOrderResult> {
+export async function submitConsumerOrder(
+  input: ConsumerSubmitOrderInput,
+): Promise<ConsumerSubmitOrderResult> {
   const guest = requireGuestContext();
+  // 来源只由服务端按令牌推导：代客（有 staffId）→STAFF；H5→CUSTOMER_QR；小程序渠道→CUSTOMER_MINI
+  const orderSource = guest.staff ? "STAFF" : consumerOrderSourceForChannel(guest.channel);
 
   // 快速幂等路径：同 opId 已成功落单，直接返回原订单
   const existingQuick = await orderRepo.findByClientRequestId(guest.storeId, input.opId);
@@ -74,7 +81,11 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .where(eq(tableSessions.id, guest.sessionId))
         .for("update");
       if (!session || session.storeId !== guest.storeId) {
-        throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "桌台会话不存在或已失效，请重新扫码", 401);
+        throw new BusinessError(
+          ERROR_CODES.UNAUTHORIZED,
+          "桌台会话不存在或已失效，请重新扫码",
+          401,
+        );
       }
       if (session.status !== "OPEN") {
         throw new BusinessError(
@@ -90,11 +101,25 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .from(storeConsumerSettings)
         .where(eq(storeConsumerSettings.storeId, guest.storeId))
         .limit(1);
-      if (!settingsRow?.orderingEnabled) {
-        throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+      // 未配置门店按默认值处理（默认总开关关闭、默认未暂停），与购物车写锁同一口径
+      const orderingEnabled =
+        settingsRow?.orderingEnabled ?? STORE_CONSUMER_SETTINGS_DEFAULTS.orderingEnabled;
+      const acceptingOrders =
+        settingsRow?.acceptingOrders ?? STORE_CONSUMER_SETTINGS_DEFAULTS.acceptingOrders;
+      // 代客模式免「顾客扫码点单」总开关（员工在桌边代点），但仍尊重「暂停接单」
+      if (!orderingEnabled && !guest.staff) {
+        throw new BusinessError(
+          ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+          "本店暂未开放扫码点单，请联系服务员",
+          409,
+        );
       }
-      if (!settingsRow.acceptingOrders) {
-        throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_PAUSED, "本店暂时停止接单，请稍后再试", 409);
+      if (!acceptingOrders) {
+        throw new BusinessError(
+          ERROR_CODES.CONSUMER_ORDERING_PAUSED,
+          "本店暂时停止接单，请稍后再试",
+          409,
+        );
       }
 
       // 2) 锁内再次查幂等键（覆盖并发重复提交）
@@ -107,7 +132,10 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
       }
 
       // 3) 锁购物车并读行（空车拒绝）
-      await tx.insert(sessionCarts).values({ sessionId: guest.sessionId, storeId: guest.storeId, version: 0 }).onConflictDoNothing();
+      await tx
+        .insert(sessionCarts)
+        .values({ sessionId: guest.sessionId, storeId: guest.storeId, version: 0 })
+        .onConflictDoNothing();
       const [cart] = await tx
         .select()
         .from(sessionCarts)
@@ -121,6 +149,28 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .orderBy(asc(sessionCartItems.createdAt), asc(sessionCartItems.id));
       if (cartRows.length === 0) {
         throw new BusinessError(ERROR_CODES.CART_EMPTY, "购物车是空的，请先选择菜品", 409);
+      }
+
+      // 顾客端菜单只展示启用分类下的菜品：分类被停用后，购物车残行既不能显示为可点，也不能通过直接提交绕过
+      const disabledCategoryRow = await tx
+        .select({ id: storeGoods.id })
+        .from(storeGoods)
+        .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+        .innerJoin(categories, eq(categories.id, goods.categoryId))
+        .where(
+          and(
+            eq(storeGoods.storeId, guest.storeId),
+            inArray(storeGoods.id, [...new Set(cartRows.map((row) => row.storeGoodsId))]),
+            ne(categories.status, "ACTIVE"),
+          ),
+        )
+        .limit(1);
+      if (disabledCategoryRow.length > 0) {
+        throw new BusinessError(
+          ERROR_CODES.CART_ITEM_UNAVAILABLE,
+          "购物车中有商品已下架，请移除后重试",
+          409,
+        );
       }
 
       const items: CreateOrderItemInput[] = cartRows.map((row) => ({
@@ -144,10 +194,13 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
             remark: input.remark?.trim() || undefined,
           },
           {
-            employeeId: null,
-            operatorName: SELF_SERVICE_NAME,
-            source: "CUSTOMER_QR",
+            // 代客单归到代客员工名下（操作人可追溯），顾客自助单没有 employeeId
+            employeeId: guest.staff?.id ?? null,
+            operatorName: guest.staff?.name ?? SELF_SERVICE_NAME,
+            source: orderSource,
             guestId: guest.guestId,
+            memberId: guest.memberId ?? null,
+            clientPlatform: guest.memberId ? guest.channel : null,
             clientRequestId: input.opId,
           },
         );
@@ -165,7 +218,11 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         .set({ version: cart.version + 1, updatedAt: new Date() })
         .where(eq(sessionCarts.sessionId, guest.sessionId));
 
-      return { orderId: created.orderRow.id, kitchenTaskNo: created.kitchenTaskNo, alreadyExisted: false };
+      return {
+        orderId: created.orderRow.id,
+        kitchenTaskNo: created.kitchenTaskNo,
+        alreadyExisted: false,
+      };
     });
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -192,6 +249,7 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
       orderId: result.order.orderId,
       orderNo: result.order.orderNo,
       status: result.order.status,
+      actorGuestId: guest.guestId,
     });
     emitToConsumerSession(guest.sessionId, SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, {
       storeId: guest.storeId,
@@ -207,7 +265,7 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
       orderNo: result.order.orderNo,
       itemCount,
       totalAmount: result.order.totalAmount,
-      source: "CUSTOMER_QR",
+      source: orderSource,
     });
     // 清空后的购物车版本通知（前端据此清空本地购物车）
     const [cartRow] = await db
@@ -220,6 +278,8 @@ export async function submitConsumerOrder(input: ConsumerSubmitOrderInput): Prom
         storeId: guest.storeId,
         sessionId: guest.sessionId,
         version: cartRow.version,
+        actorGuestId: guest.guestId,
+        reason: "ORDER_SUBMITTED",
       });
     }
   } catch {

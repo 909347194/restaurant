@@ -13,8 +13,9 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { ChevronLeft, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next";
 import {
-  orderNetAmount,
   POS_ACCESS_PERMISSION,
+  resolveTopCategoryId,
+  topLevelCategories,
   TABLE_SESSION_ACTIVE_STATUSES,
   TABLE_SESSION_SOURCE_LABELS,
   TABLE_SESSION_STATUS_LABELS,
@@ -39,6 +40,7 @@ import ProductConfigDialog from "../components/ProductConfigDialog.vue";
 import SessionEditDialog from "../components/SessionEditDialog.vue";
 import MergeTableDialog from "../components/MergeTableDialog.vue";
 import ItemOpDialog from "../components/ItemOpDialog.vue";
+import FundAdjustDialog from "../components/FundAdjustDialog.vue";
 import { useOrderItemOps } from "../order-item-ops";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
@@ -108,11 +110,10 @@ const {
   confirmOp,
   refundOpen,
   refundTarget,
-  refundAmount,
-  refundReason,
   refundSubmitting,
   askRefund,
-  confirmRefund,
+  compMode,
+  confirmFund,
 } = useOrderItemOps(sessionId);
 
 /**
@@ -143,18 +144,36 @@ const products = computed<StoreGoods[]>(() => storeGoodsQuery.data.value ?? []);
 const onSaleProducts = computed(() => products.value.filter((item) => item.status === "ON_SALE"));
 const soldOutProducts = computed(() => products.value.filter((item) => item.status === "SOLD_OUT"));
 
-const keyword = ref("");
-const activeCategory = ref("全部");
-const categories = computed(() => {
-  const set = new Set<string>();
-  // 分类下拉合并在售与已沽清两个集合，沽清品也要能被筛到（恢复在售高频入口）
-  for (const item of products.value) set.add(item.goods?.category?.trim() || "未分类");
-  return ["全部", ...Array.from(set)];
+/**
+ * 分类口径与 web 管理端、顾客点餐端同源：categories 邻接树 + goods.categoryId。
+ * 多级分类按顶级祖先聚合到侧栏（父分类导航），子分类的菜自动归入对应父分类。
+ */
+const UNCATEGORIZED = "__uncategorized__";
+const categoriesQuery = useQuery({
+  queryKey: ["categories"],
+  queryFn: () => storeApi.categories(),
+  staleTime: 5 * 60_000,
 });
+const categoryTree = computed(() => categoriesQuery.data.value ?? []);
+function topCategoryIdOf(item: StoreGoods): string {
+  return resolveTopCategoryId(item.goods?.categoryId, categoryTree.value) ?? UNCATEGORIZED;
+}
+/** 仅在分类树已加载且确有未归类商品时显示「未分类」，避免加载中闪现 */
+const hasUncategorized = computed(
+  () =>
+    categoryTree.value.length > 0 &&
+    products.value.some((item) => topCategoryIdOf(item) === UNCATEGORIZED),
+);
+const categoryTabs = computed(() => [
+  { id: "all", name: "全部" },
+  ...topLevelCategories(categoryTree.value).map((c) => ({ id: c.id, name: c.name })),
+  ...(hasUncategorized.value ? [{ id: UNCATEGORIZED, name: "未分类" }] : []),
+]);
+const keyword = ref("");
+const activeCategory = ref("all");
 function matchFilter(item: StoreGoods): boolean {
   const kw = keyword.value.trim().toLowerCase();
-  const category = item.goods?.category?.trim() || "未分类";
-  if (activeCategory.value !== "全部" && category !== activeCategory.value) return false;
+  if (activeCategory.value !== "all" && topCategoryIdOf(item) !== activeCategory.value) return false;
   if (!kw) return true;
   const name = item.goods?.name?.toLowerCase() ?? "";
   const code = item.goods?.code?.toLowerCase() ?? "";
@@ -270,6 +289,23 @@ function onConfigConfirm(payload: { skuId: string | null; optionIds: string[]; w
 
 // ---------- 落单 ----------
 const submitting = ref(false);
+/**
+ * 落单幂等键：同一份「提交意图」（桌台会话 + 明细 + 备注）在弱网重试时复用同一个 clientRequestId，
+ * 后端按 (门店, clientRequestId) 去重——第一次其实已成功但响应丢失时，重试返回原单而不是再落一单。
+ * 提交成功或购物车/备注变化后即换新键；不依赖它防连点（submitting 仍兜住界面连点）。
+ */
+let submitIntent: { sig: string; key: string } | null = null;
+function resolveRequestKey(sig: string): string {
+  if (!submitIntent || submitIntent.sig !== sig) {
+    const raw =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const key = `pos:${raw}`;
+    submitIntent = { sig, key };
+  }
+  return submitIntent.key;
+}
 
 async function submitOrder(remark: string) {
   const current = session.value;
@@ -285,14 +321,16 @@ async function submitOrder(remark: string) {
   }
   submitting.value = true;
   try {
-    const order = await orderApi.create({
+    const payload = {
       storeId: current.storeId,
       tableSessionId: current.id,
       tableNo: current.tableName,
-      dineType: "DINE_IN",
+      dineType: "DINE_IN" as const,
       items,
       ...(remark.trim() ? { remark: remark.trim() } : {}),
-    });
+    };
+    const order = await orderApi.create({ ...payload, clientRequestId: resolveRequestKey(JSON.stringify(payload)) });
+    submitIntent = null;
     toast.success(
       kitchenPrintTiming.value === "ON_ORDER"
         ? `已落单 ${order.orderNo}，后厨单已交打印`
@@ -516,13 +554,13 @@ onUnmounted(() => clearInterval(nowTimer));
       <!-- 商品分类 -->
       <aside class="flex w-24 shrink-0 flex-col gap-1 overflow-y-auto border-r bg-card p-2">
         <button
-          v-for="category in categories"
-          :key="category"
+          v-for="category in categoryTabs"
+          :key="category.id"
           class="rounded-lg px-2 py-3 text-sm transition-colors"
-          :class="activeCategory === category ? 'bg-primary text-primary-foreground font-medium' : 'hover:bg-muted'"
-          @click="activeCategory = category"
+          :class="activeCategory === category.id ? 'bg-primary text-primary-foreground font-medium' : 'hover:bg-muted'"
+          @click="activeCategory = category.id"
         >
-          {{ category }}
+          {{ category.name }}
         </button>
       </aside>
 
@@ -554,7 +592,7 @@ onUnmounted(() => clearInterval(nowTimer));
             @retry="storeGoodsQuery.refetch()"
           />
           <p v-else-if="visibleProducts.length === 0 && visibleSoldOut.length === 0" class="py-16 text-center text-sm text-muted-foreground">
-            {{ keyword.trim() || activeCategory !== "全部" ? "没有匹配的商品" : "本店暂无在售商品" }}
+            {{ keyword.trim() || activeCategory !== "all" ? "没有匹配的商品" : "本店暂无在售商品" }}
           </p>
           <template v-else>
             <div v-if="visibleProducts.length > 0" class="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
@@ -682,41 +720,13 @@ onUnmounted(() => clearInterval(nowTimer));
       :submitting="opSubmitting"
       @confirm="confirmOp"
     />
-    <ConfirmDialog
+    <FundAdjustDialog
       v-model:open="refundOpen"
-      title="整单退款"
-      :description="`订单 ${refundTarget?.orderNo ?? ''} 实收 ${formatMoney(refundTarget?.totalAmount ?? 0)}，当前最多可退 ${formatMoney(refundTarget ? orderNetAmount(refundTarget) : 0)}。退款将计入售后与报表净额，提交后不可撤销。`"
-      :confirm-text="`确认退款 ${formatMoney(refundAmount)}`"
-      danger
-      :loading="refundSubmitting"
-      @confirm="confirmRefund"
-    >
-      <div class="mt-4 space-y-3">
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">退款金额（元）</span>
-          <input
-            v-model.number="refundAmount"
-            type="number"
-            min="0.01"
-            step="0.01"
-            class="h-10 w-full rounded-md border px-3 text-base tabular-nums outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">退款原因</span>
-          <input
-            v-model="refundReason"
-            type="text"
-            maxlength="200"
-            placeholder="如：菜品问题协商整单退 / 顾客投诉（2-200 字）"
-            class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-            @keydown.enter.prevent="confirmRefund"
-          />
-        </label>
-      </div>
-    </ConfirmDialog>
+      :comp-mode="compMode"
+      :order="refundTarget"
+      :submitting="refundSubmitting"
+      @confirm="confirmFund"
+    />
     <ConfirmDialog
       v-model:open="cancelOpen"
       title="取消订单"

@@ -1,8 +1,37 @@
 import { z } from "zod";
 import { ORG_UNIT_TYPES } from "../constants/org.js";
+import { ALL_PERMISSIONS, type PermissionCode } from "../constants/rbac.js";
 import { ALL_ROLE_CODES, type RoleCode } from "../constants/roles.js";
 
 const roleEnum = z.enum(ALL_ROLE_CODES as unknown as [RoleCode, ...RoleCode[]]);
+
+/** 权限码运行时校验：必须属于 PERMISSIONS 登记的码（防拼写脏数据进入鉴权配置） */
+export const permissionCodeSchema = z.enum(
+  ALL_PERMISSIONS as unknown as [PermissionCode, ...PermissionCode[]],
+);
+
+/**
+ * 账号级权限例外入参：覆盖式（不传等价于清空）。
+ * grants 在角色基线之外额外授予，revokes 从角色基线里收回；同一码不可同时出现。
+ */
+export const permissionOverrideSchema = z.object({
+  grants: z.array(permissionCodeSchema).max(ALL_PERMISSIONS.length).default([]),
+  revokes: z.array(permissionCodeSchema).max(ALL_PERMISSIONS.length).default([]),
+});
+export type PermissionOverrideInput = z.infer<typeof permissionOverrideSchema>;
+
+/** 角色基线查询：建号时按所选角色实时预览「该角色能做什么」 */
+export const rolePermissionsQuerySchema = z.object({
+  roles: z.array(roleEnum).min(1, "至少选择一个角色").max(ALL_ROLE_CODES.length),
+});
+export type RolePermissionsQuery = z.infer<typeof rolePermissionsQuerySchema>;
+
+/** 角色基线并集（多个角色取并集，与运行时一致） */
+export const rolePermissionsResultSchema = z.object({
+  roles: z.array(roleEnum),
+  permissions: z.array(permissionCodeSchema),
+});
+export type RolePermissionsResult = z.infer<typeof rolePermissionsResultSchema>;
 
 /** 权限配置：角色直接授权与继承边（运行时有效权限集由后端按此计算并缓存） */
 export const rbacConfigSchema = z.object({

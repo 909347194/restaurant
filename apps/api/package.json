@@ -12,13 +12,17 @@
     "clean": "rm -rf dist .turbo",
     "db:migrate": "tsx src/infra/db/migrate.ts",
     "db:seed": "tsx src/infra/db/seed.ts",
+    "db:seed:demo": "tsx src/infra/db/demo/index.ts",
     "sim:desktop-print": "tsx scripts/desktop-print-sim.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.700.0",
     "@earendil-works/pi-agent-core": "^0.78.1",
     "@earendil-works/pi-ai": "^0.78.1",
     "@restaurant/shared": "workspace:*",
+    "@socket.io/redis-adapter": "8.3.0",
     "bullmq": "^5.34.5",
+    "busboy": "1.6.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "drizzle-orm": "^0.38.3",
@@ -28,10 +32,12 @@
     "ioredis": "^5.4.2",
     "pg": "^8.13.1",
     "pino": "^9.6.0",
+    "rate-limit-redis": "4.2.0",
     "socket.io": "^4.8.1",
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@types/busboy": "1.5.4",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",

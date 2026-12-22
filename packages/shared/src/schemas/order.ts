@@ -39,6 +39,13 @@ export const createOrderSchema = z.object({
   /** 挂接的桌台会话（堂食点单/加菜必传；校验会话 OPEN 且同店） */
   tableSessionId: z.string().uuid("桌台会话 ID 须为 UUID").optional(),
   remark: z.string().trim().max(200).optional(),
+  /**
+   * 提交幂等键（可选，≤64 字符）：同一门店内唯一，重复提交返回原订单（不重复落单/扣库存/出单）。
+   * 由客户端为「一次提交意图」生成并在重试时复用；顾客扫码下单的 opId 已复用同一列。
+   * 同 key 不同 payload 会静默返回原单，靠客户端保证「同意图同 key、换意图换 key」；
+   * 新客户端按调用域加命名空间前缀（pos: / takeout: / consumer:），服务端兼容旧版无前缀键。
+   */
+  clientRequestId: z.string().trim().min(1).max(64).optional(),
 });
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 
@@ -83,7 +90,10 @@ export const orderSchema = z.object({
   totalAmount: z.number(),
   /** 下单员工：顾客扫码/小程序自助下单时为 null（无员工身份） */
   createdBy: z.string().nullable(),
-  /** 订单来源（迁移 0026）；历史与员工单默认 STAFF */
+  /**
+   * 订单业务来源（迁移 0026；历史与员工单默认 STAFF）：STAFF / CUSTOMER_QR / CUSTOMER_MINI。
+   * 注意与审计表/契约中的写入来源端 WRITE_SOURCE（web / desktop-workbench / mobile-app / system）区分，严禁混用。
+   */
   source: z.enum(ORDER_SOURCES),
   remark: z.string().nullable(),
   createdAt: z.string(),

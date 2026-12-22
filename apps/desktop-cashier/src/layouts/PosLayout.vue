@@ -17,7 +17,10 @@ import { usePosStore } from "@/stores/pos.store";
 import { posChildrenRoutes } from "@/router/routes";
 import { session } from "@/api/session";
 import { playNewOrderChime, subscribeConsumerOrders } from "@/api/realtime";
-import type { ConsumerOrderCreatedEventPayload } from "@restaurant/shared";
+import type {
+  ConsumerOrderCreatedEventPayload,
+  ConsumerServiceRequestedEventPayload,
+} from "@restaurant/shared";
 import LockScreen from "@/modules/auth/components/LockScreen.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import type { BridgeStatus } from "@ipc/ipc";
@@ -160,6 +163,18 @@ function onUnlocked(): void {
 // ---------- 顾客扫码新单实时提醒 ----------
 let unsubscribeConsumerOrders: (() => void) | null = null;
 
+function onConsumerServiceRequested(payload: ConsumerServiceRequestedEventPayload): void {
+  if (payload.storeId !== posStore.storeId) return;
+  const table = payload.tableName ? `${payload.tableName} 桌` : "桌台";
+  toast.warning("顾客呼叫服务员", {
+    description: `${table}${payload.note ? ` · ${payload.note}` : ""} · 请及时前往处理`,
+    duration: 8000,
+  });
+  playNewOrderChime();
+  void queryClient.invalidateQueries({ queryKey: ["table-sessions"] });
+  void queryClient.invalidateQueries({ queryKey: ["table-session"] });
+}
+
 function onConsumerOrderCreated(payload: ConsumerOrderCreatedEventPayload): void {
   if (payload.storeId !== posStore.storeId) return;
   const table = payload.tableName ? `${payload.tableName} 桌` : "桌台";
@@ -180,7 +195,11 @@ watch(
     unsubscribeConsumerOrders?.();
     unsubscribeConsumerOrders = null;
     if (!token) return;
-    unsubscribeConsumerOrders = subscribeConsumerOrders(token, onConsumerOrderCreated);
+    unsubscribeConsumerOrders = subscribeConsumerOrders(
+      token,
+      onConsumerOrderCreated,
+      onConsumerServiceRequested,
+    );
   },
   { immediate: true },
 );

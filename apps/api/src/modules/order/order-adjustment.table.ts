@@ -18,7 +18,7 @@ export const orderAdjustments = pgTable(
     operatorId: uuid("operator_id").notNull().references(() => employees.id),
     /** 操作人姓名快照：后续员工改名不影响历史审计记录 */
     operatorName: varchar("operator_name", { length: 32 }).notNull(),
-    /** 资金复核人：退款/免单必填（与操作人不同的经理/财务/超管） */
+    /** 资金复核人：退款/免单必填（与操作人不同的经理/超管；财务已收口只读） */
     approverId: uuid("approver_id").references(() => employees.id),
     approverName: varchar("approver_name", { length: 32 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

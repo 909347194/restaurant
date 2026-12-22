@@ -81,6 +81,10 @@ export interface CreateOrderActor {
   operatorName: string;
   source: OrderSource;
   guestId?: string | null;
+  /** 顾客登录会员（会话令牌 mid）；员工/游客单为空 */
+  memberId?: string | null;
+  /** 顾客客户端平台（WECHAT_MINI/H5 等） */
+  clientPlatform?: string | null;
   clientRequestId?: string | null;
 }
 
@@ -289,6 +293,8 @@ export async function createOrderInTx(
       createdBy,
       source: actor.source,
       guestId: actor.guestId ?? null,
+      memberId: actor.memberId ?? null,
+      clientPlatform: actor.clientPlatform ?? null,
       clientRequestId: actor.clientRequestId ?? null,
       remark: input.remark ?? null,
     });
@@ -327,19 +333,42 @@ export async function createOrderInTx(
 }
 
 /** 员工代客点单（POS/管理端）：数据范围校验 + 当前员工署名；复用下单事务核心。 */
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
 export async function createOrder(input: CreateOrderInput): Promise<Order> {
   const scope = await resolveStoreScope();
   requireWritable(scope);
   assertStoreInScope(scope, input.storeId);
 
   const operator = await currentOperator();
-  const result = await db.transaction((tx) =>
-    createOrderInTx(tx, input, {
-      employeeId: operator.id,
-      operatorName: operator.name,
-      source: "STAFF",
-    }),
-  );
+  const clientRequestId = input.clientRequestId?.trim() || null;
+  // 幂等键（POST /orders）：同一门店内重复提交直接返回原订单，不重复落单/扣库存/出厨单。
+  // 与顾客扫码下单（opId 写 orders.client_request_id）共用同一列与门店内唯一索引。
+  if (clientRequestId) {
+    const existing = await orderRepo.findByClientRequestId(input.storeId, clientRequestId);
+    if (existing) return toOrder(existing, await orderRepo.listItems(existing.id));
+  }
+  let result: Awaited<ReturnType<typeof createOrderInTx>>;
+  try {
+    result = await db.transaction((tx) =>
+      createOrderInTx(tx, input, {
+        employeeId: operator.id,
+        operatorName: operator.name,
+        source: "STAFF",
+        clientRequestId,
+      }),
+    );
+  } catch (err) {
+    // 并发重复提交：唯一索引 (store_id, client_request_id) 兜底，撞键即回读原单
+    if (clientRequestId && isUniqueViolation(err)) {
+      const existing = await orderRepo.findByClientRequestId(input.storeId, clientRequestId);
+      if (existing) return toOrder(existing, await orderRepo.listItems(existing.id));
+    }
+    throw err;
+  }
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已落单）
   if (result.kitchenTaskNo) await pushPendingToStore(input.storeId);

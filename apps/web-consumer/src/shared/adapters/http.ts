@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios'
-import { SUCCESS_CODE, type ApiResponse } from '@restaurant/shared'
+import { SUCCESS_CODE } from '@restaurant/shared/constants'
+import type { ApiResponse } from '@restaurant/shared'
 import { ConsumerApiError, consumerErrorMessage, type HttpAdapter } from '@restaurant/consumer-core'
 
 const client = axios.create({
@@ -8,13 +9,22 @@ const client = axios.create({
 })
 
 let authToken = ''
+let authKind: 'guest' | 'member' | null = null
 let onUnauthorized: (() => void) | null = null
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler
 }
 
-function toApiError(err: unknown, url: string): ConsumerApiError {
+function isConsumerAuthEndpoint(url: string): boolean {
+  return url.includes('/consumer/auth/login') || url.includes('/consumer/auth/logout')
+}
+
+function toApiError(
+  err: unknown,
+  url: string,
+  requestAuthKind: 'guest' | 'member' | null,
+): ConsumerApiError {
   if (err instanceof ConsumerApiError) return err
   if (err instanceof AxiosError) {
     const status = err.response?.status ?? 0
@@ -24,7 +34,13 @@ function toApiError(err: unknown, url: string): ConsumerApiError {
       status === 0
         ? '网络异常，请检查网络后重试'
         : consumerErrorMessage(code > 0 ? code : undefined, body?.message)
-    if (status === 401 && !url.includes('/consumer/qr/resolve') && !url.includes('/consumer/stores')) {
+    if (
+      status === 401 &&
+      requestAuthKind === 'guest' &&
+      !isConsumerAuthEndpoint(url) &&
+      !url.includes('/consumer/qr/resolve') &&
+      !url.includes('/consumer/stores')
+    ) {
       onUnauthorized?.()
     }
     return new ConsumerApiError(message, code > 0 ? code : 50000, status || 500)
@@ -37,12 +53,16 @@ async function request<T>(
   url: string,
   body?: unknown,
 ): Promise<T> {
+  // 令牌/认证类型是每次调用前同步设置的；必须在发起请求时快照，不能在响应回来后再读全局值，
+  // 否则并发的游客查询（轮询）与会员请求（我的订单）会互相覆盖，401 分派可能串到错误的处理方。
+  const requestToken = authToken
+  const requestAuthKind = authKind
   try {
     const res = await client.request<ApiResponse<T>>({
       method,
       url,
       data: body,
-      headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      headers: requestToken ? { Authorization: `Bearer ${requestToken}` } : undefined,
     })
     const payload = res.data
     if (payload.code !== SUCCESS_CODE) {
@@ -54,13 +74,16 @@ async function request<T>(
     }
     return payload.data as T
   } catch (err) {
-    throw toApiError(err, url)
+    throw toApiError(err, url, requestAuthKind)
   }
 }
 
-export const httpAdapter: HttpAdapter & { setAuthToken(token: string | null): void } = {
+export const httpAdapter: HttpAdapter = {
   setAuthToken(token) {
     authToken = token ?? ''
+  },
+  setAuthKind(kind) {
+    authKind = kind
   },
   get<T>(path: string) {
     return request<T>('get', path)

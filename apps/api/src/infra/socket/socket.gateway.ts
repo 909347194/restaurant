@@ -11,25 +11,32 @@
  *   所有 print 事件处理器包 try/catch（避免异步 unhandled rejection），失败回 ack(false)。
  */
 import type { Server as HttpServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { Server as SocketServer, type Socket } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
+import { Redis } from "ioredis";
 import {
   SOCKET_CLIENT_EVENTS,
   SOCKET_EVENTS,
   printAckPayloadSchema,
   printClientRoom,
   registerPrintClientSchema,
+  sendStoreChatVoiceSchema,
   consumerSessionRoom,
   consumerStoreRoom,
   storeRoom,
   type ConsumerOrderCreatedEventPayload,
-  type KdsTicketEventPayload,
+  type ConsumerServiceRequestedEventPayload,
   type PrintAckPayload,
   type RoleCode,
+  type StoreChatVoiceSendAck,
 } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
 import { verifyGuestToken } from "../../core/auth/guest-jwt.js";
 import { als, type RequestContext } from "../../core/context/als.js";
+import { BusinessError } from "../../core/errors/business.error.js";
 import { getAuthState } from "../../modules/employee/employee.service.js";
+import { resolveStoreChatSender } from "../../modules/chat/chat.auth.js";
 import {
   dispatchPending,
   findTaskStoreByTaskNo,
@@ -39,10 +46,12 @@ import { resolveStoreScope } from "../../modules/store/store.scope.js";
 import { sessionRepo } from "../../modules/session/table-session.repo.js";
 import { corsOrigins } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
+import { createRedisConnection } from "../cache/redis.client.js";
 
 interface SocketIdentity {
   userId: string;
   storeId: string | null;
+  orgUnitId: string | null;
   roles: RoleCode[];
   storeIds: string[];
 }
@@ -55,13 +64,31 @@ interface GuestSocketIdentity {
 }
 
 let io: SocketServer | null = null;
+let adapterClients: { pub: Redis; sub: Redis } | null = null;
+
+/**
+ * 给 Socket.IO Server 挂 Redis Adapter（pub/sub 双连接，多实例房间广播）。
+ * 导出供集成测试直接构造两个独立 Server 验证跨实例投递。
+ */
+export function attachRedisAdapter(server: SocketServer): { pub: Redis; sub: Redis } {
+  const pub = createRedisConnection({ maxRetriesPerRequest: null, enableReadyCheck: false });
+  const sub = pub.duplicate();
+  const onError = (err: Error) => pinoLogger.warn({ err }, "socket.io redis adapter connection error");
+  pub.on("error", onError);
+  sub.on("error", onError);
+  server.adapter(createAdapter(pub, sub));
+  return { pub, sub };
+}
 
 /**
  * 在线打印客户端注册表：clientId → 该客户端声明可处理的打印机编码。
  * 用于精确路由——任务只发给声明了目标 printerCode 的那台，避免同店多机重复出纸。
  * 断连时按 socket.id 反查清理，防止残留导致任务发给已离线客户端。
  */
-const printClients = new Map<string, { socketId: string; storeId: string; printerCodes: string[] }>();
+const printClients = new Map<
+  string,
+  { socketId: string; storeId: string; printerCodes: string[] }
+>();
 
 /** 取本店在线客户端声明过的打印机编码并集（去重） */
 function onlinePrinterCodes(storeId: string): string[] {
@@ -103,12 +130,16 @@ function extractToken(socket: Socket): string {
 /**
  * 在 ALS 上下文里执行门店范围解析（resolveStoreScope 依赖 getContext 读身份）。
  */
-async function withIdentity<T>(identity: Pick<SocketIdentity, "userId" | "storeId" | "roles">, fn: () => Promise<T>): Promise<T> {
+async function withIdentity<T>(
+  identity: Pick<SocketIdentity, "userId" | "storeId" | "orgUnitId" | "roles">,
+  fn: () => Promise<T>,
+): Promise<T> {
   const ctx: RequestContext = {
     requestId: `socket-${identity.userId}`,
     userId: identity.userId,
     identityType: "employee",
     storeId: identity.storeId ?? undefined,
+    orgUnitId: identity.orgUnitId ?? undefined,
     roles: identity.roles,
   };
   return als.run(ctx, fn);
@@ -130,6 +161,7 @@ export function initSocket(httpServer: HttpServer): SocketServer {
   io = new SocketServer(httpServer, {
     cors: { origin: corsOrigins, credentials: true },
   });
+  adapterClients = attachRedisAdapter(io);
 
   io.use(async (socket, next) => {
     try {
@@ -171,13 +203,19 @@ export function initSocket(httpServer: HttpServer): SocketServer {
       }
       const authUser = state.authUser;
       const scope = await withIdentity(
-        { userId: authUser.id, storeId: authUser.storeId, roles: authUser.roles },
+        {
+          userId: authUser.id,
+          storeId: authUser.storeId,
+          orgUnitId: authUser.orgUnitId,
+          roles: authUser.roles,
+        },
         () => resolveStoreScope(),
       );
 
       const identity: SocketIdentity = {
         userId: authUser.id,
         storeId: authUser.storeId,
+        orgUnitId: authUser.orgUnitId,
         roles: authUser.roles,
         storeIds: scope.storeIds,
       };
@@ -243,12 +281,21 @@ export function initSocket(httpServer: HttpServer): SocketServer {
           await socket.join(storeRoom(storeId));
 
           // 登记该客户端可处理的打印机编码（重复注册以最近一次为准）
-          printClients.set(clientId, { socketId: socket.id, storeId, printerCodes: printerCodes ?? [] });
+          printClients.set(clientId, {
+            socketId: socket.id,
+            storeId,
+            printerCodes: printerCodes ?? [],
+          });
 
           // 重连补发：只取本客户端声明能处理的 PENDING 任务；dispatchPending 原子置 SENT 并返回 payload。
           // 未声明 printerCodes 的老客户端传 undefined → 不过滤（兼容），但只推给注册的这台。
           const payloads = await withIdentity(
-            { userId: identity.userId, storeId: identity.storeId, roles: identity.roles },
+            {
+              userId: identity.userId,
+              storeId: identity.storeId,
+              orgUnitId: identity.orgUnitId,
+              roles: identity.roles,
+            },
             () => dispatchPending(storeId, printerCodes),
           );
           for (const p of payloads) {
@@ -286,6 +333,64 @@ export function initSocket(httpServer: HttpServer): SocketServer {
       },
     );
 
+    /**
+     * 门店群语音对讲：鉴权口径与 HTTP 发消息一致（复用 resolveStoreChatSender）；
+     * 只做格式/大小校验并瞬时广播给同店其他在线连接，不写数据库、不落文件存储。
+     * 发送者当前连接不重复收包，由 ack 返回服务端生成的消息 id/时间用于替换乐观气泡。
+     */
+    socket.on(
+      SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND,
+      (raw: unknown, ack?: (result: StoreChatVoiceSendAck) => void) => {
+        safeAsync(SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND, async () => {
+          const parsed = sendStoreChatVoiceSchema.safeParse(raw);
+          if (!parsed.success) {
+            ack?.({
+              ok: false,
+              error: parsed.error.issues[0]?.message ?? "语音消息格式无效",
+            });
+            return;
+          }
+          const input = parsed.data;
+          try {
+            const sender = await withIdentity(
+              {
+                userId: identity.userId,
+                storeId: identity.storeId,
+                orgUnitId: identity.orgUnitId,
+                roles: identity.roles,
+              },
+              () => resolveStoreChatSender(input.storeId),
+            );
+            const id = `voice-${randomUUID()}`;
+            const createdAt = new Date().toISOString();
+            const voiceMessage = {
+              id,
+              storeId: input.storeId,
+              senderId: sender.userId,
+              senderName: sender.senderName,
+              senderRoles: sender.senderRoles,
+              clientMsgId: input.clientMsgId,
+              createdAt,
+              durationMs: input.durationMs,
+              mimeType: input.mimeType,
+              audioBase64: input.audioBase64,
+            };
+            // socket.to(room) 排除当前连接；同账号另一台在线设备仍会收到（多端同步这是期望行为）
+            socket.to(storeRoom(input.storeId)).emit(SOCKET_EVENTS.STORE_CHAT_VOICE, voiceMessage);
+            ack?.({ ok: true, id, createdAt });
+          } catch (err) {
+            if (!(err instanceof BusinessError)) {
+              pinoLogger.error({ err }, "store chat voice send failed");
+            }
+            ack?.({
+              ok: false,
+              error: err instanceof BusinessError ? err.message : "语音发送失败，请稍后重试",
+            });
+          }
+        });
+      },
+    );
+
     // 断连清理：离线客户端不得再被选为下发目标，否则任务发给无人接收的机器卡在 SENT
     socket.on("disconnect", () => unregisterBySocket(socket.id));
 
@@ -300,7 +405,7 @@ export function initSocket(httpServer: HttpServer): SocketServer {
  * 向某门店 Room 推送事件。网关未初始化（如测试直接 createApp 不起 server）时静默忽略，
  * 保证 service 层无需感知传输层是否存在。
  */
-export function emitToStore(storeId: string, event: string, payload: KdsTicketEventPayload): void {
+export function emitToStore(storeId: string, event: string, payload: unknown): void {
   if (!io) return;
   io.to(storeRoom(storeId)).emit(event, payload);
 }
@@ -326,10 +431,31 @@ export function emitConsumerOrderCreatedToStaff(
   io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_ORDER_CREATED, payload);
 }
 
+/** 向门店员工 Room 推送「顾客呼叫服务员」提醒（desktop 提醒 + 后续可接 ACK 流程） */
+export function emitConsumerServiceRequestedToStaff(
+  storeId: string,
+  payload: ConsumerServiceRequestedEventPayload,
+): void {
+  if (!io) return;
+  io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED, payload);
+}
+
 /** 菜单变更通知（员工改价/沽清/上下架后调用；节流由调用方或前端失效兜底） */
 export function emitConsumerMenuChanged(storeId: string): void {
   if (!io) return;
   io.to(consumerStoreRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_MENU_CHANGED, {
+    storeId,
+    at: new Date().toISOString(),
+  });
+}
+
+/**
+ * 门店公开配置变更通知（管理端改主题/模板/公告/开关或基础资料后调用）。
+ * 同一门店 Room 内所有平台的顾客壳（H5/微信/支付宝/抖音小程序）都会同步失效 session/menu/cart。
+ */
+export function emitConsumerStoreUpdated(storeId: string): void {
+  if (!io) return;
+  io.to(consumerStoreRoom(storeId)).emit(SOCKET_EVENTS.CONSUMER_STORE_UPDATED, {
     storeId,
     at: new Date().toISOString(),
   });
@@ -366,8 +492,14 @@ export async function pushPendingToStore(storeId: string): Promise<number> {
 export async function closeSocket(): Promise<void> {
   if (!io) return;
   const server = io;
+  const clients = adapterClients;
   io = null;
+  adapterClients = null;
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (clients) {
+    clients.pub.disconnect();
+    clients.sub.disconnect();
+  }
 }
 
 /** 仅供测试：注入/复位网关实例 */

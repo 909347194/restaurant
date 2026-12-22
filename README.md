@@ -8,11 +8,13 @@
 apps/
   api/              后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
   web-management/   管理后台 + KDS（Vue3 + Vite + Pinia + TanStack Query + Axios，按业务域分模块）
-  desktop/          收银端（Electron + Vue3：前厅操作台 + 门店打印桥）
-  miniapp/          顾客端小程序（Taro，占位）
-  mobile/           门店 App（RN，占位）
+  desktop-cashier/  收银端（Electron + Vue3：前厅操作台 + 门店打印桥）
+  web-consumer/     顾客扫码点单 H5（Vue3 + Vite，公开入口 /scan；移动端「点单模式」以 WebView 承载它）
+  mobile-app/       员工移动端（React Native + Expo SDK 58，expo-router + NativeWind + RN Reusables，EAS 分发）
 packages/
   shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单）
+  consumer-core/    顾客点单领域核心（API/领域/Query key/实时失效，纯 TS，web-consumer 与未来小程序共用）
+  kds/              后厨展示共享包（web-management 只读查看 + desktop-cashier 第二屏共用）
   api-client/       前端 API 客户端（占位）
   ui/               跨端 UI 基础组件（shadcn-vue，Web 管理端 / 桌面收银台共用）
   agent/            AI Agent 相关（占位）
@@ -38,11 +40,13 @@ docs/
 | 命令 | 说明 |
 | --- | --- |
 | `pnpm install` | 安装依赖 |
-| `pnpm run build` | 全仓构建（turbo，产物 dist/） |
-| `pnpm run typecheck` | 全仓类型检查 |
+| `pnpm run build` | 全仓构建（turbo，产物 dist/；**不含移动端**，移动端单独跑） |
+| `pnpm run typecheck` | 全仓类型检查（含移动端 `tsc --noEmit`） |
 | `pnpm run test` | 全仓测试 |
-| `pnpm run lint` / `format` | ESLint / Prettier |
-| `pnpm run dev` | 本地开发 |
+| `pnpm run lint` / `format` | ESLint / Prettier（lint 含移动端） |
+| `pnpm run dev` | 本地开发（不含移动端，Expo dev server 需单独起） |
+
+移动端单独的命令（`cd apps/mobile-app`，不进根 turbo 流水线）：`pnpm start`（Expo dev server）、`pnpm typecheck`、`pnpm lint`、`pnpm build`（`expo export` 双端验证 bundle）、`pnpm eas:dev|preview|prod`（EAS 出包）。移动端是原生工程（Metro + EAS），不纳入根 `build` / `dev`：`build` 是全仓 Web/Node 产物构建，`dev` 是常驻服务；但 `typecheck` / `lint` 仍覆盖移动端。
 
 ## 关键约定
 
@@ -87,4 +91,4 @@ pnpm --filter @restaurant/desktop-cashier test          # 收银台纯逻辑单�
 pnpm --filter @restaurant/api test       # 集成测试（会清空 restaurant_test）
 ```
 
-环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`FIELD_ENCRYPTION_KEY`（工资卡号 AES-256-GCM 加密密钥，32 字节 hex，生产必填非默认值；后续由 KMS 注入）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`、`LOGIN_RATE_LIMIT_MAX`（登录防爆破阈值，默认 10）、`TRUST_PROXY_HOPS`（反向代理跳数即 Express `trust proxy`，默认 1 = 前置一层 Nginx；直连暴露必须设 0，否则伪造 XFF 可绕过限流）、`VITE_*`（前端）。
+环境变量（`.env` 或进程环境，见 `apps/api/src/core/config/env.ts`）：`DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`（生产必填非默认值）、`FIELD_ENCRYPTION_KEY`（工资卡号 AES-256-GCM 加密密钥，32 字节 hex，生产必填非默认值；后续由 KMS 注入）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`SUPER_ADMIN_PASSWORD`、`CORS_ORIGINS`（默认 `http://localhost:5173,http://localhost:5175`）、`CONSUMER_APP_BASE_URL`（顾客点单页根地址，桌码 `scanUrl` 的基地址；**必须与移动端 `EXPO_PUBLIC_CONSUMER_APP_URL` 同源**，默认 `http://localhost:5175`）、`QR_TOKEN_SECRET`、`GUEST_JWT_SECRET`、`CUSTOMER_MEMBER_JWT_SECRET`（顾客会员账号令牌密钥，独立于员工/游客密钥，生产必填非默认值）、`WECHAT_MINI_APPID` / `WECHAT_MINI_SECRET`（微信小程序登录 jscode2session，不入库；不配置时微信登录返回未开放、不影响游客点单）、`LOGIN_RATE_LIMIT_MAX`（登录防爆破阈值，默认 10）、`TRUST_PROXY_HOPS`（反向代理跳数即 Express `trust proxy`，默认 1 = 前置一层 Nginx；直连暴露必须设 0，否则伪造 XFF 可绕过限流）、`VITE_*`（前端）、`EXPO_PUBLIC_*`（移动端，构建时内联：`EXPO_PUBLIC_API_URL` / `EXPO_PUBLIC_SOCKET_URL` / `EXPO_PUBLIC_CONSUMER_APP_URL`）。

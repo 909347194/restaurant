@@ -6,12 +6,16 @@ import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
 import { Button } from '@restaurant/ui'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import { exportExcel } from '@/shared/utils/export-excel'
+import { todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
 import { financeApi } from '../api/finance.api'
 
+/** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
+ * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
 const storeId = ref<string>('')
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])
+const isCrossStore = computed(() => storeList.value.length > 1)
 
 const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['payroll-report', storeId.value]),
@@ -24,7 +28,7 @@ const num = (n: number) => n.toLocaleString('zh-CN')
 async function onExport() {
   const d = data.value
   if (!d) return
-  await exportExcel(`薪资核算_${new Date().toISOString().slice(0, 10)}.xlsx`, [
+  await exportExcel(`薪资核算_${todayISO()}.xlsx`, [
     {
       name: '门店汇总',
       headers: ['门店', '在职人数', '月薪合计'],
@@ -52,9 +56,9 @@ async function onExport() {
       </div>
     </div>
 
-    <div class="flex items-center gap-2 text-sm">
+    <div v-if="isCrossStore" class="flex items-center gap-2 text-sm">
       <label class="text-muted-foreground">门店</label>
-      <select v-model="storeId" class="h-9 rounded-md border bg-background px-2">
+      <select v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店筛选">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>

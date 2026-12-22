@@ -10,7 +10,6 @@ import { useQuery } from '@tanstack/vue-query'
 import {
   NET_SCOPE_NOTE,
   REVENUE_SCOPE_NOTE,
-  ROLE_CODES,
   SALES_GRANULARITIES,
   type SalesGranularity,
   type SalesReport,
@@ -23,7 +22,6 @@ import { goodsTopBarOption, storeBarOption, storePieOption, trendOption } from '
 import { exportExcel } from '@/shared/utils/export-excel'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
-import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { reportApi } from '../api/report.api'
 
 /** 与后端同口径：日期工具统一按北京自然日切分（见 shared/utils/date.ts）。 */
@@ -32,17 +30,17 @@ const endDate = ref(todayISO())
 const storeId = ref<string>('')
 const granularity = ref<SalesGranularity>('DAY')
 
-const authStore = useAuthStore()
-/** 财务/超管跨店，门店管理层本店；后端 range 已锁定，前端收敛下拉只是避免误选他店触发 403。 */
-const isCrossStore = computed(() => authStore.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]))
-
+/** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
+ * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
+/**
+ * 可查门店完全由数据决定：GET /stores 已按当前账号的数据范围收口
+ * （超管/全量财务=全部、白名单财务=白名单、门店线=所辖门店、空范围=空），
+ * 不按角色重算——否则 orgUnitId 挂点的店长会拿到空列表，被授予例外/被收回的账号也与后端不一致。
+ * 指定越界 storeId 后端仍会 403，下拉只展示范围内门店。
+ */
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => {
-  const all = stores.value ?? []
-  if (isCrossStore.value) return all
-  const ownId = authStore.user?.storeId
-  return ownId ? all.filter((s) => s.id === ownId) : []
-})
+const storeList = computed(() => stores.value ?? [])
+const isCrossStore = computed(() => storeList.value.length > 1)
 
 const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['sales-report', startDate.value, endDate.value, storeId.value, granularity.value]),
@@ -130,8 +128,8 @@ async function onExport() {
       <input v-model="startDate" type="date" class="h-9 rounded-md border bg-background px-2" />
       <label class="text-muted-foreground">结束</label>
       <input v-model="endDate" type="date" class="h-9 rounded-md border bg-background px-2" />
-      <select v-model="storeId" class="h-9 rounded-md border bg-background px-2">
-        <option value="">{{ isCrossStore ? '全部门店' : '本店' }}</option>
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店筛选">
+        <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <select v-model="granularity" class="h-9 rounded-md border bg-background px-2" aria-label="趋势粒度">

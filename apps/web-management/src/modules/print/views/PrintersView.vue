@@ -3,11 +3,11 @@
  * 打印设备配置（店外管理端）：门店 → 常开电脑(clientId) → 打印机。
  * 配置存 DB，门店桌面端连接后按 clientId 拉取；管理端不直连硬件。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   PRINT_PRINTER_KIND_LABELS,
   PRINT_SCOPE_NOTE,
   type CreatePrinterInput,
@@ -15,27 +15,27 @@ import {
   type UpdatePrinterInput,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.printManagement))
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.printManagement))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 function storeName(id: string): string {
   return storeList.value.find((s) => s.id === id)?.name ?? '—'
 }
 
-const filterStoreId = ref('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
 }))
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['print-printers', params.value]),
   queryFn: () => printApi.printers(params.value),
 })
@@ -56,7 +56,7 @@ const form = ref<CreatePrinterInput>({
 function openCreate(): void {
   editingId.value = null
   form.value = {
-    storeId: filterStoreId.value || storeList.value[0]?.id || '',
+    storeId: storeId.value || storeList.value[0]?.id || '',
     code: '', name: '', kind: 'FRONT',
     host: '', port: undefined, profile: '', clientId: '',
   }
@@ -136,9 +136,9 @@ async function toggleStatus(row: PrintPrinter): Promise<void> {
     </div>
 
     <div class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
-      <label class="flex items-center gap-2 text-sm">
+      <label v-if="isCrossStore" class="flex items-center gap-2 text-sm">
         <span class="text-muted-foreground">门店</span>
-        <select v-model="filterStoreId" class="h-9 rounded-md border bg-background px-2 text-sm" @change="page = 1">
+        <select v-model="storeId" class="h-9 rounded-md border bg-background px-2 text-sm" aria-label="门店">
           <option value="">全部门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
@@ -161,6 +161,12 @@ async function toggleStatus(row: PrintPrinter): Promise<void> {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="7" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无打印设备，点「新增设备」配置门店打印机</td>
           </tr>

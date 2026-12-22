@@ -8,8 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev",
+    "build": "turbo run build --filter=!@restaurant/mobile-app",
+    "dev": "turbo run dev --filter=!@restaurant/mobile-app",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "test": "turbo run test",
@@ -23,6 +23,8 @@
     "eslint-plugin-vue": "^10.13.0",
     "globals": "^17.15.0",
     "prettier": "^3.4.2",
+    "shadcn": "4.24.1",
+    "shadcn-vue": "2.9.0",
     "turbo": "^2.3.3",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.76.0",

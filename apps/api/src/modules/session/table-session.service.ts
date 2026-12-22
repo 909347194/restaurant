@@ -22,6 +22,7 @@ import { db } from "../../infra/db/client.js";
 import { emitToConsumerSession } from "../../infra/socket/socket.gateway.js";
 import { SOCKET_EVENTS } from "@restaurant/shared";
 import { getAuthState } from "../employee/employee.index.js";
+import { notifyGuestChatSessionClosed } from "../guest-chat/guest-chat.index.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
   aggregateOrdersBySessions,
@@ -222,6 +223,7 @@ export async function mergeTableSession(
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "不可将桌台并到自身", 400);
   }
 
+  let sourceClosedAt: Date | null = null;
   await db.transaction(async (tx) => {
     const locked = await sessionRepo.lockManyInTx(tx, [id, input.targetSessionId]);
     const source = locked.find((row) => row.id === id);
@@ -259,9 +261,10 @@ export async function mergeTableSession(
 
     const note = `并台至${targetTableName}`;
     const mergedRemark = source.remark ? `${source.remark}；${note}` : note;
+    sourceClosedAt = new Date();
     await sessionRepo.updateInTx(tx, source.id, {
       status: "CLOSED",
-      closedAt: new Date(),
+      closedAt: sourceClosedAt,
       // 备注列宽 200：拼接后截断，保留并台痕迹供对账追溯
       remark: mergedRemark.slice(0, 200),
     });
@@ -270,6 +273,9 @@ export async function mergeTableSession(
   const targetDetail = await buildDetail(input.targetSessionId);
   notifyConsumerSession(id, targetDetail.storeId, "CLOSED");
   notifyConsumerSession(targetDetail.id, targetDetail.storeId, targetDetail.status);
+  if (sourceClosedAt) {
+    await notifyGuestChatSessionClosed(id, targetDetail.storeId, "CLOSED", sourceClosedAt);
+  }
   return targetDetail;
 }
 
@@ -361,11 +367,11 @@ export async function closeTableSession(id: string): Promise<TableSession> {
   const scope = await resolveStoreScope();
   requireWritable(scope);
 
-  await db.transaction(async (tx) => {
+  const closedAt = await db.transaction(async (tx) => {
     const session = await sessionRepo.lockByIdInTx(tx, id);
     if (!session) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台会话不存在", 404);
     assertStoreInScope(scope, session.storeId);
-    if (session.status === "CLOSED") return;
+    if (session.status === "CLOSED") return null;
     if (session.status !== "SETTLED") {
       throw new BusinessError(
         ERROR_CODES.CONFLICT,
@@ -373,11 +379,16 @@ export async function closeTableSession(id: string): Promise<TableSession> {
         409,
       );
     }
-    await sessionRepo.updateInTx(tx, id, { status: "CLOSED", closedAt: new Date() });
+    const at = new Date();
+    await sessionRepo.updateInTx(tx, id, { status: "CLOSED", closedAt: at });
+    return at;
   });
 
   const detail = await buildDetail(id);
   notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  if (closedAt) {
+    await notifyGuestChatSessionClosed(detail.id, detail.storeId, "CLOSED", closedAt);
+  }
   return detail;
 }
 
@@ -393,8 +404,11 @@ export async function abandonIdleTableSessions(now: Date = new Date()): Promise<
   const idle = candidates.filter((id) => !active.has(id));
   if (idle.length === 0) return 0;
   const abandoned = await db.transaction((tx) => sessionRepo.abandonByIdsInTx(tx, idle, now));
-  if (abandoned > 0) {
-    pinoLogger.info({ abandoned }, "idle table sessions abandoned");
+  for (const row of abandoned) {
+    await notifyGuestChatSessionClosed(row.id, row.storeId, "ABANDONED", now);
   }
-  return abandoned;
+  if (abandoned.length > 0) {
+    pinoLogger.info({ abandoned: abandoned.length }, "idle table sessions abandoned");
+  }
+  return abandoned.length;
 }

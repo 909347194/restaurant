@@ -1,0 +1,1148 @@
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import {
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+} from "react-native";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowDown,
+  Camera,
+  ChevronLeft,
+  LayoutGrid,
+  Radio,
+  RefreshCw,
+  Send,
+  Store,
+  X,
+} from "lucide-react-native";
+import { NotificationBell } from "@/src/modules/notification/components/notification-bell";
+import { newMessageTap } from "@/src/modules/notification/lib/feedback";
+import { router, useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SOCKET_CLIENT_EVENTS,
+  SOCKET_EVENTS,
+  type Announcement,
+  type StoreChatGroups,
+  type StoreChatImageOriginalPayload,
+  type StoreChatMessage,
+  type StoreChatMessageList,
+  type StoreChatVoiceMessage,
+  type StoreChatVoiceSendAck,
+} from "@restaurant/shared";
+import type { QueryClient } from "@tanstack/react-query";
+
+import { Icon } from "@/components/ui/icon";
+import { Text } from "@/components/ui/text";
+import { useSessionStore } from "@/src/core/auth/session.store";
+import { readableMessage } from "@/src/core/http/errors";
+import { InlineError } from "@/src/core/ui/inline-error";
+import { LoadingState } from "@/src/core/ui/loading";
+import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import {
+  connectStaffSocket,
+  emitStaffSocketWithAck,
+  type RealtimeStatus,
+} from "@/src/core/realtime/socket";
+import { cn } from "@/lib/utils";
+import { chatApi, chatKeys } from "../api";
+import { useMarkChatRead } from "../hooks";
+import { AnnouncementBanner } from "@/src/modules/announcement/components/announcement-banner";
+import { AnnouncementDetailSheet } from "@/src/modules/announcement/components/announcement-detail-sheet";
+import { ChatMessageBubble } from "../components/message-bubble";
+import { NameAvatar } from "../components/name-avatar";
+import { isImageMessage, mergeChatFeed, upsertVoiceMessage, type ChatFeedItem } from "../lib/chat-media";
+import { needsTimeDivider, newClientMsgId } from "../lib/format";
+import { prepareChatImageForUpload, prepareChatImageOriginal } from "../lib/image-prepare";
+import { useChatImageActions, type CapturedPhoto } from "../hooks/use-chat-image";
+import { useVoicePlayback } from "../hooks/use-voice-playback";
+import {
+  formatRecordingClock,
+  useVoiceRecorder,
+  type RecordedVoicePayload,
+} from "../hooks/use-voice-recorder";
+
+/**
+ * 门店全员群（底部「首页」Tab 直达；总部从群聊列表进入）——对讲机式即时沟通。
+ *
+ * 刻意不做成复杂 IM：没有群列表、建群、拉人、消息级已读回执、表情面板（只有「上次已读时间」算未读）；
+ * 一个门店就是一个全员群（按 storeId 自动派生），门店员工打开首页就是本店全员频道：
+ * - 顶部：门店名 + 在职人数 + 实时连接状态；
+ * - 中间：消息流（文字头像 + 姓名 + 角色角标 + 气泡），新消息经 Socket 毫秒级到达；
+ * - 底部：快捷短语一点即广播 + 输入框 + 大发送键，人人都会用。
+ *
+ * 数据全部来自真接口（GET /chat/store、GET /chat/messages、POST /chat/messages、POST /chat/images），
+ * 不做本地假消息；总部账号未绑定门店且未指定门店时如实展示「暂无门店群」。
+ *
+ * 媒体消息（参考微信）：
+ * - 文字/图片落库，默认保留 90 天（定时任务清理消息与图片文件）；
+ * - 输入框长按发语音：只经 Socket 瞬时广播、不落库，刷新/重进群聊即消失；
+ * - 点相机图标拍照 → 预览 → 发送（客户端压缩 JPEG 后上传）；长按聊天图片 → 保存到手机相册。
+ *
+ * 两种进入方式共用本页：
+ * - 门店员工：底部首页 Tab 直进（embedded，不传 storeId，取账号所属门店）；
+ * - 总部职能域：从群聊列表点进 `/chat/[storeId]`（栈页，embedded=false，带返回键，可跨店发言）。
+ */
+const QUICK_PHRASES = ["收到", "马上到", "需要支援", "稍等一下", "已处理"] as const;
+const PAGE_SIZE = 50;
+
+type ConnectionState = RealtimeStatus | "connecting";
+
+const CONNECTION_META: Record<ConnectionState, { label: string; dot: string }> = {
+  connecting: { label: "连接中", dot: "#F59E0B" },
+  connected: { label: "实时", dot: "#12B76A" },
+  reconnecting: { label: "重连中", dot: "#F59E0B" },
+  disconnected: { label: "已离线", dot: "#B5BCC7" },
+};
+
+/** 同步总部首页群聊列表缓存的最新消息摘要（避免停在群聊页时列表摘要过期） */
+function applyLastMessageToGroups(queryClient: QueryClient, message: StoreChatMessage) {
+  queryClient.setQueryData<StoreChatGroups>(chatKeys.groups(), (prev) => {
+    if (!prev) return prev;
+    const index = prev.items.findIndex((item) => item.storeId === message.storeId);
+    if (index < 0) return prev;
+    const target = prev.items[index]!;
+    if (target.lastMessage && target.lastMessage.createdAt > message.createdAt) return prev;
+    const updated = {
+      ...target,
+      lastMessage: {
+        id: message.id,
+        senderName: message.senderName,
+        senderRoles: message.senderRoles,
+        content: message.content,
+        createdAt: message.createdAt,
+      },
+    };
+    const rest = prev.items.filter((_, i) => i !== index);
+    return { ...prev, items: [updated, ...rest] };
+  });
+}
+
+/** 幂等合并：同 id 或同 clientMsgId 视为同一条（替换乐观气泡 / 去重直达广播） */
+function upsertMessage(list: StoreChatMessage[], incoming: StoreChatMessage): StoreChatMessage[] {
+  const normalized = normalizeMessage(incoming);
+  const index = list.findIndex(
+    (item) => item.id === normalized.id || item.clientMsgId === normalized.clientMsgId,
+  );
+  if (index < 0) return [...list, normalized];
+  if (list[index] === normalized) return list;
+  const next = [...list];
+  next[index] = normalized;
+  return next;
+}
+
+/** 根据群聊接口返回补齐旧缓存里缺失字段（防御热更新期间旧缓存没有 kind/imageUrl） */
+function normalizeMessage(message: StoreChatMessage): StoreChatMessage {
+  return {
+    ...message,
+    kind: message.kind ?? "TEXT",
+    imageUrl: message.imageUrl ?? null,
+    imageWidth: message.imageWidth ?? null,
+    imageHeight: message.imageHeight ?? null,
+    originalUrl: message.originalUrl ?? null,
+  };
+}
+
+export function StoreChatScreen({
+  storeId: storeIdProp,
+  embedded = true,
+}: {
+  /** 指定门店群（总部从群聊列表进入 `/chat/[storeId]`）；不传取当前账号所属门店 */
+  storeId?: string | null;
+  /** 是否嵌在底部 Tab 里（true：底部给悬浮 Tab 栏让位；false：栈页，带返回键与底部安全区） */
+  embedded?: boolean;
+} = {}) {
+  const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
+  const user = useSessionStore((state) => state.user);
+  const sessionStatus = useSessionStore((state) => state.status);
+  const storeId = storeIdProp ?? user?.storeId ?? null;
+
+  const [draft, setDraft] = useState("");
+  const [openedAnnouncements, setOpenedAnnouncements] = useState<Announcement[]>([]);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const [refreshing, setRefreshing] = useState(false);
+  /** 用户上滑阅读历史时，下方新到的消息条数（微信式「N 条新消息 ↓」） */
+  const [newBelowCount, setNewBelowCount] = useState(0);
+  const [older, setOlder] = useState<StoreChatMessage[]>([]);
+  const [olderHasMore, setOlderHasMore] = useState<boolean | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  /** 语音对讲仅存内存（不落库）：按当前群会话保留，切店/离开页面即消失 */
+  const [voiceMessages, setVoiceMessages] = useState<StoreChatVoiceMessage[]>([]);
+  /** 拍照后的预览图（确认发送前不压缩、不上传） */
+  const [pendingPhoto, setPendingPhoto] = useState<CapturedPhoto | null>(null);
+  /** 长按图片弹出的操作菜单目标 */
+  const [imageMenu, setImageMenu] = useState<StoreChatMessage | null>(null);
+
+  const listRef = useRef<FlatList<ChatFeedItem>>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const stickToBottom = useRef(true);
+
+  // 已读上报：进群即清未读；停在群里收到别人新消息时合并 1 秒内的连发再报一次
+  const { mutate: markChatRead } = useMarkChatRead();
+  const focusedRef = useRef(true);
+  const markReadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 群消息轻触感节流：不在群里时连发多条只在 3 秒窗口内振一次（对讲机式连发不麻手）
+  const lastMessageHapticAt = useRef(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      focusedRef.current = true;
+      if (storeId) markChatRead(storeId);
+      return () => {
+        focusedRef.current = false;
+        if (markReadTimer.current) {
+          clearTimeout(markReadTimer.current);
+          markReadTimer.current = null;
+        }
+      };
+    }, [storeId, markChatRead]),
+  );
+
+  const messagesKey = chatKeys.messages(storeId ?? "none");
+  const groupQuery = useQuery({
+    queryKey: chatKeys.group(storeId ?? "none"),
+    queryFn: () => chatApi.group(storeId as string),
+    enabled: sessionStatus === "authenticated" && Boolean(storeId),
+    staleTime: 60_000,
+  });
+  const messagesQuery = useQuery({
+    queryKey: messagesKey,
+    queryFn: () => chatApi.messages({ storeId: storeId as string, limit: PAGE_SIZE }),
+    enabled: sessionStatus === "authenticated" && Boolean(storeId),
+    staleTime: 15_000,
+  });
+  const group = groupQuery.data;
+  const canSend = Boolean(group?.canSend);
+
+  // 语音播放：同一时间只播一条，点另一条自动切换；播放错误复用输入区上方提示条
+  const {
+    playingId,
+    toggle: toggleVoice,
+    stop: stopVoice,
+  } = useVoicePlayback((message) => setSendError(message));
+
+  /**
+   * 发语音（不落库）：先插入内存乐观气泡 → 通过现有门店群 Socket 发送 → 服务端鉴权后
+   * 只向同店其他在线连接广播并 ack 回服务端消息 id/时间；失败则撤下气泡并提示重试。
+   */
+  const sendVoice = useCallback(
+    async (recorded: RecordedVoicePayload) => {
+      if (!storeId || !user || !canSend) {
+        setSendError("当前账号暂无在本店群发言的权限");
+        return;
+      }
+      const clientMsgId = newClientMsgId();
+      const optimistic: StoreChatVoiceMessage = {
+        id: `pending-${clientMsgId}`,
+        storeId,
+        senderId: user.id,
+        senderName: user.name,
+        senderRoles: [...user.roles],
+        clientMsgId,
+        createdAt: new Date().toISOString(),
+        durationMs: recorded.durationMs,
+        mimeType: recorded.mimeType,
+        audioBase64: recorded.audioBase64,
+      };
+      stickToBottom.current = true;
+      setNewBelowCount(0);
+      setSendError(null);
+      setVoiceMessages((prev) => upsertVoiceMessage(prev, optimistic));
+      try {
+        const ack = await emitStaffSocketWithAck<StoreChatVoiceSendAck>(
+          SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND,
+          {
+            storeId,
+            clientMsgId,
+            durationMs: recorded.durationMs,
+            mimeType: recorded.mimeType,
+            audioBase64: recorded.audioBase64,
+          },
+        );
+        if (!ack?.ok) throw new Error(ack?.error || "语音发送失败，请重试");
+        const confirmed: StoreChatVoiceMessage = {
+          ...optimistic,
+          id: ack.id ?? optimistic.id,
+          createdAt: ack.createdAt ?? optimistic.createdAt,
+        };
+        setVoiceMessages((prev) => upsertVoiceMessage(prev, confirmed));
+      } catch (error) {
+        setVoiceMessages((prev) => prev.filter((item) => item.clientMsgId !== clientMsgId));
+        setSendError(error instanceof Error ? error.message : "语音发送失败，请重试");
+      }
+    },
+    [storeId, user, canSend],
+  );
+
+  const handleBeforeVoiceStart = useCallback(() => {
+    stopVoice();
+    inputRef.current?.blur();
+  }, [stopVoice]);
+
+  const {
+    phase: voicePhase,
+    durationMs: voiceDurationMs,
+    handlePressIn: handleVoicePressIn,
+    handlePressOut: handleVoicePressOut,
+    cancel: cancelVoice,
+  } = useVoiceRecorder({
+    enabled: canSend && Boolean(storeId),
+    onRecorded: (payload) => {
+      void sendVoice(payload);
+    },
+    onError: (message) => setSendError(message),
+    onBeforeStart: handleBeforeVoiceStart,
+  });
+
+  /** 相机拍照 + 长按图片保存相册（权限申请均在各自动作触发时进行，不提前打扰用户） */
+  const {
+    takePhoto,
+    saveImageToAlbum,
+    savingImageId,
+  } = useChatImageActions((message) => setSendError(message));
+
+  // 切换账号/门店时清掉上一家店的旧消息分页、语音内存消息、预览/菜单与错误残留
+  useEffect(() => {
+    stopVoice();
+    cancelVoice();
+    setOlder([]);
+    setOlderHasMore(null);
+    setSendError(null);
+    setNewBelowCount(0);
+    setVoiceMessages([]);
+    setPendingPhoto(null);
+    setImageMenu(null);
+    stickToBottom.current = true;
+  }, [storeId, stopVoice, cancelVoice]);
+
+  const scrollToLatest = useCallback((animated = true) => {
+    stickToBottom.current = true;
+    setNewBelowCount(0);
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
+  }, []);
+
+  /** 更新缓存中某条图片消息的 originalUrl（原图后台上传完成 / 收到静默就绪事件） */
+  const patchMessageOriginal = useCallback(
+    (targetStoreId: string, messageId: string, originalUrl: string) => {
+      queryClient.setQueryData<StoreChatMessageList>(
+        chatKeys.messages(targetStoreId),
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                messages: prev.messages.map((m) =>
+                  m.id === messageId ? { ...normalizeMessage(m), originalUrl } : m,
+                ),
+              }
+            : prev,
+      );
+      setOlder((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...normalizeMessage(m), originalUrl } : m)),
+      );
+      setImageMenu((prev) => (prev && prev.id === messageId ? { ...prev, originalUrl } : prev));
+    },
+    [queryClient],
+  );
+
+  // 实时通道：同店在线员工进连即在本店 Room，新消息通过 STORE_CHAT_MESSAGE 直达；
+  // 语音对讲走 STORE_CHAT_VOICE 瞬时广播（不落库，只进内存消息流）。
+  useEffect(() => {
+    if (!storeId) return;
+
+    /** 别人发来的新消息（文字/图片/语音共用）：新消息提示、已读上报与震动 */
+    const notifyIncoming = (message: { senderId: string }) => {
+      // 自己发的消息不需要提示/上报（发送成功后本来就在群里看着）
+      if (message.senderId === user?.id) return;
+
+      // 上滑翻历史时新消息落在屏幕下方：不抢滚动位置，累计条数并在输入框上方给微信式提示；
+      // 回到贴底位置后由 onScroll 自动清零。
+      if (!stickToBottom.current) {
+        setNewBelowCount((count) => count + 1);
+      }
+
+      // 正停在群聊里：把已读推到此刻；连发多条只报一次（尾触发）。
+      // 如果正在翻历史（未贴底），新消息在下方看不到，同样给一次更明显的震动。
+      if (focusedRef.current) {
+        if (markReadTimer.current) clearTimeout(markReadTimer.current);
+        markReadTimer.current = setTimeout(() => {
+          markReadTimer.current = null;
+          markChatRead(storeId);
+        }, 800);
+      }
+
+      // 不在群里，或正在群里向上翻历史：给一次明显震动（不出声——群消息高频，
+      // 声音留给系统推送的业务通知）；3 秒内连发多条合并为一次，避免麻手。
+      if (!focusedRef.current || !stickToBottom.current) {
+        const nowMs = Date.now();
+        if (nowMs - lastMessageHapticAt.current >= 3_000) {
+          lastMessageHapticAt.current = nowMs;
+          newMessageTap();
+        }
+      }
+    };
+
+    const disconnect = connectStaffSocket({
+      onStatus: (next) => setConnection(next),
+      onEvent: (event, payload) => {
+        if (event === SOCKET_EVENTS.STORE_CHAT_MESSAGE) {
+          const message = payload as StoreChatMessage | null;
+          if (!message || typeof message.id !== "string" || message.storeId !== storeId) return;
+          queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(storeId), (prev) => {
+            const base = prev ?? { messages: [], hasMore: false };
+            return { ...base, messages: upsertMessage(base.messages, message) };
+          });
+          applyLastMessageToGroups(queryClient, message);
+          notifyIncoming(message);
+          return;
+        }
+        if (event === SOCKET_EVENTS.STORE_CHAT_IMAGE_ORIGINAL) {
+          const original = payload as StoreChatImageOriginalPayload | null;
+          if (
+            !original ||
+            original.storeId !== storeId ||
+            typeof original.messageId !== "string" ||
+            typeof original.originalUrl !== "string"
+          ) {
+            return;
+          }
+          // 原图补传完成：静默更新缓存，不触发新消息提示/未读/震动
+          patchMessageOriginal(storeId, original.messageId, original.originalUrl);
+          return;
+        }
+        if (event === SOCKET_EVENTS.STORE_CHAT_VOICE) {
+          const voice = payload as StoreChatVoiceMessage | null;
+          if (
+            !voice ||
+            typeof voice.id !== "string" ||
+            voice.storeId !== storeId ||
+            typeof voice.audioBase64 !== "string" ||
+            typeof voice.durationMs !== "number"
+          ) {
+            return;
+          }
+          setVoiceMessages((prev) => upsertVoiceMessage(prev, voice));
+          notifyIncoming(voice);
+        }
+      },
+    });
+    return disconnect;
+  }, [storeId, queryClient, user?.id, markChatRead, patchMessageOriginal]);
+
+  const sendMutation = useMutation({
+    mutationFn: (input: { storeId: string; content: string; clientMsgId: string }) =>
+      chatApi.send(input),
+    onSuccess: (saved, input) => {
+      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
+        const base = prev ?? { messages: [], hasMore: false };
+        return { ...base, messages: upsertMessage(base.messages, saved) };
+      });
+      applyLastMessageToGroups(queryClient, saved);
+    },
+    onError: (error, input) => {
+      // 发送失败：撤下乐观气泡，把原文还给输入框方便重发，并在输入框上方说明原因
+      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          messages: prev.messages.filter((m) => m.clientMsgId !== input.clientMsgId),
+        };
+      });
+      setSendError(readableMessage(error));
+      setDraft((current) => (current ? current : input.content));
+    },
+  });
+
+  /**
+   * 原图后台补传（不阻塞消息发送）：
+   * 聊天首屏只上传压缩图用于展示；发送成功后把本机原图二进制后台上传，成功后把 originalUrl 补进缓存，
+   * 其他人长按保存时即可拿到原图。失败静默降级：发送端保留本机原图可存，接收端保存压缩图兜底。
+   */
+  const uploadImageOriginalInBackground = useCallback(
+    async (message: StoreChatMessage, photo: CapturedPhoto) => {
+      try {
+        const original = await prepareChatImageOriginal(photo.uri);
+        const updated = await chatApi.uploadImageOriginal(
+          message.id,
+          original.uri,
+          original.mimeType,
+        );
+        if (updated.originalUrl) {
+          patchMessageOriginal(message.storeId, message.id, updated.originalUrl);
+        }
+      } catch {
+        // 原图上传失败不影响已发送消息；长按保存回退到压缩图（发送端可用本机原图）
+      }
+    },
+    [patchMessageOriginal],
+  );
+
+  const sendImageMutation = useMutation({
+    mutationFn: async (input: {
+      storeId: string;
+      clientMsgId: string;
+      photo: CapturedPhoto;
+    }) => {
+      const prepared = await prepareChatImageForUpload(
+        input.photo.uri,
+        input.photo.width,
+        input.photo.height,
+      );
+      return chatApi.sendImage({
+        storeId: input.storeId,
+        clientMsgId: input.clientMsgId,
+        imageBase64: prepared.imageBase64,
+        width: prepared.width,
+        height: prepared.height,
+      });
+    },
+    onSuccess: (saved, input) => {
+      // 发送端在服务端原图就绪前先用本机原图 URI 作为 originalUrl，长按保存可立即存原图
+      const merged = saved.originalUrl ? saved : { ...saved, originalUrl: input.photo.uri };
+      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
+        const base = prev ?? { messages: [], hasMore: false };
+        return { ...base, messages: upsertMessage(base.messages, merged) };
+      });
+      applyLastMessageToGroups(queryClient, saved);
+      setSendError(null);
+      void uploadImageOriginalInBackground(saved, input.photo);
+    },
+    onError: (error, input) => {
+      // 上传失败：撤下本地预览乐观气泡并在输入区上方说明原因（用户可重新拍照发送）
+      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          messages: prev.messages.filter((m) => m.clientMsgId !== input.clientMsgId),
+        };
+      });
+      setSendError(readableMessage(error));
+    },
+  });
+
+  const baseMessages = messagesQuery.data?.messages ?? [];
+  const textMessages = older.length > 0 ? [...older, ...baseMessages] : baseMessages;
+  const feed = mergeChatFeed(textMessages, voiceMessages);
+  const hasMore = olderHasMore ?? messagesQuery.data?.hasMore ?? false;
+  const trimmedDraft = draft.trim();
+  const connectionMeta = CONNECTION_META[connection];
+  const tabBarReserve = 64 + Math.max(insets.bottom, 10);
+  const showVoiceOverlay =
+    voicePhase === "starting" || voicePhase === "recording" || voicePhase === "finishing";
+
+  const broadcast = (raw: string) => {
+    const content = raw.trim();
+    if (!content || !storeId || !user || !canSend) return;
+    const clientMsgId = newClientMsgId();
+    const optimistic: StoreChatMessage = {
+      id: `pending-${clientMsgId}`,
+      storeId,
+      senderId: user.id,
+      senderName: user.name,
+      senderRoles: [...user.roles],
+      kind: "TEXT",
+      content,
+      imageUrl: null,
+      imageWidth: null,
+      imageHeight: null,
+      originalUrl: null,
+      clientMsgId,
+      createdAt: new Date().toISOString(),
+    };
+    stickToBottom.current = true;
+    setNewBelowCount(0);
+    queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(storeId), (prev) => {
+      const base = prev ?? { messages: [], hasMore: false };
+      return { ...base, messages: upsertMessage(base.messages, optimistic) };
+    });
+    setDraft("");
+    setSendError(null);
+    sendMutation.mutate({ storeId, content, clientMsgId });
+  };
+
+  /** 点相机按钮：先停掉正在播放的语音，再申请相机权限并打开系统相机；返回后进入预览 */
+  const handleTakePhoto = async () => {
+    if (!canSend) return;
+    stopVoice();
+    const photo = await takePhoto();
+    if (photo) setPendingPhoto(photo);
+  };
+
+  /** 预览页点「重拍」：先关掉旧预览，再打开相机；取消拍照则保持关闭 */
+  const retakePhoto = async () => {
+    setPendingPhoto(null);
+    const photo = await takePhoto();
+    if (photo) setPendingPhoto(photo);
+  };
+
+  /** 预览页点「发送」：先插本地图片乐观气泡 → 压缩 JPEG 后上传 → 成功替换为服务端 URL */
+  const sendPhoto = (photo: CapturedPhoto) => {
+    if (!storeId || !user || !canSend) return;
+    const clientMsgId = newClientMsgId();
+    const optimistic: StoreChatMessage = {
+      id: `pending-${clientMsgId}`,
+      storeId,
+      senderId: user.id,
+      senderName: user.name,
+      senderRoles: [...user.roles],
+      kind: "IMAGE",
+      content: "[图片]",
+      imageUrl: photo.uri,
+      imageWidth: photo.width || null,
+      imageHeight: photo.height || null,
+      originalUrl: photo.uri,
+      clientMsgId,
+      createdAt: new Date().toISOString(),
+    };
+    stickToBottom.current = true;
+    setNewBelowCount(0);
+    setPendingPhoto(null);
+    setSendError(null);
+    queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(storeId), (prev) => {
+      const base = prev ?? { messages: [], hasMore: false };
+      return { ...base, messages: upsertMessage(base.messages, optimistic) };
+    });
+    sendImageMutation.mutate({ storeId, clientMsgId, photo });
+  };
+
+  const loadOlder = async () => {
+    if (!storeId || loadingOlder || !hasMore) return;
+    // 分页游标必须用最早一条「已落库」消息（语音只在内存，不能当服务端游标，否则会跳过文字消息）
+    const oldestText = textMessages[0];
+    if (!oldestText) return;
+    setLoadingOlder(true);
+    try {
+      const page = await chatApi.messages({
+        storeId,
+        before: oldestText.createdAt,
+        limit: PAGE_SIZE,
+      });
+      stickToBottom.current = false;
+      setOlder((prev) => {
+        const seen = new Set([...prev, ...baseMessages].map((m) => m.id));
+        const fresh = page.messages.filter((m) => !seen.has(m.id));
+        return [...fresh, ...prev];
+      });
+      setOlderHasMore(page.hasMore);
+    } catch (error) {
+      setSendError(readableMessage(error));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      setOlder([]);
+      setOlderHasMore(null);
+      stickToBottom.current = true;
+      setNewBelowCount(0);
+      await Promise.all([messagesQuery.refetch(), groupQuery.refetch()]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const renderItem = ({ item, index }: { item: ChatFeedItem; index: number }) => {
+    const prev = index > 0 ? feed[index - 1] : null;
+    const message = item.message;
+    const pending = item.id.startsWith("pending-");
+    return (
+      <ChatMessageBubble
+        message={message}
+        own={message.senderId === user?.id}
+        showTime={needsTimeDivider(prev?.createdAt ?? null, item.createdAt)}
+        pending={pending}
+        playingVoice={item.feedKind === "voice" && playingId === item.id}
+        onPressVoice={
+          item.feedKind === "voice" && !pending ? () => void toggleVoice(item.message) : undefined
+        }
+        onLongPressImage={
+          item.feedKind === "text" && isImageMessage(item.message)
+            ? () => setImageMenu(item.message)
+            : undefined
+        }
+      />
+    );
+  };
+
+  // 总部账号（未绑定门店）：没有门店群，如实展示原因与出口说明
+  if (!storeId) {
+    return (
+      <Screen edges={["top", "left", "right"]} className="bg-background">
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }} className="flex-1">
+          <View className="px-5 pb-4 pt-3">
+            <Text className="text-foreground text-[28px] font-bold">门店</Text>
+            <Text className="text-muted-foreground mt-1 text-[13px]">本店全员即时沟通频道</Text>
+          </View>
+          <View className="flex-1 items-center justify-center px-8 pb-24">
+            <View className="bg-accent h-16 w-16 items-center justify-center rounded-3xl">
+              <Icon as={Store} size={28} className="text-primary" />
+            </View>
+            <Text className="text-foreground mt-4 text-[17px] font-bold">总部账号未绑定门店</Text>
+            <Text className="text-muted-foreground mt-1.5 text-center text-[13px] leading-5">
+              门店群是本店全体员工的内部对讲频道，按门店自动建群，仅对本店在职员工开放。
+              门店同事登录后即可在底部「门店」直接发言。
+            </Text>
+          </View>
+        </ScrollView>
+      </Screen>
+    );
+  }
+
+  const headerName = group?.storeName ?? "门店群";
+  const headerSubtitle = group ? `${group.memberCount} 人在职` : "本店全员频道";
+
+  return (
+    <Screen edges={["top", "left", "right"]} className="bg-background">
+      <View className="flex-1 bg-background">
+        {/* 顶部频道头：白底 + 底部细线（参考微信群聊标题结构；不放页面标签，把纵向空间留给消息区） */}
+        <View className="bg-card border-border flex-row items-center gap-2.5 border-b px-4 pb-2.5 pt-2">
+          {!embedded ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+              hitSlop={10}
+              onPress={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace("/");
+              }}
+              className="bg-muted h-8 w-8 items-center justify-center rounded-full active:opacity-80"
+            >
+              <Icon as={ChevronLeft} size={18} className="text-foreground" />
+            </Pressable>
+          ) : null}
+          <NameAvatar name={headerName} size={38} />
+          <View className="flex-1">
+            <Text className="text-foreground text-[17px] font-semibold leading-6" numberOfLines={1}>
+              {headerName}
+            </Text>
+            <Text className="text-muted-foreground text-[11px] leading-4" numberOfLines={1}>
+              {headerSubtitle}
+            </Text>
+          </View>
+          <View className="bg-muted flex-row items-center gap-1.5 rounded-full px-2.5 py-1">
+            <View
+              style={{ backgroundColor: connectionMeta.dot }}
+              className="h-1.5 w-1.5 rounded-full"
+            />
+            <Text className="text-muted-foreground text-[11px] font-medium">
+              {connectionMeta.label}
+            </Text>
+          </View>
+          <NotificationBell size={32} iconSize={16} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="工作台"
+            onPress={() => router.push("/workbench")}
+            className="bg-muted h-8 w-8 items-center justify-center rounded-full active:opacity-80"
+          >
+            <Icon as={LayoutGrid} size={16} className="text-foreground" />
+          </Pressable>
+        </View>
+
+        {/* 群聊顶部悬浮公告条（管理后台发布，带时效；没有生效公告时不占位） */}
+        <AnnouncementBanner onOpen={setOpenedAnnouncements} />
+
+        <KeyboardAvoidingView
+          className="flex-1"
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          {groupQuery.isLoading && !group ? (
+            <LoadingState label="正在进入门店群…" />
+          ) : groupQuery.isError && !group ? (
+            <View className="flex-1 items-center justify-center px-6 pb-24">
+              <InlineError message={readableMessage(groupQuery.error)} className="w-full" />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="重新加载门店群"
+                onPress={() => void groupQuery.refetch()}
+                className="bg-primary mt-4 rounded-full px-5 py-2.5 active:opacity-85"
+              >
+                <Text className="text-primary-foreground text-[14px] font-semibold">重新加载</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <View className="flex-1">
+                <FlatList
+                  ref={listRef}
+                  data={feed}
+                  keyExtractor={(item) => `${item.feedKind}-${item.id}`}
+                  renderItem={renderItem}
+                  className="flex-1"
+                  contentContainerStyle={{
+                    flexGrow: 1,
+                    paddingHorizontal: 16,
+                    paddingTop: 4,
+                    paddingBottom: 16,
+                  }}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  onScroll={(event) => {
+                    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+                    const nearBottom =
+                      contentOffset.y + layoutMeasurement.height >= contentSize.height - 96;
+                    stickToBottom.current = nearBottom;
+                    // 用户自己回到底部后，新的消息已经看到了，收起「N 条新消息」提示
+                    if (nearBottom) setNewBelowCount((count) => (count === 0 ? count : 0));
+                  }}
+                  scrollEventThrottle={120}
+                  onContentSizeChange={() => {
+                    if (stickToBottom.current) listRef.current?.scrollToEnd({ animated: false });
+                  }}
+                  refreshControl={appRefreshControl(refreshing, () => void onRefresh())}
+                  ListHeaderComponent={
+                    hasMore ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="查看更早消息"
+                        onPress={() => void loadOlder()}
+                        disabled={loadingOlder}
+                        className="mb-2 self-center rounded-full px-4 py-1.5 active:opacity-70"
+                      >
+                        <Text className="text-primary text-[12px] font-medium">
+                          {loadingOlder ? "加载中…" : "查看更早消息"}
+                        </Text>
+                      </Pressable>
+                    ) : undefined
+                  }
+                  ListEmptyComponent={
+                    messagesQuery.isLoading ? (
+                      <LoadingState label="加载消息…" className="flex-1" />
+                    ) : messagesQuery.isError ? (
+                      <View className="flex-1 items-center justify-center px-4">
+                        <InlineError
+                          message={readableMessage(messagesQuery.error)}
+                          className="w-full"
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="重新加载消息"
+                          onPress={() => void messagesQuery.refetch()}
+                          className="bg-primary mt-4 rounded-full px-5 py-2.5 active:opacity-85"
+                        >
+                          <Text className="text-primary-foreground text-[14px] font-semibold">
+                            重新加载
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <View className="flex-1 items-center justify-center px-6 py-16">
+                        <View className="bg-accent h-16 w-16 items-center justify-center rounded-3xl">
+                          <Icon as={Radio} size={28} className="text-primary" />
+                        </View>
+                        <Text className="text-foreground mt-4 text-[17px] font-bold">
+                          频道已就绪
+                        </Text>
+                        <Text className="text-muted-foreground mt-1.5 text-center text-[13px] leading-5">
+                          发一条消息，本店在线同事会立刻收到——像对讲机一样，全员同时听见。
+                        </Text>
+                        <View className="bg-muted/80 mt-5 flex-row items-center gap-1.5 rounded-full px-3 py-1">
+                          <Icon as={Store} size={12} className="text-muted-foreground" />
+                          <Text className="text-muted-foreground text-[11px]">
+                            按门店自动建群 · 无需拉人
+                          </Text>
+                        </View>
+                      </View>
+                    )
+                  }
+                />
+
+                {/* 微信式新消息提示：固定在消息列表底部、输入区正上方，不抢当前阅读位置 */}
+                {newBelowCount > 0 ? (
+                  <View
+                    pointerEvents="box-none"
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      bottom: showVoiceOverlay ? 68 : 12,
+                    }}
+                    className="items-center"
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`有新消息，下方共 ${newBelowCount} 条，点击查看`}
+                      onPress={() => scrollToLatest(true)}
+                      style={Platform.select({
+                        ios: {
+                          shadowColor: "#0F172A",
+                          shadowOpacity: 0.16,
+                          shadowRadius: 10,
+                          shadowOffset: { width: 0, height: 4 },
+                        },
+                        android: { elevation: 6 },
+                      })}
+                      className="border-border bg-card flex-row items-center gap-1.5 rounded-full border px-3.5 py-2 active:opacity-85"
+                    >
+                      <Icon as={ArrowDown} size={14} className="text-primary" />
+                      <Text className="text-primary text-[12px] font-semibold">
+                        {newBelowCount > 99 ? "99+" : newBelowCount} 条新消息
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {/* 长按录音浮层：pointerEvents=none，不打断输入框上的按压手势 */}
+                {showVoiceOverlay ? (
+                  <View
+                    pointerEvents="none"
+                    style={{ position: "absolute", left: 0, right: 0, bottom: 14 }}
+                    className="items-center"
+                  >
+                    <View
+                      style={Platform.select({
+                        ios: {
+                          shadowColor: "#0F172A",
+                          shadowOpacity: 0.22,
+                          shadowRadius: 12,
+                          shadowOffset: { width: 0, height: 4 },
+                        },
+                        android: { elevation: 8 },
+                      })}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-[#0F172A] px-4 py-2.5"
+                    >
+                      <View
+                        style={{ backgroundColor: "#EF4444" }}
+                        className="h-2.5 w-2.5 rounded-full"
+                      />
+                      <Text className="text-[13px] font-semibold tabular-nums text-white">
+                        {voicePhase === "starting"
+                          ? "正在准备麦克风…"
+                          : voicePhase === "finishing"
+                            ? "处理中…"
+                            : `正在录音 ${formatRecordingClock(voiceDurationMs)}`}
+                      </Text>
+                      {voicePhase === "recording" ? (
+                        <Text className="text-[11px] text-white/70">松开发送 · 上滑取消</Text>
+                      ) : null}
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+
+              {group && !canSend ? (
+                <View
+                  style={{
+                    paddingBottom: embedded ? tabBarReserve + 8 : Math.max(insets.bottom, 10) + 8,
+                  }}
+                  className="border-border/70 bg-card border-t px-5 pt-3"
+                >
+                  <Text className="text-muted-foreground text-center text-[12px] leading-5">
+                    当前账号在本群为只读（非本店在职员工不能发言）。
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  style={{
+                    paddingBottom: embedded ? tabBarReserve + 6 : Math.max(insets.bottom, 10) + 6,
+                  }}
+                  className="border-border/70 bg-card border-t px-3 pt-2.5"
+                >
+                  {sendError ? (
+                    <Text className="text-destructive px-1 pb-1.5 text-[12px] leading-4">
+                      {sendError}
+                    </Text>
+                  ) : null}
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ gap: 8, paddingBottom: 8, paddingHorizontal: 2 }}
+                  >
+                    {QUICK_PHRASES.map((phrase) => (
+                      <Pressable
+                        key={phrase}
+                        accessibilityRole="button"
+                        accessibilityLabel={`快捷发送：${phrase}`}
+                        disabled={!canSend}
+                        onPress={() => broadcast(phrase)}
+                        className="bg-accent rounded-full px-3.5 py-1.5 active:opacity-70"
+                      >
+                        <Text className="text-primary text-[12px] font-medium">{phrase}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+
+                  <View className="flex-row items-end gap-2">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="拍照发送图片"
+                      accessibilityHint="打开相机拍照，确认后发送到门店群"
+                      disabled={!canSend}
+                      onPress={() => void handleTakePhoto()}
+                      className="bg-accent h-11 w-11 items-center justify-center rounded-full active:opacity-80"
+                    >
+                      <Icon as={Camera} size={19} className="text-primary" />
+                    </Pressable>
+                    <TextInput
+                      ref={inputRef}
+                      accessibilityLabel="门店群消息输入框"
+                      accessibilityHint="点按输入文字；长按开始录语音，松开发送，上滑取消"
+                      value={draft}
+                      onChangeText={(text) => {
+                        setDraft(text);
+                        if (sendError) setSendError(null);
+                      }}
+                      onPressIn={handleVoicePressIn}
+                      onPressOut={handleVoicePressOut}
+                      placeholder="点按输入文字 · 长按发语音"
+                      placeholderTextColor="#9AA3AF"
+                      maxLength={500}
+                      multiline
+                      editable={canSend}
+                      className="border-border bg-background text-foreground max-h-[110px] min-h-[44px] flex-1 rounded-2xl border px-4 py-2.5 text-[15px]"
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="发送"
+                      disabled={!trimmedDraft || !canSend}
+                      onPress={() => broadcast(draft)}
+                      className={cn(
+                        "h-11 w-11 items-center justify-center rounded-full",
+                        trimmedDraft && canSend ? "bg-primary active:opacity-85" : "bg-muted",
+                      )}
+                    >
+                      <Icon
+                        as={Send}
+                        size={19}
+                        className={
+                          trimmedDraft && canSend
+                            ? "text-primary-foreground"
+                            : "text-muted-foreground"
+                        }
+                      />
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </>
+          )}
+        </KeyboardAvoidingView>
+      </View>
+      {/* 拍照预览（参考微信：拍照后先整屏预览，可重拍/取消/发送；确认发送才压缩上传） */}
+      <Modal
+        visible={Boolean(pendingPhoto)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setPendingPhoto(null)}
+      >
+        <View className="flex-1 bg-black">
+          <View
+            style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
+            className="flex-row items-center justify-between px-4 pb-3"
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="取消发送图片"
+              onPress={() => setPendingPhoto(null)}
+              className="h-10 w-10 items-center justify-center rounded-full bg-white/10 active:opacity-75"
+            >
+              <Icon as={X} size={22} className="text-white" />
+            </Pressable>
+            <Text className="text-[15px] font-semibold text-white">发送图片</Text>
+            <View className="h-10 w-10" />
+          </View>
+          {pendingPhoto ? (
+            <Image
+              source={{ uri: pendingPhoto.uri }}
+              resizeMode="contain"
+              style={{ width: "100%", flex: 1 }}
+            />
+          ) : (
+            <View className="flex-1" />
+          )}
+          <View
+            style={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
+            className="flex-row items-center justify-center gap-4 px-5 pt-4"
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="重拍"
+              onPress={() => void retakePhoto()}
+              className="flex-1 flex-row items-center justify-center gap-2 rounded-full border border-white/25 py-3 active:opacity-75"
+            >
+              <Icon as={RefreshCw} size={17} className="text-white" />
+              <Text className="text-[15px] font-semibold text-white">重拍</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="发送图片"
+              onPress={() => {
+                if (pendingPhoto) sendPhoto(pendingPhoto);
+              }}
+              className="bg-primary flex-1 items-center justify-center rounded-full py-3 active:opacity-85"
+            >
+              <Text className="text-primary-foreground text-[15px] font-semibold">发送</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 长按图片操作菜单（参考微信：长按图片弹出「保存到手机相册」） */}
+      <Modal
+        visible={Boolean(imageMenu)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setImageMenu(null)}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="关闭图片菜单"
+          onPress={() => setImageMenu(null)}
+          className="flex-1 justify-end bg-black/45"
+        >
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={{ paddingBottom: Math.max(insets.bottom, 12) + 8 }}
+            className="bg-card rounded-t-3xl px-4 pt-3"
+          >
+            <View className="bg-border mb-3 h-1 w-10 self-center rounded-full" />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="保存到手机相册"
+              disabled={Boolean(savingImageId)}
+              onPress={() => {
+                const target = imageMenu;
+                setImageMenu(null);
+                if (target) void saveImageToAlbum(target);
+              }}
+              className="bg-accent items-center rounded-2xl py-3.5 active:opacity-80"
+            >
+              <Text className="text-primary text-[15px] font-semibold">
+                {savingImageId ? "正在保存…" : "保存到手机相册"}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="取消"
+              onPress={() => setImageMenu(null)}
+              className="mt-2 items-center rounded-2xl py-3.5 active:opacity-70"
+            >
+              <Text className="text-foreground text-[15px]">取消</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <AnnouncementDetailSheet
+        items={openedAnnouncements}
+        onClose={() => setOpenedAnnouncements([])}
+      />
+    </Screen>
+  );
+}

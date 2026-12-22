@@ -7,9 +7,13 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  CONSUMER_DEFAULT_CLIENT_PLATFORM,
   CONSUMER_WEIGHTED_ITEM_REASON,
   ERROR_CODES,
   SELF_SERVICE_NAME,
+  dishSaleWindowSchema,
+  type ConsumerClientPlatform,
+  type DishSaleWindow,
   type ConsumerMenu,
   type ConsumerOrder,
   type ConsumerOrderItem,
@@ -22,6 +26,7 @@ import {
 } from "@restaurant/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { signGuestToken } from "../../core/auth/guest-jwt.js";
+import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { adjustmentRepo } from "../order/order-adjustment.repo.js";
@@ -29,9 +34,14 @@ import { orderRepo } from "../order/order.repo.js";
 import { categories, goods, storeGoods, stores } from "../store/store.table.js";
 import { storeRepo } from "../store/store.repo.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
+import { storeDishProfiles } from "../dish/dish.table.js";
+import { consumerMemberRepo } from "./consumer-member.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { verifyTableQrSignature } from "../session/table-qr.service.js";
-import { loadStoreConsumerSettings, mapStoreConsumerSettingsRow } from "./consumer.config.service.js";
+import {
+  loadStoreConsumerSettings,
+  mapStoreConsumerSettingsRow,
+} from "./consumer.config.service.js";
 import { storeConsumerSettings } from "./consumer.table.js";
 
 function money(value: number): number {
@@ -79,7 +89,9 @@ export async function listConsumerPublicStores(): Promise<ConsumerStorePublic[]>
     .innerJoin(storeConsumerSettings, eq(storeConsumerSettings.storeId, stores.id))
     .where(and(eq(stores.status, "ACTIVE"), eq(storeConsumerSettings.orderingEnabled, true)))
     .orderBy(asc(stores.name));
-  return rows.map((r) => toConsumerStorePublic(r.store, mapStoreConsumerSettingsRow(r.store.id, r.settings)));
+  return rows.map((r) =>
+    toConsumerStorePublic(r.store, mapStoreConsumerSettingsRow(r.store.id, r.settings)),
+  );
 }
 
 /** 公开门店详情（预览页/切换门店用；未营业/未开启点单也返回基本信息，由前端提示） */
@@ -114,7 +126,9 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     const items: ConsumerOrderItem[] = itemRows.map((it) => {
       const modifiers = (it.modifiersSnapshot ?? []) as ModifierSnapshot[];
       const effectiveQuantity = Math.max(0, it.quantity - (it.voidedQuantity ?? 0));
-      const effectiveAmount = money(Math.max(0, Number(it.lineAmount) - Number(it.voidedAmount ?? 0)));
+      const effectiveAmount = money(
+        Math.max(0, Number(it.lineAmount) - Number(it.voidedAmount ?? 0)),
+      );
       return {
         id: it.id,
         goodsName: it.goodsName,
@@ -139,7 +153,8 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     const totalAmount = money(Number(order.totalAmount));
     const cancelled = order.status === "CANCELLED";
     const netAmount = cancelled ? 0 : money(Math.max(0, totalAmount - adjustmentAmount));
-    const paidAmount = !cancelled && ["PAID", "PREPARING", "COMPLETED"].includes(order.status) ? netAmount : 0;
+    const paidAmount =
+      !cancelled && ["PAID", "PREPARING", "COMPLETED"].includes(order.status) ? netAmount : 0;
     const unpaidAmount = !cancelled && order.status === "CREATED" ? netAmount : 0;
 
     return {
@@ -185,8 +200,11 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
     closedAt: session.closedAt ? session.closedAt.toISOString() : null,
     store: toConsumerStorePublic(store, settings),
     settings: {
-      // 总开关关闭时也视为暂停接单：顾客端不能再写入，但可查看已有订单
-      acceptingOrders: settings.orderingEnabled && settings.acceptingOrders,
+      // 总开关关闭时也视为暂停接单：顾客端不能再写入，但可查看已有订单。
+      // 代客模式（员工换票）例外：员工在桌边点单不受「顾客扫码」总开关限制，只受暂停接单影响。
+      acceptingOrders:
+        settings.acceptingOrders &&
+        (settings.orderingEnabled || Boolean(getContext().guestStaffId)),
       announcement: settings.announcement,
       orderTiming: store.kitchenPrintTiming as ConsumerSession["settings"]["orderTiming"],
     },
@@ -196,6 +214,31 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
 }
 
 /** 顾客菜单读模型：在售 + 沽清展示；停用/下架不返回；称重菜展示但不可自助下单 */
+/**
+ * 门店经营档案中「顾客可见」的受控投影：
+ * - portionNote（本店出品口径说明）与 saleWindows（可售时段）进入顾客菜单；
+ * - practiceNote（内部做法备注）、comboGoodsIds（套餐关系）不进顾客菜单；
+ * - 脏数据按安全解析跳过，不让单条档案影响整份菜单。
+ */
+function consumerStoreFields(data: unknown): {
+  portionNote: string | null;
+  saleWindows: DishSaleWindow[];
+} {
+  const raw = (data ?? {}) as Record<string, unknown>;
+  const portionNote =
+    typeof raw.portionNote === "string" && raw.portionNote.trim()
+      ? raw.portionNote.trim()
+      : null;
+  const saleWindows: DishSaleWindow[] = [];
+  if (Array.isArray(raw.saleWindows)) {
+    for (const candidate of raw.saleWindows) {
+      const parsed = dishSaleWindowSchema.safeParse(candidate);
+      if (parsed.success) saleWindows.push(parsed.data);
+    }
+  }
+  return { portionNote, saleWindows };
+}
+
 export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> {
   const store = await getPublicStore(storeId);
   const [categoryRows, allGoodsRows] = await Promise.all([
@@ -223,7 +266,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
     (r) => !r.g.categoryId || activeCategoryIds.has(r.g.categoryId),
   );
   const goodsIds = [...new Set(goodsRows.map((r) => r.g.id))];
-  const [skuRows, groupRows, optionRows] = goodsIds.length
+  const [skuRows, groupRows, optionRows, profileRows] = goodsIds.length
     ? await Promise.all([
         db
           .select()
@@ -241,8 +284,14 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
           .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
           .where(and(inArray(optionGroups.goodsId, goodsIds), eq(options.status, "ENABLED")))
           .orderBy(asc(options.sortOrder), asc(options.createdAt)),
+        db
+          .select()
+          .from(storeDishProfiles)
+          .where(
+            and(eq(storeDishProfiles.storeId, storeId), inArray(storeDishProfiles.goodsId, goodsIds)),
+          ),
       ])
-    : [[], [], []];
+    : [[], [], [], []];
 
   const skusByGoods = new Map<string, typeof skuRows>();
   for (const sku of skuRows) {
@@ -262,6 +311,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
     list.push(row.opt);
     optionsByGroup.set(row.grp.id, list);
   }
+  const storeFieldsByGoods = new Map(profileRows.map((p) => [p.goodsId, consumerStoreFields(p.data)]));
 
   const latest = new Date(
     Math.max(
@@ -271,6 +321,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
       ...groupRows.map((g) => g.updatedAt.getTime()),
       ...skuRows.map((s) => s.updatedAt.getTime()),
       ...optionRows.map((r) => r.opt.updatedAt.getTime()),
+      ...profileRows.map((p) => p.updatedAt.getTime()),
     ),
   );
 
@@ -301,6 +352,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
         soldOut,
         orderable,
         orderableReason: soldOut ? "已售罄" : weighted ? CONSUMER_WEIGHTED_ITEM_REASON : null,
+        ...(storeFieldsByGoods.get(g.id) ?? { portionNote: null, saleWindows: [] }),
         skus: (skusByGoods.get(g.id) ?? []).map((s) => ({
           id: s.id,
           name: s.name,
@@ -329,8 +381,12 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
  * - 已有 OPEN 会话：直接加入（created=false），不再要求人数与自助开台开关；
  * - 无会话：allowSelfOpen=false 拒绝；未传人数返回 needPartySize；传人数则开台（source=QR）。
  */
-export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<ConsumerQrResolveResult> {
+export async function resolveConsumerQr(
+  input: ConsumerQrResolveInput,
+  memberId?: string | null,
+): Promise<ConsumerQrResolveResult> {
   verifyTableQrSignature(input.storeId, input.tableId, input.signature);
+  const channel: ConsumerClientPlatform = input.clientPlatform ?? CONSUMER_DEFAULT_CLIENT_PLATFORM;
 
   const [table, store, settings] = await Promise.all([
     sessionRepo.findTableById(input.tableId),
@@ -341,10 +397,18 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台不存在或不属于该门店", 404);
   }
   if (!store || store.status !== "ACTIVE") {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+      "本店暂未开放扫码点单，请联系服务员",
+      409,
+    );
   }
   if (!settings.orderingEnabled) {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+      "本店暂未开放扫码点单，请联系服务员",
+      409,
+    );
   }
   if (table.status !== "ENABLED") {
     throw new BusinessError(ERROR_CODES.CONFLICT, "该桌台已停用，请联系服务员", 409);
@@ -361,16 +425,24 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
   const existing = await sessionRepo.findActiveByTable(input.tableId);
   if (existing) {
     if (existing.status === "SETTLED") {
-      throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
+      throw new BusinessError(
+        ERROR_CODES.TABLE_PENDING_CLEAN,
+        "该桌正在结账清台，请稍候或联系服务员",
+        409,
+      );
     }
-    return issueResolvedSession(existing.id, existing.storeId, false);
+    return issueResolvedSession(existing.id, existing.storeId, false, channel, memberId ?? null);
   }
 
   if (!settings.allowSelfOpen) {
     throw new BusinessError(ERROR_CODES.SELF_OPEN_DISABLED, "请告知服务员开台后再扫码点单", 409);
   }
   if (!settings.acceptingOrders) {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_PAUSED, "本店暂时停止接单，请稍后再试", 409);
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_PAUSED,
+      "本店暂时停止接单，请稍后再试",
+      409,
+    );
   }
   if (!input.partySize) {
     return { needPartySize: true, store: storePublic, table: tablePublic };
@@ -389,7 +461,11 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
       const occupied = await sessionRepo.findActiveByTableInTx(tx, input.tableId);
       if (occupied) {
         if (occupied.status === "SETTLED") {
-          throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
+          throw new BusinessError(
+            ERROR_CODES.TABLE_PENDING_CLEAN,
+            "该桌正在结账清台，请稍候或联系服务员",
+            409,
+          );
         }
         return { sessionId: occupied.id, created: false };
       }
@@ -411,7 +487,11 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
       if (winner?.status === "OPEN") {
         result = { sessionId: winner.id, created: false };
       } else if (winner?.status === "SETTLED") {
-        throw new BusinessError(ERROR_CODES.TABLE_PENDING_CLEAN, "该桌正在结账清台，请稍候或联系服务员", 409);
+        throw new BusinessError(
+          ERROR_CODES.TABLE_PENDING_CLEAN,
+          "该桌正在结账清台，请稍候或联系服务员",
+          409,
+        );
       } else {
         throw err;
       }
@@ -420,16 +500,33 @@ export async function resolveConsumerQr(input: ConsumerQrResolveInput): Promise<
     }
   }
 
-  return issueResolvedSession(result.sessionId, input.storeId, result.created);
+  return issueResolvedSession(
+    result.sessionId,
+    input.storeId,
+    result.created,
+    channel,
+    memberId ?? null,
+  );
 }
 
 async function issueResolvedSession(
   sessionId: string,
   storeId: string,
   created: boolean,
+  channel: ConsumerClientPlatform,
+  memberId: string | null,
 ): Promise<ConsumerQrResolveResult> {
   const guestId = randomUUID();
-  const { token, expiresAt } = signGuestToken({ guestId, storeId, sessionId });
+  // 扫码带入的会员令牌：仅会员仍 ACTIVE 才写入 mid，否则按游客签发
+  const member = memberId ? await consumerMemberRepo.findById(memberId) : null;
+  const activeMemberId = member?.status === "ACTIVE" ? member.id : null;
+  const { token, expiresAt } = signGuestToken({
+    guestId,
+    storeId,
+    sessionId,
+    memberId: activeMemberId,
+    channel,
+  });
   const session = await buildConsumerSession(sessionId);
   return {
     needPartySize: false,

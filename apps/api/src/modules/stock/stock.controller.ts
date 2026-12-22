@@ -2,20 +2,25 @@
 import type { Request, Response } from "express";
 import { page, success } from "../../core/response/index.js";
 import {
-  adjustInventorySchema,
+  createInventoryCountSchema,
   createPurchaseSchema,
+  listInventoryCountsQuerySchema,
   listInventoryMovementsQuerySchema,
   listInventoryQuerySchema,
   listPurchasesQuerySchema,
+  reviewInventoryCountSchema,
 } from "./stock.schema.js";
 import {
-  adjustInventory,
   approvePurchase,
+  createInventoryCount,
   createPurchase,
+  getInventoryCount,
   getPurchase,
   listInventory,
+  listInventoryCounts,
   listInventoryMovements,
   listPurchases,
+  reviewInventoryCount,
 } from "./stock.service.js";
 
 // ---------- 采购单 ----------
@@ -50,7 +55,26 @@ export async function listInventoryMovementsHandler(req: Request, res: Response)
   page(res, list, total);
 }
 
-/** B3：盘点调整（设目标数量，差额写流水） */
-export async function adjustInventoryHandler(req: Request, res: Response): Promise<void> {
-  success(res, await adjustInventory(adjustInventorySchema.parse(req.body)));
+// ---------- 盘点单（门店录入 → 管理端核对） ----------
+
+export async function listInventoryCountsHandler(req: Request, res: Response): Promise<void> {
+  const { list, total } = await listInventoryCounts(listInventoryCountsQuerySchema.parse(req.query));
+  page(res, list, total);
+}
+
+export async function getInventoryCountHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getInventoryCount(String(req.params.id)));
+}
+
+/** 门店录入盘点单（桌面工作台）：只快照账面与实盘，不改库存。 */
+export async function createInventoryCountHandler(req: Request, res: Response): Promise<void> {
+  success(res, await createInventoryCount(createInventoryCountSchema.parse(req.body)), 201);
+}
+
+/** 管理端核对盘点单：CONFIRM 按差额调账写流水 / REJECT 驳回（原因必填）。 */
+export async function reviewInventoryCountHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await reviewInventoryCount(String(req.params.id), reviewInventoryCountSchema.parse(req.body)),
+  );
 }

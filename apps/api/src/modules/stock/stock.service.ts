@@ -1,21 +1,28 @@
 /**
  * stock 业务逻辑：采购入库 + 库存台账。
- * 权限：采购写入仅超管/店长（路由静态门槛 + service 数据范围双重校验）；
+ * 权限：采购/盘点写入为超管 + 门店管理层（路由静态门槛 + service 数据范围双重校验）；
  *       台账读按 resolveStoreScope（超管/财务跨店只读、门店职能限本店）。
  * 成本：采购审核入库时在事务内按移动加权平均重算库存成本，并写库存流水留痕。
  */
 import {
   ERROR_CODES,
-  type AdjustInventoryInput,
+  WRITE_SOURCE,
+  type CreateInventoryCountInput,
   type CreatePurchaseInput,
   type Inventory,
+  type InventoryCount,
+  type InventoryCountItem,
   type InventoryMovement,
+  type ListInventoryCountsQuery,
   type ListInventoryMovementsQuery,
   type ListInventoryQuery,
   type ListPurchasesQuery,
   type PurchaseOrder,
+  type ReviewInventoryCountInput,
+  type WriteSource,
 } from "@restaurant/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { currentWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -26,14 +33,19 @@ import { goodsRepo, storeRepo } from "../store/store.repo.js";
 import { goods, stores } from "../store/store.table.js";
 import { buildStoreVisibilityContext, isGoodsVisibleToStore } from "../store/store.visibility.js";
 import {
+  inventoryCountItems,
+  inventoryCounts,
   inventoryMovements,
   inventories,
   purchaseOrderItems,
   purchaseOrders,
+  type InventoryCountItemRow,
+  type InventoryCountRow,
   type InventoryRow,
   type PurchaseOrderRow,
 } from "./stock.table.js";
 import {
+  inventoryCountRepo,
   inventoryMovementRepo,
   inventoryRepo,
   purchaseRepo,
@@ -60,6 +72,27 @@ function calcAmountCents(quantity: number, unitCost: number): number {
 /** 分 → 元字符串（写 numeric 列）。 */
 function centsToAmount(cents: number): string {
   return (cents / 100).toFixed(2);
+}
+
+/**
+ * 采购 / 盘点的端分工（2026-12-21 用户定调）：
+ * - 「收集」在 desktop 工作台（店长工作台：店长/经理；厨师长工作台：厨师长/副厨师长）——采购建单、盘点录入；
+ * - 「核对」在 web-management——采购审核入库、盘点单核对（确认调账 / 驳回）。
+ * 两端共用同一权限码（stock:purchase:write / stock:adjust:write），所以端分工靠令牌来源硬拦
+ * （同门店菜品写入口的 `assertStoreMenuWriteSource` 范式）+ 前端入口收敛双保险。
+ */
+export const STOCK_PURCHASE_APPROVE_SOURCE_DENIED_MESSAGE =
+  "采购入库核对请在网页管理端「采购入库」完成（桌面端只负责建单录入）";
+export const STOCK_COUNT_CREATE_SOURCE_DENIED_MESSAGE =
+  "盘点录入请在收银台桌面端「店长工作台 / 厨师长工作台 · 库存」完成";
+export const STOCK_COUNT_REVIEW_SOURCE_DENIED_MESSAGE =
+  "盘点核对请在网页管理端「盘点核对」完成（桌面端只负责录入）";
+
+/** 来源端断言：当前写操作的来源端必须是 expected，否则 403（与权限码门槛叠加，不替代）。 */
+function assertWriteSource(expected: WriteSource, message: string): void {
+  if (currentWriteSource() !== expected) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, message, 403);
+  }
 }
 
 /** 当前操作人（姓名快照写单据与流水，避免后续改名影响审计）。 */
@@ -89,6 +122,8 @@ function toPurchase(row: PurchaseOrderRow, storeName?: string, items?: PurchaseO
     operatorName: row.operatorName,
     approvedByName: row.approvedByName,
     approvedAt: row.approvedAt ? row.approvedAt.toISOString() : null,
+    source: row.source as PurchaseOrder["source"],
+    approvedSource: (row.approvedSource as WriteSource | null) ?? null,
     createdAt: row.createdAt.toISOString(),
     ...(items !== undefined ? { items } : {}),
   };
@@ -176,6 +211,7 @@ export async function createPurchase(input: CreatePurchaseInput): Promise<Purcha
         note: input.note ?? null,
         operatorId: operator.id,
         operatorName: operator.name,
+        source: currentWriteSource(),
       })
       .returning();
     if (!order) throw new Error("创建采购单失败");
@@ -247,6 +283,7 @@ export async function listPurchases(query: ListPurchasesQuery): Promise<{ list: 
 export async function approvePurchase(id: string): Promise<PurchaseOrder> {
   const scope = await resolveStoreScope();
   requireWritable(scope);
+  assertWriteSource(WRITE_SOURCE.WEB, STOCK_PURCHASE_APPROVE_SOURCE_DENIED_MESSAGE);
   const operator = await currentOperator();
 
   const result = await db.transaction(async (tx) => {
@@ -280,7 +317,9 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
       refId: string;
       operatorId: string;
       operatorName: string;
+      source: WriteSource;
     }> = [];
+    const writeSource = currentWriteSource();
 
     for (const item of items) {
       const inQty = item.quantity; // DB numeric 字符串，原样传 PG 参与 numeric 运算
@@ -317,6 +356,7 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
         refId: locked.id,
         operatorId: operator.id,
         operatorName: operator.name,
+        source: writeSource,
       });
     }
 
@@ -328,6 +368,7 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
         approvedBy: operator.id,
         approvedByName: operator.name,
         approvedAt,
+        approvedSource: writeSource,
         updatedAt: approvedAt,
       })
       .where(eq(purchaseOrders.id, id))
@@ -381,6 +422,7 @@ export async function listInventoryMovements(
       type: r.type as InventoryMovement["type"],
       qtyDelta: Number(r.qtyDelta),
       avgCostAfter: Number(r.avgCostAfter),
+      source: r.source as InventoryMovement["source"],
       refType: r.refType,
       refId: r.refId,
       reason: r.reason,
@@ -392,77 +434,261 @@ export async function listInventoryMovements(
   };
 }
 
-// ---------- 库存盘点调整（B3） ----------
+// ---------- 库存盘点单（迁移 0047：门店录入 → 管理端核对） ----------
+
+/** 盘点单号：IC-YYYYMMDD-6位补零序号（序列全局唯一，与采购单号同方案，按北京自然日）。 */
+async function nextCountNo(): Promise<string> {
+  const d = new Date(Date.now() + 8 * 3_600_000);
+  const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+  const result = await db.execute<{ seq: number }>(sql`select nextval('inventory_count_no_seq')::int as seq`);
+  const seq = (result as unknown as { rows: Array<{ seq: number }> }).rows[0]!.seq;
+  return `IC-${ymd}-${String(seq).padStart(6, "0")}`;
+}
+
+function toCountItem(row: InventoryCountItemRow): InventoryCountItem {
+  return {
+    id: row.id,
+    countId: row.countId,
+    goodsId: row.goodsId,
+    goodsName: row.goodsName,
+    unit: row.unit,
+    bookQuantity: Number(row.bookQuantity),
+    countedQuantity: Number(row.countedQuantity),
+    diff: Number(row.diff),
+  };
+}
+
+function toCount(
+  row: InventoryCountRow,
+  storeName?: string,
+  items?: InventoryCountItem[],
+): InventoryCount {
+  return {
+    id: row.id,
+    countNo: row.countNo,
+    storeId: row.storeId,
+    ...(storeName !== undefined ? { storeName } : {}),
+    status: row.status as InventoryCount["status"],
+    note: row.note,
+    createdById: row.createdBy,
+    createdByName: row.createdByName,
+    createdAt: row.createdAt.toISOString(),
+    reviewedByName: row.reviewedByName,
+    reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+    reviewNote: row.reviewNote,
+    source: row.source as InventoryCount["source"],
+    reviewedSource: (row.reviewedSource as WriteSource | null) ?? null,
+    ...(items !== undefined ? { items } : {}),
+  };
+}
+
+async function getCountItems(countId: string): Promise<InventoryCountItem[]> {
+  const rows = await inventoryCountRepo.listItems(countId);
+  return rows.map(toCountItem);
+}
 
 /**
- * 盘点调整：把某店某商品的账面数量校正为实盘 targetQuantity。
- * - 采用「设目标值」而非「增减量」，并发下两次调整互不覆盖；
- * - 只改数量、不动平均成本（盘盈亏不重塑采购成本口径）；
- * - 差额写 COUNT_ADJUST 流水，reason 必填并持久化，误审核纠正也有据可查；
- * - 目标值与当前一致时不产生流水（幂等空操作）。
+ * 录入盘点单（桌面工作台：店长/经理、厨师长）。
+ * 只快照提交时账面数量与实盘数量，**不改库存**；核对确认在管理端进行。
  */
-export async function adjustInventory(input: AdjustInventoryInput): Promise<Inventory> {
+export async function createInventoryCount(input: CreateInventoryCountInput): Promise<InventoryCount> {
   const scope = await resolveStoreScope();
   requireWritable(scope);
   assertStoreInScope(scope, input.storeId);
+  assertWriteSource(WRITE_SOURCE.DESKTOP_WORKBENCH, STOCK_COUNT_CREATE_SOURCE_DENIED_MESSAGE);
   const operator = await currentOperator();
 
-  const goodsRow = await goodsRepo.findById(input.goodsId);
-  if (!goodsRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "商品不存在", 404);
-  // B4 复用：盘点也只能针对该店可见的商品
+  const store = await storeRepo.findById(input.storeId);
+  if (!store) throw new BusinessError(ERROR_CODES.NOT_FOUND, "门店不存在", 404);
+
+  // 商品存在 + 对该门店可见（与采购同一口径，不允许盘不可售卖的商品）
+  const goodsRows = await Promise.all(input.items.map((item) => goodsRepo.findById(item.goodsId)));
+  for (let i = 0; i < goodsRows.length; i += 1) {
+    if (!goodsRows[i]) {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `第 ${i + 1} 条明细商品不存在`, 400);
+    }
+  }
   const visibility = await buildStoreVisibilityContext(input.storeId);
-  if (!isGoodsVisibleToStore(visibility, goodsRow)) {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "该商品对该门店不可盘点", 400);
+  for (let i = 0; i < goodsRows.length; i += 1) {
+    const g = goodsRows[i]!;
+    if (!isGoodsVisibleToStore(visibility, g)) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `第 ${i + 1} 条商品「${g.name}」对该门店不可盘点`,
+        400,
+      );
+    }
   }
 
-  const now = new Date();
-  const target = input.targetQuantity.toFixed(3);
-  const [store] = await db.select({ name: stores.name }).from(stores).where(eq(stores.id, input.storeId));
+  // 提交时账面快照：一次性读本店已有库存行（无账面按 0 计）
+  const goodsIds = input.items.map((item) => item.goodsId);
+  const inventoryRows = await db
+    .select()
+    .from(inventories)
+    .where(and(eq(inventories.storeId, input.storeId), inArray(inventories.goodsId, goodsIds)));
+  const bookByGoods = new Map(inventoryRows.map((r) => [r.goodsId, r.quantity]));
 
-  const finalRow = await db.transaction(async (tx) => {
-    // 盘点低频：先确保账面行存在（原子建 0 行），再 FOR UPDATE 串行读到旧值
-    await tx
-      .insert(inventories)
-      .values({ storeId: input.storeId, goodsId: input.goodsId, quantity: "0", avgCost: "0" })
-      .onConflictDoNothing({ target: [inventories.storeId, inventories.goodsId] });
-
-    const [current] = await tx
-      .select()
-      .from(inventories)
-      .where(and(eq(inventories.storeId, input.storeId), eq(inventories.goodsId, input.goodsId)))
-      .for("update");
-    if (!current) throw new Error("盘点读取库存账面失败");
-
-    const delta = Number(target) - Number(current.quantity);
-    if (Math.abs(delta) > 1e-9) {
-      // 数量变化：更新账面 + 写差额流水（avgCostAfter 保持当前均价）
-      const [updated] = await tx
-        .update(inventories)
-        .set({ quantity: target, updatedAt: now })
-        .where(eq(inventories.id, current.id))
-        .returning();
-      await tx.insert(inventoryMovements).values({
+  const countNo = await nextCountNo();
+  const created = await db.transaction(async (tx) => {
+    const [count] = await tx
+      .insert(inventoryCounts)
+      .values({
+        countNo,
         storeId: input.storeId,
-        goodsId: input.goodsId,
-        type: "COUNT_ADJUST",
-        qtyDelta: delta.toFixed(3),
-        avgCostAfter: current.avgCost,
-        refType: "STOCK_COUNT",
-        reason: input.reason,
-        operatorId: operator.id,
-        operatorName: operator.name,
-      });
-      return updated!;
-    }
-    return current; // 目标值未变：幂等空操作，不写流水
+        status: "PENDING",
+        note: input.note ?? null,
+        createdBy: operator.id,
+        createdByName: operator.name,
+        source: currentWriteSource(),
+      })
+      .returning();
+    if (!count) throw new Error("创建盘点单失败");
+    await tx.insert(inventoryCountItems).values(
+      input.items.map((item, i) => {
+        const g = goodsRows[i]!;
+        const book = bookByGoods.get(item.goodsId) ?? "0";
+        const diff = item.countedQuantity - Number(book);
+        return {
+          countId: count.id,
+          goodsId: item.goodsId,
+          goodsName: g.name,
+          unit: g.unit,
+          bookQuantity: book,
+          countedQuantity: item.countedQuantity.toFixed(3),
+          diff: diff.toFixed(3),
+        };
+      }),
+    );
+    return count;
   });
 
-  return toInventory(finalRow, {
-    goodsName: goodsRow.name,
-    goodsCode: goodsRow.code,
-    unit: goodsRow.unit,
-    storeName: store?.name,
+  return toCount(created, store.name, await getCountItems(created.id));
+}
+
+/** 盘点单列表（按数据范围；支持门店与状态过滤）。 */
+export async function listInventoryCounts(
+  query: ListInventoryCountsQuery,
+): Promise<{ list: InventoryCount[]; total: number }> {
+  const scope = await resolveStoreScope();
+  if (scope.storeIds.length === 0) return { list: [], total: 0 };
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  const { rows, total } = await inventoryCountRepo.list(storeIds, query);
+  return { list: rows.map((r) => toCount(r.count, r.storeName)), total };
+}
+
+async function getCountInScope(id: string): Promise<{ row: InventoryCountRow; storeName: string }> {
+  const row = await inventoryCountRepo.findById(id);
+  if (!row) throw new BusinessError(ERROR_CODES.NOT_FOUND, "盘点单不存在", 404);
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, row.storeId);
+  const [store] = await db.select({ name: stores.name }).from(stores).where(eq(stores.id, row.storeId));
+  return { row, storeName: store?.name ?? "" };
+}
+
+/** 盘点单详情（含明细）。 */
+export async function getInventoryCount(id: string): Promise<InventoryCount> {
+  const { row, storeName } = await getCountInScope(id);
+  return toCount(row, storeName, await getCountItems(row.id));
+}
+
+/**
+ * 管理端核对盘点单：
+ * - CONFIRM：事务内按明细逐条按「实盘 − 提交时账面」的差额调账（保留提交后发生的销售扣减），
+ *   写 COUNT_ADJUST 流水（ref_type=INVENTORY_COUNT，ref_id=盘点单 id，reason 带单号与核对意见）；
+ *   只改数量、不动平均成本；差额为 0 的行不写流水；
+ * - REJECT：只记驳回原因与核对人，不改库存，门店可重新录入；
+ * - 已核对/已驳回的单据再次核对 → 409（幂等保护）。
+ */
+export async function reviewInventoryCount(
+  id: string,
+  input: ReviewInventoryCountInput,
+): Promise<InventoryCount> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  assertWriteSource(WRITE_SOURCE.WEB, STOCK_COUNT_REVIEW_SOURCE_DENIED_MESSAGE);
+  const operator = await currentOperator();
+  const writeSource = currentWriteSource();
+
+  await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select()
+      .from(inventoryCounts)
+      .where(eq(inventoryCounts.id, id))
+      .for("update");
+    if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "盘点单不存在", 404);
+    assertStoreInScope(scope, locked.storeId);
+    if (locked.status !== "PENDING") {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "盘点单已核对，不可重复处理", 409);
+    }
+
+    const items = await tx
+      .select()
+      .from(inventoryCountItems)
+      .where(eq(inventoryCountItems.countId, id));
+    const now = new Date();
+    const reviewNote = input.note?.trim() ? input.note.trim() : null;
+
+    if (input.action === "CONFIRM") {
+      const reason = `盘点核对 ${locked.countNo}${reviewNote ? `：${reviewNote}` : ""}`.slice(0, 200);
+      for (const item of items) {
+        const delta = Number(item.countedQuantity) - Number(item.bookQuantity);
+        // 确保账面行存在（原子建 0 行），再 FOR UPDATE 串行读到当前值
+        await tx
+          .insert(inventories)
+          .values({ storeId: locked.storeId, goodsId: item.goodsId, quantity: "0", avgCost: "0" })
+          .onConflictDoNothing({ target: [inventories.storeId, inventories.goodsId] });
+        const [current] = await tx
+          .select()
+          .from(inventories)
+          .where(
+            and(eq(inventories.storeId, locked.storeId), eq(inventories.goodsId, item.goodsId)),
+          )
+          .for("update");
+        if (!current) throw new Error("盘点读取库存账面失败");
+
+        if (Math.abs(delta) < 1e-9) continue;
+        const currentQty = Number(current.quantity);
+        // 差额调账：按差额增减，不用「设目标值」硬覆盖（保留提交后发生的销售扣减）；负数按 0 封底
+        const nextQty = Math.max(0, Math.round((currentQty + delta) * 1000) / 1000);
+        const applied = Math.round((nextQty - currentQty) * 1000) / 1000;
+        if (Math.abs(applied) < 1e-9) continue;
+
+        await tx
+          .update(inventories)
+          .set({ quantity: nextQty.toFixed(3), updatedAt: now })
+          .where(eq(inventories.id, current.id));
+        await tx.insert(inventoryMovements).values({
+          storeId: locked.storeId,
+          goodsId: item.goodsId,
+          type: "COUNT_ADJUST",
+          qtyDelta: applied.toFixed(3),
+          avgCostAfter: current.avgCost,
+          refType: "INVENTORY_COUNT",
+          refId: locked.id,
+          reason,
+          operatorId: operator.id,
+          operatorName: operator.name,
+          source: writeSource,
+        });
+      }
+    }
+
+    await tx
+      .update(inventoryCounts)
+      .set({
+        status: input.action === "CONFIRM" ? "CONFIRMED" : "REJECTED",
+        reviewedBy: operator.id,
+        reviewedByName: operator.name,
+        reviewedAt: now,
+        reviewNote,
+        reviewedSource: writeSource,
+        updatedAt: now,
+      })
+      .where(eq(inventoryCounts.id, id));
   });
+
+  return getInventoryCount(id);
 }
 
 // ---------- 业务事件钩子（供 order / order-adjustment 在各自事务内调用） ----------
@@ -483,6 +709,8 @@ export interface StockMutationInput {
   operatorId: string;
   operatorName: string;
   lines: StockMutationLine[];
+  /** 写操作来源端：缺省按当前请求上下文推导（POS 收款 = desktop-workbench；顾客自助 = system） */
+  source?: WriteSource;
 }
 
 /**
@@ -528,6 +756,7 @@ export async function deductForOrderTx(tx: StockTx, input: StockMutationInput): 
       refId: input.refId,
       operatorId: input.operatorId,
       operatorName: input.operatorName,
+      source: input.source ?? currentWriteSource(),
     });
   }
 }
@@ -560,6 +789,7 @@ export async function restockForAdjustmentTx(tx: StockTx, input: StockMutationIn
       refId: input.refId,
       operatorId: input.operatorId,
       operatorName: input.operatorName,
+      source: input.source ?? currentWriteSource(),
     });
   }
 }

@@ -7,7 +7,7 @@
  * 为什么不是 fail-fast：架构 7.3 的 RBAC 缓存是性能优化，不是正确性依赖。
  * Redis 挂了应当"慢但正确"（查库），而不是全站 403 或起不来。
  */
-import { Redis } from "ioredis";
+import { Redis, type RedisOptions } from "ioredis";
 import { env } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 
@@ -16,6 +16,10 @@ let warned = false;
 
 /** 获取客户端（懒连接）；连接异常返回 null，调用方走降级。 */
 export function getRedis(): Redis | null {
+  if (client && client.status === "end") {
+    client = null;
+    warned = false;
+  }
   if (client) return client;
   try {
     client = new Redis(env.REDIS_URL, {
@@ -62,25 +66,75 @@ export async function cacheSet(key: string, value: string, ttlSeconds: number): 
   }
 }
 
-/** 递增全局版本号；返回新值。失败返回 null（降级时各进程用本地版本号）。 */
+/**
+ * 递增全局版本号；返回新值。失败返回 null（降级时各进程用本地版本号）。
+ *
+ * 为什么要重试：客户端是懒连接 + `enableOfflineQueue: false`，进程刚起来就立刻
+ * INCR（典型场景就是 globalSetup 里的 seedRbacConfig）时，连接往往还没建立，
+ * 第一次命令会被直接拒掉。这一下失败看起来无害（返回 null 走本地版本号），
+ * 实际后果很严重：远端版本号停在旧值，而 Redis 里旧版本的权限集可能缺新加的
+ * 权限码 —— 于是「数据库授了权、接口还是 403」。重试几次的成本远低于排这种问题。
+ */
 export async function cacheIncr(key: string): Promise<number | null> {
   const redis = getRedis();
   if (!redis) return null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await redis.incr(key);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  return null;
+}
+
+/**
+ * 新建一个独立 Redis 连接（Socket.IO Redis Adapter / BullMQ Worker 等需要独占连接的场景）。
+ * 调用方负责在退出时 quit/disconnect。
+ */
+export function createRedisConnection(options: RedisOptions = {}): Redis {
+  return new Redis(env.REDIS_URL, options);
+}
+
+/**
+ * 顾客聊天强依赖 Redis：等待连接 ready（最多 2 秒）后返回客户端；不可用直接抛错。
+ * 不静默退回内存，避免多实例/重启后脑裂。
+ */
+export async function getGuestChatRedis(timeoutMs = 2_000): Promise<Redis> {
+  const redis = getRedis();
+  if (!redis) throw new Error("redis client unavailable");
+  const deadline = Date.now() + timeoutMs;
+  let triedReconnect = false;
+  while (redis.status !== "ready") {
+    if (redis.status === "end" && !triedReconnect) {
+      triedReconnect = true;
+      void redis.connect().catch(() => {});
+    }
+    if (Date.now() >= deadline) throw new Error("redis not ready");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   try {
-    return await redis.incr(key);
+    await redis.ping();
+    return redis;
   } catch {
-    return null;
+    throw new Error("redis ping failed");
   }
 }
 
 /** 进程退出时断开连接。 */
 export async function closeRedis(): Promise<void> {
   if (client) {
-    try {
-      await client.quit();
-    } catch {
-      // 忽略退出时的连接错误
-    }
+    const current = client;
     client = null;
+    try {
+      if (current.status === "end") current.disconnect();
+      else await current.quit();
+    } catch {
+      try {
+        current.disconnect();
+      } catch {
+        // 忽略退出时的连接错误
+      }
+    }
   }
 }

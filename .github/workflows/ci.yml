@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+# 门禁目标：把此前每轮手跑的 typecheck + 各端单测 + API 集成测试 + 来源端巡检固化为流水线。
+# 集成测试跑在真实 PostgreSQL（含 PostGIS）上：global-setup 会自动迁移 + seedRbacConfig。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: 类型检查 + 单测（无需数据库）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # 逐包直跑，避免 turbo 子进程 spawn 的环境差异；与根目录 pnpm run typecheck 等价。
+      - name: Typecheck（13 包）
+        run: |
+          for p in \
+            packages/shared packages/consumer-core packages/kds packages/ui packages/ui-react \
+            packages/api-client packages/agent \
+            apps/api apps/web-management apps/desktop-cashier apps/web-consumer \
+            apps/mobile-app apps/miniapp-consumer; do
+            echo "::group::typecheck $p"
+            pnpm --filter "$(node -p "require('./$p/package.json').name")" typecheck
+            echo "::endgroup::"
+          done
+
+      - name: 单测（有 test 脚本的包）
+        run: |
+          for p in \
+            packages/shared packages/consumer-core packages/kds \
+            apps/web-management apps/desktop-cashier apps/mobile-app; do
+            echo "::group::test $p"
+            pnpm --filter "$(node -p "require('./$p/package.json').name")" test
+            echo "::endgroup::"
+          done
+
+  build:
+    name: 构建产物（web-management + desktop-cashier）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # 已有只由编译产物才暴露的缺陷（Tailwind 类未生成、路由分包、Electron 主/预加载脚本）：
+      # typecheck 发现不了，这里只跑现有 build 命令，不改业务代码。
+      - name: 构建 web-management（vite build）
+        run: pnpm --filter "$(node -p "require('./apps/web-management/package.json').name")" build
+
+      - name: 构建 desktop-cashier（electron-vite build）
+        run: pnpm --filter "$(node -p "require('./apps/desktop-cashier/package.json').name")" build
+
+  integration:
+    name: API 集成测试 + 来源端巡检
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        # 考勤围栏用 PostGIS，迁移 0037 会 CREATE EXTENSION postgis。
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: restaurant
+          POSTGRES_PASSWORD: restaurant
+          POSTGRES_DB: restaurant_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U restaurant -d restaurant_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://restaurant:restaurant@127.0.0.1:5432/restaurant_test
+      DATABASE_URL: postgres://restaurant:restaurant@127.0.0.1:5432/restaurant_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: API 集成测试（自动迁移 + seedRbacConfig）
+        run: pnpm --filter @restaurant/api test
+
+      - name: 来源端 unknown 巡检（期望 TOTAL=0）
+        run: |
+          OUT=$(PGPASSWORD=restaurant psql -h 127.0.0.1 -U restaurant -d restaurant_test \
+            -At -f scripts/ops/write-source-unknown-check.sql)
+          echo "$OUT"
+          # 输出形如 "TOTAL|0"；只要 TOTAL 非 0 就失败。
+          TOTAL=$(echo "$OUT" | awk -F'|' '$1=="TOTAL"{print $2}')
+          if [ "${TOTAL:-0}" != "0" ]; then
+            echo "::error::来源端巡检发现 $TOTAL 条 unknown（近 24h），有写路径漏填 source"
+            exit 1
+          fi
+          echo "来源端巡检通过：TOTAL=0"
+
+  guard:
+    name: 迁移编号规则 + 占位包标注
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 新迁移编号唯一（>= 0047）
+        run: |
+          # 历史已推送迁移存在重号（0022/0033/0034/0035/0037），迁移器按文件名记账、不可重命名；
+          # 故门禁只约束新号段：0047 起编号不得重复，防新增撞号。
+          DUPS=$(ls apps/api/migrations/*.sql \
+            | sed -E 's|.*/([0-9]+)_.*|\1|' \
+            | awk '$1>=47' | sort | uniq -d)
+          if [ -n "$DUPS" ]; then
+            echo "::error::新迁移编号重复（>=0047）：$DUPS"
+            exit 1
+          fi
+          COUNT=$(ls apps/api/migrations/*.sql | sed -E 's|.*/([0-9]+)_.*|\1|' | awk '$1>=47' | wc -l)
+          echo "新迁移编号无重复（>=0047，共 $COUNT 个）"

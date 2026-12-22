@@ -11,17 +11,19 @@ import {
   CONSUMER_WEIGHTED_ITEM_REASON,
   ERROR_CODES,
   SOCKET_EVENTS,
+  STORE_CONSUMER_SETTINGS_DEFAULTS,
   type ConsumerCart,
   type ConsumerCartAddInput,
   type ConsumerCartItem,
   type ConsumerCartUpdateInput,
 } from "@restaurant/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { emitToConsumerSession } from "../../infra/socket/socket.gateway.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
-import { goods, storeGoods } from "../store/store.table.js";
+import { categories, goods, storeGoods } from "../store/store.table.js";
 import { requireGuestContext } from "./consumer.auth.js";
 import { money } from "./consumer.service.js";
 import {
@@ -57,7 +59,11 @@ function normalizeRemark(remark: string | null | undefined): string | null {
 
 /** 写操作前置校验：锁桌会话（行锁），仅用餐中且门店开启扫码点单/未暂停接单可写 */
 async function lockWritableSessionTx(tx: DbTx, sessionId: string, storeId: string): Promise<void> {
-  const session = await tx.select().from(tableSessions).where(eq(tableSessions.id, sessionId)).for("update");
+  const session = await tx
+    .select()
+    .from(tableSessions)
+    .where(eq(tableSessions.id, sessionId))
+    .for("update");
   const row = session[0];
   if (!row || row.storeId !== storeId) {
     throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "桌台会话不存在或已失效，请重新扫码", 401);
@@ -65,7 +71,9 @@ async function lockWritableSessionTx(tx: DbTx, sessionId: string, storeId: strin
   if (row.status !== "OPEN") {
     throw new BusinessError(
       ERROR_CODES.SESSION_NOT_OPEN,
-      row.status === "SETTLED" ? "本桌已结账，暂不能修改购物车；如需加菜请联系服务员" : "本次用餐已结束，请重新扫码",
+      row.status === "SETTLED"
+        ? "本桌已结账，暂不能修改购物车；如需加菜请联系服务员"
+        : "本次用餐已结束，请重新扫码",
       409,
     );
   }
@@ -74,12 +82,27 @@ async function lockWritableSessionTx(tx: DbTx, sessionId: string, storeId: strin
     .from(storeConsumerSettings)
     .where(eq(storeConsumerSettings.storeId, storeId))
     .limit(1);
-  // 未配置的门店默认总开关关闭（与 loadStoreConsumerSettings 默认值一致）
-  if (!settingsRow?.orderingEnabled) {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_DISABLED, "本店暂未开放扫码点单，请联系服务员", 409);
+  // 代客模式（员工换票兑换来的凭证）：员工已经站在桌边，门店「顾客扫码点单」总开关不该拦他，
+  // 但仍尊重「暂停接单」——暂停是经营状态，代客点单同样要停。
+  const isStaffEntry = Boolean(getContext().guestStaffId);
+  // 未配置的门店按默认值处理（默认总开关关闭、默认未暂停），与 loadStoreConsumerSettings 同一口径
+  const orderingEnabled =
+    settingsRow?.orderingEnabled ?? STORE_CONSUMER_SETTINGS_DEFAULTS.orderingEnabled;
+  const acceptingOrders =
+    settingsRow?.acceptingOrders ?? STORE_CONSUMER_SETTINGS_DEFAULTS.acceptingOrders;
+  if (!orderingEnabled && !isStaffEntry) {
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_DISABLED,
+      "本店暂未开放扫码点单，请联系服务员",
+      409,
+    );
   }
-  if (!settingsRow.acceptingOrders) {
-    throw new BusinessError(ERROR_CODES.CONSUMER_ORDERING_PAUSED, "本店暂时停止接单，请稍后再试", 409);
+  if (!acceptingOrders) {
+    throw new BusinessError(
+      ERROR_CODES.CONSUMER_ORDERING_PAUSED,
+      "本店暂时停止接单，请稍后再试",
+      409,
+    );
   }
 }
 
@@ -119,19 +142,33 @@ async function assertSelectionAddableTx(
   input: ConsumerCartAddInput,
 ): Promise<void> {
   const [found] = await tx
-    .select({ sg: storeGoods, g: goods })
+    .select({ sg: storeGoods, g: goods, categoryStatus: categories.status })
     .from(storeGoods)
     .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+    .leftJoin(categories, eq(categories.id, goods.categoryId))
     .where(and(eq(storeGoods.id, input.storeGoodsId), eq(storeGoods.storeId, storeId)))
     .limit(1);
-  if (!found || found.g.status === "DISABLED" || found.sg.status === "OFF_SALE") {
+  if (
+    !found ||
+    found.g.status === "DISABLED" ||
+    found.sg.status === "OFF_SALE" ||
+    (found.g.categoryId && found.categoryStatus !== "ACTIVE")
+  ) {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "该商品已下架，暂不可加购", 400);
   }
   if (found.sg.status === "SOLD_OUT") {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」今日已售罄，暂不可加购`, 400);
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      `商品「${found.g.name}」今日已售罄，暂不可加购`,
+      400,
+    );
   }
   if (found.sg.status !== "ON_SALE") {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」当前不可售`, 400);
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      `商品「${found.g.name}」当前不可售`,
+      400,
+    );
   }
   if (found.g.pricingType === "WEIGHTED") {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, CONSUMER_WEIGHTED_ITEM_REASON, 400);
@@ -143,13 +180,21 @@ async function assertSelectionAddableTx(
     .where(and(eq(goodsSkus.goodsId, found.g.id), eq(goodsSkus.status, "ENABLED")));
   if (enabledSkus.length > 0) {
     if (!input.skuId) {
-      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」须选择规格`, 400);
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `商品「${found.g.name}」须选择规格`,
+        400,
+      );
     }
     if (!enabledSkus.some((s) => s.id === input.skuId)) {
       throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "规格不属于该商品或已停用", 400);
     }
   } else if (input.skuId) {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」无规格，不可指定规格`, 400);
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      `商品「${found.g.name}」无规格，不可指定规格`,
+      400,
+    );
   }
 
   const optionIds = [...new Set(input.optionIds ?? [])];
@@ -167,7 +212,11 @@ async function assertSelectionAddableTx(
     }
     for (const s of selected) {
       if (s.grp.goodsId !== found.g.id) {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项「${s.opt.name}」不属于该商品`, 400);
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `选项「${s.opt.name}」不属于该商品`,
+          400,
+        );
       }
       if (s.grp.status !== "ENABLED") {
         throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项「${s.opt.name}」已停用`, 400);
@@ -182,7 +231,11 @@ async function assertSelectionAddableTx(
     for (const grp of enabledGroups) {
       const count = byGroup.get(grp.id) ?? 0;
       if (grp.selectMode === "SINGLE" && count > 1) {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为单选，最多选一项`, 400);
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `选项组「${grp.name}」为单选，最多选一项`,
+          400,
+        );
       }
       if (grp.required && count === 0) {
         throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为必选`, 400);
@@ -200,7 +253,11 @@ async function assertSelectionAddableTx(
         ),
       );
     if (requiredGroups.length > 0) {
-      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${requiredGroups[0]!.name}」为必选`, 400);
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `选项组「${requiredGroups[0]!.name}」为必选`,
+        400,
+      );
     }
   }
 }
@@ -209,13 +266,18 @@ async function assertSelectionAddableTx(
  * 购物车实时算价与可售校验（只在事务外调用）：
  * 商品缺失/下架/沽清、规格或选项变更都会标为不可用，但保留行让顾客看到并移除。
  */
-export async function priceCartRows(storeId: string, rows: SessionCartItemRow[]): Promise<ConsumerCartItem[]> {
+export async function priceCartRows(
+  storeId: string,
+  rows: SessionCartItemRow[],
+  viewerGuestId?: string,
+): Promise<ConsumerCartItem[]> {
   if (rows.length === 0) return [];
   const storeGoodsIds = [...new Set(rows.map((r) => r.storeGoodsId))];
   const sgRows = await db
-    .select({ sg: storeGoods, g: goods })
+    .select({ sg: storeGoods, g: goods, categoryStatus: categories.status })
     .from(storeGoods)
     .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+    .leftJoin(categories, eq(categories.id, goods.categoryId))
     .where(and(eq(storeGoods.storeId, storeId), inArray(storeGoods.id, storeGoodsIds)));
   const sgById = new Map(sgRows.map((r) => [r.sg.id, r]));
 
@@ -235,7 +297,13 @@ export async function priceCartRows(storeId: string, rows: SessionCartItemRow[])
           .select({ opt: options, grp: optionGroups })
           .from(options)
           .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
-          .where(and(inArray(optionGroups.goodsId, goodsIds), eq(options.status, "ENABLED"))),
+          .where(
+            and(
+              inArray(optionGroups.goodsId, goodsIds),
+              eq(optionGroups.status, "ENABLED"),
+              eq(options.status, "ENABLED"),
+            ),
+          ),
       ])
     : [[], [], []];
 
@@ -271,8 +339,16 @@ export async function priceCartRows(storeId: string, rows: SessionCartItemRow[])
       lineAmount: 0,
       available: false,
       unavailableReason: null as string | null,
+      // 行添加人归属：合并过多人的行 createdByGuest 置空，避免误标为某一人添加；
+      // 内部读取未提供 viewerGuestId 时返回 null，不能误判为「同桌添加」
+      addedBySelf: viewerGuestId && row.createdByGuest ? row.createdByGuest === viewerGuestId : null,
     };
-    if (!found || found.g.status === "DISABLED" || found.sg.status === "OFF_SALE") {
+    if (
+      !found ||
+      found.g.status === "DISABLED" ||
+      found.sg.status === "OFF_SALE" ||
+      (found.g.categoryId && found.categoryStatus !== "ACTIVE")
+    ) {
       return { ...base, unavailableReason: "商品已下架，请移除" };
     }
     if (found.sg.status === "SOLD_OUT") {
@@ -344,15 +420,23 @@ export async function priceCartRows(storeId: string, rows: SessionCartItemRow[])
   });
 }
 
-/** 读取指定会话购物车（不校验游客上下文，内部复用） */
-export async function readCart(storeId: string, sessionId: string): Promise<ConsumerCart> {
-  const [cartRow] = await db.select().from(sessionCarts).where(eq(sessionCarts.sessionId, sessionId)).limit(1);
+/** 读取指定会话购物车（不校验游客上下文，内部复用；viewerGuestId 用于计算「我/同桌添加」归属） */
+export async function readCart(
+  storeId: string,
+  sessionId: string,
+  viewerGuestId?: string,
+): Promise<ConsumerCart> {
+  const [cartRow] = await db
+    .select()
+    .from(sessionCarts)
+    .where(eq(sessionCarts.sessionId, sessionId))
+    .limit(1);
   const rows = await db
     .select()
     .from(sessionCartItems)
     .where(eq(sessionCartItems.sessionId, sessionId))
     .orderBy(asc(sessionCartItems.createdAt), asc(sessionCartItems.id));
-  const items = await priceCartRows(storeId, rows);
+  const items = await priceCartRows(storeId, rows, viewerGuestId);
   const totalAmount = money(items.filter((i) => i.available).reduce((s, i) => s + i.lineAmount, 0));
   return {
     sessionId,
@@ -367,15 +451,21 @@ export async function readCart(storeId: string, sessionId: string): Promise<Cons
 /** 顾客读取当前桌购物车 */
 export async function getConsumerCart(): Promise<ConsumerCart> {
   const guest = requireGuestContext();
-  return readCart(guest.storeId, guest.sessionId);
+  return readCart(guest.storeId, guest.sessionId, guest.guestId);
 }
 
-async function emitCartUpdated(storeId: string, sessionId: string): Promise<ConsumerCart> {
-  const cart = await readCart(storeId, sessionId);
+async function emitCartUpdated(
+  storeId: string,
+  sessionId: string,
+  actorGuestId?: string,
+): Promise<ConsumerCart> {
+  const cart = await readCart(storeId, sessionId, actorGuestId);
   emitToConsumerSession(sessionId, SOCKET_EVENTS.CONSUMER_CART_UPDATED, {
     storeId,
     sessionId,
     version: cart.version,
+    actorGuestId: actorGuestId ?? null,
+    reason: "CART_CHANGED",
   });
   return cart;
 }
@@ -395,7 +485,12 @@ export async function addConsumerCartItem(input: ConsumerCartAddInput): Promise<
       .select()
       .from(sessionCartItems)
       .where(eq(sessionCartItems.sessionId, guest.sessionId));
-    const key = lineKey({ storeGoodsId: input.storeGoodsId, skuId: input.skuId ?? null, optionIds, remark });
+    const key = lineKey({
+      storeGoodsId: input.storeGoodsId,
+      skuId: input.skuId ?? null,
+      optionIds,
+      remark,
+    });
     const matched = existingRows.find(
       (r) =>
         lineKey({
@@ -416,7 +511,12 @@ export async function addConsumerCartItem(input: ConsumerCartAddInput): Promise<
       }
       await tx
         .update(sessionCartItems)
-        .set({ quantity: nextQty, updatedAt: new Date() })
+        .set({
+          quantity: nextQty,
+          // 同桌另一人追加同配置：合并后不再归属单个人；同一人继续加保持原归属
+          createdByGuest: matched.createdByGuest === guest.guestId ? matched.createdByGuest : null,
+          updatedAt: new Date(),
+        })
         .where(eq(sessionCartItems.id, matched.id));
     } else {
       await tx.insert(sessionCartItems).values({
@@ -432,7 +532,9 @@ export async function addConsumerCartItem(input: ConsumerCartAddInput): Promise<
     await bumpCartTx(tx, guest.sessionId, cart);
     return true;
   });
-  return changed ? emitCartUpdated(guest.storeId, guest.sessionId) : readCart(guest.storeId, guest.sessionId);
+  return changed
+    ? emitCartUpdated(guest.storeId, guest.sessionId, guest.guestId)
+    : readCart(guest.storeId, guest.sessionId, guest.guestId);
 }
 
 /** 修改数量/备注（行必须属于当前桌会话） */
@@ -458,7 +560,9 @@ export async function updateConsumerCartItem(
     await bumpCartTx(tx, guest.sessionId, cart);
     return true;
   });
-  return changed ? emitCartUpdated(guest.storeId, guest.sessionId) : readCart(guest.storeId, guest.sessionId);
+  return changed
+    ? emitCartUpdated(guest.storeId, guest.sessionId, guest.guestId)
+    : readCart(guest.storeId, guest.sessionId, guest.guestId);
 }
 
 /** 删除一行（幂等：行不存在也返回当前购物车） */
@@ -476,7 +580,9 @@ export async function removeConsumerCartItem(itemId: string, opId: string): Prom
     await bumpCartTx(tx, guest.sessionId, cart);
     return true;
   });
-  return changed ? emitCartUpdated(guest.storeId, guest.sessionId) : readCart(guest.storeId, guest.sessionId);
+  return changed
+    ? emitCartUpdated(guest.storeId, guest.sessionId, guest.guestId)
+    : readCart(guest.storeId, guest.sessionId, guest.guestId);
 }
 
 /** 清空当前桌购物车 */
@@ -494,6 +600,7 @@ export async function clearConsumerCart(opId: string): Promise<ConsumerCart> {
     await bumpCartTx(tx, guest.sessionId, cart);
     return true;
   });
-  return changed ? emitCartUpdated(guest.storeId, guest.sessionId) : readCart(guest.storeId, guest.sessionId);
+  return changed
+    ? emitCartUpdated(guest.storeId, guest.sessionId, guest.guestId)
+    : readCart(guest.storeId, guest.sessionId, guest.guestId);
 }
-

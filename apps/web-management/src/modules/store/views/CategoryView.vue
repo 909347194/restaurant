@@ -7,7 +7,7 @@ import type { Category } from '@restaurant/shared'
 import { storeApi } from '@/modules/store/api/store.api'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 
-const { data: categories, refetch } = useQuery({
+const { data: categories, isPending, isError, error: loadError, refetch } = useQuery({
   queryKey: ['categories'],
   queryFn: () => storeApi.categories(),
 })
@@ -118,7 +118,12 @@ async function onConfirmRemove() {
             <button class="rounded border px-2 py-1 text-xs text-destructive hover:bg-muted" @click="askRemove(row.category)">删除</button>
           </div>
         </li>
-        <li v-if="!flat.length" class="px-4 py-8 text-center text-muted-foreground">暂无分类，先新建一个一级分类</li>
+        <li v-if="isPending" class="px-4 py-8 text-center text-muted-foreground">加载中…</li>
+        <li v-else-if="isError" class="px-4 py-8 text-center text-destructive">
+          读取失败：{{ loadError?.message ?? '请稍后重试' }}
+          <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+        </li>
+        <li v-else-if="!flat.length" class="px-4 py-8 text-center text-muted-foreground">暂无分类，先新建一个一级分类</li>
       </ul>
     </div>
 

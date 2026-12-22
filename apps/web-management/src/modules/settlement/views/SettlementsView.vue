@@ -2,13 +2,13 @@
 /**
  * 日结单（店外管理端）：按门店 × 北京自然日查看日结状态、锁定/反结与审计。
  * 边界：只做店外锁定/反结与审计，不产生收银动作；开班/结班/交接归 desktop 店内端。
- * 反结是资金闸门危险操作：必填原因 + ConfirmDialog 危险高亮。
+ * 反结是资金闸门危险操作：必填原因 + 危险按钮二次确认（表单即确认步骤，不再叠加一层确认框）。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   SETTLEMENT_ACTION_LABELS,
   SETTLEMENT_SCOPE_NOTE,
   SETTLEMENT_STATUS,
@@ -18,36 +18,38 @@ import {
   type Settlement,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { settlementApi } from '../api/settlement.api'
+import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
-/** 写门槛（锁定/反结）：超管 + 店长，与后端 PAGE_ACCESS.dailySettlement 一致 */
-const canManage = computed(() => auth.hasAnyRole(PAGE_ACCESS.dailySettlement))
+/** 写门槛（锁定/反结）按功能权限码判定（settlement:lock，与后端 requirePermission 同源，账号例外生效） */
+const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.dailySettlement))
 
 const money = (n: number) => `¥${n.toFixed(2)}`
-const fmt = (v: string | null) => (v ? new Date(v).toLocaleString('zh-CN') : '—')
+const fmt = (v: string | null) => formatBeijingDateTime(v)
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
 
-const filterStoreId = ref('')
 const filterStatus = ref<Settlement['status'] | ''>('')
 const filterFrom = ref('')
 const filterTo = ref('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
 const params = computed<Partial<ListSettlementsQuery>>(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
   from: filterFrom.value || undefined,
   to: filterTo.value || undefined,
 }))
 
-const { data, isPending } = useQuery({
+const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['settlements', params.value]),
   queryFn: () => settlementApi.list(params.value),
   refetchInterval: 30_000,
@@ -81,7 +83,7 @@ const lockStoreId = ref('')
 const lockDate = ref(beijingBizDate())
 const locking = ref(false)
 function openLock(): void {
-  lockStoreId.value = filterStoreId.value || storeList.value[0]?.id || ''
+  lockStoreId.value = storeId.value || storeList.value[0]?.id || ''
   lockDate.value = beijingBizDate()
   lockOpen.value = true
 }
@@ -131,14 +133,14 @@ async function doUnlock(): Promise<void> {
 <template>
   <section class="space-y-4">
     <div>
-      <h1 class="text-xl font-semibold">日结单</h1>
-      <p class="mt-1 text-sm text-muted-foreground">{{ SETTLEMENT_SCOPE_NOTE }}</p>
+      <h2 class="text-lg font-semibold">日结单</h2>
+      <p class="mt-1 text-xs text-muted-foreground">{{ SETTLEMENT_SCOPE_NOTE }}</p>
     </div>
 
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-      <label class="flex flex-col gap-1 text-xs">
+      <label v-if="isCrossStore" class="flex flex-col gap-1 text-xs">
         <span>门店</span>
-        <select v-model="filterStoreId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" @change="page = 1">
+        <select v-model="storeId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" aria-label="门店">
           <option value="">全部门店</option>
           <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
@@ -180,6 +182,12 @@ async function doUnlock(): Promise<void> {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">暂无日结单</td></tr>
           <tr v-for="row in rows" :key="row.id" class="border-b last:border-0">
             <td class="px-3 py-2 font-medium">{{ row.bizDate }}</td>
@@ -253,7 +261,10 @@ async function doUnlock(): Promise<void> {
                   <span class="text-xs text-muted-foreground">{{ fmt(e.createdAt) }}</span>
                 </div>
                 <p v-if="e.reason" class="text-xs text-muted-foreground">{{ e.reason }}</p>
-                <p v-if="e.actorName" class="text-xs text-muted-foreground">操作：{{ e.actorName }}</p>
+                <p v-if="e.actorName || e.source" class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <span v-if="e.actorName">操作：{{ e.actorName }}</span>
+                  <WriteSourceBadge :source="e.source" />
+                </p>
               </li>
               <li v-if="(detailData?.events ?? []).length === 0" class="text-sm text-muted-foreground">暂无审计记录</li>
             </ol>

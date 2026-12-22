@@ -42,7 +42,7 @@ function money(value: number): number {
 
 /**
  * 按售后类型收口功能权限（route 层只做「能否进售后通道」的粗门槛，这里是资金级细门槛）。
- * - 退款 / 免单：POS_REFUND_WRITE（门店资金线）或 ORDER_ADJUST_WRITE（管理端财务线）；
+ * - 退款 / 免单：POS_REFUND_WRITE（门店资金线）或 ORDER_ADJUST_WRITE（管理端超管线，2026-12-21 财务已收口）；
  * - 退菜：POS_VOID_WRITE 或 ORDER_ADJUST_WRITE；
  * 普通折扣不动，仍由 route 的收银/财务门槛控制。
  */
@@ -64,7 +64,7 @@ function assertAdjustmentPermission(type: "REFUND" | "RETURN_ITEM" | "DISCOUNT",
 
 /**
  * 登记售后调整。
- * - 财务/超管由路由 PAGE_ACCESS 控制；这里仍校验门店数据范围；
+ * - 超管由路由 PAGE_ACCESS 控制；这里仍校验门店数据范围；
  * - 订单行加锁后校验累计金额与退菜数量，避免并发超额退款。
  */
 export async function createOrderAdjustment(
@@ -179,7 +179,7 @@ export async function createOrderAdjustment(
     assertAdjustmentPermission(input.type, isComp);
 
     // 复核范围：POS 收银线（持 POS_CASHIER_WRITE、无 ORDER_ADJUST_WRITE 的门店角色）做退款/免单时强制双人 PIN。
-    // 管理端财务/超管走 ORDER_ADJUST_WRITE 账务通道——职责本就分离，自设自核是形式主义，不强制 PIN，
+    // 管理端超管走 ORDER_ADJUST_WRITE 账务通道（财务已收口只读，不再走本通道）——职责分离，自设自核是形式主义，不强制 PIN，
     // 但仍写操作日志（超管单人）留痕。
     const isManagementChannel = Boolean(getContext().permissions?.has(PERMISSIONS.ORDER_ADJUST_WRITE));
     const needsReview = fundOperation && !isManagementChannel;
@@ -320,7 +320,7 @@ export async function listOrderAdjustments(
 
 /**
  * 当班资金汇总：指定门店当日（北京自然日）售后累计，供收银台预警。
- * 受数据范围约束——门店线只能看自己 scope 内的门店，超管/财务可看全店。
+ * 受数据范围约束——门店线只能看自己 scope 内的门店，超管可看全店（财务只读报表不进本通道）。
  */
 export async function getDailyAdjustmentSummary(storeId: string): Promise<DailyAdjustmentSummary> {
   const scope = await resolveStoreScope();

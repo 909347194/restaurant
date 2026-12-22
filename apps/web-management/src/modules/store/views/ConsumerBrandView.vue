@@ -13,10 +13,12 @@ import {
   type StoreConsumerSettings,
 } from '@restaurant/shared'
 import { storeApi } from '../api/store.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 import ConsumerSettingsDialog from '../components/ConsumerSettingsDialog.vue'
 
 const queryClient = useQueryClient()
-const { data: stores, isPending: storesPending } = useQuery({
+const errorText = (err: unknown) => (err instanceof Error ? err.message : '请稍后重试')
+const { data: stores, isPending: storesPending, isError: storesError, refetch: refetchStores } = useQuery({
   queryKey: ['stores'],
   queryFn: () => storeApi.stores(),
 })
@@ -85,8 +87,7 @@ function onSaved(): void {
 
 function formatTime(iso: string | null): string {
   if (!iso) return '未发布'
-  const d = new Date(iso)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return formatBeijingDateTime(iso)
 }
 </script>
 
@@ -107,8 +108,8 @@ function formatTime(iso: string | null): string {
     </div>
 
     <div class="rounded-lg border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-      分层职责：差异化能力（主题引擎 / 布局模板 / 渲染）由 <code>web-consumer</code> 实现；差异化配置与发布由本页统一管理；
-      门店端 <code>desktop-cashier</code> 只保留「开启扫码点单 / 正常接单 / 允许自助开台」三个快捷开关，不承担完整视觉配置。
+      主题、布局模板、品牌素材与公告在本页统一配置，保存即发布到顾客点单端，可按历史版本回滚；
+      门店收银台只保留「开启扫码点单 / 正常接单 / 允许自助开台」三个快捷开关，不做完整视觉配置。
     </div>
 
     <div class="flex items-center gap-2 text-sm">
@@ -131,6 +132,12 @@ function formatTime(iso: string | null): string {
         <tbody>
           <tr v-if="pending">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td>
+          </tr>
+          <tr v-else-if="storesError">
+            <td colspan="7" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ errorText(storesError) }}
+              <button type="button" class="ml-2 underline" @click="refetchStores()">重试</button>
+            </td>
           </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无门店，请先在「组织与门店」新建门店</td>

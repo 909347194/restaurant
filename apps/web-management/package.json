@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc -b",
     "clean": "rm -rf dist node_modules/.tmp .turbo",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "test": "vitest run"
   },
   "dependencies": {
     "@lucide/vue": "^1.94.0",
@@ -26,6 +27,7 @@
     "cn": "^0.5.2",
     "echarts": "^6.1.0",
     "lucide-vue-next": "^1.0.0",
+    "maplibre-gl": "^6.23.0",
     "pinia": "^4.1.1",
     "qrcode": "^1.5.4",
     "reka-ui": "^2.12.0",
@@ -48,6 +50,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.4.3",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.4.1"
   }
 }

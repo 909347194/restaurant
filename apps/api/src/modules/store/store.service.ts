@@ -38,9 +38,10 @@ import {
 } from "@restaurant/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
+import { assertStoreMenuWriteSource } from "../../core/auth/token-source.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
-import { emitConsumerMenuChanged } from "../../infra/socket/socket.gateway.js";
+import { emitConsumerMenuChanged, emitConsumerStoreUpdated } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
@@ -123,6 +124,15 @@ function toOrgUnit(row: OrgUnitRow): OrgUnit {
   };
 }
 
+/**
+ * 门店坐标落 numeric(9,6)：Drizzle 返回字符串，写入也接受字符串；
+ * null 保持 null（未配置围栏 ≠ 坐标为 0，0/0 是几内亚湾海面）。
+ */
+function toNumericCoordinate(value: number | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return value.toFixed(6);
+}
+
 function toStore(row: StoreRow): Store {
   return {
     id: row.id,
@@ -131,6 +141,8 @@ function toStore(row: StoreRow): Store {
     address: row.address,
     phone: row.phone,
     businessHours: row.businessHours,
+    latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
+    longitude: row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
     kitchenPrintTiming: row.kitchenPrintTiming as Store["kitchenPrintTiming"],
     status: row.status as Store["status"],
     createdAt: row.createdAt.toISOString(),
@@ -154,7 +166,6 @@ function toGoods(row: GoodsRow): Goods {
     id: row.id,
     code: row.code,
     name: row.name,
-    category: row.category,
     categoryId: row.categoryId,
     description: row.description,
     imageUrl: row.imageUrl,
@@ -329,6 +340,8 @@ export async function createStore(input: CreateStoreInput): Promise<Store> {
         address: input.address ?? null,
         phone: input.phone ?? null,
         businessHours: input.businessHours ?? null,
+        latitude: toNumericCoordinate(input.latitude),
+        longitude: toNumericCoordinate(input.longitude),
         kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
         status: "ACTIVE",
       });
@@ -375,6 +388,8 @@ export async function createStore(input: CreateStoreInput): Promise<Store> {
           address: input.address ?? null,
           phone: input.phone ?? null,
           businessHours: input.businessHours ?? null,
+          latitude: toNumericCoordinate(input.latitude),
+          longitude: toNumericCoordinate(input.longitude),
           kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
           status: "ACTIVE",
         })
@@ -415,6 +430,8 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
     input.address !== undefined ||
     input.phone !== undefined ||
     input.businessHours !== undefined ||
+    input.latitude !== undefined ||
+    input.longitude !== undefined ||
     input.status !== undefined;
   if (hasProfileField) {
     assertPermission("门店基础资料与启停状态由总部管理后台统一维护", PERMISSIONS.STORE_CONFIG_WRITE);
@@ -431,6 +448,8 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
   if (input.address !== undefined) patch.address = input.address;
   if (input.phone !== undefined) patch.phone = input.phone;
   if (input.businessHours !== undefined) patch.businessHours = input.businessHours;
+  if (input.latitude !== undefined) patch.latitude = toNumericCoordinate(input.latitude);
+  if (input.longitude !== undefined) patch.longitude = toNumericCoordinate(input.longitude);
   if (input.kitchenPrintTiming !== undefined) patch.kitchenPrintTiming = input.kitchenPrintTiming;
   if (input.status !== undefined) patch.status = input.status;
 
@@ -455,9 +474,12 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
       }
       return row;
     });
+    emitConsumerStoreUpdated(id);
     return toStore(updated!);
   }
-  return toStore((await storeRepo.updateById(id, patch))!);
+  const updated = toStore((await storeRepo.updateById(id, patch))!);
+  emitConsumerStoreUpdated(id);
+  return updated;
 }
 
 /** 品牌层菜单变更影响所有营业门店：逐店通知在线顾客刷新菜单（无 Socket 连接时静默忽略） */
@@ -547,7 +569,6 @@ export async function createGoods(input: CreateGoodsInput): Promise<Goods> {
     const row = await goodsRepo.insert({
       code: input.code,
       name: input.name,
-      category: null,
       categoryId: input.categoryId ?? null,
       description: input.description ?? null,
       imageUrl: input.imageUrl ?? null,
@@ -782,6 +803,9 @@ export async function updateStoreGoods(
       PERMISSIONS.POS_FLOOR_WRITE,
     );
   }
+  // 来源硬拦：门店菜品改价/上下架/沽清只允许超管（总部菜品管理员）或桌面端设备凭证，
+  // web 登录令牌即使带权限码也 403（写入口唯一：收银台店长工作台 + 总部 web）。
+  assertStoreMenuWriteSource();
   const operator = await currentOperator();
 
   const result = await db.transaction(async (tx) => {

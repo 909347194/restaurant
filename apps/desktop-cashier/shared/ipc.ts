@@ -2,6 +2,7 @@
  * Electron 主进程 ↔ 渲染进程的 IPC 契约（白名单 channel + 具名方法）。
  * preload 只按本文件暴露具名方法，不透传任意 channel；主进程与渲染层共用同一份类型。
  */
+import type { PermissionCode, RoleCode } from "@restaurant/shared";
 import type { PrintAckResult } from "./print-contract";
 import type { LocalPrinterBinding } from "./print-options";
 
@@ -22,6 +23,10 @@ export const IPC_CHANNELS = {
   authBootstrap: "auth:bootstrap",
   /** 打开/聚焦后厨第二屏窗口 */
   windowOpenKds: "window:open-kds",
+  /** 打开/聚焦店长工作台独立窗口 */
+  windowOpenManager: "window:open-manager",
+  /** 关闭店长工作台独立窗口（只关自己，不影响收银主窗口） */
+  windowCloseManager: "window:close-manager",
   bridgeStatus: "bridge:status",
   bridgeGetConfig: "bridge:config:get",
   bridgeSaveConfig: "bridge:config:save",
@@ -141,16 +146,20 @@ export interface AuthRefreshResult {
 }
 
 /**
- * 设备身份（第二屏用）：主进程会话服务的身份快照。
+ * 设备身份（独立窗口用）：主进程会话服务的身份快照。
  * 与 electron/services/auth-session.ts 的 AuthIdentity 结构一致；这里独立声明避免渲染层依赖主进程模块。
+ * 角色与权限码随短期凭证下发，供独立窗口做身份自检（如店长工作台要求店长 + 门店菜品维护权限）。
  */
 export interface DeviceIdentity {
   /** 门店归属；总部账号为 null（KDS 第二屏要求本店身份，null 时不展示工单） */
   storeId: string | null;
   name: string;
+  employeeNo: string;
+  roles: RoleCode[];
+  permissions: PermissionCode[];
 }
 
-/** KDS 第二屏引导结果：主进程签发的短期 access token + 门店归属 */
+/** 独立窗口引导结果：主进程签发的短期 access token + 设备身份（含角色/权限码） */
 export interface AuthBootstrapResult {
   token: string | null;
   identity: DeviceIdentity | null;
@@ -206,6 +215,10 @@ export interface DesktopApi {
     close: () => Promise<void>;
     /** 打开/聚焦后厨第二屏（KDS）：复用本机设备身份，后厨无需登录 */
     openKds: () => Promise<void>;
+    /** 打开/聚焦店长工作台独立窗口：要求店长角色 + 门店菜品维护权限 */
+    openManager: () => Promise<void>;
+    /** 关闭店长工作台独立窗口（只关自己） */
+    closeManager: () => Promise<void>;
   };
 }
 

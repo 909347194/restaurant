@@ -21,8 +21,30 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_ORDER_UPDATED: "consumer:order:updated",
   /** 顾客端：门店菜单变更（改价/沽清/上下架），前端失效重拉 */
   CONSUMER_MENU_CHANGED: "consumer:menu:changed",
+  /** 顾客端：门店公开配置/基础资料变更（主题/模板/公告/开关/名称/地址等），全平台顾客壳同步刷新 */
+  CONSUMER_STORE_UPDATED: "consumer:store:updated",
   /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
   CONSUMER_ORDER_CREATED: "consumer:order:created",
+  /** 门店员工端：顾客呼叫服务员（desktop 提醒 + 后续接单确认） */
+  CONSUMER_SERVICE_REQUESTED: "consumer:service:requested",
+  /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
+  STORE_CHAT_MESSAGE: "store:chat:message",
+/** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */
+  STORE_CHAT_VOICE: "store:chat:voice",
+  /** 门店员工端：图片原图后台上传完成（只通知客户端补 originalUrl，不算新消息/不触发未读） */
+  STORE_CHAT_IMAGE_ORIGINAL: "store:chat:image-original",
+  /** 顾客端：本桌聊天新消息（本桌顾客新消息同步给同桌其他设备；员工回复本桌）→ consumer-session:{sessionId} */
+  CONSUMER_CHAT_MESSAGE: "consumer:chat:message",
+  /** 顾客端：本桌聊天会话已关闭（清台 CLOSED / 超时 ABANDONED）→ consumer-session:{sessionId} */
+  CONSUMER_CHAT_CLOSED: "consumer:chat:closed",
+  /** 门店员工端：顾客桌台聊天有新消息（顾客新消息 / 员工回复）→ store:{storeId} */
+  STORE_GUEST_CHAT_MESSAGE: "store:guest-chat:message",
+  /** 门店员工端：顾客桌台会话关闭（线程从活跃列表移入已结束）→ store:{storeId} */
+  STORE_GUEST_CHAT_CLOSED: "store:guest-chat:closed",
+  /** 门店员工端：04:00 sweep 清空了本店部分已结束会话 → store:{storeId} */
+  STORE_GUEST_CHAT_RESET: "store:guest-chat:reset",
+  /** 顾客端：04:00 sweep 清空了本桌旧会话缓存 → consumer-session:{sessionId} */
+  CONSUMER_CHAT_RESET: "consumer:chat:reset",
 } as const);
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
 
@@ -34,6 +56,8 @@ export const SOCKET_CLIENT_EVENTS = Object.freeze({
   REGISTER_PRINT_CLIENT: "print:client:register",
   /** 门店 Electron 回报打印结果（按 taskNo 幂等推进状态机） */
   PRINT_TASK_ACK: "print:task:ack",
+  /** 门店员工端发送语音对讲（服务端鉴权、校验后只向同店其他在线连接广播，不落库；ack 回执 message id） */
+  STORE_CHAT_VOICE_SEND: "store:chat:voice:send",
 } as const);
 export type SocketClientEvent = (typeof SOCKET_CLIENT_EVENTS)[keyof typeof SOCKET_CLIENT_EVENTS];
 
@@ -74,6 +98,10 @@ export interface ConsumerCartEventPayload {
   storeId: string;
   sessionId: string;
   version: number;
+  /** 触发本次变更的游客标识（壳层据此区分「我」与「同桌」） */
+  actorGuestId?: string | null;
+  /** 变更来源：普通购物车操作 / 同桌提交订单后清空 */
+  reason?: "CART_CHANGED" | "ORDER_SUBMITTED";
 }
 
 /** 顾客端：桌会话状态变更载荷 */
@@ -81,6 +109,7 @@ export interface ConsumerSessionEventPayload {
   storeId: string;
   sessionId: string;
   status: "OPEN" | "SETTLED" | "CLOSED" | "ABANDONED";
+  actorGuestId?: string | null;
 }
 
 /** 顾客端：订单状态变更载荷 */
@@ -90,12 +119,52 @@ export interface ConsumerOrderEventPayload {
   orderId: string;
   orderNo: string;
   status: "CREATED" | "PAID" | "PREPARING" | "COMPLETED" | "CANCELLED";
+  actorGuestId?: string | null;
 }
 
 /** 顾客端：菜单变更载荷 */
 export interface ConsumerMenuEventPayload {
   storeId: string;
   at: string;
+}
+
+/** 门店群图片原图就绪事件载荷：客户端据此把对应消息的 originalUrl 补成服务端原图地址 */
+export interface StoreChatImageOriginalPayload {
+  storeId: string;
+  messageId: string;
+  originalUrl: string;
+}
+
+/** 门店群语音对讲发送 ack：成功返回服务端生成的 id 与时间，失败给出可读原因 */
+export interface StoreChatVoiceSendAck {
+  ok: boolean;
+  id?: string;
+  createdAt?: string;
+  error?: string;
+}
+
+/** 门店员工端：门店群新消息载荷（与 storeChatMessageSchema 同构） */
+export interface StoreChatMessageEventPayload {
+  id: string;
+  storeId: string;
+  senderId: string;
+  senderName: string;
+  senderRoles: string[];
+  content: string;
+  clientMsgId: string;
+  createdAt: string;
+}
+
+/** 门店员工端（desktop）：顾客呼叫服务员载荷 */
+export interface ConsumerServiceRequestedEventPayload {
+  storeId: string;
+  sessionId: string;
+  requestId: string;
+  tableId: string | null;
+  tableName: string | null;
+  requestType: "CALL_STAFF";
+  note: string | null;
+  createdAt: string;
 }
 
 /** 门店员工端（desktop）：顾客自助新订单提醒载荷 */
@@ -109,4 +178,51 @@ export interface ConsumerOrderCreatedEventPayload {
   itemCount: number;
   totalAmount: number;
   source: "STAFF" | "CUSTOMER_QR" | "CUSTOMER_MINI";
+}
+
+/** 顾客端：本桌聊天新消息载荷（与本桌状态同构；客户端按 id + clientMsgId 去重） */
+export interface ConsumerChatMessageEventPayload {
+  storeId: string;
+  sessionId: string;
+  message: GuestChatEventMessage;
+}
+
+/** 事件里的消息摘要：与 guestChatMessageSchema 同构（此处用结构化类型避免 constants → schemas 循环依赖） */
+export interface GuestChatEventMessage {
+  id: string;
+  senderType: "GUEST" | "STAFF" | "SYSTEM";
+  senderName: string | null;
+  senderRoles: string[];
+  kind: "TEXT" | "IMAGE";
+  content: string | null;
+  media: { id: string; mime: string; width: number | null; height: number | null } | null;
+  replyTo: { id: string; kind: "TEXT" | "IMAGE"; content: string | null; mediaId: string | null } | null;
+  clientMsgId: string;
+  seq?: number;
+  createdAt: string;
+}
+
+/** 顾客端：本桌聊天会话关闭载荷 */
+export interface ConsumerChatClosedEventPayload {
+  storeId: string;
+  sessionId: string;
+  status: "CLOSED" | "ABANDONED";
+  closedAt: string;
+}
+
+/** 员工端：04:00 sweep 后清空缓存事件载荷 */
+export interface StoreGuestChatResetEventPayload {
+  storeId: string;
+  dayKey: string;
+  resetEpoch: number;
+  removedSessionIds: string[];
+  removedClosedAt: string;
+}
+
+/** 顾客端：会话被 sweep 清理后通知客户端丢弃缓存 */
+export interface ConsumerChatResetEventPayload {
+  storeId: string;
+  sessionId: string;
+  dayKey: string;
+  resetEpoch: number;
 }

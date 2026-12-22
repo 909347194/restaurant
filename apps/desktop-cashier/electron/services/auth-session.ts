@@ -17,15 +17,24 @@ import {
   type AccessTokenPayload,
   type ApiResponse,
   type AuthUser,
+  type PermissionCode,
+  type RoleCode,
 } from "@restaurant/shared";
 import type { AuthRefreshResult } from "@ipc/ipc";
 
 /** 与云端 refresh-token.cookie.ts 约定一致 */
 export const REFRESH_TOKEN_COOKIE = "rm_refresh_token";
 
+/**
+ * 主进程身份快照：打印桥只需 storeId/name，独立窗口（店长工作台）还需要角色与权限码自检。
+ * 全部来自 /auth/me 的服务端下发，是短期凭证的一部分；不含 refresh token。
+ */
 export interface AuthIdentity {
   storeId: string | null;
   name: string;
+  employeeNo: string;
+  roles: RoleCode[];
+  permissions: PermissionCode[];
 }
 
 export interface AuthSessionLike {
@@ -425,7 +434,14 @@ export class AuthSession implements AuthSessionLike {
       if (!response.ok) return null;
       const body = (await response.json()) as Partial<ApiResponse<AuthUser>>;
       if (body.code !== SUCCESS_CODE || !body.data) return null;
-      return { storeId: body.data.storeId ?? null, name: body.data.name };
+      return {
+        storeId: body.data.storeId ?? null,
+        name: body.data.name,
+        employeeNo: body.data.employeeNo,
+        roles: body.data.roles,
+        // /auth/me 下发的 permissions 是有效权限码（与后端 requirePermission 同源）
+        permissions: (body.data.permissions ?? []) as PermissionCode[],
+      };
     } catch {
       return null;
     }

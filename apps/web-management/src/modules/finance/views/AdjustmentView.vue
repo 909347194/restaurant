@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * 售后调整：财务/超管登记退款、退菜、折扣，并查询全店调整记录。
+ * 售后调整（2026-12-21 收口为超管专属）：登记退款、退菜、折扣并查询全店调整记录；
+ * 财务已回归只读账务核对（报表/渠道结算单），不再进入售后通道；门店现场售后走收银台。
  * 金额口径来自 shared；退菜金额由后端按订单行快照计算，前端只提交订单行与数量。
  */
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
@@ -18,28 +19,33 @@ import {
 import { Button } from '@restaurant/ui'
 import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { adjustmentApi } from '@/modules/order/api/adjustment.api'
 import { orderApi } from '@/modules/order/api/order.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
 
-const filterStoreId = ref('')
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
+const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
+
 const filterType = ref<'' | OrderAdjustmentType>('')
 const filterOrderId = ref(typeof route.query.orderId === 'string' ? route.query.orderId : '')
+/** 当前订单筛选可读展示：订单号（从订单详情取回；仅内部 uuid 时退化为短码） */
+const filterOrderNo = ref('')
 const page = ref(1)
+watch(storeId, () => { page.value = 1 })
+watch(filterType, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value,
   pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   type: filterType.value || undefined,
   orderId: filterOrderId.value || undefined,
 }))
-
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
 
 const { data, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['order-adjustments', params.value]),
@@ -60,6 +66,34 @@ const { data: orderSearch } = useQuery({
   enabled: computed(() => orderKeyword.value.trim().length > 0),
 })
 const orderOptions = computed<Order[]>(() => orderSearch.value?.list ?? [])
+
+// 列表「按订单筛选」：同样按单号/桌号搜索选订单，不要求管理者手输订单 ID（UUID）
+const filterOrderKeyword = ref('')
+const { data: filterOrderSearch } = useQuery({
+  queryKey: computed(() => ['order-search-for-adjustment-filter', filterOrderKeyword.value]),
+  queryFn: () =>
+    filterOrderKeyword.value
+      ? orderApi.list({ keyword: filterOrderKeyword.value, page: 1, pageSize: 10 })
+      : Promise.resolve({ list: [], total: 0 }),
+  enabled: computed(() => filterOrderKeyword.value.trim().length > 0),
+})
+const filterOrderOptions = computed<Order[]>(() => filterOrderSearch.value?.list ?? [])
+function chooseFilterOrder(order: Order) {
+  filterOrderId.value = order.id
+  filterOrderNo.value = order.orderNo
+  filterOrderKeyword.value = ''
+  page.value = 1
+}
+function clearFilterOrder() {
+  filterOrderId.value = ''
+  filterOrderNo.value = ''
+  page.value = 1
+  if (route.query.orderId) {
+    const query = { ...route.query }
+    delete query.orderId
+    void router.replace({ query })
+  }
+}
 
 // ---------- 登记表单 ----------
 const form = ref<{
@@ -85,7 +119,9 @@ async function loadSelectedOrder(id: string) {
     return
   }
   try {
-    selectedOrder.value = await orderApi.detail(id)
+    const order = await orderApi.detail(id)
+    selectedOrder.value = order
+    if (id === filterOrderId.value) filterOrderNo.value = order.orderNo
     returnQty.value = {}
   } catch (err) {
     formError.value = err instanceof Error ? err.message : '加载订单失败'
@@ -98,6 +134,7 @@ watch(
     returnQty.value = {}
     void loadSelectedOrder(id)
   },
+  { immediate: true },
 )
 
 watch(
@@ -236,7 +273,7 @@ const money = (n: number) => `¥${n.toFixed(2)}`
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium">已选订单：{{ selectedOrder.orderNo }}</span>
             <span class="text-xs text-muted-foreground">
-              {{ storeName(selectedOrder.storeId) }} · {{ ORDER_STATUS_LABELS[selectedOrder.status] }} · 实收 {{ money(selectedOrder.totalAmount) }}
+              {{ storeName(selectedOrder.storeId) }} · {{ ORDER_STATUS_LABELS[selectedOrder.status] }} · 订单金额 {{ money(selectedOrder.totalAmount) }}
             </span>
           </div>
 
@@ -274,16 +311,50 @@ const money = (n: number) => `¥${n.toFixed(2)}`
     </Card>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="filterStoreId" class="h-9 rounded-md border bg-background px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
-      <select v-model="filterType" class="h-9 rounded-md border bg-background px-2">
+      <select v-model="filterType" class="h-9 rounded-md border bg-background px-2" aria-label="调整类型筛选">
         <option value="">全部类型</option>
         <option v-for="(label, value) in ORDER_ADJUSTMENT_TYPE_LABELS" :key="value" :value="value">{{ label }}</option>
       </select>
-      <input v-model="filterOrderId" class="h-9 w-72 rounded-md border bg-background px-3" placeholder="订单 ID 精确筛选" @keyup.enter="page = 1" />
-      <Button size="sm" variant="outline" @click="page = 1">查询</Button>
+      <div class="relative">
+        <input
+          v-model="filterOrderKeyword"
+          class="h-9 w-72 rounded-md border bg-background px-3"
+          placeholder="按订单号 / 桌号筛选售后记录"
+          aria-label="按订单筛选售后记录"
+        />
+        <div
+          v-if="filterOrderOptions.length"
+          class="absolute z-20 mt-1 max-h-64 w-96 overflow-y-auto rounded-md border bg-card shadow-lg"
+        >
+          <button
+            v-for="order in filterOrderOptions"
+            :key="order.id"
+            type="button"
+            class="flex w-full items-center justify-between border-b px-3 py-2 text-left text-xs last:border-b-0 hover:bg-muted/50"
+            @click="chooseFilterOrder(order)"
+          >
+            <span class="font-mono">{{ order.orderNo }}</span>
+            <span class="text-muted-foreground">{{ storeName(order.storeId) }} · {{ ORDER_STATUS_LABELS[order.status] }} · {{ money(order.totalAmount) }}</span>
+          </button>
+        </div>
+      </div>
+      <span
+        v-if="filterOrderId"
+        class="inline-flex items-center gap-1 rounded-full border bg-muted/50 px-2 py-1 text-xs"
+      >
+        仅看订单 {{ filterOrderNo || filterOrderId.slice(0, 8) }}
+        <button
+          type="button"
+          class="text-muted-foreground hover:text-destructive"
+          aria-label="清除订单筛选"
+          @click="clearFilterOrder"
+        >×</button>
+      </span>
+      <Button v-if="filterOrderKeyword" size="sm" variant="outline" @click="filterOrderKeyword = ''">清空关键字</Button>
     </div>
 
     <Card>
@@ -302,7 +373,12 @@ const money = (n: number) => `¥${n.toFixed(2)}`
           </TableHeader>
           <TableBody>
             <TableRow v-if="isPending"><TableCell colspan="7" class="text-center text-muted-foreground">加载中…</TableCell></TableRow>
-            <TableRow v-else-if="isError"><TableCell colspan="7" class="text-center text-destructive">加载失败</TableCell></TableRow>
+            <TableRow v-else-if="isError">
+              <TableCell colspan="7" class="text-center text-destructive">
+                加载失败
+                <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+              </TableCell>
+            </TableRow>
             <TableRow v-else-if="rows.length === 0"><TableCell colspan="7" class="text-center text-muted-foreground">暂无售后调整</TableCell></TableRow>
             <TableRow v-for="row in rows" :key="row.id">
               <TableCell class="font-mono text-xs">{{ row.orderNo ?? row.orderId.slice(0, 8) }}</TableCell>
@@ -311,7 +387,7 @@ const money = (n: number) => `¥${n.toFixed(2)}`
               <TableCell class="text-right font-medium">{{ money(row.amount) }}</TableCell>
               <TableCell class="max-w-[260px] truncate">{{ row.reason }}</TableCell>
               <TableCell>{{ row.operatorName }}</TableCell>
-              <TableCell class="text-xs text-muted-foreground">{{ new Date(row.createdAt).toLocaleString() }}</TableCell>
+              <TableCell class="text-xs text-muted-foreground">{{ formatBeijingDateTime(row.createdAt) }}</TableCell>
             </TableRow>
           </TableBody>
         </Table>

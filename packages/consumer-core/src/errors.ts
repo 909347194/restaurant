@@ -1,4 +1,6 @@
-import { ERROR_CODES } from "@restaurant/shared";
+import {
+  ERROR_CODES,
+} from "@restaurant/shared/constants";
 
 /** 类型化业务错误：code 为后端业务码（0 表示成功），status 为 HTTP 状态码 */
 export class ConsumerApiError extends Error {
@@ -25,6 +27,9 @@ const MESSAGES: Record<number, string> = {
   [ERROR_CODES.CART_EMPTY]: "购物车是空的，请先选择菜品",
   [ERROR_CODES.CART_ITEM_UNAVAILABLE]: "购物车中有已售罄或不可点的菜品，请调整后再提交",
   [ERROR_CODES.ORDER_ALREADY_PAID]: "订单已收款，无需重复支付",
+  [ERROR_CODES.GUEST_CHAT_SESSION_CLOSED]: "本次用餐已结束，消息未能发送",
+  [ERROR_CODES.GUEST_CHAT_MEDIA_INVALID]: "图片格式或大小不符合要求，请重新选择",
+  [ERROR_CODES.GUEST_CHAT_INVALID_REPLY]: "引用的消息不存在或已失效",
 };
 
 /** 业务码 → 顾客可读文案；后端 message 更具体时优先用后端 message */

@@ -11,6 +11,7 @@ import { trendOption } from '@/shared/charts/options'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import MetricCard from '../components/MetricCard.vue'
 import ShortcutGrid, { type Shortcut } from '../components/ShortcutGrid.vue'
+import { useCanVisit } from '@/router/useCanVisit'
 import { storeApi } from '@/modules/store/api/store.api'
 import { employeeApi } from '@/modules/employee/api/employee.api'
 import { reportApi } from '@/modules/report/api/report.api'
@@ -23,7 +24,7 @@ const { data: employees } = useQuery({
   queryKey: ['dashboard-employee-count'],
   queryFn: () => employeeApi.list({ page: 1, pageSize: 1 }),
 })
-const { data: todayReport } = useQuery({
+const { data: todayReport, isError: todayError } = useQuery({
   queryKey: ['dashboard-super-today', today],
   queryFn: () => reportApi.sales({ startDate: today, endDate: today, granularity: 'DAY' }),
 })
@@ -48,6 +49,10 @@ const shortcuts: Shortcut[] = [
   { name: 'finance-settlements', title: '日结单', desc: '日结锁定/反结与当日汇总' },
   { name: 'report-sales', title: '销售报表', desc: '全店营收与商品排行' },
 ]
+/** 快捷入口与指标卡下钻统一按路由准入过滤（与守卫、侧边菜单同一函数）：无权限的目标不展示/不跳转 */
+const canVisit = useCanVisit()
+const visibleShortcuts = computed(() => shortcuts.filter((s) => canVisit(s.name)))
+const target = (name: string) => (canVisit(name) ? name : undefined)
 </script>
 
 <template>
@@ -57,11 +62,18 @@ const shortcuts: Shortcut[] = [
       <p class="text-xs text-muted-foreground">全系统经营快照与配置入口 · 数据覆盖全部门店</p>
     </div>
 
+    <p
+      v-if="todayError"
+      class="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+    >
+      今日经营数据加载失败，下方「今日营业额 / 今日订单」可能不是最新值，请稍后刷新重试。
+    </p>
+
     <div class="grid gap-3 md:grid-cols-4">
-      <MetricCard label="门店总数" :value="num(stores?.length ?? 0)" to="store-org" />
-      <MetricCard label="在职员工" :value="num(employees?.total ?? 0)" to="employees" />
-      <MetricCard label="今日营业额" :value="money(todayReport?.summary.totalAmount ?? 0)" to="report-sales" />
-      <MetricCard label="今日订单" :value="num(todayReport?.summary.orderCount ?? 0)" to="orders" />
+      <MetricCard label="门店总数" :value="num(stores?.length ?? 0)" :to="target('store-org')" />
+      <MetricCard label="在职员工" :value="num(employees?.total ?? 0)" :to="target('employees')" />
+      <MetricCard label="今日营业额" :value="money(todayReport?.summary.totalAmount ?? 0)" :to="target('report-sales')" />
+      <MetricCard label="今日订单" :value="num(todayReport?.summary.orderCount ?? 0)" :to="target('orders')" />
     </div>
 
     <Card>
@@ -79,7 +91,7 @@ const shortcuts: Shortcut[] = [
 
     <div>
       <h3 class="mb-2 text-sm font-medium">常用配置</h3>
-      <ShortcutGrid :items="shortcuts" />
+      <ShortcutGrid :items="visibleShortcuts" />
     </div>
   </section>
 </template>

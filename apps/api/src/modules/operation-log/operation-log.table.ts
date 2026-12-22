@@ -28,6 +28,8 @@ export const operationLogs = pgTable(
     /** 资金复核人（退款/免单双人留痕）；普通动作为空 */
     approverId: uuid("approver_id").references(() => employees.id),
     approverName: varchar("approver_name", { length: 32 }),
+    /** 写操作来源端（迁移 0044）：web / desktop-workbench / mobile-app / system；unknown=历史数据 */
+    source: varchar("source", { length: 24 }).notNull().default("unknown"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

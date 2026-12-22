@@ -1,19 +1,22 @@
 /**
  * 门店数据范围工具：把「当前登录者」解析成可访问的门店 ID 集合。
  * 规则（与《组织与权限设计》一致）：
- * - 超级管理员：全部门店（可操作）；
- * - 财务：默认全部门店只读；若配置「指定门店范围」（scopeStoreIds）则仅这几家店只读；
- * - 总部其他职能：无门店归属 → 空集合（拒绝，不退化成查全部）；
+ * - 总部职能域（ROLE_DEFINITIONS.domain = HQ，由 isHqRole 判定，新增总部角色只改角色定义一处）：
+ *   · 超级管理员：全部门店（可操作）；
+ *   · 非超管总部角色（如财务）：默认全部门店只读；若配置「指定门店范围」（scopeStoreIds）则仅这几家店只读；
+ *     跨店写（dataScopeWritable）默认只给超管，未来总部角色要写走权限再授，不在范围层开特例；
  * - 门店职能线：以所属组织单元为根的子树内门店（配置时闭包已展开，请求时 O(1) 查）；
  *   双轨归属：storeId（老，挂具体门店）优先；为空时用 orgUnitId（新，挂业态/区域/门店节点）。
+ * - 既非总部域、又无门店归属：零集合（拒绝，不退化成查全部）。
  * 硬规则：
  * - 返回空集合时调用方必须拒绝，不得查全部；
  * - 严格按门店隔离：多业态下烤肉经理只能拿到烤肉子树内门店，火锅店连读都不出现；
- * - 无归属、挂点到 HQ 或节点停用，一律零范围（fail-close），除超管/财务外无例外；
- * - 财务白名单生效时 crossStore 强制 false（否则仓储层绕过 storeIds 过滤退回全店）。
+ * - 无归属、挂点到 HQ 或节点停用，一律零范围（fail-close），除总部域外无例外；
+ * - 白名单生效时 crossStore 强制 false（否则仓储层绕过 storeIds 过滤退回全店）。
  */
 import {
   ROLE_CODES,
+  isHqRole,
   type OrgUnitStatus,
   type OrgUnitType,
   type PermissionCode,
@@ -62,14 +65,15 @@ export interface StoreScopeIdentity {
 export async function computeStoreScope(identity: StoreScopeIdentity): Promise<StoreScope> {
   const roles = (identity.roles ?? []) as RoleCode[];
   const isSuper = roles.includes(ROLE_CODES.SUPER_ADMIN);
-  const isFinance = roles.includes(ROLE_CODES.FINANCE);
+  // 总部职能域（role domain = HQ）：跨店视角；新增总部角色只需改 ROLE_DEFINITIONS，这里自动跟随
+  const isHqDomain = roles.some((role) => isHqRole(role));
 
-  if (isSuper || isFinance) {
-    // 财务若配置了门店白名单：只看白名单内的店（只读）。
+  if (isHqDomain) {
+    // 非超管的总部角色若配置了门店白名单（如财务「指定门店范围」）：只看白名单内的店（只读）。
     // 关键：crossStore 必须为 false——仓储层用它决定是否绕过 storeIds 过滤，
     // 若仍为 true，白名单会被忽略、退回全店，隔离形同虚设。
     // 超管始终全店，忽略白名单（防止兼财务角色时被错误限权）
-    const whitelist = isFinance && !isSuper ? (identity.scopeStoreIds ?? []) : [];
+    const whitelist = !isSuper ? (identity.scopeStoreIds ?? []) : [];
     if (whitelist.length > 0) {
       const scoped = await storeRepo.listByIds([...whitelist]);
       return {
@@ -84,7 +88,7 @@ export async function computeStoreScope(identity: StoreScopeIdentity): Promise<S
       storeIds: all.map((s) => s.id),
       anchor: null, // 全局角色不按挂点限制
       crossStore: true,
-      dataScopeWritable: isSuper, // 财务只读，超管可写
+      dataScopeWritable: isSuper, // 总部域默认可写只给超管；其他总部角色（财务等）跨店只读
     };
   }
 
@@ -100,7 +104,7 @@ export async function computeStoreScope(identity: StoreScopeIdentity): Promise<S
     // 新归属：员工直接挂业态/区域/门店节点，子树内门店即「自己的店」。
     rootOrgUnitId = identity.orgUnitId;
   } else {
-    // 无归属且非超管/财务：零范围，不退化成查全部
+    // 无归属且非总部域：零范围，不退化成查全部
     return emptyScope();
   }
 

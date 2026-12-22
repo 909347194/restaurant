@@ -8,12 +8,17 @@
  */
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
+import {
+  authenticate,
+  requirePasswordChanged,
+  requirePermission,
+} from "../auth/auth.middleware.js";
 import {
   closeTableSessionHandler,
   createTableSessionHandler,
   getTableSessionHandler,
   issueTableQrHandler,
+  issueTableSessionEntryTicketHandler,
   listTableSessionsHandler,
   mergeTableSessionHandler,
   openTableSessionByQrHandler,
@@ -31,12 +36,28 @@ tableSessionRouter.get(
   "/qr/:storeId/tables/:tableId",
   requirePermission(PERMISSIONS.TABLE_CONFIG_WRITE),
   issueTableQrHandler,
+  issueTableSessionEntryTicketHandler,
 );
-tableSessionRouter.post("/qr", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), openTableSessionByQrHandler);
+tableSessionRouter.post(
+  "/qr",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  openTableSessionByQrHandler,
+);
 
 tableSessionRouter.get("/", listTableSessionsHandler);
-tableSessionRouter.post("/", requirePermission(PERMISSIONS.POS_FLOOR_WRITE), createTableSessionHandler);
+tableSessionRouter.post(
+  "/",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  createTableSessionHandler,
+);
 tableSessionRouter.get("/:id", getTableSessionHandler);
+
+// 员工代客点单换票：前厅写权限；会话须 OPEN（已结账待清台 409，提示先重新开台）。
+tableSessionRouter.post(
+  "/:id/entry-ticket",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  issueTableSessionEntryTicketHandler,
+);
 tableSessionRouter.patch(
   "/:id",
   requirePermission(PERMISSIONS.POS_FLOOR_WRITE),

@@ -1,0 +1,851 @@
+/*
+ * 顾客端主题令牌：纸本食单（暖纸 · 墨色 · 克制的黄铜）
+ * 与 web-consumer/src/styles/main.css 同名同值；小程序按 2 倍换算为 rpx。
+ * 页面根节点挂 `.theme-<preset>`；门店强调色通过 core 的 accentThemeVars() 内联覆盖。
+ */
+page {
+  background: #f4efe6;
+  color: #231e18;
+  font-variant-numeric: tabular-nums;
+  font-family: "Noto Sans SC", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Helvetica Neue", "Microsoft YaHei", sans-serif;
+}
+
+.theme-classic {
+  --c-bg: #f4efe6;
+  --c-surface: #fbf8f1;
+  --c-surface-2: #eae2d5;
+  --c-text: #231e18;
+  --c-muted: #6c6155;
+  --c-primary: #7a3228;
+  --c-primary-weak: #efe0d8;
+  --c-on-primary: #fbf6ec;
+  --c-accent: #a57b45;
+  --c-border: rgba(35, 30, 24, 0.12);
+  --c-hero-from: #6e2e26;
+  --c-hero-to: #3b211d;
+  --c-shadow: 0 8rpx 24rpx rgba(35, 25, 15, 0.08);
+}
+
+.theme-tea {
+  --c-bg: #f2efe5;
+  --c-surface: #faf7f0;
+  --c-surface-2: #e7e3d6;
+  --c-text: #1d2622;
+  --c-muted: #5f6a62;
+  --c-primary: #21493c;
+  --c-primary-weak: #e1eae2;
+  --c-on-primary: #f8f3e7;
+  --c-accent: #a4814d;
+  --c-border: rgba(29, 38, 34, 0.12);
+  --c-hero-from: #1f4438;
+  --c-hero-to: #142b24;
+  --c-shadow: 0 8rpx 24rpx rgba(20, 40, 32, 0.08);
+}
+
+.theme-coffee {
+  --c-bg: #f2ede4;
+  --c-surface: #faf6ee;
+  --c-surface-2: #e8dfd1;
+  --c-text: #241e18;
+  --c-muted: #6c6053;
+  --c-primary: #3b3027;
+  --c-primary-weak: #eae0d4;
+  --c-on-primary: #faf3e8;
+  --c-accent: #a98150;
+  --c-border: rgba(36, 30, 24, 0.12);
+  --c-hero-from: #3a2f26;
+  --c-hero-to: #1f1914;
+  --c-shadow: 0 8rpx 24rpx rgba(30, 22, 14, 0.08);
+}
+
+.theme-bistro {
+  --c-bg: #f3efe8;
+  --c-surface: #fbf8f2;
+  --c-surface-2: #e8e2d8;
+  --c-text: #211e1b;
+  --c-muted: #696159;
+  --c-primary: #26231f;
+  --c-primary-weak: #e7e1d8;
+  --c-on-primary: #faf5ec;
+  --c-accent: #a45b3b;
+  --c-border: rgba(33, 30, 27, 0.12);
+  --c-hero-from: #2b2723;
+  --c-hero-to: #151311;
+  --c-shadow: 0 8rpx 24rpx rgba(25, 22, 18, 0.08);
+}
+
+.theme-bbq {
+  --c-bg: #f4ede3;
+  --c-surface: #fbf7f0;
+  --c-surface-2: #eadfd0;
+  --c-text: #251c16;
+  --c-muted: #6e5f52;
+  --c-primary: #6b3222;
+  --c-primary-weak: #eeddd1;
+  --c-on-primary: #faf1e5;
+  --c-accent: #ad8149;
+  --c-border: rgba(37, 28, 22, 0.12);
+  --c-hero-from: #6a3223;
+  --c-hero-to: #3a1d15;
+  --c-shadow: 0 8rpx 24rpx rgba(50, 26, 16, 0.08);
+}
+
+.theme-hotpot {
+  --c-bg: #f4ede6;
+  --c-surface: #fbf7f1;
+  --c-surface-2: #eadfd5;
+  --c-text: #271b17;
+  --c-muted: #705d55;
+  --c-primary: #7b2722;
+  --c-primary-weak: #f0ddd7;
+  --c-on-primary: #faf1e8;
+  --c-accent: #ac844c;
+  --c-border: rgba(39, 27, 23, 0.12);
+  --c-hero-from: #762621;
+  --c-hero-to: #411614;
+  --c-shadow: 0 8rpx 24rpx rgba(60, 20, 16, 0.08);
+}
+
+/* ===== 基础语义类 ===== */
+.c-page {
+  background-color: var(--c-bg);
+  background-image: radial-gradient(rgba(70, 52, 34, 0.045) 1rpx, transparent 1rpx);
+  background-size: 7rpx 7rpx;
+}
+
+.c-serif {
+  font-family: "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", serif;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.c-eyebrow {
+  display: block;
+  font-size: 20rpx;
+  line-height: 1;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--c-accent);
+  font-weight: 600;
+}
+
+.c-card {
+  background: var(--c-surface);
+  border: 2rpx solid var(--c-border);
+  border-radius: 32rpx;
+  box-shadow: 0 1rpx 0 rgba(255, 255, 255, 0.5) inset, var(--c-shadow);
+}
+
+.c-card-flat {
+  background: var(--c-surface);
+  border: 2rpx solid var(--c-border);
+  border-radius: 32rpx;
+}
+
+.c-glass-header {
+  background: var(--c-bg);
+  border-bottom: 2rpx solid var(--c-border);
+}
+
+.c-hairline {
+  height: 2rpx;
+  background: var(--c-border);
+}
+
+.c-press {
+  transition: opacity 0.16s ease, transform 0.16s ease, background-color 0.18s ease;
+}
+
+.c-press:active {
+  opacity: 0.86;
+  transform: scale(0.978);
+}
+
+/* 深色主视觉 */
+.c-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 48rpx;
+  background: linear-gradient(148deg, var(--c-hero-from), var(--c-hero-to));
+  color: var(--c-on-primary);
+  box-shadow: inset 0 0 0 2rpx rgba(255, 255, 255, 0.07), 0 32rpx 72rpx -44rpx rgba(24, 16, 10, 0.56);
+}
+
+.c-hero::before {
+  content: "";
+  position: absolute;
+  right: -116rpx;
+  top: -124rpx;
+  width: 392rpx;
+  height: 392rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid rgba(165, 123, 69, 0.48);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.c-hero::after {
+  content: "";
+  position: absolute;
+  right: 8rpx;
+  top: 0;
+  width: 232rpx;
+  height: 232rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid rgba(165, 123, 69, 0.34);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.c-hero-watermark {
+  position: absolute;
+  right: 16rpx;
+  bottom: -44rpx;
+  font-family: "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", serif;
+  font-weight: 700;
+  font-size: 256rpx;
+  line-height: 1;
+  color: rgba(255, 250, 240, 0.065);
+  pointer-events: none;
+}
+
+.c-hero-rule {
+  width: 72rpx;
+  height: 2rpx;
+  background: rgba(165, 123, 69, 0.8);
+}
+
+/* 占位印章与门徽 */
+.c-seal-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", serif;
+  font-weight: 600;
+  border: 2rpx solid rgba(165, 123, 69, 0.46);
+  background: linear-gradient(155deg, var(--c-surface), var(--c-surface-2));
+  color: var(--c-primary);
+}
+
+.c-dish-placeholder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: linear-gradient(150deg, var(--c-surface-2), var(--c-primary-weak));
+}
+
+.c-dish-placeholder::before {
+  content: "";
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  top: 12%;
+  bottom: 12%;
+  border-radius: 999rpx;
+  border: 2rpx solid rgba(165, 123, 69, 0.36);
+}
+
+.c-dish-placeholder::after {
+  content: "";
+  position: absolute;
+  left: 19%;
+  right: 19%;
+  top: 19%;
+  bottom: 19%;
+  border-radius: 999rpx;
+  border: 2rpx dashed rgba(165, 123, 69, 0.22);
+}
+
+.c-dish-seal {
+  position: relative;
+  z-index: 1;
+  font-family: "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", serif;
+  font-weight: 600;
+  color: var(--c-primary);
+  line-height: 1;
+  opacity: 0.78;
+}
+
+.c-sold-out-veil {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(24, 18, 14, 0.56);
+  color: #f8f1e4;
+}
+
+/* 按钮 */
+.c-btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  width: 100%;
+  height: 100rpx;
+  border-radius: 24rpx;
+  background: var(--c-primary);
+  color: var(--c-on-primary);
+  font-size: 30rpx;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  box-shadow: 0 18rpx 36rpx -26rpx rgba(35, 22, 14, 0.55);
+}
+
+.c-btn-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  width: 100%;
+  height: 96rpx;
+  border-radius: 24rpx;
+  border: 2rpx solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font-size: 28rpx;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+
+.c-btn-outline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12rpx;
+  border-radius: 20rpx;
+  border: 2rpx solid var(--c-primary);
+  color: var(--c-primary);
+  font-size: 26rpx;
+  font-weight: 600;
+  background: transparent;
+}
+
+.c-icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72rpx;
+  height: 72rpx;
+  flex-shrink: 0;
+  border-radius: 999rpx;
+  border: 2rpx solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+
+/* 提示条与状态标签 */
+.c-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  border-radius: 24rpx;
+  border: 2rpx solid var(--c-border);
+  background: var(--c-surface);
+  padding: 20rpx 24rpx;
+  font-size: 24rpx;
+  line-height: 1.65;
+  color: var(--c-text);
+}
+
+.c-notice-warn {
+  border-color: #e4d2af;
+  background: #f7efdd;
+  color: #6b4e1c;
+}
+
+.c-notice-danger {
+  border-color: #e6bcb2;
+  background: #f9e8e3;
+  color: #7c2b20;
+}
+
+.c-status-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 999rpx;
+  border: 2rpx solid transparent;
+  padding: 6rpx 18rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+}
+
+.c-status-created {
+  border-color: #e4d2af;
+  background: #f7efdd;
+  color: #6f501d;
+}
+
+.c-status-paid {
+  border-color: #cbd9d9;
+  background: #eaeff0;
+  color: #2f5556;
+}
+
+.c-status-preparing {
+  border-color: #ddccb5;
+  background: #f0e8dc;
+  color: #68472a;
+}
+
+.c-status-completed {
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+}
+
+.c-status-cancelled {
+  border-color: var(--c-border);
+  background: var(--c-surface-2);
+  color: var(--c-muted);
+}
+
+/* 分类导航 */
+.c-cat-pill {
+  flex-shrink: 0;
+  border-radius: 999rpx;
+  border: 2rpx solid var(--c-border);
+  background: transparent;
+  color: var(--c-muted);
+  padding: 14rpx 30rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.c-cat-pill[data-active="true"] {
+  border-color: var(--c-primary);
+  background: var(--c-primary);
+  color: var(--c-on-primary);
+  font-weight: 600;
+}
+
+.c-cat-rail-btn {
+  position: relative;
+  flex-shrink: 0;
+  border-radius: 20rpx;
+  border: 2rpx solid transparent;
+  padding: 20rpx 10rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--c-muted);
+  text-align: center;
+}
+
+.c-cat-rail-btn[data-active="true"] {
+  border-color: var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-primary);
+  font-weight: 600;
+}
+
+.c-cat-rail-btn[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  left: -2rpx;
+  top: 50%;
+  width: 4rpx;
+  height: 36rpx;
+  border-radius: 4rpx;
+  background: var(--c-accent);
+  transform: translateY(-50%);
+}
+
+.c-menu-section-title {
+  font-family: "Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", serif;
+  font-size: 34rpx;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--c-text);
+  white-space: nowrap;
+}
+
+.c-menu-section-rule {
+  height: 2rpx;
+  flex: 1;
+  background: var(--c-border);
+  opacity: 0.75;
+}
+
+.c-menu-section-count {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  letter-spacing: 0.08em;
+  color: var(--c-muted);
+}
+
+/* 底部悬浮购物车 */
+.c-cart-float {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  width: 100%;
+  padding: 18rpx 20rpx 18rpx 28rpx;
+  border-radius: 36rpx;
+  border: 2rpx solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(135deg, var(--c-primary), var(--c-hero-to));
+  color: var(--c-on-primary);
+  box-shadow: 0 36rpx 64rpx -36rpx rgba(20, 14, 10, 0.6);
+}
+
+.c-cart-float-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  height: 84rpx;
+  flex-shrink: 0;
+  padding: 0 32rpx;
+  border-radius: 24rpx;
+  background: var(--c-on-primary);
+  color: var(--c-primary);
+  font-size: 28rpx;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.c-cart-float-cta[data-disabled="true"] {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(251, 246, 236, 0.58);
+}
+
+/* 步进器 */
+.c-stepper-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid var(--c-border);
+  background: transparent;
+  color: var(--c-primary);
+}
+
+.c-stepper-btn[data-primary="true"] {
+  border-color: var(--c-primary);
+  background: var(--c-primary);
+  color: var(--c-on-primary);
+}
+
+/* 输入框与底部操作栏 */
+.c-field {
+  border-radius: 20rpx;
+  border: 2rpx solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+
+.c-bottom-bar {
+  background: var(--c-bg);
+  border-top: 2rpx solid var(--c-border);
+}
+
+/*
+ * shadcn 语义 token → 顾客端主题色（@restaurant/ui-react 组件只写 bg-primary / text-foreground 等类名）。
+ * 挂在每个 .theme-* 根节点上，门店强调色内联覆盖 --c-primary 时会自动跟随。
+ */
+.theme-classic,
+.theme-tea,
+.theme-coffee,
+.theme-bistro,
+.theme-bbq,
+.theme-hotpot {
+  --radius: 0.75rem;
+  --background: var(--c-bg);
+  --foreground: var(--c-text);
+  --card: var(--c-surface);
+  --card-foreground: var(--c-text);
+  --primary: var(--c-primary);
+  --primary-foreground: var(--c-on-primary);
+  --secondary: var(--c-surface-2);
+  --secondary-foreground: var(--c-text);
+  --muted: var(--c-surface-2);
+  --muted-foreground: var(--c-muted);
+  --accent: var(--c-primary-weak);
+  --accent-foreground: var(--c-primary);
+  --popover: var(--c-surface);
+  --popover-foreground: var(--c-text);
+  --destructive: #8a3328;
+  --destructive-foreground: #fbf4e9;
+  --border: var(--c-border);
+  --input: var(--c-border);
+  --ring: var(--c-primary);
+}
+
+/* 未包裹 PageRoot 时的兜底（例如全局弹层） */
+page {
+  --radius: 0.75rem;
+  --background: #f4efe6;
+  --foreground: #231e18;
+  --card: #fbf8f1;
+  --card-foreground: #231e18;
+  --primary: #7a3228;
+  --primary-foreground: #fbf6ec;
+  --secondary: #eae2d5;
+  --secondary-foreground: #231e18;
+  --muted: #eae2d5;
+  --muted-foreground: #6c6155;
+  --accent: #efe0d8;
+  --accent-foreground: #7a3228;
+  --popover: #fbf8f1;
+  --popover-foreground: #231e18;
+  --destructive: #8a3328;
+  --destructive-foreground: #fbf4e9;
+  --border: rgba(35, 30, 24, 0.12);
+  --input: rgba(35, 30, 24, 0.12);
+  --ring: #7a3228;
+}
+
+page,
+view,
+text,
+button,
+input,
+textarea,
+label,
+scroll-view,
+image {
+  border-color: var(--border);
+}
+
+/* 底部安全区：固定底栏在 iPhone 全面屏上避开 Home Indicator */
+.c-safe-bottom {
+  padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
+}
+
+/* 小于 44px 的图标按钮扩大点击热区（视觉尺寸不变） */
+.c-hit {
+  position: relative;
+}
+.c-hit::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 88rpx;
+  height: 88rpx;
+  transform: translate(-50%, -50%);
+}
+
+/* 小程序 Textarea 占位文案样式（原生 placeholder-class） */
+.c-textarea-placeholder {
+  color: var(--c-muted);
+  font-size: 28rpx;
+  line-height: 1.5;
+}
+.c-input-placeholder {
+  color: var(--c-muted);
+  font-size: 32rpx;
+}
+
+/* 统一线性图标：纯 CSS 绘制，继承 currentColor 与字号，避免混用字符/emoji */
+.glyph-icon {
+  position: relative;
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  vertical-align: middle;
+  color: inherit;
+}
+.glyph-icon::before,
+.glyph-icon::after {
+  content: "";
+  position: absolute;
+  box-sizing: border-box;
+}
+.glyph-close::before,
+.glyph-close::after {
+  top: 50%;
+  left: 50%;
+  width: 0.86em;
+  height: 0.12em;
+  border-radius: 0.06em;
+  background-color: currentColor;
+}
+.glyph-close::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.glyph-close::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+.glyph-chevron-right::before {
+  top: 50%;
+  left: 50%;
+  width: 0.44em;
+  height: 0.44em;
+  border-top: 0.12em solid currentColor;
+  border-right: 0.12em solid currentColor;
+  transform: translate(-60%, -50%) rotate(45deg);
+}
+.glyph-chevron-left::before {
+  top: 50%;
+  left: 50%;
+  width: 0.44em;
+  height: 0.44em;
+  border-bottom: 0.12em solid currentColor;
+  border-left: 0.12em solid currentColor;
+  transform: translate(-40%, -50%) rotate(45deg);
+}
+.glyph-search::before {
+  top: 0.06em;
+  left: 0.06em;
+  width: 0.64em;
+  height: 0.64em;
+  border: 0.12em solid currentColor;
+  border-radius: 50%;
+}
+.glyph-search::after {
+  right: 0.08em;
+  bottom: 0.14em;
+  width: 0.34em;
+  height: 0.12em;
+  border-radius: 0.06em;
+  background-color: currentColor;
+  transform: rotate(45deg);
+  transform-origin: center;
+}
+.glyph-refresh::before {
+  inset: 0.1em;
+  border: 0.12em solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.glyph-refresh::after {
+  top: 0.02em;
+  right: 0.06em;
+  width: 0;
+  height: 0;
+  border-left: 0.15em solid transparent;
+  border-right: 0.15em solid transparent;
+  border-bottom: 0.22em solid currentColor;
+  transform: rotate(42deg);
+}
+.glyph-phone::before {
+  top: 0.14em;
+  left: 0.3em;
+  width: 0.4em;
+  height: 0.72em;
+  border: 0.14em solid currentColor;
+  border-radius: 0.18em;
+  transform: rotate(-35deg);
+}
+.glyph-arrow-left::before {
+  top: 50%;
+  left: 0.1em;
+  width: 0.74em;
+  height: 0.12em;
+  background-color: currentColor;
+  transform: translateY(-50%);
+}
+.glyph-arrow-left::after {
+  top: 50%;
+  left: 0.14em;
+  width: 0.36em;
+  height: 0.36em;
+  border-left: 0.12em solid currentColor;
+  border-bottom: 0.12em solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+}
+.glyph-bell::before {
+  top: 0.12em;
+  left: 0.16em;
+  width: 0.68em;
+  height: 0.64em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.36em 0.36em 0.1em 0.1em;
+}
+.glyph-bell::after {
+  bottom: 0.08em;
+  left: 50%;
+  width: 0.2em;
+  height: 0.12em;
+  border-radius: 50%;
+  background-color: currentColor;
+  transform: translateX(-50%);
+}
+.glyph-chat::before {
+  top: 0.14em;
+  left: 0.08em;
+  width: 0.84em;
+  height: 0.6em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.22em;
+}
+.glyph-chat::after {
+  left: 0.24em;
+  bottom: 0.08em;
+  width: 0;
+  height: 0;
+  border-left: 0.16em solid transparent;
+  border-right: 0.16em solid transparent;
+  border-top: 0.2em solid currentColor;
+}
+.glyph-image::before {
+  inset: 0.1em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.16em;
+}
+.glyph-image::after {
+  top: 0.26em;
+  right: 0.28em;
+  width: 0.16em;
+  height: 0.16em;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+.glyph-service::before {
+  top: 0.1em;
+  left: 0.08em;
+  width: 0.84em;
+  height: 0.62em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.26em;
+}
+.glyph-service::after {
+  top: 0.6em;
+  left: 0.2em;
+  width: 0;
+  height: 0;
+  border-left: 0.16em solid currentColor;
+  border-bottom: 0.24em solid transparent;
+}
+.glyph-bag::before {
+  left: 0.16em;
+  bottom: 0.08em;
+  width: 0.68em;
+  height: 0.58em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.12em;
+}
+.glyph-bag::after {
+  top: 0.08em;
+  left: 0.32em;
+  width: 0.36em;
+  height: 0.3em;
+  border: 0.12em solid currentColor;
+  border-bottom-color: transparent;
+  border-radius: 0.2em 0.2em 0 0;
+}
+.glyph-scan::before {
+  top: 0.18em;
+  left: 0.18em;
+  width: 0.24em;
+  height: 0.24em;
+  border-radius: 0.04em;
+  background-color: currentColor;
+  box-shadow: 0.4em 0 0 currentColor, 0 0.4em 0 currentColor, 0.4em 0.4em 0 currentColor;
+}

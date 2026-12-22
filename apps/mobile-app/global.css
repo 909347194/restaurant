@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * 语义色板（2026-12-21 视觉改版 v3：清爽白灰 + 品牌绿，参考 iOS / 微信 / 支付宝 / 京东）。
+ *
+ * 原则：页面底色是冷的浅灰白（#F3F4F7），内容卡片纯白 + 1px 浅灰描边/分隔线；
+ * 文字近黑（#16181D），次要文字中灰；品牌绿只用于主按钮、选中态、关键数字与图标，
+ * 不大面积铺底——留白给内容，是微信/iOS 的克制感。
+ *
+ * 与 web-management / desktop-cashier 同一套语义词表；只在这里定义变量，
+ * 组件里一律写语义名，禁止写死 #hex —— 暗色模式与品牌换肤都靠这一处。
+ * 改色时同步 lib/theme.ts（原生导航/启动屏吃十六进制）与 app.config.ts（启动屏底色）。
+ */
+@layer base {
+  :root {
+    --background: 220 20% 96%; /* #F3F4F7 浅灰白（iOS 分组背景） */
+    --foreground: 220 13% 10%; /* #16181D 近黑 */
+    --card: 0 0% 100%;
+    --card-foreground: 220 13% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 13% 10%;
+    --primary: 152 90% 30%; /* #089151 品牌绿（主按钮/选中态） */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 150 55% 94%; /* #E7F8F0 淡绿底（标签/胶囊） */
+    --secondary-foreground: 160 30% 16%;
+    --muted: 216 20% 95%; /* #F0F2F5 分段控件底/次要块 */
+    --muted-foreground: 215 12% 46%; /* #677383 次要文字 */
+    --accent: 152 50% 94%;
+    --accent-foreground: 160 30% 16%;
+    --destructive: 4 78% 55%; /* #E63F33 警示红 */
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 13% 91%; /* #E5E7EB 分隔线 */
+    --input: 220 13% 91%;
+    --ring: 152 90% 30%;
+    --radius: 1rem;
+
+    --success: 145 65% 34%;
+    --success-foreground: 0 0% 100%;
+    --warning: 28 95% 40%; /* #C76005 橙（待清台/待处理） */
+    --warning-foreground: 0 0% 100%;
+    --info: 215 90% 50%;
+    --info-foreground: 0 0% 100%;
+
+    --chart-1: 152 90% 30%;
+    --chart-2: 28 95% 40%;
+    --chart-3: 4 78% 55%;
+    --chart-4: 215 90% 50%;
+    --chart-5: 215 12% 46%;
+  }
+
+  .dark:root {
+    --background: 220 7% 9%; /* #151619 中性深灰 */
+    --foreground: 220 12% 92%; /* #E8EAED */
+    --card: 220 7% 13%; /* #1F2023 */
+    --card-foreground: 220 12% 92%;
+    --popover: 220 7% 13%;
+    --popover-foreground: 220 12% 92%;
+    --primary: 152 62% 45%; /* #2CBA77 */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 152 20% 17%;
+    --secondary-foreground: 220 12% 92%;
+    --muted: 220 7% 17%;
+    --muted-foreground: 218 8% 63%; /* #999FA8 */
+    --accent: 152 25% 18%;
+    --accent-foreground: 220 12% 92%;
+    --destructive: 4 72% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 7% 21%;
+    --input: 220 7% 21%;
+    --ring: 152 62% 45%;
+    --radius: 1rem;
+
+    --success: 145 55% 48%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 90% 58%;
+    --warning-foreground: 30 80% 8%;
+    --info: 215 85% 62%;
+    --info-foreground: 0 0% 100%;
+
+    --chart-1: 152 62% 45%;
+    --chart-2: 32 90% 58%;
+    --chart-3: 4 72% 58%;
+    --chart-4: 215 85% 62%;
+    --chart-5: 218 8% 63%;
+  }
+}

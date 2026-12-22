@@ -94,6 +94,8 @@ export const printTaskEvents = pgTable(
     toStatus: varchar("to_status", { length: 16 }).notNull(),
     reason: varchar("reason", { length: 300 }),
     actor: varchar("actor", { length: 64 }),
+    /** 写操作来源端（迁移 0044）：desktop-workbench / web / system 自动流转 */
+    source: varchar("source", { length: 24 }).notNull().default("unknown"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("idx_print_task_events_task").on(t.taskId, t.createdAt)],

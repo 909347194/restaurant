@@ -1,43 +1,51 @@
 <script setup lang="ts">
-/** 门店菜品：按门店查看在售菜单、上架菜品、在总部价格范围内改价与上下架。 */
+/**
+ * 门店菜品：按门店查看在售菜单、上架菜品、在总部价格范围内改价与上下架。
+ *
+ * 入口收口：门店经营层（售价/上下架/沽清）的唯一写入口是 desktop 店长工作台；
+ * 本页只留总部菜品管理员（超管，WEB_STORE_MENU_WRITE_ROLES）可写，门店管理层只读。
+ * 权限码（menu:store:write / menu:price:write）仍默认授给门店管理层——desktop 走同一套接口。
+ */
 import { computed, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   PERMISSIONS,
   STORE_GOODS_STATUS_LABELS,
+  WEB_STORE_MENU_WRITE_ROLES,
   type Store,
   type StoreGoods,
   type StoreGoodsStatus,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
+import { useStoreContext } from '../store-context'
 import { storeApi } from '../api/store.api'
 
 const queryClient = useQueryClient()
-// 改价要 menu:price:write（超管/店长/厨师长/副厨师长）：后端 service 会拦，前端同步隐藏入口
 const auth = useAuthStore()
-const canEditPrice = computed(() => auth.hasPermission(PERMISSIONS.MENU_PRICE_WRITE))
-const canManageMenu = computed(() => auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE))
-const canChangeStatus = computed(
+/** web 端写门槛：权限码 + 总部角色（超管）双满足；门店管理层在 web 只读 */
+const canWriteInWeb = computed(
   () =>
-    auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE) ||
-    auth.hasPermission(PERMISSIONS.POS_FLOOR_WRITE),
+    auth.hasAnyRole(WEB_STORE_MENU_WRITE_ROLES) &&
+    auth.hasPermission(PERMISSIONS.MENU_STORE_WRITE),
 )
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => stores.value ?? [])
-const selectedStoreId = ref<string>('')
-watch(storeList, (list) => {
-  if (!selectedStoreId.value && list.length > 0) selectedStoreId.value = list[0]!.id
-}, { immediate: true })
-
-const storeId = computed(() => selectedStoreId.value)
+const canEditPrice = computed(
+  () => canWriteInWeb.value && auth.hasPermission(PERMISSIONS.MENU_PRICE_WRITE),
+)
+const canManageMenu = computed(() => canWriteInWeb.value)
+const canChangeStatus = computed(() => canWriteInWeb.value)
+/**
+ * 当前门店（全局门店上下文）：本页必须落到具体一家店，requireStore 在上下文为「全部门店」时
+ * 自动落到范围内第一家并同步顶栏；在顶栏或本页切店，其他运营页一并跟随。
+ */
+const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 const keyword = ref('')
 const statusFilter = ref<'' | StoreGoodsStatus>('')
 const page = ref(1)
 const pageSize = 20
 // 筛选变更回到第一页，避免停留在越界页导致空列表
 watch([storeId, keyword, statusFilter], () => { page.value = 1 })
-const { data, isPending, isFetching } = useQuery({
+const { data, isPending, isError, error, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['store-goods', storeId.value, keyword.value, statusFilter.value, page.value]),
   queryFn: () => storeId.value
     ? storeApi.storeGoods(storeId.value, {
@@ -50,6 +58,21 @@ const { data, isPending, isFetching } = useQuery({
   // 门店端沽清/恢复在售会随时改动状态：后台 30s 刷新，保持与点单端一致
   refetchInterval: 30_000,
 })
+/** 分类树来自 categories 表，与顾客点餐端、desktop 点单端同源 */
+const { data: categories } = useQuery({
+  queryKey: ['categories'],
+  queryFn: () => storeApi.categories(),
+  staleTime: 5 * 60_000,
+})
+const categoryNameById = computed(() => {
+  const map = new Map<string, string>()
+  for (const c of categories.value ?? []) map.set(c.id, c.name)
+  return map
+})
+function categoryNameOf(categoryId: string | null | undefined): string {
+  return categoryId ? (categoryNameById.value.get(categoryId) ?? '—') : '—'
+}
+
 const rows = computed(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -190,8 +213,20 @@ function restoreOnSale(sd: StoreGoods) {
       >上架菜品</button>
     </div>
 
+    <p
+      class="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+      role="note"
+    >
+      <template v-if="!canWriteInWeb">
+        门店层菜品维护请在收银台「店长工作台 · 本店菜品」操作，本页只读。
+      </template>
+      <template v-else>
+        本页为总部菜品管理员视图（只读查看本店菜单，改价/上下架在总部给定范围内进行）。
+      </template>
+    </p>
+
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="selectedStoreId" class="h-9 rounded-md border px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <input v-model="keyword" class="h-9 w-48 rounded-md border px-3" placeholder="菜名 / 编码" />
@@ -214,6 +249,12 @@ function restoreOnSale(sd: StoreGoods) {
         </thead>
         <tbody>
           <tr v-if="isPending"><td colspan="6" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
+          <tr v-else-if="isError">
+            <td colspan="6" class="px-3 py-8 text-center text-destructive">
+              读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
+              <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
+            </td>
+          </tr>
           <tr v-else-if="rows.length === 0">
             <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
               {{ canManageMenu ? '本店暂无菜品，点击右上角上架' : '本店暂无菜品，请联系店长或总部从品牌库上架' }}
@@ -221,7 +262,7 @@ function restoreOnSale(sd: StoreGoods) {
           </tr>
           <tr v-for="sd in rows" :key="sd.id" class="border-b last:border-b-0">
             <td class="px-3 py-2">{{ sd.goods?.name ?? sd.goodsId }}</td>
-            <td class="px-3 py-2 text-xs">{{ sd.goods?.category ?? '—' }}</td>
+            <td class="px-3 py-2 text-xs">{{ categoryNameOf(sd.goods?.categoryId) }}</td>
             <td class="px-3 py-2 text-xs">{{ sd.goods ? `¥${sd.goods.minPrice.toFixed(2)} ~ ${sd.goods.maxPrice.toFixed(2)}` : '—' }}</td>
             <td class="px-3 py-2">
               <input v-if="editingPrice === sd.id" v-model.number="priceDraft" type="number" step="0.01" class="h-8 w-20 rounded-md border px-2" />
@@ -254,7 +295,9 @@ function restoreOnSale(sd: StoreGoods) {
                 <span
                   v-if="!canEditPrice && !canChangeStatus"
                   class="text-xs text-muted-foreground"
-                >只读（无门店菜品操作权限）</span>
+                >
+                  {{ canWriteInWeb ? '只读（无门店菜品操作权限）' : '只读（门店层菜品维护请到收银台店长工作台）' }}
+                </span>
               </div>
             </td>
           </tr>
@@ -287,7 +330,7 @@ function restoreOnSale(sd: StoreGoods) {
           >
             <span class="font-medium">{{ d.name }}</span>
             <span class="shrink-0 text-xs text-muted-foreground">
-              {{ d.category ?? '—' }} · 指导价 ¥{{ d.guidePrice.toFixed(2) }} · ¥{{ d.minPrice.toFixed(2) }}~{{ d.maxPrice.toFixed(2) }}
+              {{ categoryNameOf(d.categoryId) }} · 指导价 ¥{{ d.guidePrice.toFixed(2) }} · ¥{{ d.minPrice.toFixed(2) }}~{{ d.maxPrice.toFixed(2) }}
             </span>
           </button>
           <button

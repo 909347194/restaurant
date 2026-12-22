@@ -6,7 +6,7 @@
  * 本页只提供列表、详情、收款审计字段与售后登记入口，不做交易写入。
  * 后端接口仍由店内端使用，两端不直连——状态经 API 落地后各端按需读取。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
@@ -15,34 +15,35 @@ import {
   ORDER_DINE_TYPE_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
-  PAGE_ACCESS,
+  PAGE_ACCESS_PERMISSION,
   orderItemEffectiveAmount,
   orderItemEffectiveQuantity,
   type Order,
   type OrderStatus,
-  type Store,
 } from '@restaurant/shared'
-import { storeApi } from '@/modules/store/api/store.api'
+import { useStoreContext } from '@/modules/store/store-context'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { orderApi } from '../api/order.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const router = useRouter()
 const authStore = useAuthStore()
-/** 售后登记属店外管理动作（财务/超管），与店内交易写入分开 */
-const canManageAdjustment = computed(() => authStore.hasAnyRole([...PAGE_ACCESS.orderAdjustments]))
+/** 售后登记按功能权限码判定（order:adjust:write，2026-12-21 收口为超管；与后端同源，账号例外生效） */
+const canManageAdjustment = computed(() => authStore.hasPermission(PAGE_ACCESS_PERMISSION.orderAdjustments))
 
-const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed<Store[]>(() => stores.value ?? [])
+/** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
+const { storeList, isCrossStore, storeId } = useStoreContext()
 const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name ?? '—'
 
 // ---------- 订单列表（只读） ----------
-const filterStoreId = ref<string>('')
 const filterStatus = ref<'' | OrderStatus>('')
 const keyword = ref('')
 const page = ref(1)
+// 顶栏/页内切店后回到第一页，避免停在高页码看到空列表
+watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
   page: page.value, pageSize: 20,
-  storeId: filterStoreId.value || undefined,
+  storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
   keyword: keyword.value || undefined,
 }))
@@ -88,7 +89,7 @@ function goAdjustment() {
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      <select v-model="filterStoreId" class="h-9 rounded-md border px-2">
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border px-2" aria-label="门店">
         <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
@@ -120,7 +121,7 @@ function goAdjustment() {
             <td class="px-3 py-2 text-xs">{{ ORDER_DINE_TYPE_LABELS[o.dineType] }}<span v-if="o.tableNo"> · {{ o.tableNo }}</span></td>
             <td class="px-3 py-2">¥{{ o.totalAmount.toFixed(2) }}</td>
             <td class="px-3 py-2 text-xs">{{ ORDER_STATUS_LABELS[o.status] }}</td>
-            <td class="px-3 py-2 text-xs text-muted-foreground">{{ new Date(o.createdAt).toLocaleString() }}</td>
+            <td class="px-3 py-2 text-xs text-muted-foreground">{{ formatBeijingDateTime(o.createdAt) }}</td>
             <td class="px-3 py-2">
               <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openDetail(o.id)">详情</button>
             </td>
@@ -143,7 +144,7 @@ function goAdjustment() {
           <span>门店：{{ storeName(detail.storeId) }}</span>
           <span>状态：{{ ORDER_STATUS_LABELS[detail.status] }}</span>
           <span>类型：{{ ORDER_DINE_TYPE_LABELS[detail.dineType] }}<template v-if="detail.tableNo"> · {{ detail.tableNo }}</template></span>
-          <span>下单时间：{{ new Date(detail.createdAt).toLocaleString() }}</span>
+          <span>下单时间：{{ formatBeijingDateTime(detail.createdAt) }}</span>
         </div>
         <div class="mt-4 min-h-[120px] flex-1 overflow-y-auto rounded-md border">
           <table class="w-full text-left text-sm">
@@ -187,7 +188,7 @@ function goAdjustment() {
           <div v-for="adj in detail.adjustments" :key="adj.id" class="border-b px-3 py-2 text-xs last:border-b-0">
             <div class="flex flex-wrap justify-between gap-2">
               <span>{{ ORDER_ADJUSTMENT_TYPE_LABELS[adj.type] }} <span class="font-medium">-¥{{ adj.amount.toFixed(2) }}</span></span>
-              <span class="text-muted-foreground">{{ adj.operatorName }} · {{ new Date(adj.createdAt).toLocaleString() }}</span>
+              <span class="text-muted-foreground">{{ adj.operatorName }} · {{ formatBeijingDateTime(adj.createdAt) }}</span>
             </div>
             <div class="mt-1 text-muted-foreground">{{ adj.reason }}</div>
             <div v-if="adj.items?.length" class="mt-1 text-muted-foreground">

@@ -4,13 +4,18 @@
  * - 生产通过 VITE_API_BASE_URL 指向云端，开发期留空走同源 Vite 代理。
  */
 import { io } from "socket.io-client";
-import { SOCKET_EVENTS, type ConsumerOrderCreatedEventPayload } from "@restaurant/shared";
+import {
+  SOCKET_EVENTS,
+  type ConsumerOrderCreatedEventPayload,
+  type ConsumerServiceRequestedEventPayload,
+} from "@restaurant/shared";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 
 export function subscribeConsumerOrders(
   token: string,
   handler: (payload: ConsumerOrderCreatedEventPayload) => void,
+  serviceRequestHandler?: (payload: ConsumerServiceRequestedEventPayload) => void,
 ): () => void {
   const socket = io(API_BASE || undefined, {
     path: "/socket.io",
@@ -25,6 +30,14 @@ export function subscribeConsumerOrders(
   socket.on(SOCKET_EVENTS.CONSUMER_ORDER_CREATED, (payload: ConsumerOrderCreatedEventPayload) => {
     handler(payload);
   });
+  if (serviceRequestHandler) {
+    socket.on(
+      SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED,
+      (payload: ConsumerServiceRequestedEventPayload) => {
+        serviceRequestHandler(payload);
+      },
+    );
+  }
   return () => {
     socket.removeAllListeners();
     socket.disconnect();

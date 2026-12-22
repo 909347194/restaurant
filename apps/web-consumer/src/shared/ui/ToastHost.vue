@@ -9,11 +9,11 @@ import { toasts } from './toast'
         <div
           v-for="item in toasts"
           :key="item.id"
-          class="rounded-full px-4 py-2 text-[13px] font-medium shadow-lg backdrop-blur"
+          class="rounded-xl border px-4 py-2.5 text-[13px] font-medium tracking-wide shadow-[0_14px_30px_-16px_rgba(25,18,12,.55)] backdrop-blur"
           :class="{
-            'bg-[var(--c-primary)] text-[var(--c-on-primary)]': item.tone === 'success',
-            'bg-red-600 text-white': item.tone === 'error',
-            'bg-black/80 text-white': item.tone === 'default',
+            'border-white/10 bg-[var(--c-primary)] text-[var(--c-on-primary)]': item.tone === 'success',
+            'border-[#e6bcb2] bg-[#7c2b20] text-[#fbf1e7]': item.tone === 'error',
+            'border-white/10 bg-[#241d17]/92 text-[#fbf6ec]': item.tone === 'default',
           }"
         >
           {{ item.message }}

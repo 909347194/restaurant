@@ -33,6 +33,7 @@ import { usePosStore } from "@/stores/pos.store";
 import { tableSessionApi } from "@/modules/session/api/session.api";
 import { orderAdjustmentApi } from "@/modules/order/api/adjustment.api";
 import ItemOpDialog from "@/modules/order/components/ItemOpDialog.vue";
+import FundAdjustDialog from "@/modules/order/components/FundAdjustDialog.vue";
 import { returnableQuantity, useOrderItemOps } from "@/modules/order/order-item-ops";
 import PayDialog from "../components/PayDialog.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
@@ -60,16 +61,11 @@ const {
   confirmOp,
   refundOpen,
   refundTarget,
-  refundAmount,
-  refundReason,
   refundSubmitting,
   askRefund,
-  confirmRefund,
   askComp,
-  confirmComp,
   compMode,
-  reviewerEmployeeNo,
-  reviewPin,
+  confirmFund,
 } = useOrderItemOps(sessionId);
 
 /** 结账后加菜：SETTLED → OPEN 后回到点单页继续点菜，加完重新收款结账 */
@@ -108,6 +104,9 @@ const sessionQuery = useQuery({
 });
 const session = computed(() => sessionQuery.data.value ?? null);
 
+/** 当班资金预警/商品等一律以会话所属门店为准（与点单页 storeId 口径一致），本机记忆门店仅作兜底 */
+const storeId = computed(() => session.value?.storeId ?? posStore.storeId);
+
 const orders = computed<Order[]>(() =>
   [...(session.value?.orders ?? [])].sort(
     (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
@@ -136,9 +135,9 @@ const netPaid = computed(() => roundMoney(bill.value.paidAmount - adjustmentTota
 
 // ---------- 当班资金预警：本店当日退款/折扣/免单累计，超阈值高亮 ----------
 const dailySummaryQuery = useQuery({
-  queryKey: computed(() => ["daily-adjustment-summary", posStore.storeId]),
-  queryFn: () => orderAdjustmentApi.dailySummary(posStore.storeId),
-  enabled: computed(() => Boolean(posStore.storeId)),
+  queryKey: computed(() => ["daily-adjustment-summary", storeId.value]),
+  queryFn: () => orderAdjustmentApi.dailySummary(storeId.value),
+  enabled: computed(() => Boolean(storeId.value)),
   refetchInterval: 30_000,
 });
 const dailySummary = computed(() => dailySummaryQuery.data.value ?? null);
@@ -533,69 +532,13 @@ async function confirmClose() {
       :submitting="opSubmitting"
       @confirm="confirmOp"
     />
-    <ConfirmDialog
+    <FundAdjustDialog
       v-model:open="refundOpen"
-      :title="compMode ? '经理免单' : '整单退款'"
-      :description="`订单 ${refundTarget?.orderNo ?? ''} 实收 ${formatMoney(refundTarget?.totalAmount ?? 0)}，当前 ${compMode ? '可免' : '最多可退'} ${formatMoney(refundTarget ? orderNetAmount(refundTarget) : 0)}。${compMode ? '免单' : '退款'}将计入售后与报表净额，操作人与复核人双双留痕，提交后不可撤销。`"
-      :confirm-text="compMode ? `确认免单 ${formatMoney(refundAmount)}` : `确认退款 ${formatMoney(refundAmount)}`"
-      danger
-      :loading="refundSubmitting"
-      @confirm="compMode ? confirmComp() : confirmRefund()"
-    >
-      <div class="mt-4 space-y-3">
-        <div class="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
-          资金操作需双人确认：请复核经理输入本人 11 位工号与 4-6 位资金 PIN（与登录密码不同），系统记录操作人与复核人。
-        </div>
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">复核人工号</span>
-          <input
-            v-model="reviewerEmployeeNo"
-            type="text"
-            inputmode="numeric"
-            maxlength="11"
-            placeholder="经理 11 位工号"
-            class="h-10 w-full rounded-md border px-3 text-sm tabular-nums outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">复核人资金 PIN</span>
-          <input
-            v-model="reviewPin"
-            type="password"
-            inputmode="numeric"
-            maxlength="6"
-            placeholder="4-6 位数字"
-            class="h-10 w-full rounded-md border px-3 text-sm tabular-nums outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-            @keydown.enter.prevent="compMode ? confirmComp() : confirmRefund()"
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">{{ compMode ? '免单金额（元，剩余全额）' : '退款金额（元）' }}</span>
-          <input
-            v-model.number="refundAmount"
-            type="number"
-            min="0.01"
-            step="0.01"
-            class="h-10 w-full rounded-md border px-3 text-base tabular-nums outline-none focus-visible:border-ring disabled:bg-muted"
-            :disabled="refundSubmitting || compMode"
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">退款原因</span>
-          <input
-            v-model="refundReason"
-            type="text"
-            maxlength="200"
-            placeholder="如：菜品问题协商整单退 / 顾客投诉（2-200 字）"
-            class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-            @keydown.enter.prevent="confirmRefund"
-          />
-        </label>
-      </div>
-    </ConfirmDialog>
+      :comp-mode="compMode"
+      :order="refundTarget"
+      :submitting="refundSubmitting"
+      @confirm="confirmFund"
+    />
     <ConfirmDialog
       v-model:open="settleOpen"
       title="结账确认"

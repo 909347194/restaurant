@@ -6,30 +6,28 @@
  */
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { COST_SCOPE_NOTE, ROLE_CODES, type CostReport } from '@restaurant/shared'
+import { COST_SCOPE_NOTE, type CostReport } from '@restaurant/shared'
 import { Button, Card, CardContent, CardHeader, CardTitle, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import EChart from '@/shared/charts/EChart.vue'
 import { costTrendOption } from '@/shared/charts/options'
 import { exportExcel } from '@/shared/utils/export-excel'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
-import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { reportApi } from '../api/report.api'
 
 const startDate = ref(lastNDaysISO(30))
 const endDate = ref(todayISO())
 const storeId = ref('')
 
-const auth = useAuthStore()
-/** 财务/超管跨店，门店管理层本店；后端 range 已锁定，前端收敛下拉避免误选他店触发 403 */
-const isCrossStore = computed(() => auth.hasAnyRole([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]))
+/** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
+ * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
+/**
+ * 可查门店由数据决定：GET /stores 按当前账号数据范围返回（超管/全量财务全部、白名单财务白名单、
+ * 门店线所辖门店、空范围空），不按角色重算，避免 orgUnitId 挂点的店长拿到空列表。
+ */
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
-const storeList = computed(() => {
-  const all = stores.value ?? []
-  if (isCrossStore.value) return all
-  const ownId = auth.user?.storeId
-  return ownId ? all.filter((s) => s.id === ownId) : []
-})
+const storeList = computed(() => stores.value ?? [])
+const isCrossStore = computed(() => storeList.value.length > 1)
 
 const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   queryKey: computed(() => ['cost-report', startDate.value, endDate.value, storeId.value]),
@@ -116,8 +114,8 @@ async function onExport() {
       <input v-model="startDate" type="date" class="h-9 rounded-md border bg-background px-2" />
       <label class="text-muted-foreground">结束</label>
       <input v-model="endDate" type="date" class="h-9 rounded-md border bg-background px-2" />
-      <select v-model="storeId" class="h-9 rounded-md border bg-background px-2">
-        <option value="">{{ isCrossStore ? '全部门店' : '本店' }}</option>
+      <select v-if="isCrossStore" v-model="storeId" class="h-9 rounded-md border bg-background px-2" aria-label="门店筛选">
+        <option value="">全部门店</option>
         <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <span v-if="data" class="text-xs text-muted-foreground">{{ data.range.startDate }} ~ {{ data.range.endDate }}</span>

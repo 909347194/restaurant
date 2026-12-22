@@ -197,7 +197,13 @@ export const http = {
   patch<T>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return client.patch<T>(url, body, config).then((r) => r.data);
   },
+  put<T>(url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+    return client.put<T>(url, body, config).then((r) => r.data);
+  },
   delete<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
     return client.delete<T>(url, config).then((r) => r.data);
   },
 };
+
+/** 可被独立窗口注入的 client 形状（设备凭证走 auth:bootstrap，复用同一拆包语义） */
+export type HttpClient = Pick<typeof http, "get" | "post" | "patch" | "put" | "delete">;

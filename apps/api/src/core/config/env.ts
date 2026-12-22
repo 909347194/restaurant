@@ -29,6 +29,21 @@ const envSchema = z.object({
   QR_TOKEN_SECRET: z.string().min(16).default("dev-only-qr-secret"),
   /** 顾客游客令牌签名密钥（与员工 JWT_SECRET 隔离）；生产必填，禁止默认值 */
   GUEST_JWT_SECRET: z.string().min(16).default("dev-only-guest-secret"),
+  /** 顾客会员账号令牌签名密钥（与员工/游客密钥隔离）；生产必填，禁止默认值 */
+  CUSTOMER_MEMBER_JWT_SECRET: z.string().min(16).default("dev-only-member-secret"),
+  /** 微信小程序 appid / secret（jscode2session）；不配置时微信登录接口返回未开放，不阻断其他功能 */
+  WECHAT_MINI_APPID: z.string().optional(),
+  WECHAT_MINI_SECRET: z.string().optional(),
+  /**
+   * 远程推送（Expo Push）总开关：开发/测试默认关闭（测试环境永不发真实网络请求），
+   * 生产需显式 EXPO_PUSH_ENABLED=true；令牌未注册时只落站内通知，不影响业务。
+   */
+  EXPO_PUSH_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  /** Expo 推送服务访问令牌（Expo 项目开启 Push Security 时必填；未开启留空） */
+  EXPO_PUSH_ACCESS_TOKEN: z.string().optional(),
   /** 顾客 H5 对外访问基地址（用于生成桌码绝对 URL：scanUrl = base + scanPath） */
   CONSUMER_APP_BASE_URL: z.string().url().default("http://localhost:5175"),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */
@@ -42,6 +57,60 @@ const envSchema = z.object({
   AI_MODEL_NAME: z.string().default("deepseek-v4-flash"),
   /** Agent 模型 API Key；生产必填，测试环境可空（注入 fake） */
   AI_MODEL_API_KEY: z.string().optional(),
+  /** 门店群文字/图片消息保留天数（默认 90 天≈一个季度，定时任务清理过期消息与图片文件） */
+  STORE_CHAT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  /** 门店群图片本地上传目录；缺省为 API 进程工作目录下 uploads/chat */
+  CHAT_UPLOAD_DIR: z.string().optional(),
+  /** 顾客接待聊天图片目录；缺省为 API 进程工作目录下 uploads/guest-chat */
+  GUEST_CHAT_UPLOAD_DIR: z.string().optional(),
+  /**
+   * 顾客接待聊天域每日 sweep 定时（Asia/Shanghai；默认每天 04:00）。
+   * 只清理 CLOSED/ABANDONED 或 DB 中已不存在的会话，OPEN/SETTLED 活跃桌台豁免。
+   * 当前支持 `分 时 * * *`。
+   */
+  GUEST_CHAT_SWEEP_CRON: z.string().default("0 4 * * *"),
+  /** 顾客聊天限流总开关（独立于 NODE_ENV；测试/压测可显式关闭） */
+  GUEST_CHAT_RATE_LIMIT_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** 单会话每日文本/图片消息条数上限（含顾客与员工；默认 1000） */
+  GUEST_CHAT_SESSION_MSG_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(1000),
+  /** 单会话每日图片张数上限（顾客+员工共享；默认 50） */
+  GUEST_CHAT_SESSION_MEDIA_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(50),
+  /** 单会话每日图片总字节上限（默认 100MB） */
+  GUEST_CHAT_SESSION_MEDIA_DAILY_BYTES: z.coerce.number().int().nonnegative().default(100 * 1024 * 1024),
+  /** 单店每日图片张数上限（默认 5000） */
+  GUEST_CHAT_STORE_MEDIA_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(5000),
+  /** 单店每日图片总字节上限（默认 500MB） */
+  GUEST_CHAT_STORE_MEDIA_DAILY_BYTES: z.coerce.number().int().nonnegative().default(500 * 1024 * 1024),
+  /** 媒体盘可用空间熔断比例（剩余空间低于 15% 拒绝新图片上传） */
+  GUEST_CHAT_DISK_MIN_FREE_RATIO: z.coerce.number().min(0).max(1).default(0.15),
+  /** 未绑定消息的 PENDING 媒体回收时长（毫秒，默认 30 分钟） */
+  GUEST_CHAT_MEDIA_PENDING_TTL_MS: z.coerce.number().int().positive().default(30 * 60 * 1000),
+  /** 顾客消息等待回复延迟推送（毫秒，默认 10 秒） */
+  GUEST_CHAT_PUSH_DELAY_MS: z.coerce.number().int().positive().default(10_000),
+  /** 等待升级提醒时长（毫秒，默认 2 分钟） */
+  GUEST_CHAT_PUSH_ESCALATE_MS: z.coerce.number().int().positive().default(120_000),
+  /** 同会话两次推送最小间隔（毫秒，默认 15 秒） */
+  GUEST_CHAT_PUSH_THROTTLE_MS: z.coerce.number().int().positive().default(15_000),
+  /** 群聊媒体签名 URL 有效期（秒，默认 10 分钟） */
+  STORE_CHAT_MEDIA_SIGN_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+  /** 群聊媒体签名密钥；生产必须覆盖默认开发值 */
+  STORE_CHAT_MEDIA_SIGN_SECRET: z.string().min(16).default("dev-only-chat-media-sign-secret"),
+  /** 媒体存储驱动：local=本地 uploads（开发/单机）；s3=S3/MinIO 私有桶（生产） */
+  MEDIA_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  MEDIA_S3_BUCKET: z.string().optional(),
+  MEDIA_S3_REGION: z.string().default("us-east-1"),
+  MEDIA_S3_ENDPOINT: z.string().optional(),
+  MEDIA_S3_ACCESS_KEY_ID: z.string().optional(),
+  MEDIA_S3_SECRET_ACCESS_KEY: z.string().optional(),
+  MEDIA_S3_FORCE_PATH_STYLE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** PENDING 媒体回收定时扫描间隔（毫秒，默认 60 秒） */
+  GUEST_CHAT_MEDIA_RECLAIM_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -63,6 +132,13 @@ if (parsed.data.NODE_ENV === "production" && parsed.data.GUEST_JWT_SECRET === "d
   console.error("生产环境必须显式配置 GUEST_JWT_SECRET，禁止使用默认游客令牌密钥");
   process.exit(1);
 }
+if (
+  parsed.data.NODE_ENV === "production" &&
+  parsed.data.CUSTOMER_MEMBER_JWT_SECRET === "dev-only-member-secret"
+) {
+  console.error("生产环境必须显式配置 CUSTOMER_MEMBER_JWT_SECRET，禁止使用默认会员令牌密钥");
+  process.exit(1);
+}
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {
   console.error("生产环境必须显式配置 FIELD_ENCRYPTION_KEY，禁止使用默认开发密钥");
   process.exit(1);
@@ -70,6 +146,13 @@ if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY ==
 // 生产环境 Agent 必须配置模型 Key，否则运行时才会失败——提前拦截
 if (parsed.data.NODE_ENV === "production" && !parsed.data.AI_MODEL_API_KEY) {
   console.error("生产环境必须配置 AI_MODEL_API_KEY，否则 Agent 无法调用模型");
+  process.exit(1);
+}
+if (
+  parsed.data.NODE_ENV === "production" &&
+  parsed.data.STORE_CHAT_MEDIA_SIGN_SECRET === "dev-only-chat-media-sign-secret"
+) {
+  console.error("生产环境必须显式配置 STORE_CHAT_MEDIA_SIGN_SECRET，禁止使用默认开发密钥");
   process.exit(1);
 }
 

@@ -16,6 +16,7 @@ import {
 } from '@restaurant/shared'
 import { storeApi } from '../api/store.api'
 import GoodsOptionsDialog from './GoodsOptionsDialog.vue'
+import DishProfileDialog from './DishProfileDialog.vue'
 
 const queryClient = useQueryClient()
 const page = ref(1)
@@ -105,6 +106,12 @@ function openOptions(d: Goods) {
   optionsGoods.value = d
 }
 
+// 菜品详细档案（品牌层五组结构化事实，超管全网维护）
+const profileGoods = ref<Goods | null>(null)
+function openProfile(d: Goods) {
+  profileGoods.value = d
+}
+
 // 分发范围配置：总部选「全网」或「指定区域/门店」，一期只做白名单
 const scopeOpen = ref(false)
 const scopeGoods = ref<Goods | null>(null)
@@ -191,6 +198,7 @@ async function submitScope() {
             <td class="px-3 py-2 text-xs">{{ d.status === 'ENABLED' ? '启用' : '停用' }}</td>
             <td class="px-3 py-2">
               <div class="flex gap-1">
+                <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openProfile(d)">档案</button>
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openOptions(d)">规格/选项</button>
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openScope(d)">分发范围</button>
                 <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openEdit(d)">编辑</button>
@@ -204,7 +212,7 @@ async function submitScope() {
     <div class="flex items-center justify-end gap-3 text-xs text-muted-foreground">
       <span>共 {{ total }} 条 · 第 {{ page }} 页</span>
       <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">上一页</button>
-      <button class="rounded border px-2 py-1" @click="page += 1">下一页</button>
+      <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page * 20 >= total" @click="page += 1">下一页</button>
     </div>
 
     <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -281,6 +289,13 @@ async function submitScope() {
       :goods-id="optionsGoods.id"
       :goods-name="optionsGoods.name"
       @close="optionsGoods = null"
+    />
+
+    <DishProfileDialog
+      v-if="profileGoods"
+      :goods-id="profileGoods.id"
+      :goods-name="profileGoods.name"
+      @close="profileGoods = null"
     />
   </section>
 </template>

@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { CONSUMER_TEMPLATE_LABELS, CONSUMER_THEME_PRESET_LABELS } from '@restaurant/shared'
 import { consumerApi } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import AppIcon from '@/shared/ui/AppIcon.vue'
@@ -36,41 +35,32 @@ onBeforeUnmount(() => {
 <template>
   <div class="min-h-[100dvh] pb-28">
     <header class="glass-header sticky top-0 z-20 flex items-center gap-3 px-4 py-3 safe-top">
-      <button
-        class="press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--c-surface)] shadow-sm"
-        aria-label="返回"
-        @click="router.back()"
-      >
-        <AppIcon name="arrow-left" :size="19" />
+      <button class="press hit-area icon-btn h-9 w-9" aria-label="返回" @click="router.back()">
+        <AppIcon name="arrow-left" :size="17" />
       </button>
-      <h1 class="text-[16px] font-semibold">门店信息</h1>
+      <div>
+        <p class="eyebrow">Restaurant</p>
+        <h1 class="type-serif mt-1 text-[17px] leading-none">门店信息</h1>
+      </div>
     </header>
 
     <div v-if="storeQuery.isPending.value" class="space-y-4 p-4">
-      <div class="skeleton h-48 rounded-[28px]" />
-      <div class="skeleton h-28 rounded-3xl" />
+      <div class="skeleton h-48 rounded-3xl" />
+      <div class="skeleton h-28 rounded-2xl" />
     </div>
 
     <div v-else-if="storeQuery.isError.value || !store" class="flex flex-col items-center px-6 pt-24 text-center">
-      <div class="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--c-surface-2)] text-[var(--c-muted)]">
-        <AppIcon name="store" :size="30" />
+      <div class="flex h-16 w-16 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-muted)]">
+        <AppIcon name="store" :size="28" />
       </div>
-      <p class="mt-4 text-[17px] font-semibold">未找到该门店</p>
-      <p class="mt-1 text-[13px] text-[var(--c-muted)]">门店可能已停业，请返回选择其他门店</p>
-      <button
-        class="press mt-6 rounded-full bg-[var(--c-primary)] px-6 py-2.5 text-[14px] font-semibold text-[var(--c-on-primary)]"
-        @click="router.replace('/')"
-      >
-        选择其他门店
-      </button>
+      <p class="type-serif mt-4 text-[18px] font-semibold">未找到该门店</p>
+      <p class="mt-1.5 text-[12px] text-[var(--c-muted)]">门店可能已停业，请返回选择其他门店</p>
+      <button class="btn-primary mt-6 max-w-[190px]" @click="router.replace('/')">选择其他门店</button>
     </div>
 
     <template v-else>
       <section class="px-4 pt-4">
-        <div
-          class="relative min-h-[188px] overflow-hidden rounded-[28px] p-6"
-          style="background: linear-gradient(150deg, var(--c-hero-from), var(--c-hero-to))"
-        >
+        <div class="hero-panel min-h-[196px] p-6">
           <img
             v-if="store.coverUrl"
             :src="store.coverUrl"
@@ -79,99 +69,93 @@ onBeforeUnmount(() => {
           />
           <div
             v-if="store.coverUrl"
-            class="absolute inset-0 bg-gradient-to-r from-[var(--c-bg)]/90 via-[var(--c-bg)]/60 to-[var(--c-bg)]/10"
+            class="absolute inset-0 bg-gradient-to-r from-[#1b130e]/86 via-[#1b130e]/58 to-[#1b130e]/20"
           />
-          <div class="absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/35" />
-          <div class="relative flex items-center gap-4">
+          <span class="hero-watermark" style="right: 6px; bottom: -28px; font-size: 126px" aria-hidden="true">店</span>
+          <div class="relative flex items-center gap-4 pt-2">
             <img
               v-if="store.logoUrl"
               :src="store.logoUrl"
               :alt="store.name"
-              class="h-16 w-16 shrink-0 rounded-[22px] object-cover shadow-lg"
+              class="h-16 w-16 shrink-0 rounded-xl border border-[var(--c-on-primary)]/25 object-cover"
             />
             <div
               v-else
-              class="flex h-16 w-16 shrink-0 items-center justify-center rounded-[22px] bg-[var(--c-primary)] text-[26px] font-bold text-[var(--c-on-primary)] shadow-lg"
+              class="type-serif flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-[var(--c-accent)]/55 bg-[var(--c-on-primary)]/10 text-[26px] text-[var(--c-on-primary)]"
             >
               {{ store.name.slice(0, 1) }}
             </div>
             <div class="min-w-0">
-              <h2 class="text-[22px] font-bold leading-snug">{{ store.name }}</h2>
-              <p v-if="store.heroTitle" class="mt-1 text-[13px] font-medium text-[var(--c-text)]/80">
+              <p class="eyebrow">Table Dining</p>
+              <h2 class="type-serif mt-2 text-[23px] leading-snug">{{ store.name }}</h2>
+              <p v-if="store.heroTitle" class="mt-2 line-clamp-2 text-[12px] leading-relaxed tracking-[0.04em] text-[var(--c-on-primary)]/76">
                 {{ store.heroTitle }}
               </p>
-              <div class="mt-1.5 flex flex-wrap gap-1.5">
-                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
-                  {{ CONSUMER_THEME_PRESET_LABELS[store.themePreset] }}风格
-                </span>
-                <span class="inline-block rounded-full bg-white/60 px-2.5 py-0.5 text-[11px] font-medium">
-                  {{ CONSUMER_TEMPLATE_LABELS[store.templateKey] }}
-                </span>
-              </div>
             </div>
           </div>
         </div>
       </section>
 
       <section v-if="!store.orderingEnabled" class="mt-4 px-4">
-        <div class="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-amber-800">
-          <AppIcon name="warning" :size="16" class="mt-0.5 shrink-0" />
+        <div class="notice notice-warn">
+          <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <p>本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。</p>
         </div>
       </section>
 
       <section v-if="store.announcement" class="mt-4 px-4">
-        <div class="flex items-start gap-2 rounded-2xl bg-[var(--c-primary-weak)] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[var(--c-primary)]">
-          <AppIcon name="sparkle" :size="16" class="mt-0.5 shrink-0" />
+        <div class="flex items-start gap-2.5 border-y border-[var(--c-border)] py-3 text-[13px] leading-relaxed text-[var(--c-text)]">
+          <AppIcon name="sparkle" :size="15" class="mt-0.5 shrink-0 text-[var(--c-accent)]" />
           <p>{{ store.announcement }}</p>
         </div>
       </section>
 
-      <section class="mt-4 space-y-3 px-4">
-        <div class="card space-y-3.5 p-4">
-          <div class="flex items-start gap-3">
-            <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-              <AppIcon name="map-pin" :size="16" />
+      <section class="mt-5 space-y-3 px-4">
+        <div class="card px-4">
+          <div class="flex items-start gap-3 border-b border-[var(--c-border)] py-4">
+            <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
+              <AppIcon name="map-pin" :size="15" />
             </span>
             <div>
-              <p class="text-[12px] text-[var(--c-muted)]">门店地址</p>
-              <p class="mt-0.5 text-[14px] font-medium leading-relaxed">{{ store.address || '暂未填写地址' }}</p>
+              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">门店地址</p>
+              <p class="mt-1 text-[14px] font-medium leading-relaxed">{{ store.address || '暂未填写地址' }}</p>
             </div>
           </div>
-          <div class="h-px bg-[var(--c-border)]" />
-          <div class="flex items-start gap-3">
-            <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-              <AppIcon name="clock" :size="16" />
+          <div class="flex items-start gap-3 border-b border-[var(--c-border)] py-4">
+            <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
+              <AppIcon name="clock" :size="15" />
             </span>
             <div>
-              <p class="text-[12px] text-[var(--c-muted)]">营业时间</p>
-              <p class="mt-0.5 text-[14px] font-medium">{{ store.businessHours || '以门店实际营业时间为准' }}</p>
+              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">营业时间</p>
+              <p class="mt-1 text-[14px] font-medium tracking-[0.02em]">{{ store.businessHours || '以门店实际营业时间为准' }}</p>
             </div>
           </div>
-          <template v-if="store.phone">
-            <div class="h-px bg-[var(--c-border)]" />
-            <a :href="`tel:${store.phone}`" class="flex items-center gap-3">
-              <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-                <AppIcon name="phone" :size="16" />
-              </span>
-              <div class="flex-1">
-                <p class="text-[12px] text-[var(--c-muted)]">联系电话</p>
-                <p class="mt-0.5 text-[14px] font-medium text-[var(--c-primary)]">{{ store.phone }}</p>
-              </div>
-              <AppIcon name="chevron-right" :size="17" class="text-[var(--c-muted)]" />
-            </a>
-          </template>
+          <a v-if="store.phone" :href="`tel:${store.phone}`" class="flex items-center gap-3 py-4">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
+              <AppIcon name="phone" :size="15" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">打电话联系门店</p>
+              <p class="type-serif mt-1 text-[15px] font-semibold tracking-[0.02em] text-[var(--c-primary)]">{{ store.phone }}</p>
+            </div>
+            <span class="btn-outline-primary inline-flex h-7 shrink-0 items-center gap-1 px-2.5 text-[12px]">
+              <AppIcon name="phone" :size="12" />
+              拨打
+            </span>
+          </a>
         </div>
 
-        <div v-if="store.orderingEnabled" class="card flex items-start gap-3 p-4">
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
-            <AppIcon name="scan" :size="16" />
-          </span>
-          <div>
-            <p class="text-[14px] font-semibold">如何在该店点单</p>
-            <p class="mt-1 text-[13px] leading-relaxed text-[var(--c-muted)]">
-              到店后请扫描桌台上的二维码，系统会自动识别门店与桌号；同桌伙伴扫同一桌码可共享购物车。
-            </p>
+        <div v-if="store.orderingEnabled" class="card p-4">
+          <div class="flex items-start gap-3">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
+              <AppIcon name="scan" :size="15" />
+            </span>
+            <div>
+              <p class="type-serif text-[15px] font-semibold">如何在该店点单</p>
+              <p class="mt-1.5 text-[12px] leading-[1.8] text-[var(--c-muted)]">
+                到店后请扫描桌台上的二维码，系统会自动识别门店与桌号；同桌伙伴扫同一桌码可共享购物车。
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -179,22 +163,14 @@ onBeforeUnmount(() => {
 
     <div
       v-if="store"
-      class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 glass-header px-4 pt-3 safe-bottom"
+      class="bottom-bar fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pt-3 safe-bottom"
     >
-      <button
-        v-if="store.orderingEnabled"
-        class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-primary)] py-3.5 text-[15px] font-semibold text-[var(--c-on-primary)] shadow-lg"
-        @click="router.push('/scan')"
-      >
-        <AppIcon name="scan" :size="18" />
+      <button v-if="store.orderingEnabled" class="press btn-primary" @click="router.push('/scan')">
+        <AppIcon name="scan" :size="17" />
         我已到店，扫桌台二维码
       </button>
-      <button
-        v-else
-        class="press flex w-full items-center justify-center gap-2 rounded-full bg-[var(--c-surface)] py-3.5 text-[14px] font-semibold text-[var(--c-text)] shadow-sm"
-        @click="router.replace('/')"
-      >
-        <AppIcon name="store" :size="18" />
+      <button v-else class="press btn-secondary h-[50px]" @click="router.replace('/')">
+        <AppIcon name="store" :size="17" />
         返回选择其他门店
       </button>
     </div>

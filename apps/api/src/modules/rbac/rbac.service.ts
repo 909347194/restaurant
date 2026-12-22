@@ -16,7 +16,9 @@ import {
   ERROR_CODES,
   ROLE_DIRECT_PERMISSIONS,
   ROLE_INHERITS,
+  applyPermissionOverrides,
   effectivePermissionsOf,
+  type EmployeePermissionException,
   type OrgUnitType,
   type PermissionCode,
   type RoleCode,
@@ -119,11 +121,22 @@ async function effectiveFor(role: RoleCode, version: string): Promise<Set<string
   return permissions;
 }
 
+/** 账号级权限例外（存于员工档案，随员工行读取，不进角色缓存） */
+export interface PermissionOverrides {
+  grants?: readonly string[];
+  revokes?: readonly string[];
+}
+
 /**
- * 请求链路入口：把用户的多个角色合并成一个权限集合（取并集）。
- * 由 authenticate 调用后写入 ctx.permissions。
+ * 请求链路入口：把用户的多个角色合并成一个权限集合（取并集），再叠加账号级例外。
+ *
+ * 分层：角色基线走三级缓存；例外每次按员工行现算（O(k)），
+ * 因此「改某个人的权限」不需要失效任何缓存，也不需要等令牌过期——下一次请求即生效。
  */
-export async function loadPermissions(roles: RoleCode[]): Promise<Set<string>> {
+export async function loadPermissions(
+  roles: RoleCode[],
+  overrides?: PermissionOverrides,
+): Promise<Set<string>> {
   const version = await currentVersion();
   const merged = new Set<string>();
   await Promise.all(
@@ -132,7 +145,37 @@ export async function loadPermissions(roles: RoleCode[]): Promise<Set<string>> {
       for (const p of perms) merged.add(p);
     }),
   );
-  return merged;
+  const grants = overrides?.grants ?? [];
+  const revokes = overrides?.revokes ?? [];
+  if (grants.length === 0 && revokes.length === 0) return merged;
+  return applyPermissionOverrides(merged, grants, revokes);
+}
+
+/** 角色基线并集（不含任何账号例外）：建号时预览「仅按角色能做什么」 */
+export async function rolePermissionsForRoles(roles: RoleCode[]): Promise<string[]> {
+  return [...(await loadPermissions(roles))].sort();
+}
+
+/** 角色基线 + 例外试算：保存前预览真实生效集合，与鉴权同一函数 */
+export async function previewPermissions(
+  roles: RoleCode[],
+  overrides?: PermissionOverrides,
+): Promise<string[]> {
+  return [...(await loadPermissions(roles, overrides))].sort();
+}
+
+/** 带账号级权限例外的账号清单（权限配置页总览） */
+export async function listPermissionExceptions(): Promise<EmployeePermissionException[]> {
+  const rows = await employeeRepo.listWithPermissionOverrides();
+  return rows.map((row) => ({
+    id: row.id,
+    employeeNo: row.employeeNo,
+    name: row.name,
+    roles: row.roles as RoleCode[],
+    status: row.status as EmployeePermissionException["status"],
+    grants: (row.permissionGrants ?? []) as PermissionCode[],
+    revokes: (row.permissionRevokes ?? []) as PermissionCode[],
+  }));
 }
 
 /** 配置变更后调用：递增全局版本号 + 清 L1，实现全量失效。 */
@@ -167,7 +210,12 @@ export async function seedRbacConfig(): Promise<{ permissions: number; inherits:
       inherits += inserted.length;
     }
   }
-  if (permissions + inherits > 0) await invalidateRbac();
+  // 无条件失效缓存：种子只做「缺什么补什么」，但权限码是会随版本新增的。
+  // 只在「本次插入行数 > 0」时 bump 版本号会出现这个坑：某次运行把权限行补进去了，
+  // 但版本号因为各种原因没前进（或前进后被同一个数字复用），Redis 里旧版本的权限集
+  // （不含新权限码）就会一直命中，表现为「数据库里明明授了权、接口还是 403」。
+  // 启动时多一次 INCR 的代价可以忽略，换来的是永不出现这种查半天的权限漂移。
+  await invalidateRbac();
   return { permissions, inherits };
 }
 
@@ -261,7 +309,11 @@ export async function setRolePermissions(
     }
   });
   await invalidateRbac();
-  await logRbacChange("SET_PERMISSIONS", { role, before: { permissions: before }, after: { permissions: clean.sort() } });
+  await logRbacChange("SET_PERMISSIONS", {
+    role,
+    before: { permissions: before },
+    after: { permissions: clean.sort() },
+  });
   return { role, permissions: clean.sort(), count: clean.length };
 }
 
@@ -305,13 +357,15 @@ export async function setRoleInherits(
   await db.transaction(async (tx) => {
     await tx.delete(roleInherits).where(eq(roleInherits.child, role));
     if (cleanParents.length > 0) {
-      await tx
-        .insert(roleInherits)
-        .values(cleanParents.map((parent) => ({ child: role, parent })));
+      await tx.insert(roleInherits).values(cleanParents.map((parent) => ({ child: role, parent })));
     }
   });
   await invalidateRbac();
-  await logRbacChange("SET_INHERITS", { role, before: { parents: before }, after: { parents: cleanParents.sort() } });
+  await logRbacChange("SET_INHERITS", {
+    role,
+    before: { parents: before },
+    after: { parents: cleanParents.sort() },
+  });
   return { role, parents: cleanParents.sort() };
 }
 
@@ -355,7 +409,10 @@ export async function previewScope(query: ScopePreviewQuery): Promise<ScopePrevi
     storeId: query.storeId,
     orgUnitId: query.orgUnitId,
     scopeStoreIds: query.scopeStoreIds
-      ? query.scopeStoreIds.split(",").map((s) => s.trim()).filter(Boolean)
+      ? query.scopeStoreIds
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
       : [],
   });
   const stores = await storeRepo.listByIds(scope.storeIds);

@@ -1,0 +1,51 @@
+{
+  "name": "taro-shadcn",
+  "version": "0.0.6",
+  "description": "CLI for taro-shadcn-ui",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/louisyoungx/taro-shadcn.git"
+  },
+  "main": "dist/index.js",
+  "bin": {
+    "taro-shadcn": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node scripts/build.js && vitest run",
+    "prepublishOnly": "node scripts/build.js",
+    "postpack": "node scripts/cleanup.js",
+    "postpublish": "node scripts/cleanup.js"
+  },
+  "keywords": [
+    "taro",
+    "shadcn",
+    "ui",
+    "cli"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "commander": "^12.1.0",
+    "date-fns": "^4.1.0",
+    "fs-extra": "^11.2.0",
+    "prompts": "^2.4.2"
+  },
+  "devDependencies": {
+    "@types/fs-extra": "^11.0.4",
+    "@types/node": "^24.0.0",
+    "@types/prompts": "^2.4.9",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.18"
+  }
+}

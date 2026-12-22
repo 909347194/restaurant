@@ -48,6 +48,16 @@ export const ERROR_CODES = {
   CART_ITEM_UNAVAILABLE: 40907,
   /** 订单已收款，不可重复支付（HTTP 409） */
   ORDER_ALREADY_PAID: 40908,
+  /** 顾客聊天：引用消息不存在或不在同一会话（HTTP 400） */
+  GUEST_CHAT_INVALID_REPLY: 40002,
+  /** 顾客聊天：图片格式/大小不合法或媒体不属于当前会话（HTTP 400） */
+  GUEST_CHAT_MEDIA_INVALID: 40003,
+  /** 顾客聊天：桌会话已结束，不可再发送或拉取历史（HTTP 409） */
+  GUEST_CHAT_SESSION_CLOSED: 40909,
+  /** 顾客聊天：超出会话/门店/磁盘配额（HTTP 429） */
+  GUEST_CHAT_QUOTA_EXCEEDED: 42901,
+  /** 顾客聊天：Redis 暂不可用（HTTP 503，强依赖，不静默退回内存） */
+  GUEST_CHAT_UNAVAILABLE: 50300,
   /** 服务内部异常（HTTP 500），生产不回堆栈 */
   INTERNAL_ERROR: 50000,
 } as const;

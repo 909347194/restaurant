@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.turbo/
+.swc/
+.env
+.env.local
+.env.*.local
+project.private.config.json
+*.tsbuildinfo
+.DS_Store

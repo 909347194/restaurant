@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "expo": {
+      "type": "http",
+      "url": "https://mcp.expo.dev/mcp"
+    },
+    "shadcn": {
+      "type": "stdio",
+      "command": "pnpm",
+      "args": ["exec", "shadcn", "mcp"]
+    },
+    "shadcnVue": {
+      "type": "stdio",
+      "command": "pnpm",
+      "args": ["exec", "shadcn-vue", "mcp", "-c", "apps/web-management"]
+    }
+  }
+}

@@ -42,7 +42,8 @@ function auth(token: string) {
 
 async function login(employeeNo: string, password: string): Promise<string> {
   const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
-  if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
+  if (res.status !== 200)
+    throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
   return res.body.data.accessToken as string;
 }
 
@@ -50,15 +51,18 @@ async function login(employeeNo: string, password: string): Promise<string> {
 async function newActiveEmployee(name: string, role: RoleCode, storeId?: string): Promise<string> {
   seq += 1;
   const phone = `138${String(Date.now()).slice(-6)}${String(seq).padStart(2, "0")}`;
-  const created = await request(app).post("/api/v1/employees").set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!)).send({
-    name,
-    phone,
-    roles: [role],
-    ...(storeId ? { storeId } : {}),
-    hireDate: "2026-01-01",
-    monthlySalary: 8000,
-    initialPassword: "Init@123456",
-  });
+  const created = await request(app)
+    .post("/api/v1/employees")
+    .set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
+    .send({
+      name,
+      phone,
+      roles: [role],
+      ...(storeId ? { storeId } : {}),
+      hireDate: "2026-01-01",
+      monthlySalary: 8000,
+      initialPassword: "Init@123456",
+    });
   expect(created.status).toBe(201);
   const employeeNo = created.body.data.employeeNo as string;
   const first = await login(employeeNo, "Init@123456");
@@ -75,23 +79,41 @@ beforeAll(async () => {
     "TRUNCATE TABLE order_items, orders, store_goods, goods_scope, goods, categories, stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE",
   );
   const seeded = await seedSuperAdmin();
-  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [seeded.employeeNo]);
+  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [
+    seeded.employeeNo,
+  ]);
   tokenByRole.set(ROLE_CODES.SUPER_ADMIN, await login(seeded.employeeNo, SUPER_PASSWORD));
 
   const hq = await seedHq();
-  const unit = await request(app).post("/api/v1/store/org-units").set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
+  const unit = await request(app)
+    .post("/api/v1/store/org-units")
+    .set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
     .send({ code: "PA_STORE", name: "权限对齐测试店", type: "STORE", parentId: hq.id });
   expect(unit.status).toBe(201);
-  const store = await request(app).post("/api/v1/store/stores").set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
+  const store = await request(app)
+    .post("/api/v1/store/stores")
+    .set(auth(tokenByRole.get(ROLE_CODES.SUPER_ADMIN)!))
     .send({ orgUnitId: unit.body.data.id });
   expect(store.status).toBe(201);
   const storeId = store.body.data.id as string;
 
   tokenByRole.set(ROLE_CODES.FINANCE, await newActiveEmployee("对齐财务", ROLE_CODES.FINANCE));
-  tokenByRole.set(ROLE_CODES.STORE_MANAGER, await newActiveEmployee("对齐店长", ROLE_CODES.STORE_MANAGER, storeId));
-  tokenByRole.set(ROLE_CODES.MANAGER, await newActiveEmployee("对齐经理", ROLE_CODES.MANAGER, storeId));
-  tokenByRole.set(ROLE_CODES.HEAD_CHEF, await newActiveEmployee("对齐厨师长", ROLE_CODES.HEAD_CHEF, storeId));
-  tokenByRole.set(ROLE_CODES.DEPUTY_HEAD_CHEF, await newActiveEmployee("对齐副厨师长", ROLE_CODES.DEPUTY_HEAD_CHEF, storeId));
+  tokenByRole.set(
+    ROLE_CODES.STORE_MANAGER,
+    await newActiveEmployee("对齐店长", ROLE_CODES.STORE_MANAGER, storeId),
+  );
+  tokenByRole.set(
+    ROLE_CODES.MANAGER,
+    await newActiveEmployee("对齐经理", ROLE_CODES.MANAGER, storeId),
+  );
+  tokenByRole.set(
+    ROLE_CODES.HEAD_CHEF,
+    await newActiveEmployee("对齐厨师长", ROLE_CODES.HEAD_CHEF, storeId),
+  );
+  tokenByRole.set(
+    ROLE_CODES.DEPUTY_HEAD_CHEF,
+    await newActiveEmployee("对齐副厨师长", ROLE_CODES.DEPUTY_HEAD_CHEF, storeId),
+  );
   tokenByRole.set(ROLE_CODES.STAFF, await newActiveEmployee("对齐员工", ROLE_CODES.STAFF, storeId));
 });
 
@@ -104,7 +126,8 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.SUPER_ADMIN,
       ...STORE_MANAGEMENT_ROLES,
     ]);
-    expect([...PAGE_ACCESS.orderAdjustments]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
+    // 2026-12-21 收口：售后调整仅超管（财务回归只读账务核对，门店现场走收银台通道）
+    expect([...PAGE_ACCESS.orderAdjustments]).toEqual([ROLE_CODES.SUPER_ADMIN]);
     expect([...PAGE_ACCESS.fundsDaily]).toEqual([
       ROLE_CODES.FINANCE,
       ROLE_CODES.SUPER_ADMIN,
@@ -113,16 +136,16 @@ describe("权限对齐：矩阵内容", () => {
     expect([...PAGE_ACCESS.reportCost]).toEqual([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN]);
     expect([...PAGE_ACCESS.stockPurchases]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
+      ...STORE_MANAGEMENT_ROLES,
     ]);
     expect([...PAGE_ACCESS.stockPurchasesRead]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
+      ...STORE_MANAGEMENT_ROLES,
       ROLE_CODES.FINANCE,
     ]);
     expect([...PAGE_ACCESS.stockAdjust]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.STORE_MANAGER,
+      ...STORE_MANAGEMENT_ROLES,
     ]);
     expect([...PAGE_ACCESS.printManagement]).toEqual([
       ROLE_CODES.SUPER_ADMIN,
@@ -193,6 +216,8 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.FINANCE,
       ...STORE_MANAGEMENT_ROLES,
     ]);
+    // 考勤查询（管理端只读）不在 PAGE_VISIBILITY：准入 = attendance:read ∧ 总部职能域（见 web-management routes.ts / access.ts），
+    // 当前总部尚无考勤职能角色（未来「总部-人事」）；门店管理层持 read 但属门店域，不进管理端考勤查询页。
 
     for (const [key, roles] of Object.entries(PAGE_VISIBILITY)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);
@@ -226,9 +251,7 @@ describe("权限对齐：防硬编码漂移", () => {
   it("routes.ts 的静态页面门槛均引用矩阵，不再硬编码角色数组", () => {
     const src = read("../../web-management/src/router/routes.ts");
     for (const key of Object.keys(PAGE_VISIBILITY) as PageVisibilityKey[]) {
-      expect(src, `routes.ts 应引用 PAGE_VISIBILITY.${key}`).toContain(
-        `PAGE_VISIBILITY.${key}`,
-      );
+      expect(src, `routes.ts 应引用 PAGE_VISIBILITY.${key}`).toContain(`PAGE_VISIBILITY.${key}`);
     }
     const hardcoded = src
       .split("\n")
@@ -238,10 +261,14 @@ describe("权限对齐：防硬编码漂移", () => {
 
   it("工作台快捷入口与路由同源，不再另写一份角色清单", () => {
     const src = read("../../web-management/src/modules/dashboard/views/StaffWelcome.vue");
-    expect(src).toContain("PAGE_VISIBILITY.orders");
-    expect(src).toContain("PAGE_VISIBILITY.storeMenu");
-    expect(src).toContain("PAGE_VISIBILITY.kds");
-    expect(src).toContain("PAGE_ACCESS.reportSales");
+    // 快捷入口改为按路由名走守卫同一套判定（router/useCanVisit.ts → canAccessRoute），
+    // 与侧边菜单、路由守卫共享一个函数，账号级例外授予/收回自动生效，
+    // 因此这里锁定「用 useCanVisit 过滤 + 只写路由名」而不是旧的 PAGE_VISIBILITY 常量清单。
+    expect(src).toContain("useCanVisit");
+    expect(src).toContain("canVisit(s.name)");
+    for (const route of ["orders", "store-menu", "kds", "report-sales"]) {
+      expect(src, `快捷入口应引用路由名 ${route}`).toContain(`name: '${route}'`);
+    }
     expect(src).not.toContain("STORE_MANAGEMENT_ROLES");
   });
 

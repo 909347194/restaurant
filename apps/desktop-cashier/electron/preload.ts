@@ -70,6 +70,8 @@ const api: DesktopApi = {
     toggleMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.windowToggleMaximize) as Promise<void>,
     close: () => ipcRenderer.invoke(IPC_CHANNELS.windowClose) as Promise<void>,
     openKds: () => ipcRenderer.invoke(IPC_CHANNELS.windowOpenKds) as Promise<void>,
+    openManager: () => ipcRenderer.invoke(IPC_CHANNELS.windowOpenManager) as Promise<void>,
+    closeManager: () => ipcRenderer.invoke(IPC_CHANNELS.windowCloseManager) as Promise<void>,
   },
   audit: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.auditList) as Promise<LocalAuditEntry[]>,

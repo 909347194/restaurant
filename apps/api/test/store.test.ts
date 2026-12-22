@@ -18,8 +18,15 @@ interface LoggedIn {
   token: string;
   employeeNo: string;
 }
-async function login(employeeNo: string, password: string): Promise<LoggedIn> {
-  const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
+async function login(
+  employeeNo: string,
+  password: string,
+  client?: "web" | "desktop-cashier",
+): Promise<LoggedIn> {
+  // client=desktop-cashier 模拟收银台桌面端登录会话（门店菜品写接口的来源硬拦认这个标记）
+  const res = await request(app)
+    .post("/api/v1/auth/login")
+    .send({ employeeNo, password, ...(client ? { client } : {}) });
   if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
   return { token: res.body.data.accessToken as string, employeeNo };
 }
@@ -935,7 +942,8 @@ describe("门店菜品权限：改价是字段级门槛，沽清仍给前厅", (
       .set(auth(first.token))
       .send({ oldPassword: "Init@123456", newPassword: "Active@123456" });
     expect(changed.status).toBe(200);
-    return (await login(created.body.data.employeeNo, "Active@123456")).token;
+    // 收银台桌面端会话（POS 前厅沽清 / 店长工作台改价走桌面端凭证；web 登录令牌会被来源硬拦 403）
+    return (await login(created.body.data.employeeNo, "Active@123456", "desktop-cashier")).token;
   }
 
   beforeAll(async () => {

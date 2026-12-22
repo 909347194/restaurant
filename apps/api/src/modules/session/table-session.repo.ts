@@ -50,6 +50,16 @@ export const sessionRepo = {
       .orderBy(desc(tableSessions.openedAt));
   },
 
+  /** 按会话 ID 批量取会话 + 桌台展示字段（顾客聊天 overview 聚合 Redis 会话用，避免 N+1） */
+  async listWithTableByIds(ids: readonly string[]): Promise<SessionWithTable[]> {
+    if (ids.length === 0) return [];
+    return db
+      .select({ session: tableSessions, tableName: diningTables.name, zone: diningTables.zone })
+      .from(tableSessions)
+      .innerJoin(diningTables, eq(diningTables.id, tableSessions.tableId))
+      .where(inArray(tableSessions.id, [...ids]));
+  },
+
   /** 事务内锁桌台档案行：同桌并发开台串行化 */
   async lockTableInTx(tx: Tx, tableId: string): Promise<DiningTableRow | null> {
     const [row] = await tx
@@ -148,13 +158,16 @@ export const sessionRepo = {
     return rows.map((r) => r.id);
   },
 
-  async abandonByIdsInTx(tx: Tx, ids: string[], now: Date): Promise<number> {
-    if (ids.length === 0) return 0;
-    const rows = await tx
+  async abandonByIdsInTx(
+    tx: Tx,
+    ids: string[],
+    now: Date,
+  ): Promise<Array<{ id: string; storeId: string }>> {
+    if (ids.length === 0) return [];
+    return tx
       .update(tableSessions)
       .set({ status: "ABANDONED", closedAt: now, updatedAt: now })
       .where(and(inArray(tableSessions.id, ids), eq(tableSessions.status, "OPEN")))
-      .returning({ id: tableSessions.id });
-    return rows.length;
+      .returning({ id: tableSessions.id, storeId: tableSessions.storeId });
   },
 };

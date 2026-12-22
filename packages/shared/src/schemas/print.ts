@@ -14,6 +14,7 @@ import {
   PRINT_TASK_STATUS,
   PRINT_TRANSPORTS,
 } from "../constants/print.js";
+import { writeSourceSchema } from "./source.js";
 import { pageQuerySchema } from "./api.js";
 
 // ==================== 任务层 schema：云端权威 + 店外管理端 ====================
@@ -119,6 +120,8 @@ export const printTaskEventSchema = z.object({
   toStatus: printTaskStatusSchema,
   reason: z.string().nullable(),
   actor: z.string().nullable(),
+  /** 写操作来源端（desktop-workbench 人工确认/补打 / web 总部兜底 / system 自动流转） */
+  source: writeSourceSchema,
   createdAt: z.string(),
 });
 export type PrintTaskEvent = z.infer<typeof printTaskEventSchema>;

@@ -5,7 +5,7 @@
  * 前厅服务员进点单页（页内可「继续加菜（重新开台）」后加菜，加完由收银线重新收款结账）。
  * 占用态由会话派生（D2），不落库；每 15 秒轮询刷新。
  */
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
@@ -96,6 +96,15 @@ const zones = computed(() => {
 });
 
 const zoneFilter = ref<string>("全部");
+// 切换门店或桌台区域被改名/删除后，旧筛选值会筛出空表且无任何提示：自动回到「全部」
+watch(storeId, () => {
+  zoneFilter.value = "全部";
+});
+watch(zones, (list) => {
+  if (zoneFilter.value !== "全部" && !list.includes(zoneFilter.value)) {
+    zoneFilter.value = "全部";
+  }
+});
 const visibleZones = computed(() => {
   const filtered = zoneFilter.value === "全部" ? zones.value : [zoneFilter.value];
   return filtered
@@ -135,6 +144,10 @@ async function onScanDone(session: TableSession) {
 
 function onTableClick(card: TableCard) {
   if (!card.session) {
+    if (card.table.status === "DISABLED") {
+      toast.warning(`桌台「${card.table.name}」已停用，请先在管理后台启用后再开台`);
+      return;
+    }
     selectedTable.value = card.table;
     openDialog.value = true;
     return;

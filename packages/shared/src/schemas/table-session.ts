@@ -26,7 +26,12 @@ export type DiningTable = z.infer<typeof diningTableSchema>;
 export const createDiningTableSchema = z.object({
   name: z.string().trim().min(1, "桌台名称不能为空").max(32, "桌台名称最多 32 字"),
   zone: z.string().trim().max(32, "区域最多 32 字").optional(),
-  capacity: z.number().int("座位数须为整数").min(1, "座位数至少 1").max(99, "座位数超出上限").default(4),
+  capacity: z
+    .number()
+    .int("座位数须为整数")
+    .min(1, "座位数至少 1")
+    .max(99, "座位数超出上限")
+    .default(4),
   status: z.enum(DINING_TABLE_STATUSES).default("ENABLED"),
   sortOrder: z.number().int().min(0).max(9999).default(0),
 });
@@ -37,7 +42,12 @@ export const updateDiningTableSchema = z
   .object({
     name: z.string().trim().min(1, "桌台名称不能为空").max(32, "桌台名称最多 32 字").optional(),
     zone: z.string().trim().max(32, "区域最多 32 字").nullable().optional(),
-    capacity: z.number().int("座位数须为整数").min(1, "座位数至少 1").max(99, "座位数超出上限").optional(),
+    capacity: z
+      .number()
+      .int("座位数须为整数")
+      .min(1, "座位数至少 1")
+      .max(99, "座位数超出上限")
+      .optional(),
     status: z.enum(DINING_TABLE_STATUSES).optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
   })
@@ -132,6 +142,23 @@ export const qrOpenTableSessionResultSchema = z.object({
   created: z.boolean(),
 });
 export type QrOpenTableSessionResult = z.infer<typeof qrOpenTableSessionResultSchema>;
+
+/**
+ * 员工换票结果（App 点单 Tab「堂食点单」用）：
+ * App 拿 ticket 拼 `{consumerAppUrl}/entry?ticket=…` 交给 WebView，H5 兑换成游客凭证后直进菜单页。
+ * App 不解析 H5 路由、也不接触 guestToken，员工令牌永远不进 WebView。
+ */
+export const tableSessionEntryTicketSchema = z.object({
+  storeId: z.string(),
+  sessionId: z.string(),
+  tableName: z.string(),
+  /** 一次性换票凭证（typ=entry_ticket，120 秒） */
+  ticket: z.string(),
+  expiresAt: z.string(),
+  /** H5 站内相对路径：`/entry?ticket=…`（App 只做 base + path 拼接，不解析内容） */
+  entryPath: z.string(),
+});
+export type TableSessionEntryTicket = z.infer<typeof tableSessionEntryTicketSchema>;
 
 /** 桌码签发结果：scanPath 为站内相对路径；scanUrl 为可直接渲染二维码的绝对地址（web-consumer 基地址 + scanPath） */
 export const tableQrSchema = z.object({

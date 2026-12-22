@@ -49,11 +49,11 @@ function onOpenChange(value: boolean) {
         <slot />
         <div class="mt-6 flex justify-end gap-2">
           <AlertDialogCancel
-            class="h-9 rounded-md border px-4 text-sm disabled:opacity-50"
+            class="h-10 rounded-lg border px-4 text-sm disabled:opacity-50"
             :disabled="props.loading"
           >{{ props.cancelText }}</AlertDialogCancel>
           <AlertDialogAction
-            class="h-9 rounded-md px-4 text-sm text-primary-foreground disabled:opacity-50"
+            class="h-10 rounded-lg px-4 text-sm text-primary-foreground disabled:opacity-50"
             :class="props.danger ? 'bg-destructive' : 'bg-primary'"
             :disabled="props.loading"
             @click="emit('confirm')"

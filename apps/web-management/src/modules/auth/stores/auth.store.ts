@@ -13,6 +13,8 @@ import { refreshSession } from '@/api/http'
 import { queryClient } from '@/api/query-client'
 import { session } from '@/api/session'
 import { disconnectSocket } from '@/api/socket'
+import { resetStoreContext } from '@/modules/store/store-context'
+import { hasAnyPermission } from '@/router/access'
 import { authApi } from '../api/auth.api'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -53,15 +55,13 @@ export const useAuthStore = defineStore('auth', () => {
    * 路由 meta.permissions 用它判定，与后端 requirePermission 同源——
    * 配置改权限后，刷新菜单即与接口准入一致，杜绝"菜单看得见、接口 403"。
    */
-  function hasPermission(permission?: PermissionCode): boolean {
-    if (!permission) return true
-    const owned = user.value?.permissions ?? []
-    return owned.includes(permission)
+  function hasPermission(permission?: PermissionCode | readonly PermissionCode[]): boolean {
+    return hasAnyPermission(user.value?.permissions, permission)
   }
 
   /**
    * 退出登录：服务端吊销 refresh token（Cookie）→ 本地兜底清理全部「登录人私有」状态：
-   * 内存令牌、身份、KDS 实时连接、TanStack Query 缓存（含门店列表/菜品/订单等上一个账号的数据）。
+   * 内存令牌、身份、KDS 实时连接、TanStack Query 缓存（含门店列表/菜品/订单等上一个账号的数据）、全局门店上下文。
    * 服务端调用失败（如断网）也必须走完本地清理，不能把上一个账号的缓存留给下一个人。
    */
   async function logout(): Promise<void> {
@@ -70,6 +70,7 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       disconnectSocket()
       queryClient.clear()
+      resetStoreContext()
       session.clear()
       user.value = null
     }

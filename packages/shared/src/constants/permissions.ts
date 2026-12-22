@@ -28,25 +28,26 @@ export const PAGE_ACCESS = {
   reportSales: Object.freeze(
     [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
-  /** 售后调整：资金敏感操作，财务 + 超管；门店管理层只在订单详情只读查看本店记录 */
-  orderAdjustments: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 售后调整：资金敏感操作，2026-12-21 收口为仅超管（财务只读、回归账务核对，不再走管理端售后通道）；
+   *  门店现场售后走收银台通道（pos:cashier:write + pos:refund:write / pos:void:write），不在此矩阵内 */
+  orderAdjustments: Object.freeze([ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 资金日报：财务 + 超管 + 门店管理层，数据范围仍由 store.scope 控制 */
   fundsDaily: Object.freeze(
     [ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /** 成本分析：店外管理端只读，财务/超管可见（与 PAGE_VISIBILITY.reportCost 一一对应） */
   reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
-  /** 采购入库写（建单/审核）：资金与库存写入口，超管 + 店长；数据范围仍由 store.scope 控制 */
+  /** 采购入库写（建单/审核）：库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）；财务不写；数据范围仍由 store.scope 控制 */
   stockPurchases: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /** 采购入库读（列表/详情）：在写角色基础上放开财务，供成本审计追溯来源；数据范围由 store.scope 控制 */
   stockPurchasesRead: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.FINANCE] as readonly RoleCode[],
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES, ROLE_CODES.FINANCE] as readonly RoleCode[],
   ),
-  /** 库存盘点调整：库存写入口，超管 + 店长（财务只读，不参与盘账调整） */
+  /** 库存盘点调整：库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）；财务只读，不参与盘账调整 */
   stockAdjust: Object.freeze(
-    [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER] as readonly RoleCode[],
+    [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
   /** 打印管理（设备配置 + 任务查询/异常确认/补打审批）：店外管理端，超管 + 店长；数据范围由 store.scope 控制 */
   printManagement: Object.freeze(
@@ -95,7 +96,8 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   reportCost: "/api/v1/reports/cost",
   stockPurchases: "/api/v1/stock/purchases",
   stockPurchasesRead: "/api/v1/stock/purchases",
-  stockAdjust: "/api/v1/stock/inventories/adjust",
+  /** 库存盘点（盘点单）：桌面端录入 + 管理端核对，同用本码；数据范围由 store.scope 控制 */
+  stockAdjust: "/api/v1/stock/inventory-counts",
   printManagement: "/api/v1/print/tasks",
   diningTables: "/api/v1/store/stores/:storeId/tables",
   storeMenuWrite: "/api/v1/store/stores/:storeId/goods",
@@ -114,6 +116,10 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
  *
  * 单独成表不是为了多一份清单，而是为了让「谁能看到哪个页面」只有一处可改：
  * routes.ts 的 meta.roles 与工作台快捷入口都引用这里，不再各写一份角色数组。
+ *
+ * 注意：考勤查询（管理端只读）不在本矩阵——它按「权限码 PERMISSIONS.ATTENDANCE_READ ∧ 总部职能域（roleDomain: HQ）」准入：
+ * 考勤由门店管理，管理端按职能负责，当前总部尚无负责考勤的职能角色（未来「总部-人事」）；该职能落地并被授予
+ * attendance:read 后管理端页面自动出现。门店管理层虽持 attendance:read，但属门店职能域，不进管理端考勤查询页。
  */
 export const PAGE_VISIBILITY = {
   /** 组织与门店：总部配置，仅超管 */
@@ -157,6 +163,23 @@ export const PAGE_VISIBILITY = {
 } as const;
 
 export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;
+
+/**
+ * web 管理端「门店菜品」页的写入门槛（入口收口，不改权限码）。
+ *
+ * 门店经营层（售价、上下架、沽清、规格、可售时段、套餐、做法差异）的唯一写入口是 desktop
+ * 店长工作台（店长，本店高频）；web 的「门店菜品」页只留总部菜品管理员（超管）写，
+ * 门店管理层在 web 仍可看本店菜单但只读。
+ *
+ * 注意：权限码（menu:store:write / menu:price:write）默认仍授予门店管理层——desktop 店长
+ * 工作台走同一套接口，不能收窄后端门槛。这里是前端入口收口；后端已同步补来源硬拦：
+ * 桌面端登录会话（client=desktop-cashier）签发的 access token 带 src="desktop-workbench"，
+ * 门店菜品写接口要求 权限码 ∧（SUPER_ADMIN ∨ src=desktop-workbench），web 令牌一律 403
+ * （API：requireStoreMenuWrite / assertStoreMenuWriteSource，见基线文档 §1 规则 4）。
+ */
+export const WEB_STORE_MENU_WRITE_ROLES = Object.freeze([
+  ROLE_CODES.SUPER_ADMIN,
+] as readonly RoleCode[]);
 
 /**
  * 收银台（desktop）操作权限矩阵（D6：不新增角色，按门店职能线划分）。

@@ -2,7 +2,7 @@
  * store 数据访问：组织单元树（邻接表 + 闭包表）、门店、菜品库、门店菜品。
  * 闭包表维护：新增节点把「所有祖先 + 自己」 Cross Join 写闭包；删除节点先删子树闭包。
  */
-import { and, asc, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type {
   AvailableGoodsQuery,
   ListGoodsQuery,
@@ -49,7 +49,11 @@ export const orgUnitRepo = {
   },
 
   async findByType(type: string): Promise<OrgUnitRow[]> {
-    return db.select().from(orgUnits).where(eq(orgUnits.type, type)).orderBy(asc(orgUnits.sortOrder));
+    return db
+      .select()
+      .from(orgUnits)
+      .where(eq(orgUnits.type, type))
+      .orderBy(asc(orgUnits.sortOrder));
   },
 
   async list(): Promise<OrgUnitRow[]> {
@@ -62,10 +66,7 @@ export const orgUnitRepo = {
     return row;
   },
 
-  async updateById(
-    id: string,
-    patch: Partial<NewOrgUnitRow>,
-  ): Promise<OrgUnitRow | null> {
+  async updateById(id: string, patch: Partial<NewOrgUnitRow>): Promise<OrgUnitRow | null> {
     const [row] = await db
       .update(orgUnits)
       .set({ ...patch, updatedAt: new Date() })
@@ -152,6 +153,44 @@ export const storeRepo = {
     return db.select().from(stores).orderBy(asc(stores.createdAt));
   },
 
+  /** 是否有「在营且配置了坐标」的门店：没有时考勤无法做距离校验（如实告知，不假装通过） */
+  async hasActiveWithLocation(): Promise<boolean> {
+    const rows = await db
+      .select({ id: stores.id })
+      .from(stores)
+      .where(and(eq(stores.status, "ACTIVE"), isNotNull(stores.location)))
+      .limit(1);
+    return rows.length > 0;
+  },
+
+  /**
+   * 距离给定坐标最近的在营门店（可选半径内）。
+   *
+   * PostGIS 口径：location 是 SRID 4326 的 geometry，转 geography 后
+   * ST_Distance / ST_DWithin 的距离直接是「米」，不用自己算 haversine；
+   * ST_DWithin 走 GIST 索引（idx_stores_location），门店多也不会退化成全表扫描。
+   * 注意 ST_MakePoint 的第一个参数是经度（x），第二个是纬度（y）。
+   */
+  async findNearestStore(
+    point: { latitude: number; longitude: number },
+    maxDistanceM?: number,
+  ): Promise<{ id: string; name: string; distanceMeters: number } | null> {
+    const pointSql = sql`ST_SetSRID(ST_MakePoint(${point.longitude}::double precision, ${point.latitude}::double precision), 4326)::geography`;
+    const distance = sql<number>`ST_Distance(${stores.location}::geography, ${pointSql})`;
+    const conditions = [eq(stores.status, "ACTIVE"), isNotNull(stores.location)];
+    if (maxDistanceM !== undefined) {
+      conditions.push(sql`ST_DWithin(${stores.location}::geography, ${pointSql}, ${maxDistanceM})`);
+    }
+    const rows = await db
+      .select({ id: stores.id, name: stores.name, distance: distance })
+      .from(stores)
+      .where(and(...conditions))
+      .orderBy(distance)
+      .limit(1);
+    const row = rows[0];
+    return row ? { id: row.id, name: row.name, distanceMeters: Number(row.distance) } : null;
+  },
+
   async listByIds(ids: string[]): Promise<StoreRow[]> {
     if (ids.length === 0) return [];
     return db.select().from(stores).where(inArray(stores.id, ids)).orderBy(asc(stores.createdAt));
@@ -188,7 +227,10 @@ export const categoryRepo = {
 
   /** 全量分类（前端自行构树） */
   async list(): Promise<CategoryRow[]> {
-    return db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.createdAt));
+    return db
+      .select()
+      .from(categories)
+      .orderBy(asc(categories.sortOrder), asc(categories.createdAt));
   },
 
   async insert(values: NewCategoryRow): Promise<CategoryRow> {
@@ -214,7 +256,10 @@ export const categoryRepo = {
 
   /** 是否有子分类 */
   async countChildren(id: string): Promise<number> {
-    const rows = await db.select({ id: categories.id }).from(categories).where(eq(categories.parentId, id));
+    const rows = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.parentId, id));
     return rows.length;
   },
 
@@ -341,10 +386,7 @@ export const goodsScopeRepo = {
         .from(storeGoods)
         .innerJoin(stores, eq(stores.id, storeGoods.storeId))
         .where(
-          and(
-            eq(storeGoods.goodsId, goodsId),
-            inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"]),
-          ),
+          and(eq(storeGoods.goodsId, goodsId), inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"])),
         );
       const losingStoreIds: string[] = [];
       for (const row of activeRows) {
@@ -406,10 +448,7 @@ export const storeGoodsRepo = {
       .update(storeGoods)
       .set({ status: "OFF_SALE", updatedAt: new Date() })
       .where(
-        and(
-          eq(storeGoods.goodsId, goodsId),
-          inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"]),
-        ),
+        and(eq(storeGoods.goodsId, goodsId), inArray(storeGoods.status, ["ON_SALE", "SOLD_OUT"])),
       );
   },
 

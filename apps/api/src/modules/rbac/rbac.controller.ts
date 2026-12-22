@@ -5,14 +5,18 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { success } from "../../core/response/index.js";
 import {
   rbacConfigSchema,
+  rolePermissionsQuerySchema,
+  rolePermissionsResultSchema,
   scopePreviewQuerySchema,
   setRoleInheritsSchema,
   setRolePermissionsSchema,
 } from "./rbac.schema.js";
 import {
   getRbacConfig,
+  listPermissionExceptions,
   previewScope,
   resetRbacConfig,
+  rolePermissionsForRoles,
   setRoleInherits,
   setRolePermissions,
 } from "./rbac.service.js";
@@ -54,4 +58,16 @@ export async function resetRbacConfigHandler(_req: Request, res: Response): Prom
 export async function previewScopeHandler(req: Request, res: Response): Promise<void> {
   const query = scopePreviewQuerySchema.parse(req.query);
   success(res, await previewScope(query));
+}
+
+/** 角色基线并集：建号时按所选角色实时预览「仅按角色能做什么」（不落库、不含账号例外） */
+export async function rolePermissionsHandler(req: Request, res: Response): Promise<void> {
+  const { roles } = rolePermissionsQuerySchema.parse(req.body);
+  const permissions = await rolePermissionsForRoles(roles);
+  success(res, rolePermissionsResultSchema.parse({ roles, permissions }));
+}
+
+/** 账号级权限例外总览：哪些账号偏离了角色基线、偏离在哪些码上 */
+export async function listPermissionExceptionsHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await listPermissionExceptions());
 }

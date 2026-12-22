@@ -1,22 +1,25 @@
 /**
  * auth 业务逻辑：登录、刷新（轮换）、登出、当前身份。
  * 令牌模型：
- * - access token：JWT HS256，短期（15 分钟），只装身份（sub + tokenVersion）；
+ * - access token：JWT HS256，短期（15 分钟），只装身份（sub + tokenVersion），
+ *   桌面端登录会话家族（refresh_tokens.client=desktop-cashier）额外带来源标记 src=desktop-workbench；
  * - refresh token：高熵随机串，仅 HttpOnly Cookie 传递，库中只存 sha256 哈希；
  * - 刷新即轮换：旧 refresh token 立即吊销并下发新 Cookie；
  * - 员工停用/注销/重置密码后 token_version 递增，旧 access/refresh 全部失效。
  */
 import {
   ERROR_CODES,
+  LOGIN_CLIENT,
   type AuthUser,
   type ChangePasswordInput,
+  type LoginClient,
   type LoginInput,
   type LoginResult,
 } from "@restaurant/shared";
 import { randomUUID } from "node:crypto";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { REFRESH_TOKEN_TTL_MS } from "../../core/auth/refresh-token.cookie.js";
-import { signAccessToken } from "../../core/auth/jwt.js";
+import { ACCESS_TOKEN_SOURCE, signAccessToken, type AccessTokenSource } from "../../core/auth/jwt.js";
 import { verifyPassword } from "../../core/auth/password.js";
 import { generateRefreshToken, hashRefreshToken } from "../../core/auth/refresh-token.js";
 import {
@@ -37,6 +40,20 @@ function invalidRefresh(): BusinessError {
   return new BusinessError(ERROR_CODES.REFRESH_TOKEN_INVALID, "登录已失效，请重新登录", 401);
 }
 
+/** 登录客户端归一：只认已登记的来源客户端，其余一律按 web（无来源标记） */
+function normalizeLoginClient(raw: string | undefined): LoginClient {
+  if (raw === LOGIN_CLIENT.DESKTOP_CASHIER) return LOGIN_CLIENT.DESKTOP_CASHIER;
+  if (raw === LOGIN_CLIENT.MOBILE_APP) return LOGIN_CLIENT.MOBILE_APP;
+  return LOGIN_CLIENT.WEB;
+}
+
+/** 会话家族来源 → access token 来源声明：web 家族不带 src（返回 undefined） */
+function accessTokenSourceOf(client: LoginClient): AccessTokenSource | undefined {
+  if (client === LOGIN_CLIENT.DESKTOP_CASHIER) return ACCESS_TOKEN_SOURCE.DESKTOP_WORKBENCH;
+  if (client === LOGIN_CLIENT.MOBILE_APP) return ACCESS_TOKEN_SOURCE.MOBILE_APP;
+  return undefined;
+}
+
 /**
  * 签发一对令牌：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie。
  * familyId 用于重放检测——同一会话家族的 token 由登录签发、刷新时沿用。
@@ -45,11 +62,16 @@ async function issueSession(
   employeeId: string,
   tokenVersion: number,
   familyId: string = randomUUID(),
+  client: LoginClient = LOGIN_CLIENT.WEB,
 ): Promise<{
   accessToken: string;
   refreshToken: string;
 }> {
-  const accessToken = signAccessToken(employeeId, tokenVersion);
+  // 来源标记只由服务端按会话家族来源写入：桌面端家族（desktop-cashier）带 desktop-workbench，
+  // 员工 App 家族（mobile-app）带 mobile-app；web 家族不写 src（载荷保持原样）；
+  // 刷新沿用家族来源，不能在中途被客户端改写。
+  const source = accessTokenSourceOf(client);
+  const accessToken = signAccessToken(employeeId, tokenVersion, source ? { source } : undefined);
   const refreshToken = generateRefreshToken();
   await authRepo.insertToken({
     employeeId,
@@ -57,6 +79,7 @@ async function issueSession(
     tokenHash: hashRefreshToken(refreshToken),
     tokenVersion,
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+    client,
   });
   return { accessToken, refreshToken };
 }
@@ -81,11 +104,14 @@ export async function login(input: LoginInput): Promise<IssuedSession> {
   const authState = await getAuthState(account.id);
   if (!authState) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "账号状态异常", 401);
 
-  const tokens = await issueSession(account.id, authState.tokenVersion);
+  const client: LoginClient = normalizeLoginClient(input.client);
+  const tokens = await issueSession(account.id, authState.tokenVersion, undefined, client);
   // 下发有效权限集供前端渲染菜单/守卫；后端鉴权仍以 ctx.permissions 为准（此字段仅展示用）
   const user = {
     ...authState.authUser,
-    permissions: [...(await loadPermissions(authState.authUser.roles))],
+    permissions: [
+      ...(await loadPermissions(authState.authUser.roles, authState.permissionOverrides)),
+    ],
   };
   const result: LoginResult = { accessToken: tokens.accessToken, user };
   return { ...result, refreshToken: tokens.refreshToken };
@@ -114,9 +140,10 @@ export async function refresh(rawRefreshToken: string | null): Promise<{
     throw invalidRefresh();
   }
 
-  // 正常轮换：旧 token 失效，新 token 沿用同一家族
+  // 正常轮换：旧 token 失效，新 token 沿用同一家族（含家族来源 client）
   await authRepo.revokeById(row.id);
-  return issueSession(row.employeeId, authState.tokenVersion, row.familyId);
+  const client: LoginClient = normalizeLoginClient(row.client);
+  return issueSession(row.employeeId, authState.tokenVersion, row.familyId, client);
 }
 
 /** 登出：吊销当前 refresh token（无 Cookie 也视为成功，幂等） */
@@ -132,7 +159,7 @@ export async function me(employeeId: string): Promise<AuthUser> {
   if (!state) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "登录已失效，请重新登录", 401);
   return {
     ...state.authUser,
-    permissions: [...(await loadPermissions(state.authUser.roles))],
+    permissions: [...(await loadPermissions(state.authUser.roles, state.permissionOverrides))],
   };
 }
 
@@ -143,4 +170,3 @@ export async function changePassword(
 ): Promise<void> {
   await changeOwnPassword(employeeId, input);
 }
-

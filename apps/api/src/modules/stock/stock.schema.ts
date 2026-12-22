@@ -1,7 +1,16 @@
 /** stock 模块 Zod 出入参：全部来自 @restaurant/shared（前后端同一份规则）。 */
 export {
-  adjustInventorySchema,
-  type AdjustInventoryInput,
+  createInventoryCountSchema,
+  inventoryCountItemSchema,
+  inventoryCountSchema,
+  listInventoryCountsQuerySchema,
+  reviewInventoryCountSchema,
+  type CreateInventoryCountInput,
+  type InventoryCountItemInput,
+  type InventoryCountItem,
+  type InventoryCount,
+  type ListInventoryCountsQuery,
+  type ReviewInventoryCountInput,
   createPurchaseItemSchema,
   createPurchaseSchema,
   purchaseItemSchema,

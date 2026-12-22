@@ -73,6 +73,14 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: "后厨大屏", requiresAuth: false },
   },
   {
+    // 店长工作台：独立窗口，不进 PosLayout；身份由 auth:bootstrap 短期凭证注入，
+    // 门店/角色/权限门禁在渲染层自检 + 后端 dish service 数据范围强校验，双重保障
+    path: "/manager-workbench",
+    name: "manager-workbench",
+    component: () => import("@/modules/store/views/ManagerWorkbenchView.vue"),
+    meta: { title: "店长工作台", requiresAuth: false },
+  },
+  {
     path: "/",
     component: () => import("@/layouts/PosLayout.vue"),
     meta: { requiresAuth: true },

@@ -10,6 +10,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { ERROR_CODES, type PermissionCode } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
+import { assertStoreMenuWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { loadPermissions } from "../rbac/rbac.service.js";
@@ -46,8 +47,10 @@ export async function authenticate(
   ctx.scopeStoreIds = state.authUser.scopeStoreIds ?? undefined;
   ctx.roles = state.authUser.roles;
   ctx.mustChangePassword = state.authUser.mustChangePassword;
-  // 功能权限：按当前角色取有效权限集（配置时算好、缓存命中，O(1) Set 命中）
-  ctx.permissions = await loadPermissions(state.authUser.roles);
+  // 来源标记（仅桌面端会话家族签发的令牌带 src；web 令牌为 undefined）
+  ctx.tokenSource = claims.src;
+  // 功能权限：角色有效集（缓存）+ 账号级例外（随员工行现算）→ O(1) Set 命中
+  ctx.permissions = await loadPermissions(state.authUser.roles, state.permissionOverrides);
   next();
 }
 
@@ -56,17 +59,9 @@ export async function authenticate(
  * 业务接口一律 403，杜绝绕过前端守卫直接打 API。
  * 用法：挂在业务路由 authenticate 之后；auth 路由不挂（否则改密自身被拦成死锁）。
  */
-export function requirePasswordChanged(
-  _req: Request,
-  _res: Response,
-  next: NextFunction,
-): void {
+export function requirePasswordChanged(_req: Request, _res: Response, next: NextFunction): void {
   if (getContext().mustChangePassword) {
-    throw new BusinessError(
-      ERROR_CODES.PASSWORD_CHANGE_REQUIRED,
-      "请先修改初始密码后再操作",
-      403,
-    );
+    throw new BusinessError(ERROR_CODES.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再操作", 403);
   }
   next();
 }
@@ -85,3 +80,18 @@ export function requirePermission(...permissions: PermissionCode[]) {
   };
 }
 
+/**
+ * 门店菜品写入口硬拦（requirePermission 的来源变体）：
+ * 权限码任一命中 ∧（超管角色 ∨ 桌面端设备凭证 src=desktop-workbench）。
+ * 用于门店菜品上架 / 门店经营档案写；改价/上下架/沽清在 store.service 内按字段做同样的来源断言。
+ */
+export function requireStoreMenuWrite(...permissions: PermissionCode[]) {
+  return (_req: Request, _res: Response, next: NextFunction): void => {
+    const owned = getContext().permissions;
+    if (!owned || !permissions.some((p) => owned.has(p))) {
+      throw new BusinessError(ERROR_CODES.FORBIDDEN, "无权限执行此操作", 403);
+    }
+    assertStoreMenuWriteSource();
+    next();
+  };
+}
