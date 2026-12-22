@@ -82,7 +82,8 @@ describe("AuthSession", () => {
     expect(afterClear.isAuthenticated()).toBe(false);
   });
 
-  it("会话文件权限收紧为 0600", () => {
+  // Windows 没有 POSIX 权限位（chmod 0o600 实际不改变读回的 mode），仅在类 Unix 平台断言
+  it.skipIf(process.platform === "win32")("会话文件权限收紧为 0600", () => {
     const { session } = make(async () => new Response(null, { status: 404 }));
     session.captureFromResponseHeaders({ "set-cookie": ["rm_refresh_token=token-1; Path=/; HttpOnly"] });
     expect(statSync(filePath).mode & 0o777).toBe(0o600);
