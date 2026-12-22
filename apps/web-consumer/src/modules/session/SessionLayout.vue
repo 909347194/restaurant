@@ -18,9 +18,12 @@ import { socketAdapter } from '@/shared/adapters/socket'
 import { applyTheme } from '@/shared/theme'
 import { toast } from '@/shared/ui/toast'
 import { useGuestStore } from '@/stores/guest'
+import { useGuestChatStore } from '@/stores/guest-chat'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
+import SessionServiceButton from './SessionServiceButton.vue'
 import { useConsumerQueries } from './useSession'
+import { useServiceCall } from './use-service-call'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,6 +33,14 @@ const guest = useGuestStore()
 const staffMode = computed(() => guest.staff)
 const sessionId = computed(() => String(route.params.sessionId ?? ''))
 const { token, sessionQuery, session } = useConsumerQueries(sessionId)
+const chatStore = useGuestChatStore()
+/** 聊天页自带头部与输入栏，桌会话的状态提示条只在点单相关页面展示 */
+const isChat = computed(() => route.name === 'chat')
+/** 服务入口：仅顾客、且本桌还在进行/已结账待清台时可呼（代客点单与已结束会话隐藏） */
+const serviceVisible = computed(() => {
+  const status = session.value?.status
+  return !staffMode.value && (status === 'OPEN' || status === 'SETTLED')
+})
 
 const realtimeStatus = ref<'connected' | 'disconnected' | 'reconnecting'>('disconnected')
 let connection: RealtimeConnection | null = null
@@ -53,8 +64,12 @@ async function measureHeader(): Promise<void> {
     headerObserver.observe(el)
   }
 }
-const callingStaff = ref(false)
-let callStaffInFlight = false
+const {
+  calling: callingStaff,
+  canCall: canCallStaff,
+  remaining: callStaffRemaining,
+  call: callStaff,
+} = useServiceCall(sessionId.value, () => guest.token ?? null)
 
 const partyEditOpen = ref(false)
 const partySizeDraft = ref(2)
@@ -73,22 +88,6 @@ const partyCustomInvalid = computed(() => {
   if (!useCustomParty.value || !partyCustom.value.trim()) return false
   return effectivePartyDraft.value === null
 })
-
-async function callStaff(): Promise<void> {
-  if (callStaffInFlight || !token.value || !sessionId.value) return
-  callStaffInFlight = true
-  callingStaff.value = true
-  try {
-    const result = await consumerApi.callStaff(token.value, {})
-    toast(result.deduped ? '已提醒过服务员，请稍候' : '已通知服务员，请稍候', 'success')
-    track('call_staff', { deduped: result.deduped }, token.value)
-  } catch (err) {
-    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
-  } finally {
-    callStaffInFlight = false
-    callingStaff.value = false
-  }
-}
 
 function openPartyEdit(): void {
   if (!session.value || session.value.status !== 'OPEN') return
@@ -123,6 +122,9 @@ function startRealtime(): void {
   connection = null
   realtimeStatus.value = 'disconnected'
   if (!token.value || !sessionId.value) return
+  // 聊天控制器随桌会话启动：进聊天页前就拉好状态，服务入口角标也能实时更新
+  const chat = chatStore.ensure(sessionId.value, () => guest.token ?? null)
+  void chat.start()
   connection = connectConsumerRealtime(socketAdapter, token.value, {
     onInvalidate(scopes: ConsumerRealtimeScope[], event: string, payload: unknown) {
       for (const scope of scopes) {
@@ -139,18 +141,31 @@ function startRealtime(): void {
     },
     onStatus(status) {
       realtimeStatus.value = status
-      // 首次连接与断线重连都全量失效：覆盖首次连接前/断线期间漏掉的事件
+      // 首次连接与断线重连只失效点单相关白名单：
+      // 不能用 consumerQueryKeys.all —— 会把已关闭会话的聊天消息重新拉一遍（409 错误态闪烁）
       if (status === 'connected') {
-        void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId.value) })
+        void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId.value) })
+        void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId.value) })
+        void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId.value) })
+        void chat.refreshState()
       }
+    },
+    onChatMessage(payload) {
+      if (payload.sessionId === sessionId.value) chat.onSocketMessage(payload)
+    },
+    onChatClosed(payload) {
+      if (payload.sessionId === sessionId.value) chat.onSocketClosed(payload)
     },
   })
 }
 
 function onVisibilityChange(): void {
-  if (document.visibilityState === 'visible') {
-    void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId.value) })
-  }
+  if (document.visibilityState !== 'visible') return
+  // 回前台同样走白名单，并让聊天补拉一次最新页（重连/切后台期间漏掉的员工回复）
+  void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.session(sessionId.value) })
+  void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.menu(sessionId.value) })
+  void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId.value) })
+  void chatStore.getController(sessionId.value)?.refreshState()
 }
 
 watch(
@@ -175,6 +190,8 @@ onBeforeUnmount(() => {
   headerObserver?.disconnect()
   headerObserver = null
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  // 离开桌会话即释放聊天控制器（含已解码图片的 objectURL）
+  chatStore.dispose(sessionId.value)
   applyTheme('CLASSIC')
 })
 
@@ -336,19 +353,21 @@ function goInfo(): void {
             {{ session.orders.length }}
           </span>
         </button>
-        <button
-          v-if="!staffMode"
-          class="press icon-btn h-8 w-8 disabled:opacity-50"
-          aria-label="呼叫服务员"
-          :disabled="callingStaff"
-          @click="callStaff"
-        >
-          <AppIcon name="phone" :size="14" />
-        </button>
+        <SessionServiceButton
+          :session-id="sessionId"
+          :store-name="session.store.name"
+          :table-name="session.tableName"
+          :party-size="session.partySize"
+          :visible="serviceVisible"
+          pill
+        />
       </header>
 
       <!-- 状态与付款提示放在吸顶栏外，随内容滚动，不长期占用首屏高度 -->
-      <div v-if="statusNotice || payNotice" class="session-notices space-y-2 px-4 pt-2.5">
+      <div
+        v-if="!isChat && (statusNotice || payNotice)"
+        class="session-notices space-y-2 px-4 pt-2.5"
+      >
         <div v-if="statusNotice" class="notice notice-warn">
           <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">{{ statusNotice }}</span>
@@ -370,10 +389,10 @@ function goInfo(): void {
           <button
             v-else
             class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px] disabled:opacity-50"
-            :disabled="callingStaff"
+            :disabled="!canCallStaff"
             @click="callStaff"
           >
-            {{ callingStaff ? '呼叫中…' : '呼叫服务员' }}
+            {{ callStaffRemaining > 0 ? `${callStaffRemaining}s 后可再呼叫` : callingStaff ? '呼叫中…' : '呼叫服务员' }}
           </button>
         </div>
         <div v-if="payNotice" class="notice notice-warn">

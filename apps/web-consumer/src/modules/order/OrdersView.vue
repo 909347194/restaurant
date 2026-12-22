@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
-  consumerErrorMessage,
   consumerQueryKeys,
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
@@ -15,9 +14,8 @@ import {
 } from '@restaurant/consumer-core'
 import { ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
 import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaurant/shared'
-import { consumerApi, track } from '@/shared/api'
-import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import SessionServiceButton from '@/modules/session/SessionServiceButton.vue'
 import { useGuestStore } from '@/stores/guest'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
@@ -28,7 +26,11 @@ const guest = useGuestStore()
 /** 代客点单（App 选桌换票进入）：不显示「呼叫服务员」，结账文案改成门店口径 */
 const staffMode = computed(() => guest.staff)
 const sessionId = String(route.params.sessionId ?? '')
-const { token, session, sessionQuery } = useConsumerQueries(sessionId)
+const { session, sessionQuery } = useConsumerQueries(sessionId)
+const serviceVisible = computed(() => {
+  const status = session.value?.status
+  return !staffMode.value && (status === 'OPEN' || status === 'SETTLED')
+})
 
 const orders = computed<ConsumerOrder[]>(() => session.value?.orders ?? [])
 const statusCounts = computed(() => countConsumerOrderStatuses(orders.value))
@@ -40,8 +42,6 @@ const payNotice = computed(() =>
 
 const isSubmitted = computed(() => route.query.submitted === '1')
 const refreshing = ref(false)
-const callingStaff = ref(false)
-let callStaffInFlight = false
 
 const statusStyle: Record<string, string> = {
   CREATED: 'status-created',
@@ -71,22 +71,6 @@ function goMenu(): void {
 
 function goInfo(): void {
   void router.push(`/s/${sessionId}/info`)
-}
-
-async function callStaff(): Promise<void> {
-  if (callStaffInFlight || !token.value || !sessionId) return
-  callStaffInFlight = true
-  callingStaff.value = true
-  try {
-    const result = await consumerApi.callStaff(token.value, {})
-    toast(result.deduped ? '已提醒过服务员，请稍候' : '已通知服务员，请稍候', 'success')
-    track('call_staff', { deduped: result.deduped }, token.value)
-  } catch (err) {
-    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
-  } finally {
-    callStaffInFlight = false
-    callingStaff.value = false
-  }
 }
 
 async function refresh(): Promise<void> {
@@ -122,7 +106,14 @@ onMounted(() => {
           <h1 class="type-serif mt-1 text-[18px] leading-none">本桌订单</h1>
         </div>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-1">
+        <SessionServiceButton
+          :session-id="sessionId"
+          :store-name="session?.store.name"
+          :table-name="session?.tableName"
+          :party-size="session?.partySize"
+          :visible="serviceVisible"
+        />
         <button
           class="press hit-area icon-btn h-9 w-9"
           aria-label="刷新订单"
@@ -321,16 +312,8 @@ onMounted(() => {
       v-if="session"
       class="bottom-bar consumer-bottom-bar"
     >
-      <div :class="staffMode ? 'grid grid-cols-1' : 'grid grid-cols-[auto_1fr] gap-2.5'">
-        <button
-          v-if="!staffMode"
-          class="press btn-secondary h-[50px] min-h-[50px] px-4 text-[13px] font-semibold text-[var(--c-primary)] disabled:opacity-50"
-          :disabled="callingStaff"
-          @click="callStaff"
-        >
-          <AppIcon name="phone" :size="15" />
-          {{ callingStaff ? '呼叫中…' : '呼叫服务员' }}
-        </button>
+      <!-- 呼叫服务员统一收到顶栏「服务」入口，底栏只保留主操作，不再重复占用宽度 -->
+      <div class="grid grid-cols-1">
         <button
           v-if="session.status === 'OPEN' && session.settings.acceptingOrders"
           class="press btn-primary"

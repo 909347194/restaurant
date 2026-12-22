@@ -9,6 +9,9 @@ const CONSUMER_EVENTS = [
   SOCKET_EVENTS.CONSUMER_ORDER_UPDATED,
   SOCKET_EVENTS.CONSUMER_MENU_CHANGED,
   SOCKET_EVENTS.CONSUMER_STORE_UPDATED,
+  // 顾客桌台聊天：新消息 / 会话关闭（白名单缺了会被静默丢弃）
+  SOCKET_EVENTS.CONSUMER_CHAT_MESSAGE,
+  SOCKET_EVENTS.CONSUMER_CHAT_CLOSED,
 ] as const
 
 /** Socket.IO 适配器：游客令牌走 handshake.auth.token，与服务端 verifyGuestToken 对齐 */

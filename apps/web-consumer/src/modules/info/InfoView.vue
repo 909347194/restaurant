@@ -7,6 +7,7 @@ import { useGuestStore } from '@/stores/guest'
 import { applyTheme } from '@/shared/theme'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import { useConsumerQueries } from '@/modules/session/useSession'
+import SessionServiceButton from '@/modules/session/SessionServiceButton.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,6 +16,10 @@ const sessionId = String(route.params.sessionId ?? '')
 const { session } = useConsumerQueries(sessionId)
 /** 代客点单（App 选桌换票进入）：App WebView 里没有相机可扫码，不显示「重新扫码」 */
 const staffMode = computed(() => guest.staff)
+const serviceVisible = computed(() => {
+  const status = session.value?.status
+  return !staffMode.value && (status === 'OPEN' || status === 'SETTLED')
+})
 
 const openedAtText = computed(() => {
   const iso = session.value?.openedAt
@@ -37,14 +42,23 @@ function rescan(): void {
 
 <template>
   <div class="min-h-[100dvh] pb-10">
-    <header class="glass-header session-subheader sticky top-0 z-20 flex items-center gap-3 px-4 py-3 safe-top">
-      <button class="press hit-area icon-btn h-9 w-9" aria-label="返回" @click="backToMenu(router, sessionId)">
-        <AppIcon name="arrow-left" :size="17" />
-      </button>
-      <div>
-        <p class="eyebrow">Information</p>
-        <h1 class="type-serif mt-1 text-[17px] leading-none">门店信息</h1>
+    <header class="glass-header session-subheader sticky top-0 z-20 flex items-center justify-between gap-3 px-4 py-3 safe-top">
+      <div class="flex items-center gap-3">
+        <button class="press hit-area icon-btn h-9 w-9" aria-label="返回" @click="backToMenu(router, sessionId)">
+          <AppIcon name="arrow-left" :size="17" />
+        </button>
+        <div>
+          <p class="eyebrow">Information</p>
+          <h1 class="type-serif mt-1 text-[17px] leading-none">门店信息</h1>
+        </div>
       </div>
+      <SessionServiceButton
+        :session-id="sessionId"
+        :store-name="session?.store.name"
+        :table-name="session?.tableName"
+        :party-size="session?.partySize"
+        :visible="serviceVisible"
+      />
     </header>
 
     <div v-if="!session" class="page-frame pt-4">

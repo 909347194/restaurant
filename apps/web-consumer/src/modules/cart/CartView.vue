@@ -21,13 +21,20 @@ import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import Stepper from '@/shared/ui/QuantityStepper.vue'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
+import { useGuestStore } from '@/stores/guest'
 import { useConsumerQueries } from '@/modules/session/useSession'
+import SessionServiceButton from '@/modules/session/SessionServiceButton.vue'
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const sessionId = String(route.params.sessionId ?? '')
 const { token, session, cartQuery, orderable, sessionQuery } = useConsumerQueries(sessionId)
+const guest = useGuestStore()
+const serviceVisible = computed(() => {
+  const status = session.value?.status
+  return !guest.staff && (status === 'OPEN' || status === 'SETTLED')
+})
 
 const orderRemark = ref('')
 const busyItemIds = ref<Set<string>>(new Set())
@@ -200,14 +207,23 @@ function goMenu(): void {
           <h1 class="type-serif mt-1 text-[18px] leading-none">购物车</h1>
         </div>
       </div>
-      <button
-        v-if="items.length > 0"
-        class="press px-2 py-1.5 text-[12px] tracking-[0.06em] text-[var(--c-muted)] disabled:opacity-40"
-        :disabled="clearing"
-        @click="clearConfirmOpen = true"
-      >
-        清空
-      </button>
+      <div class="flex items-center gap-1">
+        <SessionServiceButton
+          :session-id="sessionId"
+          :store-name="session?.store.name"
+          :table-name="session?.tableName"
+          :party-size="session?.partySize"
+          :visible="serviceVisible"
+        />
+        <button
+          v-if="items.length > 0"
+          class="press px-2 py-1.5 text-[12px] tracking-[0.06em] text-[var(--c-muted)] disabled:opacity-40"
+          :disabled="clearing"
+          @click="clearConfirmOpen = true"
+        >
+          清空
+        </button>
+      </div>
     </header>
 
     <div class="page-frame">

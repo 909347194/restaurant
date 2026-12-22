@@ -1,7 +1,9 @@
 import { createConsumerApi, trackConsumerEvent } from '@restaurant/consumer-core'
 import { httpAdapter } from '@/shared/adapters/http'
+import { createH5GuestChatMediaAdapter } from '@/modules/chat/media'
 
-export const consumerApi = createConsumerApi(httpAdapter)
+// 注入 H5 聊天图片适配器（压缩上传 / 带令牌读 blob），consumer-core 据此 supportsGuestChatMedia=true
+export const consumerApi = createConsumerApi(httpAdapter, { media: createH5GuestChatMediaAdapter() })
 export { httpAdapter }
 
 /** 顾客端最小埋点：fire-and-forget，失败不影响页面流程 */
