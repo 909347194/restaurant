@@ -35,7 +35,6 @@ import { ErrorView, LoadingView } from "@/shared/ui/states";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
 import { ServiceButton } from "@/modules/session/components/service-button";
-import { ServiceSheet } from "@/modules/session/components/service-sheet";
 
 export default function CartPage() {
   const { params } = useRouter();
@@ -43,8 +42,6 @@ export default function CartPage() {
   const queryClient = useQueryClient();
   const { token, hydrated, sessionQuery, cartQuery, session, orderable } =
     useSessionQueries(sessionId);
-
-  const [serviceOpen, setServiceOpen] = useState(false);
   const [orderRemark, setOrderRemark] = useState("");
   const [busyItemIds, setBusyItemIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -330,7 +327,6 @@ export default function CartPage() {
             <ServiceButton
               sessionId={sessionId}
               token={token}
-              onClick={() => setServiceOpen(true)}
             />
           ) : null}
         </View>
@@ -655,18 +651,6 @@ export default function CartPage() {
           </View>
         </View>
       </Sheet>
-
-      {serviceVisible ? (
-        <ServiceSheet
-          open={serviceOpen}
-          sessionId={sessionId}
-          token={token}
-          storeName={session?.store.name}
-          tableName={session?.tableName}
-          partySize={session?.partySize}
-          onClose={() => setServiceOpen(false)}
-        />
-      ) : null}
 
       <Sheet
         open={clearConfirmOpen}

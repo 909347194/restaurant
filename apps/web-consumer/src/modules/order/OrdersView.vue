@@ -301,7 +301,7 @@ onMounted(() => {
           <span v-if="staffMode" class="flex-1">
             请以门店结账为准：用餐结束后请回到 App「门店」页收款、结账；退菜、改单也在「门店」页桌卡里操作。
           </span>
-          <span v-else class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。</span>
+          <span v-else class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可在右上角点「服务」联系服务员。</span>
         </div>
       </section>
       </div>

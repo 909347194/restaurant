@@ -28,7 +28,6 @@ import { ErrorView, LoadingView } from "@/shared/ui/states";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
 import { ServiceButton } from "@/modules/session/components/service-button";
-import { ServiceSheet } from "@/modules/session/components/service-sheet";
 
 const STATUS_CLASS: Record<string, string> = {
   CREATED: "c-status-created",
@@ -60,7 +59,6 @@ export default function OrdersPage() {
 
   const { hydrated, token, sessionQuery, session, orderable } = useSessionQueries(sessionId);
   const [refreshing, setRefreshing] = useState(false);
-  const [serviceOpen, setServiceOpen] = useState(false);
   const submittedHandledRef = useRef(false);
 
   useInvalidateOnShow(sessionId, true);
@@ -182,7 +180,6 @@ export default function OrdersPage() {
                   <ServiceButton
                     sessionId={sessionId}
                     token={token}
-                    onClick={() => setServiceOpen(true)}
                   />
                 ) : null}
                 <View className="rounded-full border border-[rgba(251,246,236,0.35)] px-2.5 py-0.5">
@@ -414,7 +411,7 @@ export default function OrdersPage() {
 
         <View className="mt-5 border-t border-[var(--c-border)] pt-3.5">
           <Text className="text-[23rpx] leading-[1.8] tracking-[0.02em] text-[var(--c-muted)]">
-            请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。
+            请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可在顶部点「服务」联系服务员。
           </Text>
         </View>
       </View>
@@ -445,18 +442,6 @@ export default function OrdersPage() {
           )}
         </View>
       </View>
-
-      {serviceVisible ? (
-        <ServiceSheet
-          open={serviceOpen}
-          sessionId={sessionId}
-          token={token}
-          storeName={session.store.name}
-          tableName={session.tableName}
-          partySize={session.partySize}
-          onClose={() => setServiceOpen(false)}
-        />
-      ) : null}
     </PageRoot>
   );
 }

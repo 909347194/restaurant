@@ -2,8 +2,6 @@ import { create } from "zustand";
 
 import {
   createGuestChatController,
-  guestChatPreview,
-  latestStaffReply,
   type GuestChatController,
   type GuestChatSnapshot,
 } from "@restaurant/consumer-core";
@@ -16,7 +14,7 @@ import { useGuestStore } from "@/shared/stores/guest";
 /**
  * 小程序顾客桌台聊天壳层 store（与 H5 的 stores/guest-chat.ts 同构）：
  * - 控制器和状态机都在 @restaurant/consumer-core，这里只按 sessionId 持有控制器、桥接 zustand 快照；
- * - 控制器不放 zustand state（非序列化对象），放模块级 Map，state 只保留快照与呼叫冷却时间；
+ * - 控制器不放 zustand state（非序列化对象），放模块级 Map，state 只保留快照；
  * - 多个页面（menu / cart / orders / chat）共享同一个控制器，不随单个页面卸载销毁；
  *   凭据被清除时由页面调用 dispose(sessionId) 释放（含图片资源）。
  */
@@ -33,31 +31,17 @@ const EMPTY_SNAPSHOT: GuestChatSnapshot = {
   unreadCount: 0,
 };
 
-const CALL_STORAGE_PREFIX = "consumer_service_call:";
-/** 与服务端 30 秒去重对齐：成功呼叫后本机也进入冷却，避免连点 */
-export const SERVICE_CALL_COOLDOWN_MS = 30_000;
-
 const controllers = new Map<string, GuestChatController>();
 
 export interface GuestChatStoreState {
   snapshots: Record<string, GuestChatSnapshot>;
-  calledAt: Record<string, number>;
   ensure: (sessionId: string) => GuestChatController;
   getController: (sessionId: string) => GuestChatController | undefined;
   dispose: (sessionId: string) => void;
-  calledAtFor: (sessionId: string) => number;
-  markServiceCalled: (sessionId: string, at?: number) => void;
 }
 
-function readStoredCallAt(sessionId: string): number {
-  const raw = storageAdapter.getItem(`${CALL_STORAGE_PREFIX}${sessionId}`);
-  const value = raw ? Number(raw) : 0;
-  return Number.isFinite(value) ? value : 0;
-}
-
-export const useGuestChatStore = create<GuestChatStoreState>((set, get) => ({
+export const useGuestChatStore = create<GuestChatStoreState>((set) => ({
   snapshots: {},
-  calledAt: {},
 
   ensure(sessionId) {
     const existing = controllers.get(sessionId);
@@ -92,19 +76,6 @@ export const useGuestChatStore = create<GuestChatStoreState>((set, get) => ({
       return { snapshots };
     });
   },
-
-  calledAtFor(sessionId) {
-    const known = get().calledAt[sessionId];
-    if (known !== undefined) return known;
-    const stored = readStoredCallAt(sessionId);
-    set((state) => ({ calledAt: { ...state.calledAt, [sessionId]: stored } }));
-    return stored;
-  },
-
-  markServiceCalled(sessionId, at = Date.now()) {
-    storageAdapter.setItem(`${CALL_STORAGE_PREFIX}${sessionId}`, String(at));
-    set((state) => ({ calledAt: { ...state.calledAt, [sessionId]: at } }));
-  },
 }));
 
 export function selectGuestChatSnapshot(
@@ -118,10 +89,4 @@ export function selectGuestChatSnapshot(
 export function guestChatBadgeCount(snapshot: GuestChatSnapshot): number {
   if (snapshot.enabled === false || snapshot.closed) return 0;
   return snapshot.unreadCount;
-}
-
-/** 服务面板「发消息给门店」副标题：最新一条员工回复摘要 */
-export function guestChatLatestReplyText(snapshot: GuestChatSnapshot): string {
-  const reply = latestStaffReply(snapshot.bubbles);
-  return reply ? guestChatPreview(reply) : "";
 }

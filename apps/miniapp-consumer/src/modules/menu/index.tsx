@@ -34,7 +34,6 @@ import { MenuItemCard } from "./components/menu-item-card";
 import { OptionSheet, type OptionSheetAddPayload } from "./components/option-sheet";
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
 import { ServiceButton } from "@/modules/session/components/service-button";
-import { ServiceSheet } from "@/modules/session/components/service-sheet";
 
 const ANNOUNCEMENT_STORAGE_PREFIX = "consumer_miniapp:announcement:";
 const QUICK_PARTY_SIZES = [1, 2, 3, 4, 5, 6, 8, 10, 12];
@@ -56,7 +55,6 @@ export default function MenuPage() {
   const [announcementDismissed, setAnnouncementDismissed] = useState(() =>
     Boolean(storageAdapter.getItem(`${ANNOUNCEMENT_STORAGE_PREFIX}${sessionId}`)),
   );
-  const [serviceOpen, setServiceOpen] = useState(false);
   const [partyEditOpen, setPartyEditOpen] = useState(false);
   const [partyDraft, setPartyDraft] = useState(2);
   const [partyCustom, setPartyCustom] = useState("");
@@ -464,7 +462,6 @@ export default function MenuPage() {
               <ServiceButton
                 sessionId={sessionId}
                 token={token}
-                onClick={() => setServiceOpen(true)}
               />
             ) : null}
             <View className="c-icon-btn c-press c-hit h-8 w-8" onClick={refreshAll}>
@@ -504,16 +501,16 @@ export default function MenuPage() {
         <View className="c-notice c-notice-warn mx-4 mt-3">
           <View className="min-w-0 flex-1">
             <Text className="block text-[25rpx] leading-relaxed">
-              当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜或帮助可呼叫服务员。
+              当前{cartDisabledReason || "暂不可点单"}，仍可查看菜单与本桌账单；如需加菜或帮助可联系服务员。
             </Text>
             {serviceVisible ? (
               <Button
                 variant="outline"
                 size="sm"
                 className="c-press mt-2 h-auto rounded-[18rpx] border border-[var(--c-primary)] bg-transparent px-3 py-1.5 text-[23rpx] font-semibold text-[var(--c-primary)] shadow-none"
-                onClick={() => setServiceOpen(true)}
+                onClick={() => void Taro.navigateTo({ url: "/modules/chat/index" })}
               >
-                呼叫服务员 / 联系门店
+                联系服务员 / 咨询
               </Button>
             ) : null}
           </View>
@@ -817,18 +814,6 @@ export default function MenuPage() {
           </View>
         </View>
       </Sheet>
-
-      {serviceVisible ? (
-        <ServiceSheet
-          open={serviceOpen}
-          sessionId={sessionId}
-          token={token}
-          storeName={session.store.name}
-          tableName={session.tableName}
-          partySize={session.partySize}
-          onClose={() => setServiceOpen(false)}
-        />
-      ) : null}
 
       <OptionSheet
         open={!!sheetItem}

@@ -23,7 +23,6 @@ import AppIcon from '@/shared/ui/AppIcon.vue'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import SessionServiceButton from './SessionServiceButton.vue'
 import { useConsumerQueries } from './useSession'
-import { useServiceCall } from './use-service-call'
 
 const route = useRoute()
 const router = useRouter()
@@ -64,12 +63,11 @@ async function measureHeader(): Promise<void> {
     headerObserver.observe(el)
   }
 }
-const {
-  calling: callingStaff,
-  canCall: canCallStaff,
-  remaining: callStaffRemaining,
-  call: callStaff,
-} = useServiceCall(sessionId.value, () => guest.token ?? null)
+/** 本店是否开启在线咨询（关闭时不显示「联系服务员」按钮） */
+const chatEnabled = computed(() => {
+  const snap = chatStore.snapshot(sessionId.value)
+  return snap.enabled === true && !snap.closed
+})
 
 const partyEditOpen = ref(false)
 const partySizeDraft = ref(2)
@@ -252,6 +250,10 @@ function goOrders(): void {
 function goInfo(): void {
   void router.push(`/s/${sessionId.value}/info`)
 }
+
+function goChat(): void {
+  void router.push(`/s/${sessionId.value}/chat`)
+}
 </script>
 
 <template>
@@ -371,7 +373,7 @@ function goInfo(): void {
         <div v-if="statusNotice" class="notice notice-warn">
           <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">{{ statusNotice }}</span>
-          <!-- 代客点单（App WebView）：顾客的「呼叫服务员」没意义，换成回选桌页的出口（App 会接管退出 WebView） -->
+          <!-- 代客点单（App WebView）：顾客的「联系服务员」没意义，换成回选桌页的出口（App 会接管退出 WebView） -->
           <button
             v-if="staffMode"
             class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px]"
@@ -387,12 +389,11 @@ function goInfo(): void {
             重新扫码
           </button>
           <button
-            v-else
-            class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px] disabled:opacity-50"
-            :disabled="!canCallStaff"
-            @click="callStaff"
+            v-else-if="chatEnabled"
+            class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px]"
+            @click="goChat"
           >
-            {{ callStaffRemaining > 0 ? `${callStaffRemaining}s 后可再按` : callingStaff ? '通知中…' : '叫服务员' }}
+            联系服务员
           </button>
         </div>
         <div v-if="payNotice" class="notice notice-warn">

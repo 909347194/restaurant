@@ -9,7 +9,6 @@ import { GUEST_CHAT_CONTENT_MAX } from "@restaurant/shared/constants";
 import { useGuestSession, useSessionQueries } from "@/modules/session/use-session-queries";
 import type { SessionRealtimeEvent } from "@/modules/session/use-session-realtime";
 import { useGuestChatController } from "@/modules/session/use-guest-chat";
-import { useServiceCall } from "@/modules/session/use-service-call";
 
 import { toast } from "@/shared/lib/toast";
 import { PageRoot } from "@/shared/ui/page-root";
@@ -52,7 +51,6 @@ export default function ChatPage() {
     onRealtimeEvent: handleRealtimeEvent,
   });
   const { controller, snapshot } = useGuestChatController(sessionId, token);
-  const serviceCall = useServiceCall(sessionId, token);
 
   const rows = useMemo(() => buildChatRows(snapshot.bubbles), [snapshot.bubbles]);
   const loadingInitial = snapshot.phase === "loading" && snapshot.bubbles.length === 0;
@@ -151,7 +149,7 @@ export default function ChatPage() {
     }
     if (closedToastRef.current) return;
     closedToastRef.current = true;
-    toast("本次用餐已结束，如有需要请重新扫码或呼叫服务员");
+    toast("本次用餐已结束，如有需要请重新扫码");
   }, [snapshot.closed]);
 
   useEffect(() => {
@@ -217,7 +215,7 @@ export default function ChatPage() {
         toast("消息内容不符合要求，请修改后再试");
         return;
       case "DISABLED":
-        toast("本店暂未开启在线沟通，可直接叫服务员到桌");
+        toast("本店暂未开启在线咨询，请直接联系服务员");
         return;
       case "NO_TOKEN":
         toast("页面已过期，请重新扫码");
@@ -289,7 +287,7 @@ export default function ChatPage() {
       theme={session?.store ?? "CLASSIC"}
       className="flex h-screen flex-col overflow-hidden"
     >
-      {/* 顶部信息条：门店·桌号·人数 + 呼叫服务员快捷按钮 */}
+      {/* 顶部信息条：门店·桌号·人数 */}
       <View className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--c-border)] bg-[var(--c-bg)] px-4 py-2.5">
         <View className="min-w-0 flex-1">
           <Text className="c-serif block truncate text-[30rpx] leading-tight text-[var(--c-text)]">
@@ -301,24 +299,6 @@ export default function ChatPage() {
               .join(" · ") || infoLine}
           </Text>
         </View>
-        {!snapshot.closed ? (
-          <View
-            className={`c-press c-btn-outline h-8 min-h-0 shrink-0 rounded-full px-3 py-0 ${
-              serviceCall.canCall ? "" : "opacity-50"
-            }`}
-            onClick={() => {
-              if (serviceCall.canCall) void serviceCall.call();
-            }}
-          >
-            <Text className="whitespace-nowrap text-[23rpx] font-semibold text-[var(--c-primary)]">
-              {serviceCall.remaining > 0
-                ? `${serviceCall.remaining}s 后可再按`
-                : serviceCall.calling
-                  ? "通知中…"
-                  : "叫服务员"}
-            </Text>
-          </View>
-        ) : null}
       </View>
 
       <ScrollView
@@ -334,13 +314,13 @@ export default function ChatPage() {
           {snapshot.closed ? (
             <View className="c-notice c-notice-warn">
               <Text className="text-[25rpx] leading-relaxed">
-                本次用餐已结束，暂时不能再发消息；如需帮助请重新扫码或呼叫服务员。
+                本次用餐已结束，暂时不能再发消息；如需帮助请重新扫码。
               </Text>
             </View>
           ) : snapshot.enabled === false ? (
             <View className="c-notice c-notice-warn">
               <Text className="text-[25rpx] leading-relaxed">
-                本店暂未开启在线沟通，可直接点右上角「叫服务员」。
+                本店暂未开启在线咨询，如需帮助请直接联系身边的服务员。
               </Text>
             </View>
           ) : null}

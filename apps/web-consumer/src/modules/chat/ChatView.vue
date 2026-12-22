@@ -13,7 +13,6 @@ import AppIcon from '@/shared/ui/AppIcon.vue'
 import { useGuestStore } from '@/stores/guest'
 import { useGuestChatStore } from '@/stores/guest-chat'
 import { useConsumerQueries } from '@/modules/session/useSession'
-import { useServiceCall } from '@/modules/session/use-service-call'
 import ChatBubble from './ChatBubble.vue'
 import ChatComposer from './ChatComposer.vue'
 
@@ -27,13 +26,11 @@ const router = useRouter()
 const guest = useGuestStore()
 const chatStore = useGuestChatStore()
 const sessionId = computed(() => String(route.params.sessionId ?? ''))
-const { token, session } = useConsumerQueries(sessionId)
+const { session } = useConsumerQueries(sessionId)
 
 const staffMode = computed(() => guest.staff)
 const snapshot = computed<GuestChatSnapshot>(() => chatStore.snapshot(sessionId.value))
 const controller = computed(() => chatStore.getController(sessionId.value))
-
-const callState = useServiceCall(sessionId.value, () => token.value ?? null)
 
 const listRef = ref<HTMLElement | null>(null)
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
@@ -167,7 +164,7 @@ function reportOutcome(outcome: GuestChatSendOutcome, what: string): void {
       toast('消息内容不符合要求，请修改后再试', 'error')
       return
     case 'DISABLED':
-      toast('本店暂未开启在线沟通，可直接叫服务员到桌', 'error')
+      toast('本店暂未开启在线咨询，请直接联系身边的服务员', 'error')
       return
     case 'NO_TOKEN':
       toast('页面已过期，请重新扫码', 'error')
@@ -222,7 +219,7 @@ watch(
   (closed) => {
     if (!closed) return
     previewSrc.value = null
-    toast('本次用餐已结束，如有需要请重新扫码或呼叫服务员')
+    toast('本次用餐已结束，如有需要请重新扫码')
   },
 )
 
@@ -242,20 +239,6 @@ onMounted(() => {
           <p class="eyebrow whitespace-nowrap">Service Chat</p>
           <h1 class="type-serif mt-0.5 truncate text-[16px] leading-none">{{ title }}</h1>
         </div>
-        <!-- 聊天中同样能一键呼叫服务员到桌（与服务面板共用 30 秒冷却） -->
-        <button
-          v-if="!staffMode && !snapshot.closed"
-          class="press hit-area icon-btn h-9 gap-1 whitespace-nowrap px-2.5 disabled:opacity-50"
-          style="width: auto"
-          aria-label="叫服务员到桌（站内通知，不是打电话）"
-          :disabled="!callState.canCall.value"
-          @click="callState.call"
-        >
-          <AppIcon name="bell" :size="14" />
-          <span class="text-[12px] font-medium">
-            {{ callState.remaining.value > 0 ? `${callState.remaining.value}s` : callState.calling.value ? '通知中' : '叫服务员' }}
-          </span>
-        </button>
       </div>
     </header>
 
@@ -268,7 +251,7 @@ onMounted(() => {
         <div v-if="snapshot.closed" class="notice notice-warn">
           <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">
-            本次用餐已结束，暂时不能再发消息{{ staffMode ? '' : '；如需帮助请重新扫码或呼叫服务员' }}。
+            本次用餐已结束，暂时不能再发消息{{ staffMode ? '' : '；如需帮助请重新扫码' }}。
           </span>
           <button
             v-if="staffMode"
@@ -280,7 +263,7 @@ onMounted(() => {
         </div>
         <div v-else-if="snapshot.enabled === false" class="notice notice-warn">
           <AppIcon name="info" :size="15" class="mt-0.5 shrink-0" />
-          <span>本店暂未开启在线沟通，可直接点右上角「叫服务员」。</span>
+          <span>本店暂未开启在线咨询，如需帮助请直接联系身边的服务员。</span>
         </div>
 
         <!-- 首次加载骨架 -->
@@ -331,7 +314,7 @@ onMounted(() => {
             <p class="type-serif mt-3 text-[15px]">有需要直接说</p>
             <p v-if="subtitle" class="mt-1 text-[12px] text-[var(--c-muted)]">{{ subtitle }}</p>
             <p class="mt-1.5 text-[12.5px] leading-relaxed text-[var(--c-muted)]">
-              门店员工看到会回复；同桌伙伴能看到对话，别发无关信息。
+              加餐具、催菜、结账或其它问题，都可以直接问；服务员看到会回复，同桌伙伴也能看到对话。
             </p>
             <div class="mt-4 flex flex-wrap justify-center gap-2">
               <button
