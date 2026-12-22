@@ -33,7 +33,7 @@ function searchStoreMenuTool(): AgentTool {
   return {
     name: "search_store_menu",
     label: "查询门店菜单",
-    description: "查询当前门店当前营业时段可售的菜品、价格与规格。按菜名关键词筛选时传 keyword。只返回对顾客公开的信息。",
+    description: "查询当前门店在售菜品、价格与规格；按菜名筛选传 keyword。",
     parameters: Params,
     executionMode: "sequential",
     async execute(_id, params: unknown): Promise<AgentToolResult<Record<string, unknown>>> {
@@ -78,7 +78,7 @@ function getStoreSalesTool(): AgentTool {
   return {
     name: "get_store_sales",
     label: "查询门店销售",
-    description: "查询授权门店在指定日期区间的销售额、订单数、净销售额。仅返回当前岗位有权访问的门店数据。",
+    description: "查询授权门店指定区间的销售额、净销售额、订单数。",
     parameters: Params,
     executionMode: "sequential",
     async execute(_id, params: unknown): Promise<AgentToolResult<Record<string, unknown>>> {
@@ -121,7 +121,7 @@ function listStoreDishesTool(): AgentTool {
   return {
     name: "list_store_dishes",
     label: "查询在售菜品",
-    description: "查询当前门店的在售菜品、价格与沽空状态，用于回答菜品与库存可售问题。",
+    description: "查询本店在售菜品、价格与沽空状态。",
     parameters: Params,
     executionMode: "sequential",
     async execute(_id): Promise<AgentToolResult<Record<string, unknown>>> {
@@ -152,7 +152,7 @@ function getStoreComparisonTool(): AgentTool {
   return {
     name: "get_store_comparison",
     label: "门店销售对比",
-    description: "按门店对比指定区间的销售额与净销售额，用于经营分析。仅返回授权范围内的门店。",
+    description: "按门店对比指定区间的销售额与净销售额。",
     parameters: Params,
     executionMode: "sequential",
     async execute(_id, params: unknown): Promise<AgentToolResult<Record<string, unknown>>> {
@@ -186,7 +186,7 @@ function getSalesTrendTool(): AgentTool {
   return {
     name: "get_sales_trend",
     label: "查询销售趋势",
-    description: "查询授权范围门店的销售额趋势，用于经营分析。口径与后台销售报表一致。",
+    description: "查询授权门店指定区间的销售额趋势，口径同后台报表。",
     parameters: Params,
     executionMode: "sequential",
     async execute(_id, params: unknown): Promise<AgentToolResult<Record<string, unknown>>> {
