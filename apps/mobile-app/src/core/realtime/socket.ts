@@ -25,13 +25,29 @@ export interface StaffSocketHandlers {
 
 let socket: Socket | null = null;
 
-export function connectStaffSocket(handlers: StaffSocketHandlers = {}): () => void {
-  if (socket?.connected) {
-    handlers.onStatus?.("connected");
-    return () => undefined;
-  }
+/**
+ * 多订阅支持：首页群聊、顾客接待实时桥等多个模块共享同一条员工 Socket。
+ * 以前任一调用方 cleanup 会 removeAllListeners + disconnect，导致另一个模块静默失联；
+ * 现在按引用计数管理：每个 connect 只注册自己的 handler，全部退订后才真正断开。
+ */
+const subscribers = new Set<StaffSocketHandlers>();
+let connectionStatus: RealtimeStatus = "disconnected";
 
-  socket = io(env.socketUrl, {
+function broadcastStatus(next: RealtimeStatus): void {
+  connectionStatus = next;
+  for (const handlers of [...subscribers]) {
+    handlers.onStatus?.(next);
+  }
+}
+
+function broadcastEvent(event: string, payload: unknown): void {
+  for (const handlers of [...subscribers]) {
+    handlers.onEvent?.(event, payload);
+  }
+}
+
+function createSocket(): Socket {
+  const instance = io(env.socketUrl, {
     transports: ["websocket"],
     autoConnect: true,
     reconnection: true,
@@ -42,34 +58,87 @@ export function connectStaffSocket(handlers: StaffSocketHandlers = {}): () => vo
     auth: (cb) => cb({ token: peekAccessToken() }),
   });
 
-  socket.on("connect", () => {
-    logger.debug("实时通道已连接", socket?.id);
-    handlers.onStatus?.("connected");
+  instance.on("connect", () => {
+    logger.debug("实时通道已连接", instance.id);
+    broadcastStatus("connected");
   });
 
-  socket.on("disconnect", (reason) => {
+  instance.on("disconnect", (reason) => {
     logger.debug("实时通道断开", reason);
-    handlers.onStatus?.(reason === "io client disconnect" ? "disconnected" : "reconnecting");
+    broadcastStatus(reason === "io client disconnect" ? "disconnected" : "reconnecting");
   });
 
-  socket.on("connect_error", (error: Error) => {
+  instance.on("connect_error", (error: Error) => {
     logger.warn("实时通道连接失败", error.message);
-    handlers.onStatus?.("reconnecting");
+    broadcastStatus("reconnecting");
   });
 
-  socket.onAny((event: string, payload: unknown) => {
-    handlers.onEvent?.(event, payload);
+  instance.onAny((event: string, payload: unknown) => {
+    broadcastEvent(event, payload);
   });
+
+  socket = instance;
+  return instance;
+}
+
+function teardownSocket(): void {
+  socket?.removeAllListeners();
+  socket?.disconnect();
+  socket = null;
+  connectionStatus = "disconnected";
+}
+
+export function connectStaffSocket(handlers: StaffSocketHandlers = {}): () => void {
+  const existed = socket !== null;
+  subscribers.add(handlers);
+  const current = socket ?? createSocket();
+
+  if (existed) {
+    // 已有连接时同步当前状态；首次创建不主动回调，保留调用方「连接中」初始态直到真实事件到达
+    handlers.onStatus?.(current.connected ? "connected" : connectionStatus);
+  }
 
   return () => {
-    socket?.removeAllListeners();
-    socket?.disconnect();
-    socket = null;
+    subscribers.delete(handlers);
+    if (subscribers.size === 0) teardownSocket();
   };
 }
 
 export function disconnectStaffSocket(): void {
-  socket?.removeAllListeners();
-  socket?.disconnect();
-  socket = null;
+  subscribers.clear();
+  teardownSocket();
+}
+
+/**
+ * 带 ack 的一次性发送（目前用于门店群语音对讲）：
+ * - 未连接时立即拒绝，调用方回滚乐观气泡并提示重试；
+ * - 使用 socket.timeout 自带超时 ack，同时加本地兜底计时器，避免服务端不 ack 时 Promise 永久悬挂。
+ */
+export function emitStaffSocketWithAck<T>(
+  event: string,
+  payload: unknown,
+  timeoutMs = 8_000,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (!socket || !socket.connected) {
+      reject(new Error("实时通道未连接，请稍后重试"));
+      return;
+    }
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error("发送超时，请重试")));
+    }, timeoutMs);
+    socket.timeout(timeoutMs).emit(event, payload, (err: Error | null, response: T) => {
+      finish(() => {
+        if (err) reject(new Error("发送超时，请重试"));
+        else resolve(response);
+      });
+    });
+  });
 }

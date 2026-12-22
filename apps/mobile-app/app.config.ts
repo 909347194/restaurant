@@ -126,11 +126,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     buildNumber: "1",
     supportsTablet: true,
     infoPlist: {
-      // 店内签到需要定位与相机扫码（桌码）；两项权限文案必须写清用途，
+      // 店内签到需要定位与相机扫码（桌码）；拍照发图、保存相册、语音对讲均需写明用途，
       // 否则 App Store 审核以「未说明用途」驳回。
       NSLocationWhenInUseUsageDescription: "用于店内签到打卡与上门桌位定位，不在后台采集位置。",
-      NSCameraUsageDescription: "用于扫描桌台二维码进入点单与快速定位桌位。",
-      NSPhotoLibraryUsageDescription: "用于上传排班调休等申请所需的凭证图片。",
+      NSCameraUsageDescription: "用于扫描桌台二维码进入点单，以及门店群聊与顾客接待拍照发送图片。",
+      NSPhotoLibraryUsageDescription: "用于上传排班调休等申请所需的凭证图片，以及保存门店群聊与顾客接待图片。",
+      NSPhotoLibraryAddUsageDescription: "用于将门店群聊与顾客接待中的图片保存到手机相册。",
+      NSMicrophoneUsageDescription:
+        "用于门店群聊长按输入框发送语音对讲（仅实时播放，不保存录音）。",
     },
   },
   android: {
@@ -140,7 +143,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       foregroundImage: "./assets/images/adaptive-icon.png",
       backgroundColor: "#089151",
     },
-    permissions: ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "CAMERA"],
+    // RECORD_AUDIO 用于门店群语音对讲；相册读写权限由 expo-media-library 插件按需补齐
+    permissions: [
+      "ACCESS_COARSE_LOCATION",
+      "ACCESS_FINE_LOCATION",
+      "CAMERA",
+      "RECORD_AUDIO",
+    ],
   },
   web: {
     bundler: "metro",
@@ -180,10 +189,41 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       "expo-camera",
       {
-        // 只扫码，不录音：不申请麦克风权限，审核也少一项说明
-        cameraPermission: "用于扫描桌台二维码进入顾客点单；仅在扫码时使用相机。",
-        microphonePermission: false,
-        recordAudioAndroid: false,
+        // 扫码场景只申请相机；
+        // 注意：不能在这里永久禁用麦克风（expo-image-picker 插件也不能传 microphonePermission:false，
+        // 否则会 withBlockedPermissions 掉 RECORD_AUDIO），门店群语音对讲需要 RECORD_AUDIO / NSMicrophoneUsageDescription。
+        cameraPermission: "用于扫描桌台二维码进入顾客点单、门店群聊与顾客接待拍照。",
+        microphonePermission: "用于门店群聊语音对讲（仅实时播放，不保存录音）。",
+        recordAudioAndroid: true,
+      },
+    ],
+    [
+      "expo-image-picker",
+      {
+        // 只用系统相机拍照发送；相册选择仅留给其他业务入口，这里不额外申请读取权限。
+        cameraPermission: "用于门店群聊与顾客接待拍照发送图片。",
+        photosPermission: "用于从相册选择图片（含顾客接待发送图片）。",
+        microphonePermission: "用于门店群聊语音对讲（仅实时播放，不保存录音）。",
+      },
+    ],
+    [
+      "expo-media-library",
+      {
+        // 长按群聊/顾客接待图片 → 保存到手机相册：只申请写入权限（granularPermissions 仅 photo）
+        photosPermission: "用于访问相册以保存门店群聊与顾客接待图片。",
+        savePhotosPermission: "用于将门店群聊与顾客接待图片保存到手机相册。",
+        granularPermissions: ["photo"],
+        isAccessMediaLocationEnabled: false,
+      },
+    ],
+    [
+      "expo-audio",
+      {
+        // 语音对讲只在页面打开时实时录制/播放，不申请后台录音/后台播放能力
+        microphonePermission: "用于门店群聊长按输入框发送语音对讲（仅实时播放，不保存录音）。",
+        recordAudioAndroid: true,
+        enableBackgroundRecording: false,
+        enableBackgroundPlayback: false,
       },
     ],
     [

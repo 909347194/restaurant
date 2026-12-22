@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Armchair, Users, X } from "lucide-react-native";
+import { Armchair, Check, Users, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
+import { SHEET_MAX_WIDTH, sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 import type { DiningTable, TableSession, TableSessionEntryTicket } from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
+import { cn } from "@/lib/utils";
 import { posApi, posKeys } from "@/src/modules/pos/api";
 import { TableOpenFields } from "@/src/modules/pos/components/table-open-fields";
 import { readableError } from "@/src/modules/pos/lib/format";
@@ -31,23 +32,49 @@ export interface DineInSheetProps {
 /** 桌位三种情形：可直接点单（用餐中）、空闲可开台、待清台（结账后加菜要先重新开台） */
 type TableState = "OPEN" | "IDLE" | "TO_CLEAR";
 
-const STATE_TEXT: Record<TableState, string> = {
-  OPEN: "用餐中 · 可加菜",
-  IDLE: "空闲 · 开台后点单",
-  TO_CLEAR: "待清台 · 重开台可加菜",
+interface StateVisual {
+  label: string;
+  hint: string;
+  badge: string;
+  badgeText: string;
+  dot: string;
+}
+
+/**
+ * 状态配色刻意用「蓝 / 灰 / 橙」区分，不再整页铺品牌绿：
+ * 只有「已选中」用深色描边 + 绿色对勾做轻强调，主按钮保留品牌绿作为唯一重色块。
+ */
+const STATE_VISUAL: Record<TableState, StateVisual> = {
+  OPEN: {
+    label: "用餐中",
+    hint: "可加菜",
+    badge: "bg-info/10",
+    badgeText: "text-info",
+    dot: "#2563EB",
+  },
+  IDLE: {
+    label: "空闲",
+    hint: "可开台",
+    badge: "bg-muted",
+    badgeText: "text-muted-foreground",
+    dot: "#9AA3AF",
+  },
+  TO_CLEAR: {
+    label: "待清台",
+    hint: "重开加菜",
+    badge: "bg-warning/10",
+    badgeText: "text-warning",
+    dot: "#C76005",
+  },
 };
 
-const STATE_CARD: Record<TableState, string> = {
-  OPEN: "border-primary/40 bg-primary/5",
-  IDLE: "border-border/70 bg-card",
-  TO_CLEAR: "border-warning/40 bg-warning/10",
-};
+const LEGEND_ORDER: readonly TableState[] = ["OPEN", "IDLE", "TO_CLEAR"];
 
-const STATE_DOT: Record<TableState, string> = {
-  OPEN: "#089151",
-  IDLE: "#B8BFC9",
-  TO_CLEAR: "#C76005",
-};
+interface TableRow {
+  table: DiningTable;
+  session?: TableSession;
+  state: TableState;
+}
 
 /**
  * 堂食代客点单：选桌 → 换票 → 进顾客同一套点单界面。
@@ -58,17 +85,21 @@ const STATE_DOT: Record<TableState, string> = {
  *
  * 三种桌态的处理（与设计文档 §3.4 一致）：
  * - 用餐中（OPEN 会话）：直接换票进入本桌，代客点单就是加菜（同一会话新一轮订单，出「加菜」标记）；
- * - 空闲：先开台（默认 2 人，可改，可填开台备注）再换票——开台表单与「门店」Tab 桌卡开台
- *   共用同一个组件（TableOpenFields），人数档位 / 备注口径一致；
+ * - 空闲：先开台（默认 2 人，可改，可填开台备注）再换票——App 里唯一可开台的位置；
  * - 待清台（SETTLED，顾客结完账还没走又要加菜）：**先确认**，再重新开台（`POST /table-sessions/:id/reopen`，
  *   SETTLED → OPEN，同会话续点）并换票，加完菜按正常流程重新收款 + 结账。已清台（CLOSED）桌不出现。
  * 权限：开台、重新开台、换票（entry-ticket）都要求前厅 `pos:floor:write`——无权限账号看不到开台表单、
  * 主按钮不可用，只提示「请让有前厅权限的同事开台」（设计 §3.4-2 / 验收清单）。
  * 停用桌不展示：停用桌本就不该有生意。
+ *
+ * 布局（2026-12-22 重新设计）：
+ * - 顶部用三色状态汇总条代替整页绿色；
+ * - 桌台按区域分区、手机 2 列 / 宽屏 3 列宫格，状态用「蓝=用餐中 / 灰=空闲 / 橙=待清台」区分；
+ * - 选中态只保留深色描边 + 绿色对勾，避免所有桌卡都发绿；底部单独放开台设置与唯一主按钮。
  */
 export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   const insets = useSafeAreaInsets();
-  const { isWide } = useResponsive();
+  const { isWide, width: windowWidth, height: windowHeight } = useResponsive();
   const user = useSessionStore((state) => state.user);
   /** 前厅写权限：开台 / 重新开台 / 换票都要它；没有就只给提示，不摆开台表单 */
   const canFloor = canUsePos(user, "floor");
@@ -80,6 +111,14 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
   const [confirmReopen, setConfirmReopen] = useState(false);
   /** 同步在途标记：防连点（连点两次会重复 createSession → 第二次 409） */
   const pendingRef = useRef(false);
+
+  // 宫格宽度按弹层实际宽度计算：竖屏 2 列，宽屏 3 列；宽度 480 以上才放 3 列，避免小屏字挤
+  const sheetWidth = Math.min(windowWidth, isWide ? SHEET_MAX_WIDTH : windowWidth);
+  const gridColumns = sheetWidth >= 480 ? 3 : 2;
+  const tileWidth = Math.max(
+    0,
+    Math.floor((sheetWidth - 40 - 8 * (gridColumns - 1)) / gridColumns),
+  );
 
   // 桌态静默自动更新：每 10 秒在后台刷一次（弹层卸载即停，App 退后台时 react-query 自动暂停），
   // 不摆「刷新」按钮让服务员分心——看到的就是当下桌态，选桌期间桌被开台/结账也会自己跟上
@@ -98,7 +137,7 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
     refetchInterval: AUTO_REFRESH_MS,
   });
 
-  const rows = useMemo(() => {
+  const rows = useMemo<TableRow[]>(() => {
     const tables = (tablesQuery.data ?? []).filter(
       (table: DiningTable) => table.status === "ENABLED",
     );
@@ -119,11 +158,28 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
     });
   }, [tablesQuery.data, sessionsQuery.data]);
 
+  const counts = useMemo(() => {
+    const result: Record<TableState, number> = { OPEN: 0, IDLE: 0, TO_CLEAR: 0 };
+    for (const row of rows) result[row.state] += 1;
+    return result;
+  }, [rows]);
+
+  const zoneGroups = useMemo(() => {
+    const grouped = new Map<string, TableRow[]>();
+    for (const row of rows) {
+      const zone = row.table.zone?.trim() || "未分区";
+      const list = grouped.get(zone);
+      if (list) list.push(row);
+      else grouped.set(zone, [row]);
+    }
+    return [...grouped.entries()].map(([zone, items]) => ({ zone, items }));
+  }, [rows]);
+
   const selected = rows.find((row) => row.table.id === selectedId) ?? null;
 
   /** 一条主按钮三种语义：用餐中直接换票 / 空闲先开台再换票 / 待清台先重新开台再换票 */
   const startMutation = useMutation({
-    mutationFn: async (row: { table: DiningTable; session?: TableSession; state: TableState }) => {
+    mutationFn: async (row: TableRow) => {
       if (row.state === "TO_CLEAR" && row.session) {
         // 结账后加菜：SETTLED → OPEN（同会话续点，加完重新收款 + 结账）
         await posApi.reopenSession(row.session.id);
@@ -181,6 +237,8 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
     });
   };
 
+  const listMaxHeight = Math.max(170, Math.min(330, windowHeight * 0.36));
+
   return (
     <View className="absolute inset-0 z-20 justify-end">
       <Pressable
@@ -190,19 +248,32 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
       />
 
       <View
-        className="bg-card rounded-t-3xl px-5 pt-5"
+        className="bg-card rounded-t-3xl px-5 pt-3"
         style={[
-          // 底部动作行（刷新桌态 / 开台并点单）离屏幕底边留够呼吸位：安全区（≥16）+ 12；
+          // 底部动作行离屏幕底边留够呼吸位：安全区（≥16）+ 12；
           // Tab 页里进入选桌时底栏会被隐藏（见 tab-bar-visibility.ts），这里按自身安全区贴底即可
           { paddingBottom: Math.max(insets.bottom, 16) + 12, maxHeight: "86%" },
           sheetFrameStyle(isWide, insets.bottom),
         ]}
       >
+        <View className="mb-3 items-center">
+          <View className="bg-border h-1 w-10 rounded-full" />
+        </View>
+
         <View className="flex-row items-start justify-between">
           <View className="flex-1 pr-3">
-            <Text className="text-foreground text-[17px] font-bold">堂食点单 · 选桌</Text>
+            <View className="flex-row items-center gap-2">
+              <Text className="text-foreground text-[18px] font-bold">堂食点单 · 选桌</Text>
+              {!loading && !loadError && rows.length > 0 ? (
+                <View className="bg-muted rounded-full px-2 py-0.5">
+                  <Text className="text-muted-foreground text-[10px] font-medium">
+                    共 {rows.length} 桌
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             <Text className="text-muted-foreground mt-1 text-[12px] leading-4">
-              选一张桌进入点单；用餐中的桌进去就是加菜。桌态自动更新。
+              选择桌台进入点单；用餐中为加菜，空闲桌开台后点单。
             </Text>
           </View>
           <Pressable
@@ -216,6 +287,28 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
           </Pressable>
         </View>
 
+        {rows.length > 0 && !loading && !loadError ? (
+          <View className="mt-3 flex-row gap-2">
+            {LEGEND_ORDER.map((state) => {
+              const visual = STATE_VISUAL[state];
+              return (
+                <View
+                  key={state}
+                  className="bg-muted/60 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-2 py-2"
+                >
+                  <View
+                    style={{ backgroundColor: visual.dot }}
+                    className="h-1.5 w-1.5 rounded-full"
+                  />
+                  <Text className="text-muted-foreground text-[11px] font-medium">
+                    {visual.label} {counts[state]}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
         {loading ? (
           <View className="py-10">
             <LoadingState label="正在读取本店桌台…" />
@@ -228,72 +321,132 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
             </Button>
           </View>
         ) : rows.length === 0 ? (
-          <Text className="text-muted-foreground py-8 text-center text-[13px]">
-            本店还没有启用的桌台，请先在管理端维护桌台档案。
-          </Text>
+          <View className="items-center gap-2 py-8">
+            <View className="bg-muted h-11 w-11 items-center justify-center rounded-2xl">
+              <Icon as={Armchair} size={20} className="text-muted-foreground" />
+            </View>
+            <Text className="text-foreground text-[14px] font-semibold">本店还没有启用的桌台</Text>
+            <Text className="text-muted-foreground text-center text-[12px] leading-4">
+              请先在管理端维护桌台档案。
+            </Text>
+          </View>
         ) : (
           <ScrollView
-            className="mt-4"
-            style={{ maxHeight: 300, flexShrink: 1 }}
-            contentContainerStyle={{ paddingBottom: 4 }}
+            className="mt-3"
+            style={{ maxHeight: listMaxHeight, flexShrink: 1 }}
+            contentContainerStyle={{ paddingBottom: 2 }}
             showsVerticalScrollIndicator={false}
           >
-            <View className="gap-2.5">
-              {rows.map((row) => {
-                const active = row.table.id === selectedId;
-                return (
-                  <Pressable
-                    key={row.table.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${row.table.name} 桌`}
-                    accessibilityState={{ selected: active }}
-                    disabled={pending}
-                    onPress={() => {
-                      setSelectedId(row.table.id);
-                      setError(null);
-                      setConfirmReopen(false);
-                    }}
-                    className={`flex-row items-center gap-3 rounded-2xl border p-3.5 active:opacity-85 ${
-                      active ? "border-primary bg-primary/10" : STATE_CARD[row.state]
-                    }`}
-                  >
-                    <View className="bg-background h-10 w-10 items-center justify-center rounded-xl">
-                      <Icon as={Armchair} size={18} className="text-foreground" />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-foreground text-[15px] font-semibold">
-                        {row.table.name}
-                        {row.table.zone ? ` · ${row.table.zone}` : ""}
-                      </Text>
-                      <View className="mt-0.5 flex-row items-center gap-1.5">
-                        <View
-                          style={{ backgroundColor: STATE_DOT[row.state] }}
-                          className="h-1.5 w-1.5 rounded-full"
-                        />
-                        <Text className="text-muted-foreground text-[12px]">
-                          {STATE_TEXT[row.state]}
-                          {row.session ? ` · ${row.session.partySize} 人` : ""}
-                        </Text>
-                      </View>
-                    </View>
-                    {row.table.capacity ? (
-                      <View className="flex-row items-center gap-1">
-                        <Icon as={Users} size={13} className="text-muted-foreground" />
-                        <Text className="text-muted-foreground text-[12px]">
-                          {row.table.capacity}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
+            {zoneGroups.map(({ zone, items }) => (
+              <View key={zone} className="mb-4">
+                <View className="mb-1.5 flex-row items-center justify-between px-0.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <View className="bg-foreground/20 h-3 w-[3px] rounded-full" />
+                    <Text className="text-foreground text-[12px] font-semibold">{zone}</Text>
+                  </View>
+                  <Text className="text-muted-foreground text-[10px]">{items.length} 张桌</Text>
+                </View>
+
+                <View className="flex-row flex-wrap gap-2">
+                  {items.map((row) => {
+                    const visual = STATE_VISUAL[row.state];
+                    const active = row.table.id === selectedId;
+                    const peopleText = row.session
+                      ? `${row.session.partySize} 人 · ${row.table.capacity} 座`
+                      : `${row.table.capacity} 座`;
+                    return (
+                      <Pressable
+                        key={row.table.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${row.table.name}，${visual.label}，${visual.hint}`}
+                        accessibilityState={{ selected: active }}
+                        disabled={pending}
+                        onPress={() => {
+                          setSelectedId(row.table.id);
+                          setError(null);
+                          setConfirmReopen(false);
+                        }}
+                        style={{ width: tileWidth, borderWidth: active ? 1.5 : 1 }}
+                        className={cn(
+                          "bg-card active:opacity-85 rounded-2xl border p-3",
+                          active ? "border-foreground" : "border-border/70",
+                        )}
+                      >
+                        <View className="flex-row items-start justify-between gap-1.5">
+                          <View className="min-w-0 flex-1">
+                            <Text
+                              className="text-foreground text-[18px] font-bold leading-6"
+                              numberOfLines={1}
+                            >
+                              {row.table.name}
+                            </Text>
+                            <Text
+                              className="text-muted-foreground mt-0.5 text-[11px]"
+                              numberOfLines={1}
+                            >
+                              {row.table.zone?.trim() || "未分区"}
+                            </Text>
+                          </View>
+                          {active ? (
+                            <View className="bg-primary h-5 w-5 items-center justify-center rounded-full">
+                              <Icon
+                                as={Check}
+                                size={12}
+                                strokeWidth={3}
+                                className="text-primary-foreground"
+                              />
+                            </View>
+                          ) : (
+                            <View
+                              style={{ backgroundColor: visual.dot }}
+                              className="mt-2 h-2 w-2 rounded-full"
+                            />
+                          )}
+                        </View>
+
+                        <View className="mt-2 flex-row items-center gap-1">
+                          <Icon as={Users} size={12} className="text-muted-foreground" />
+                          <Text
+                            className="text-muted-foreground text-[11px]"
+                            numberOfLines={1}
+                          >
+                            {peopleText}
+                          </Text>
+                        </View>
+
+                        <View className="mt-2.5 flex-row items-center justify-between gap-1">
+                          <View className={cn("rounded-md px-1.5 py-0.5", visual.badge)}>
+                            <Text className={cn("text-[10px] font-semibold", visual.badgeText)}>
+                              {visual.label}
+                            </Text>
+                          </View>
+                          <Text
+                            className="text-muted-foreground text-[10px]"
+                            numberOfLines={1}
+                          >
+                            {visual.hint}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
           </ScrollView>
         )}
 
-        {/* 空闲桌要同时开台：开台表单（人数 + 备注）与「门店」Tab 桌卡开台共用同一组件 */}
+        {/* 空闲桌要同时开台：开台表单（人数 + 备注），这是 App 内唯一可开台的位置 */}
         {selected?.state === "IDLE" && canFloor ? (
           <View className="border-border/70 bg-background mt-3 rounded-2xl border px-4 py-3">
+            <View className="mb-2 flex-row items-center justify-between">
+              <Text className="text-foreground text-[13px] font-semibold">
+                开台信息 · {selected.table.name}
+              </Text>
+              <Text className="text-muted-foreground text-[11px]">
+                {selected.table.zone?.trim() || "未分区"}
+              </Text>
+            </View>
             <TableOpenFields
               partySize={partySize}
               onPartySizeChange={(size) => {
@@ -311,11 +464,11 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
           </View>
         ) : null}
 
-        {/* 待清台桌重新开台前的确认（与门店现场桌卡的「确认重新开台」同一口径） */}
+        {/* 待清台桌重新开台前的确认（有账务影响，先确认再继续） */}
         {selected?.state === "TO_CLEAR" && confirmReopen && canFloor ? (
           <View className="bg-muted mt-3 rounded-2xl p-3">
             <Text className="text-foreground text-[13px] leading-5">
-              这桌已结账待清台。重新开台后可继续加菜，加完需重新收款并结账。
+              「{selected.table.name}」已结账待清台。重新开台后可继续加菜，加完需重新收款并结账。
             </Text>
             <View className="mt-3 flex-row gap-2">
               <Button
@@ -343,17 +496,17 @@ export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
           </Text>
         ) : selected?.state === "TO_CLEAR" && confirmReopen ? null : (
           <View className="mt-4 flex-row items-center gap-3">
-            <Button className="flex-1" onPress={submit} disabled={!selected || pending}>
+            <Button size="lg" className="flex-1" onPress={submit} disabled={!selected || pending}>
               <Text>
                 {pending
                   ? "正在进入…"
-                  : selected?.state === "IDLE"
-                    ? `开台 ${partySize} 人并点单`
-                    : selected?.state === "OPEN"
-                      ? "进入本桌加菜"
-                      : selected?.state === "TO_CLEAR"
-                        ? "重新开台并加菜"
-                        : "开始代客点单"}
+                  : !selected
+                    ? "请先选择桌台"
+                    : selected.state === "IDLE"
+                      ? `开台 ${selected.table.name} · ${partySize} 人并点单`
+                      : selected.state === "OPEN"
+                        ? `进入 ${selected.table.name} 加菜`
+                        : `重新开台 ${selected.table.name} 并加菜`}
               </Text>
             </Button>
           </View>

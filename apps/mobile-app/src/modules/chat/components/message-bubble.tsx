@@ -1,22 +1,39 @@
-import { View } from "react-native";
-import type { StoreChatMessage } from "@restaurant/shared";
+import { Image, Pressable, View } from "react-native";
+import { Pause, Play } from "lucide-react-native";
+import type { StoreChatMessage, StoreChatVoiceMessage } from "@restaurant/shared";
 
+import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { env } from "@/src/core/config/env";
 import { cn } from "@/lib/utils";
+import {
+  computeChatImageDisplaySize,
+  formatVoiceSeconds,
+  resolveChatMediaUrl,
+} from "../lib/chat-media";
 import { formatChatTime, hqRoleBadge } from "../lib/format";
 import { NameAvatar } from "./name-avatar";
 
+/** 语音条内的装饰波形（固定高度序列；播放态仅整体提亮，避免为纯视觉引入动画开销） */
+const VOICE_BARS = [8, 14, 20, 11, 17, 9];
+
 /**
  * 群聊消息气泡（对讲机式轻量展示，不做已读/回复/表情等复杂 IM 能力）：
- * - 别人：左侧文字头像 + 姓名（仅总部职能账号带「总部-超管 / 总部-财务」角标，门店角色不标职称）+ 白底气泡；
- * - 自己：右侧深绿气泡（白字），头像仍在最右，信息层级与微信一致；
+ * - 文字：别人左侧白底气泡；自己右侧深绿气泡（白字），头像仍在最右，信息层级与微信一致；
+ * - 图片：按原图比例缩略展示，长按图片弹出「保存到手机相册」菜单；
+ * - 语音：点按气泡播放/停止，带秒数与波形；语音只存在内存，不落库；
  * - 时间分隔只在首条或间隔 > 5 分钟时出现，避免短句刷屏。
  */
 export interface ChatMessageBubbleProps {
-  message: StoreChatMessage;
+  message: StoreChatMessage | StoreChatVoiceMessage;
   own: boolean;
   showTime: boolean;
   pending?: boolean;
+  /** 语音是否正在播放 */
+  playingVoice?: boolean;
+  onPressVoice?: () => void;
+  /** 长按图片（由页面弹出保存菜单） */
+  onLongPressImage?: () => void;
 }
 
 export function ChatMessageBubble({
@@ -24,9 +41,21 @@ export function ChatMessageBubble({
   own,
   showTime,
   pending = false,
+  playingVoice = false,
+  onPressVoice,
+  onLongPressImage,
 }: ChatMessageBubbleProps) {
   // 只给总部职能部门挂角标；门店侧职称（店长/厨师长/经理/员工…）不显示
   const roleLabel = own ? null : hqRoleBadge(message.senderRoles);
+  const isVoice = "audioBase64" in message;
+  const imageUri =
+    !isVoice && message.kind === "IMAGE"
+      ? resolveChatMediaUrl(message.imageUrl, env.apiBaseUrl)
+      : null;
+  const imageSize =
+    !isVoice && message.kind === "IMAGE"
+      ? computeChatImageDisplaySize(message.imageWidth, message.imageHeight)
+      : null;
 
   return (
     <View>
@@ -59,22 +88,88 @@ export function ChatMessageBubble({
             </View>
           ) : null}
 
-          <View
-            className={cn(
-              "max-w-[82%] rounded-3xl px-4 py-2.5",
-              own ? "bg-primary rounded-br-md" : "border-border/70 bg-card rounded-bl-md border",
-              pending && "opacity-60",
-            )}
-          >
-            <Text
+          {isVoice ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`语音消息 ${formatVoiceSeconds(message.durationMs)}，点击${
+                playingVoice ? "停止" : "播放"
+              }`}
+              onPress={onPressVoice}
+              disabled={pending}
               className={cn(
-                "text-[15px] leading-[22px]",
-                own ? "text-primary-foreground" : "text-foreground",
+                "max-w-[82%] min-w-[136px] flex-row items-center gap-3 rounded-3xl px-4 py-3 active:opacity-85",
+                own ? "bg-primary rounded-br-md" : "border-border/70 bg-card rounded-bl-md border",
+                pending && "opacity-60",
               )}
             >
-              {message.content}
-            </Text>
-          </View>
+              <Icon
+                as={playingVoice ? Pause : Play}
+                size={17}
+                className={own ? "text-primary-foreground" : "text-primary"}
+              />
+              <View className="flex-1 flex-row items-center gap-[3px]">
+                {VOICE_BARS.map((height, index) => (
+                  <View
+                    key={index}
+                    style={{ height, opacity: playingVoice ? 0.95 : 0.55 }}
+                    className={cn(
+                      "w-[3px] rounded-full",
+                      own ? "bg-primary-foreground" : "bg-primary",
+                    )}
+                  />
+                ))}
+              </View>
+              <Text
+                className={cn(
+                  "text-[12px] font-medium tabular-nums",
+                  own ? "text-primary-foreground/90" : "text-muted-foreground",
+                )}
+              >
+                {formatVoiceSeconds(message.durationMs)}
+              </Text>
+            </Pressable>
+          ) : imageUri && imageSize ? (
+            <Pressable
+              accessibilityRole="imagebutton"
+              accessibilityLabel="聊天图片，长按保存到手机相册"
+              onLongPress={onLongPressImage}
+              delayLongPress={320}
+              disabled={pending}
+              className={cn(
+                "max-w-[82%] overflow-hidden rounded-2xl active:opacity-90",
+                own ? "rounded-br-md" : "rounded-bl-md",
+                pending && "opacity-60",
+              )}
+            >
+              <Image
+                source={{ uri: imageUri }}
+                style={{
+                  width: imageSize.width,
+                  height: imageSize.height,
+                  borderRadius: 16,
+                  backgroundColor: "#E5E7EB",
+                }}
+                resizeMode="cover"
+              />
+            </Pressable>
+          ) : (
+            <View
+              className={cn(
+                "max-w-[82%] rounded-3xl px-4 py-2.5",
+                own ? "bg-primary rounded-br-md" : "border-border/70 bg-card rounded-bl-md border",
+                pending && "opacity-60",
+              )}
+            >
+              <Text
+                className={cn(
+                  "text-[15px] leading-[22px]",
+                  own ? "text-primary-foreground" : "text-foreground",
+                )}
+              >
+                {message.content}
+              </Text>
+            </View>
+          )}
 
           {pending ? (
             <Text className="text-muted-foreground mt-1 px-1 text-[10px]">发送中…</Text>

@@ -21,8 +21,8 @@ export interface TableOpenFieldsProps {
 
 /**
  * 开台表单（就餐人数 + 开台备注）——App 里唯一的开台表单：
- * 「门店」Tab 桌卡开台（TableDetailSheet）与「点单」Tab 选桌开台（DineInSheet）都用这一份
- * （设计文档 §3.4-2：选空闲桌就地选人数开台，与门店现场同一个开台表单组件）。
+ * 只在「点单」Tab 选桌开台（DineInSheet）里使用（「门店」Tab 只读看桌况，不再开台）。
+ * 人数档位 / 备注口径与后端开台接口一致。
  */
 export function TableOpenFields({
   partySize,

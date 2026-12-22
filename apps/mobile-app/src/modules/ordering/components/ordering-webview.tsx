@@ -113,6 +113,12 @@ export function OrderingWebView({
   const liveUrlRef = useRef(url);
   /** 本次加载是否已经失败（onError / onHttpError 置位，onLoadStart 复位） */
   const failedRef = useRef(false);
+  /**
+   * 当前 WebView 文档是否已经完成过一次正式加载。
+   * iOS WKWebView 对 H5 同文档路由切换（history.pushState / replaceState）会触发 onLoadStart，
+   * 但不会再触发 onLoadEnd；若继续按整页加载处理，loading 会一直为 true，25s 看门狗就会误报超时。
+   */
+  const committedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -145,7 +151,7 @@ export function OrderingWebView({
         setPhase("page");
         return;
       }
-      logger.warn("点单页加载超时", sourceUri);
+      logger.warn("点单页加载超时", liveUrlRef.current);
       setLoading(false);
       setLoadError("点单页加载超时，请检查网络后重试。");
     }, phase === "prime" ? PRIME_FALLBACK_MS : PAGE_LOAD_TIMEOUT_MS);
@@ -184,6 +190,7 @@ export function OrderingWebView({
     }
     // 已离开入口页（H5 已在 /s/{id}/menu 等稳定地址）：重载当前实际地址即可；
     // pinggy 放行 Cookie 只有 10 分钟，从打点阶段重来一次
+    committedRef.current = false;
     setLoading(true);
     failedRef.current = false;
     setSourceUri(liveUrlRef.current);
@@ -221,6 +228,13 @@ export function OrderingWebView({
           const nextUrl = state.url;
           if (!nextUrl || nextUrl === "about:blank") return;
           liveUrlRef.current = nextUrl;
+          // 兜底收尾 H5 同文档路由切换：iOS 只回调 onLoadStart 不回调 onLoadEnd。
+          // 仅在正式页面且导航状态已经结束（loading=false）时收尾，不影响首次加载与重试。
+          if (phase === "page" && !state.loading && !failedRef.current) {
+            committedRef.current = true;
+            setLoading(false);
+            setLoadError(null);
+          }
           // 代客点单：H5 把人甩回顾客扫码入口（会话结束 / 凭证失效）→ App 接管，回选桌页
           if (
             onLeaveSession &&
@@ -234,6 +248,11 @@ export function OrderingWebView({
         injectedJavaScript={INJECTED_JS}
         onLoadStart={(event) => {
           logger.debug("点单页开始加载", phase, event.nativeEvent.url);
+          // 同文档 SPA 路由切换：文档早已加载完成，不再进入整页 loading，否则等不到 onLoadEnd 会误超时
+          if (phase === "page" && committedRef.current) {
+            liveUrlRef.current = event.nativeEvent.url;
+            return;
+          }
           setLoading(true);
           setLoadError(null);
           failedRef.current = false;
@@ -257,6 +276,7 @@ export function OrderingWebView({
             setPhase("page");
             return;
           }
+          if (!failedRef.current) committedRef.current = true;
           setLoading(false);
         }}
         javaScriptEnabled

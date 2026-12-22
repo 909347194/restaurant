@@ -1,5 +1,6 @@
 import type {
   ListStoreChatMessagesQuery,
+  SendStoreChatImageInput,
   SendStoreChatMessageInput,
   StoreChatGroup,
   StoreChatGroups,
@@ -7,6 +8,7 @@ import type {
   StoreChatMessageList,
   StoreChatUnread,
 } from "@restaurant/shared";
+import { File } from "expo-file-system";
 import { http } from "@/src/core/http/client";
 
 /**
@@ -32,6 +34,21 @@ export const chatApi = {
 
   /** 发消息：clientMsgId 幂等，弱网重试不会重复落库 */
   send: (input: SendStoreChatMessageInput) => http.post<StoreChatMessage>("/chat/messages", input),
+
+  /** 发图片：客户端已压缩 JPEG 后以 Base64 提交，服务端写本地目录并返回图片消息；超时放宽到 30s */
+  sendImage: (input: SendStoreChatImageInput) =>
+    http.post<StoreChatMessage>("/chat/images", input, { timeoutMs: 30_000 }),
+
+  /**
+   * 补传原图（消息发送成功后在后台调用）：走原生二进制上传，不经过 Base64。
+   * 返回更新后的消息（含 originalUrl）；失败不阻塞消息，长按保存自动回退压缩图。
+   */
+  uploadImageOriginal: (messageId: string, uri: string, mimeType: string) =>
+    http.uploadFile<StoreChatMessage>(
+      `/chat/images/${encodeURIComponent(messageId)}/original`,
+      new File(uri),
+      mimeType,
+    ),
 
   /** 本店群未读数（我上次已读之后别人发的消息数；总部账号无门店群时返回 0） */
   unread: () => http.get<StoreChatUnread>("/chat/unread"),

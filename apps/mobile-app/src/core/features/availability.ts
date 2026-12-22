@@ -18,6 +18,7 @@ export type FeatureKey =
   | "payroll"
   | "announcement"
   | "storeChat"
+  | "guestChat"
   | "notifications"
   | "myProfile"
   | "posTables"
@@ -84,6 +85,12 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     app: "ready",
     backend: "ready",
     note: "对讲机式全员群已上线：按门店自动派生（无群表/成员表），GET /chat/store、GET/POST /chat/messages + Socket STORE_CHAT_MESSAGE 实时直达，消息落库 store_chat_messages。未读（M7）：GET /chat/unread 与 POST /chat/read 按「上次已读时间」现算（store_chat_read_states 一人一店一行，自己的消息不算未读，无已读基线时不报未读）；App 首页 Tab 未读角标、停留群聊即已读并合并连发上报、停在别的 Tab 时新消息轻触感提示。群聊消息本身不单独推送（高频社交消息留 v2，需 @我/免打扰规则）；排班/考勤/公告的业务通知走通知中心 + Expo 远程推送（见 notifications）。",
+  },
+  guestChat: {
+    label: "顾客接待",
+    app: "ready",
+    backend: "ready",
+    note: "前后端已完成（2026-12-22）：门店页顶部等宽两列 Tab「现场 / 顾客」，顾客列按本店活跃桌台展示待回复/未读（GET /chat/guest/overview），单桌对话支持文本、图片（拍照/相册，上传压缩、保存服务端当天图片）、引用回复、快捷短语、乐观发送/失败重试与长按保存相册；进入单桌标已读（POST /chat/guest/read），Socket 监听 store:guest-chat:message / store:guest-chat:closed。仅本店在职员工可读写；总部、财务、跨店 403；关闭会话只读。存储口径（2026-12-22 更新）：聊天信息无需入库，服务端仅驻留 API 进程内存（不新增 DB 表/迁移），图片写入 uploads/guest-chat 当天临时目录，每日凌晨 02:00（Asia/Shanghai）全量清空并删除临时图片，进程重启也清空；App 列表/对话页提示仅当日保留，overview 与单桌 messages 均 30 秒兜底轮询，服务端返回空页时清理 older 缓存并回到空态。后端已落位 apps/api/src/modules/guest-chat：顾客 /api/v1/consumer/chat/* 与员工 /api/v1/chat/guest/*，上传 multipart 字段 sessionId + file，关闭/发送冲突返回 409（GUEST_CHAT_SESSION_CLOSED，客户端兼容 TABLE_SESSION_CLOSED 兜底）。",
   },
   notifications: {
     label: "通知中心",

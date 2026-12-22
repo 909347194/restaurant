@@ -1,8 +1,9 @@
 import axios, { type AxiosRequestConfig } from "axios";
+import { File, UploadType } from "expo-file-system";
 import { ERROR_CODES, SUCCESS_CODE, type ApiResponse } from "@restaurant/shared";
 import { env, logger } from "../config/env";
 import { peekAccessToken, saveAccessToken } from "../auth/token-store";
-import { ApiError, toApiError } from "./errors";
+import { ApiError, isTransientStatus, toApiError } from "./errors";
 
 /**
  * HTTP 客户端（唯一的网络出口）。
@@ -165,7 +166,94 @@ export interface HttpRequestConfig {
   headers?: Record<string, string>;
 }
 
+/**
+ * 原生二进制文件上传（expo-file-system 走原生上传，不把整张原图读成 Base64，避免 JS 内存峰值）：
+ * - 仍遵守统一鉴权/刷新/拆包约定：401 时刷新一次令牌重试，失败通知会话失效；
+ * - 只有 2xx 且业务码为 0 才算成功，其余抛出带后端 message 的 ApiError。
+ */
+async function uploadBinary<T>(
+  path: string,
+  file: File,
+  mimeType: string,
+  token: string | null,
+): Promise<{ status: number; body: ApiResponse<T> | null }> {
+  const url = `${env.apiBaseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+  let result;
+  try {
+    result = await file.upload(url, {
+      httpMethod: "POST",
+      uploadType: UploadType.BINARY_CONTENT,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": mimeType,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      mimeType,
+      sessionType: "foreground",
+    });
+  } catch (error) {
+    throw new ApiError("上传失败，请检查网络后重试", { status: 0, transient: true, cause: error });
+  }
+  let body: ApiResponse<T> | null;
+  try {
+    body = JSON.parse(result.body) as ApiResponse<T>;
+  } catch {
+    body = null;
+  }
+  return { status: result.status, body };
+}
+
+async function uploadFile<T>(path: string, file: File, mimeType: string): Promise<T> {
+  let response = await uploadBinary<T>(path, file, mimeType, peekAccessToken());
+  if (response.status === 401) {
+    let refreshed: string | null;
+    try {
+      refreshed = await refreshAccessToken();
+    } catch {
+      throw new ApiError("登录状态校验失败，请稍后重试", { status: 0, transient: true });
+    }
+    if (!refreshed) {
+      notifySessionExpired("expired");
+      throw new ApiError("登录已过期，请重新登录", {
+        status: 401,
+        code: ERROR_CODES.TOKEN_EXPIRED,
+        transient: false,
+      });
+    }
+    response = await uploadBinary<T>(path, file, mimeType, refreshed);
+  }
+  const { status, body } = response;
+  if (status < 200 || status >= 300 || !body) {
+    const message =
+      body && typeof body.message === "string" && body.message.trim()
+        ? body.message
+        : `上传失败（HTTP ${status}）`;
+    throw new ApiError(message, {
+      status,
+      code: body && typeof body.code === "number" ? body.code : undefined,
+      transient: isTransientStatus(status),
+    });
+  }
+  return unwrap(body);
+}
+
 export const http = {
+  /** 原生二进制上传（门店群原图补传用）：body 为 File，Content-Type 为 mimeType */
+  uploadFile,
+  /**
+   * multipart 表单上传（顾客接待图片用）：由调用方构造 FormData（React Native 的
+   * `{ uri, name, type }` 附件），让 axios 自动生成 boundary；仍走统一鉴权、401 刷新与拆包。
+   */
+  uploadMultipart<T>(
+    path: string,
+    formData: FormData,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<T> {
+    return request<T>(
+      { method: "POST", url: path, data: formData },
+      { timeoutMs: options?.timeoutMs ?? 30_000, signal: options?.signal },
+    );
+  },
   get<T>(path: string, options?: RequestOptions & HttpRequestConfig): Promise<T> {
     return request<T>({ method: "GET", url: path, headers: options?.headers }, options);
   },

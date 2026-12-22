@@ -5,6 +5,7 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { bootstrapSession } from "@/src/core/auth/session.actions";
 import { mustChangePassword } from "@/src/core/permissions/access";
 import { BootView, UnavailableView } from "@/src/core/ui/session-gate-views";
+import { GuestChatRealtimeBridge } from "@/src/modules/guest-chat/components/guest-chat-realtime-bridge";
 import { consumePendingNotificationRoute } from "@/src/modules/notification/lib/push";
 
 /**
@@ -34,5 +35,11 @@ export default function AppLayout() {
   if (status !== "authenticated") return <Redirect href="/login" />;
   if (mustChangePassword(user)) return <Redirect href="/change-password" />;
 
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <>
+      <Stack screenOptions={{ headerShown: false }} />
+      {/* 全局顾客聊天实时桥：处理 store:guest-chat:message / closed，不渲染 UI */}
+      <GuestChatRealtimeBridge />
+    </>
+  );
 }

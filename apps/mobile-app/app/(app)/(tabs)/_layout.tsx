@@ -22,6 +22,8 @@ import { TAB_SPECS, visibleTabs, type TabIconKey } from "@/src/core/navigation/t
 import { isTabBarHidden, useTabBarVisibility } from "@/src/core/navigation/tab-bar-visibility";
 import { unreadBadgeText } from "@/src/modules/chat/lib/format";
 import { useChatUnread } from "@/src/modules/chat/hooks";
+import { useGuestChatUnread } from "@/src/modules/guest-chat/hooks/use-guest-chat";
+import { guestChatThreadUnreadBadge } from "@/src/modules/guest-chat/lib/format";
 
 /**
  * 底部 Tab —— 由 `core/navigation/tabs.ts` 的规格表驱动，按角色域渲染两种视角：
@@ -59,6 +61,9 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
   const user = useSessionStore((s) => s.user);
   // 首页 = 对讲/群聊：离开它期间别人发的消息，以未读数角标提示（停在群聊页时即时标已读）
   const chatUnread = useChatUnread();
+  // 门店 = 门店页「顾客」列的总未读（总部 / 未绑定门店账号恒为 0，不显示）
+  const guestUnread = useGuestChatUnread();
+  const guestBadge = guestChatThreadUnreadBadge(guestUnread);
   // 子流程（点单选桌 / 外带快单 / 扫码 / 顾客点单）与贴底弹层要把底栏让出来，否则动作行被浮层压住
   const tabBarHidden = useTabBarVisibility(isTabBarHidden);
   const activeRoute = state.routes[state.index]?.name;
@@ -95,7 +100,14 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
           const focused = activeRoute === spec.route;
           const label = spec.title;
           const color = focused ? palette.active : palette.inactive;
-          const badgeText = spec.route === "index" ? unreadBadgeText(chatUnread) : null;
+          const badgeText =
+            spec.route === "index"
+              ? unreadBadgeText(chatUnread)
+              : spec.route === "store"
+                ? guestBadge
+                : null;
+          const badgeLabel =
+            spec.route === "store" ? `${badgeText} 条顾客未读` : `${badgeText} 条未读消息`;
           const IconComponent = TAB_ICONS[spec.icon];
 
           const onPress = () => {
@@ -160,7 +172,7 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
                 <Icon as={IconComponent} size={21} color={color} />
                 {badgeText ? (
                   <View
-                    accessibilityLabel={`${badgeText} 条未读消息`}
+                    accessibilityLabel={badgeLabel}
                     className="bg-destructive absolute -right-2.5 -top-1 min-w-[16px] items-center justify-center rounded-full px-1 py-[1px]"
                   >
                     <Text className="text-[9px] font-bold text-white">{badgeText}</Text>
