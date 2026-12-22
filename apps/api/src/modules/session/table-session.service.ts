@@ -274,7 +274,7 @@ export async function mergeTableSession(
   notifyConsumerSession(id, targetDetail.storeId, "CLOSED");
   notifyConsumerSession(targetDetail.id, targetDetail.storeId, targetDetail.status);
   if (sourceClosedAt) {
-    notifyGuestChatSessionClosed(id, targetDetail.storeId, "CLOSED", sourceClosedAt);
+    await notifyGuestChatSessionClosed(id, targetDetail.storeId, "CLOSED", sourceClosedAt);
   }
   return targetDetail;
 }
@@ -387,7 +387,7 @@ export async function closeTableSession(id: string): Promise<TableSession> {
   const detail = await buildDetail(id);
   notifyConsumerSession(detail.id, detail.storeId, detail.status);
   if (closedAt) {
-    notifyGuestChatSessionClosed(detail.id, detail.storeId, "CLOSED", closedAt);
+    await notifyGuestChatSessionClosed(detail.id, detail.storeId, "CLOSED", closedAt);
   }
   return detail;
 }
@@ -405,7 +405,7 @@ export async function abandonIdleTableSessions(now: Date = new Date()): Promise<
   if (idle.length === 0) return 0;
   const abandoned = await db.transaction((tx) => sessionRepo.abandonByIdsInTx(tx, idle, now));
   for (const row of abandoned) {
-    notifyGuestChatSessionClosed(row.id, row.storeId, "ABANDONED", now);
+    await notifyGuestChatSessionClosed(row.id, row.storeId, "ABANDONED", now);
   }
   if (abandoned.length > 0) {
     pinoLogger.info({ abandoned: abandoned.length }, "idle table sessions abandoned");

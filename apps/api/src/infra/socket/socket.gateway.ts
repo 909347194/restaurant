@@ -13,6 +13,8 @@
 import type { Server as HttpServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { Server as SocketServer, type Socket } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
+import { Redis } from "ioredis";
 import {
   SOCKET_CLIENT_EVENTS,
   SOCKET_EVENTS,
@@ -44,6 +46,7 @@ import { resolveStoreScope } from "../../modules/store/store.scope.js";
 import { sessionRepo } from "../../modules/session/table-session.repo.js";
 import { corsOrigins } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
+import { createRedisConnection } from "../cache/redis.client.js";
 
 interface SocketIdentity {
   userId: string;
@@ -61,6 +64,21 @@ interface GuestSocketIdentity {
 }
 
 let io: SocketServer | null = null;
+let adapterClients: { pub: Redis; sub: Redis } | null = null;
+
+/**
+ * 给 Socket.IO Server 挂 Redis Adapter（pub/sub 双连接，多实例房间广播）。
+ * 导出供集成测试直接构造两个独立 Server 验证跨实例投递。
+ */
+export function attachRedisAdapter(server: SocketServer): { pub: Redis; sub: Redis } {
+  const pub = createRedisConnection({ maxRetriesPerRequest: null, enableReadyCheck: false });
+  const sub = pub.duplicate();
+  const onError = (err: Error) => pinoLogger.warn({ err }, "socket.io redis adapter connection error");
+  pub.on("error", onError);
+  sub.on("error", onError);
+  server.adapter(createAdapter(pub, sub));
+  return { pub, sub };
+}
 
 /**
  * 在线打印客户端注册表：clientId → 该客户端声明可处理的打印机编码。
@@ -143,6 +161,7 @@ export function initSocket(httpServer: HttpServer): SocketServer {
   io = new SocketServer(httpServer, {
     cors: { origin: corsOrigins, credentials: true },
   });
+  adapterClients = attachRedisAdapter(io);
 
   io.use(async (socket, next) => {
     try {
@@ -473,8 +492,14 @@ export async function pushPendingToStore(storeId: string): Promise<number> {
 export async function closeSocket(): Promise<void> {
   if (!io) return;
   const server = io;
+  const clients = adapterClients;
   io = null;
+  adapterClients = null;
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (clients) {
+    clients.pub.disconnect();
+    clients.sub.disconnect();
+  }
 }
 
 /** 仅供测试：注入/复位网关实例 */

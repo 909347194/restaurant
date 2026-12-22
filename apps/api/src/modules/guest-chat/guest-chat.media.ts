@@ -234,7 +234,23 @@ export async function readGuestChatMediaFile(objectKey: string): Promise<Buffer>
   }
 }
 
-/** 清空当天临时图片目录（每日 02:00 与启动时调用；幂等） */
+/** 删除指定的临时媒体文件（只允许根目录内，路径穿越直接忽略；幂等） */
+export async function deleteGuestChatMediaObjects(objectKeys: readonly string[]): Promise<void> {
+  const root = guestChatUploadDir();
+  await Promise.all(
+    objectKeys.map(async (objectKey) => {
+      const resolved = path.resolve(root, objectKey);
+      if (!resolved.startsWith(`${root}${path.sep}`)) return;
+      try {
+        await rm(resolved, { force: true });
+      } catch {
+        // 文件已不存在或权限异常：交给下次清理
+      }
+    }),
+  );
+}
+
+/** 清空临时图片目录（仅测试/运维手工调用；正常 sweep 按会话删除，不触碰活跃会话） */
 export async function clearGuestChatMediaFiles(): Promise<void> {
   await rm(guestChatUploadDir(), { recursive: true, force: true });
 }

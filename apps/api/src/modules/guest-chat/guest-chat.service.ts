@@ -1,11 +1,12 @@
 /**
- * 顾客接待聊天业务（内存态，不落库）：
+ * 顾客接待聊天业务（Redis 持久化，不落 PostgreSQL 业务表）：
  * - 顾客接口：只按游客令牌绑定的 sessionId 操作本桌；关闭后禁止收发与拉历史；
  * - 员工接口：仅本店在职员工（总部/财务/跨店 403），按本店会话维度查看、回复、标记已读；
  * - 消息幂等：同 sessionId + clientMsgId 直接返回原消息（即使刚关闭）；
  * - 引用校验：replyToMessageId 必须属于同一会话；图片必须属于当前门店 + 当前会话；
  * - 实时通知：新消息同时广播 consumer-session:{sessionId} 与 store:{storeId}；
- * - 关闭通知：桌台 CLOSED/ABANDONED 时写内存关闭标记并广播，消息保留只读直到每日 02:00 清空。
+ * - 关闭通知：桌台 CLOSED/ABANDONED 时写 Redis 关闭标记并广播，消息保留只读直到 04:00 sweep；
+ * - 业务日/resetEpoch 由服务端统一生成，客户端不推算时区规则。
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -22,7 +23,9 @@ import {
   type GuestChatStaffReadInput,
   type GuestChatStaffSendInput,
   type GuestChatState,
+  type GuestChatThreadState,
 } from "@restaurant/shared";
+import { env } from "../../core/config/env.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -81,6 +84,7 @@ export interface StaffGuestChatMessageDto {
   replyTo: StaffGuestChatReplyPreview | null;
   targetSessionId: string;
   clientMsgId: string;
+  seq: number;
   createdAt: string;
 }
 
@@ -88,6 +92,8 @@ export interface StaffGuestChatThreadSummary {
   sessionId: string;
   tableName: string;
   partySize: number;
+  state: GuestChatThreadState;
+  closedAt: string | null;
   lastMessage: {
     kind: GuestChatKind;
     preview: string;
@@ -103,14 +109,16 @@ export interface StaffGuestChatOverview {
   threads: StaffGuestChatThreadSummary[];
   totalUnread: number;
   waitingCount: number;
+  dayKey: string;
+  resetEpoch: number;
 }
 
 export interface StaffGuestChatMessagesPage {
   messages: StaffGuestChatMessageDto[];
   hasMore: boolean;
   closed: boolean;
-  /** 服务端时间：客户端据此识别最近一次 Asia/Shanghai 02:00 清空边界，丢弃跨日旧缓存 */
-  serverTime: string;
+  dayKey: string;
+  resetEpoch: number;
 }
 
 export interface StaffGuestChatMediaUploadResult {
@@ -136,6 +144,14 @@ function sessionClosedError(): BusinessError {
     ERROR_CODES.GUEST_CHAT_SESSION_CLOSED,
     "本次用餐已结束，无法继续发送或查看消息",
     409,
+  );
+}
+
+function quotaExceededError(): BusinessError {
+  return new BusinessError(
+    ERROR_CODES.GUEST_CHAT_QUOTA_EXCEEDED,
+    "今日聊天消息数量已达上限，请明天再试",
+    429,
   );
 }
 
@@ -183,6 +199,7 @@ function toConsumerMessageDto(message: StoredGuestChatMessage): ConsumerGuestCha
         }
       : null,
     clientMsgId: message.clientMsgId,
+    seq: message.seq,
     createdAt: message.createdAt,
   };
 }
@@ -219,6 +236,7 @@ function toStaffMessageDto(
       : null,
     targetSessionId: message.sessionId,
     clientMsgId: message.clientMsgId,
+    seq: message.seq,
     createdAt: message.createdAt,
   };
 }
@@ -235,24 +253,24 @@ function buildReplySnapshot(target: StoredGuestChatMessage): StoredGuestChatRepl
   };
 }
 
-function resolveReplyTarget(
+async function resolveReplyTarget(
   sessionId: string,
   replyToMessageId: string | undefined,
-): StoredGuestChatMessage | null {
+): Promise<StoredGuestChatMessage | null> {
   if (!replyToMessageId) return null;
-  const target = guestChatStore.findMessageById(sessionId, replyToMessageId);
+  const target = await guestChatStore.findMessageById(sessionId, replyToMessageId);
   if (!target) throw invalidReplyError();
   return target;
 }
 
-function resolveMediaForSend(
+async function resolveMediaForSend(
   sessionId: string,
   storeId: string,
   senderType: "GUEST" | "STAFF",
   mediaId: string | undefined,
-): { snapshot: GuestChatMediaSnapshot; mediaId: string } {
+): Promise<{ snapshot: GuestChatMediaSnapshot; mediaId: string }> {
   if (!mediaId) throw mediaInvalidError("图片消息缺 mediaId");
-  const media = guestChatStore.getMedia(mediaId);
+  const media = await guestChatStore.getMedia(mediaId);
   if (
     !media ||
     media.storeId !== storeId ||
@@ -267,21 +285,40 @@ function resolveMediaForSend(
   };
 }
 
-function paginateMessages<T extends { createdAt: string }>(
+function legacyPaginate<T extends { createdAt: string }>(
   messages: T[],
-  before: string | undefined,
+  before: string,
   limit: number,
 ): { page: T[]; hasMore: boolean } {
   let scoped = messages;
-  if (before) {
-    const beforeMs = Date.parse(before);
-    if (!Number.isNaN(beforeMs)) {
-      scoped = scoped.filter((message) => Date.parse(message.createdAt) < beforeMs);
-    }
+  const beforeMs = Date.parse(before);
+  if (!Number.isNaN(beforeMs)) {
+    scoped = scoped.filter((message) => Date.parse(message.createdAt) < beforeMs);
   }
   const hasMore = scoped.length > limit;
   const page = hasMore ? scoped.slice(scoped.length - limit) : scoped;
   return { page, hasMore };
+}
+
+/** 分页：优先 beforeSeq 游标；兼容旧 before(createdAt) 客户端 */
+async function pageMessages(
+  sessionId: string,
+  query: { before?: string; beforeSeq?: number; limit: number },
+): Promise<{ messages: StoredGuestChatMessage[]; hasMore: boolean }> {
+  if (query.beforeSeq !== undefined) {
+    return guestChatStore.listMessagesPage(sessionId, query.beforeSeq, query.limit);
+  }
+  if (query.before) {
+    const all = await guestChatStore.listMessages(sessionId);
+    const { page, hasMore } = legacyPaginate(all, query.before, query.limit);
+    return { messages: page, hasMore };
+  }
+  return guestChatStore.listMessagesPage(sessionId, undefined, query.limit);
+}
+
+async function timelineMeta(): Promise<{ dayKey: string; resetEpoch: number }> {
+  const resetEpoch = await guestChatStore.getResetEpoch();
+  return { dayKey: guestChatDayKey(), resetEpoch };
 }
 
 async function sessionForRequest(sessionId: string): Promise<SessionWithTable> {
@@ -350,14 +387,28 @@ function emitGuestChatMessage(
   });
 }
 
+function appendOptions(): { sessionMsgDailyLimit: number; dayKey: string } {
+  return {
+    sessionMsgDailyLimit: env.GUEST_CHAT_SESSION_MSG_DAILY_LIMIT,
+    dayKey: guestChatDayKey(),
+  };
+}
+
+function pendingMediaTtlSeconds(): number {
+  return Math.max(60, Math.ceil(env.GUEST_CHAT_MEDIA_PENDING_TTL_MS / 1000));
+}
+
 // ============================== 顾客端 ==============================
 
 /** `GET /consumer/chat`：本桌聊天状态（关闭也返回 200，canSend=false 表达） */
 export async function getGuestChatState(): Promise<GuestChatState> {
   const guest = requireGuestContext();
   const row = await sessionForRequest(guest.sessionId);
-  const store = await storeRepo.findById(guest.storeId);
-  const metaClosed = guestChatStore.isSessionClosed(guest.sessionId);
+  const [store, metaClosed, timeline] = await Promise.all([
+    storeRepo.findById(guest.storeId),
+    guestChatStore.isSessionClosed(guest.sessionId),
+    timelineMeta(),
+  ]);
   const active = isActiveStatus(row.session.status) && !metaClosed;
   return {
     enabled: true,
@@ -368,8 +419,8 @@ export async function getGuestChatState(): Promise<GuestChatState> {
     status: row.session.status as GuestChatState["status"],
     canSend: active,
     closedAt: row.session.closedAt?.toISOString() ?? null,
-    dayKey: guestChatDayKey(),
-    resetEpoch: 0,
+    dayKey: timeline.dayKey,
+    resetEpoch: timeline.resetEpoch,
   };
 }
 
@@ -379,20 +430,22 @@ export async function listGuestChatMessages(
 ): Promise<GuestChatMessagesPage> {
   const guest = requireGuestContext();
   const row = await sessionForRequest(guest.sessionId);
-  if (!isActiveStatus(row.session.status) || guestChatStore.isSessionClosed(guest.sessionId)) {
+  if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(guest.sessionId))) {
     throw sessionClosedError();
   }
-  const messages = guestChatStore.listMessages(guest.sessionId);
-  const { page, hasMore } = paginateMessages(messages, query.before, query.limit);
+  const [{ messages, hasMore }, timeline] = await Promise.all([
+    pageMessages(guest.sessionId, query),
+    timelineMeta(),
+  ]);
   return {
-    messages: page.map(toConsumerMessageDto),
+    messages: messages.map(toConsumerMessageDto),
     hasMore,
-    dayKey: guestChatDayKey(),
-    resetEpoch: 0,
+    dayKey: timeline.dayKey,
+    resetEpoch: timeline.resetEpoch,
   };
 }
 
-/** `POST /consumer/chat/messages`：顾客发消息（仅本桌、幂等、内存追加 + 双端广播） */
+/** `POST /consumer/chat/messages`：顾客发消息（仅本桌、幂等、Redis 追加 + 双端广播） */
 export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<ConsumerGuestChatMessage> {
   const guest = requireGuestContext();
   const row = await sessionForRequest(guest.sessionId);
@@ -402,7 +455,7 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
   const sessionId = row.session.id;
 
   // 幂等优先：同 clientMsgId 重试直接返回原消息（即使刚关闭）
-  const existing = guestChatStore.findMessageByClientMsgId(sessionId, input.clientMsgId);
+  const existing = await guestChatStore.findMessageByClientMsgId(sessionId, input.clientMsgId);
   if (existing) {
     if (existing.senderType !== "GUEST") {
       throw new BusinessError(ERROR_CODES.CONFLICT, "clientMsgId 已被占用，请重试", 409);
@@ -410,7 +463,7 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
     return toConsumerMessageDto(existing);
   }
 
-  if (!isActiveStatus(row.session.status) || guestChatStore.isSessionClosed(sessionId)) {
+  if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(sessionId))) {
     throw sessionClosedError();
   }
 
@@ -423,12 +476,12 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
   let mediaId: string | null = null;
   let media: GuestChatMediaSnapshot | null = null;
   if (input.kind === "IMAGE") {
-    const resolved = resolveMediaForSend(sessionId, guest.storeId, "GUEST", input.mediaId);
+    const resolved = await resolveMediaForSend(sessionId, guest.storeId, "GUEST", input.mediaId);
     mediaId = resolved.mediaId;
     media = resolved.snapshot;
   }
 
-  const message: StoredGuestChatMessage = {
+  const draft: Omit<StoredGuestChatMessage, "seq"> = {
     id: randomUUID(),
     storeId: guest.storeId,
     sessionId,
@@ -445,8 +498,24 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
     clientMsgId: input.clientMsgId,
     createdAt: new Date().toISOString(),
   };
-  if (!guestChatStore.appendMessage(message)) throw sessionClosedError();
+  const appended = await guestChatStore.appendMessage(draft, appendOptions());
+  if (appended.status === "CLOSED" || appended.status === "STORE_MISMATCH") {
+    throw sessionClosedError();
+  }
+  if (appended.status === "QUOTA") throw quotaExceededError();
+  if (appended.status === "DUPLICATE") {
+    if (appended.message.senderType !== "GUEST") {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "clientMsgId 已被占用，请重试", 409);
+    }
+    return toConsumerMessageDto(appended.message);
+  }
 
+  const message = appended.message;
+  if (mediaId) {
+    await guestChatStore.attachMedia(mediaId, sessionId, message.id).catch((err) => {
+      pinoLogger.warn({ err, mediaId, sessionId }, "guest chat media attach failed");
+    });
+  }
   emitGuestChatMessage(message, row);
   pinoLogger.info(
     { event: "guest_chat_message_sent", storeId: guest.storeId, sessionId, messageId: message.id, kind: message.kind },
@@ -455,14 +524,14 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
   return toConsumerMessageDto(message);
 }
 
-/** `POST /consumer/chat/media`：顾客上传本桌图片（只上传临时文件 + 内存元数据） */
+/** `POST /consumer/chat/media`：顾客上传本桌图片（流式解析在 Phase 2 替换；当前先落临时文件 + Redis PENDING 元数据） */
 export async function uploadGuestChatMedia(
   rawBody: unknown,
   contentType: string | undefined,
 ): Promise<GuestChatMediaUploadResult> {
   const guest = requireGuestContext();
   const row = await sessionForRequest(guest.sessionId);
-  if (!isActiveStatus(row.session.status) || guestChatStore.isSessionClosed(guest.sessionId)) {
+  if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(guest.sessionId))) {
     throw sessionClosedError();
   }
   const parsed = await parseGuestChatMultipart(rawBody, contentType);
@@ -471,19 +540,23 @@ export async function uploadGuestChatMedia(
   }
   const saved = await saveGuestChatMediaFile(parsed.file);
   const mediaId = randomUUID();
-  guestChatStore.saveMedia({
-    id: mediaId,
-    storeId: guest.storeId,
-    sessionId: guest.sessionId,
-    uploaderType: "GUEST",
-    uploaderId: guest.guestId,
-    objectKey: saved.objectKey,
-    mime: parsed.file.mime,
-    size: parsed.file.size,
-    width: parsed.file.width,
-    height: parsed.file.height,
-    createdAt: new Date().toISOString(),
-  });
+  await guestChatStore.saveMedia(
+    {
+      id: mediaId,
+      storeId: guest.storeId,
+      sessionId: guest.sessionId,
+      uploaderType: "GUEST",
+      uploaderId: guest.guestId,
+      objectKey: saved.objectKey,
+      mime: parsed.file.mime,
+      size: parsed.file.size,
+      width: parsed.file.width,
+      height: parsed.file.height,
+      status: "PENDING",
+      createdAt: new Date().toISOString(),
+    },
+    pendingMediaTtlSeconds(),
+  );
   return {
     mediaId,
     mime: parsed.file.mime,
@@ -500,7 +573,7 @@ export async function readGuestChatMediaForGuest(
   if (!UUID_RE.test(mediaId)) {
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片不存在或已过期", 404);
   }
-  const media = guestChatStore.getMedia(mediaId);
+  const media = await guestChatStore.getMedia(mediaId);
   if (!media || media.storeId !== guest.storeId || media.sessionId !== guest.sessionId) {
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片不存在或已过期", 404);
   }
@@ -510,63 +583,71 @@ export async function readGuestChatMediaForGuest(
 
 // ============================== 员工端 ==============================
 
-function unreadCountForEmployee(employeeId: string, sessionId: string): number {
-  const readState = guestChatStore.getReadState(employeeId, sessionId);
-  return guestChatStore
-    .listMessages(sessionId)
-    .filter(
-      (message) =>
-        message.senderType === "GUEST" &&
-        (readState === null ||
-          (guestChatStore.getMessageSeq(message.id) ?? 0) > readState.seq),
-    ).length;
-}
-
-/** `GET /chat/guest/overview`：本店当前活跃且有消息的会话线程（待回复优先 + 最近消息倒序） */
+/** `GET /chat/guest/overview`：本店线程（接待中 + 当天已结束）；待回复优先 + 最近消息倒序 */
 export async function getGuestChatOverview(): Promise<StaffGuestChatOverview> {
   const staff = await requireGuestChatStaff();
-  const [openRows, settledRows] = await Promise.all([
-    sessionRepo.listWithTable(staff.storeId, "OPEN"),
-    sessionRepo.listWithTable(staff.storeId, "SETTLED"),
+  const [sessionIds, timeline] = await Promise.all([
+    guestChatStore.listSessionIdsByStore(staff.storeId),
+    timelineMeta(),
   ]);
-  const activeById = new Map<string, SessionWithTable>();
-  for (const row of [...openRows, ...settledRows]) activeById.set(row.session.id, row);
+  if (sessionIds.length === 0) {
+    return { threads: [], totalUnread: 0, waitingCount: 0, ...timeline };
+  }
+
+  const rows = await sessionRepo.listWithTableByIds(sessionIds);
+  const rowById = new Map(rows.map((row) => [row.session.id, row]));
+  const metas = await Promise.all(sessionIds.map((id) => guestChatStore.getSessionMeta(id)));
 
   const threads: StaffGuestChatThreadSummary[] = [];
-  for (const sessionId of guestChatStore.listSessionIdsByStore(staff.storeId)) {
-    const row = activeById.get(sessionId);
-    if (!row) continue;
-    if (guestChatStore.isSessionClosed(sessionId)) continue;
-    const messages = guestChatStore.listMessages(sessionId);
-    if (messages.length === 0) continue;
-    const last = messages[messages.length - 1]!;
-    const waitingForReply = last.senderType === "GUEST";
+  for (let i = 0; i < sessionIds.length; i += 1) {
+    const sessionId = sessionIds[i]!;
+    const meta = metas[i];
+    const row = rowById.get(sessionId);
+    if (!meta || !row) continue;
+    if (!meta.lastKind && (meta.seq ?? 0) === 0) continue;
+    const rowClosed = !isActiveStatus(row.session.status);
+    const closed = meta.closed || rowClosed;
+    const state: GuestChatThreadState = closed ? "CLOSED" : "ACTIVE";
+    const closedAt = meta.closedAt ?? row.session.closedAt?.toISOString() ?? null;
+    const lastSenderType = meta.lastSenderType ?? "GUEST";
+    const lastAt = meta.lastAt ?? row.session.updatedAt.toISOString();
+    const waitingForReply = state === "ACTIVE" && lastSenderType === "GUEST";
+    const unreadCount =
+      state === "ACTIVE" ? await guestChatStore.countUnread(staff.userId, sessionId) : 0;
     threads.push({
       sessionId,
       tableName: row.tableName,
       partySize: row.session.partySize,
-      lastMessage: {
-        kind: last.kind,
-        preview: last.kind === "IMAGE" ? "[图片]" : (last.content ?? ""),
-        senderType: last.senderType,
-        createdAt: last.createdAt,
-      },
-      unreadCount: unreadCountForEmployee(staff.userId, sessionId),
+      state,
+      closedAt,
+      lastMessage: meta.lastKind
+        ? {
+            kind: meta.lastKind,
+            preview: meta.lastPreview ?? (meta.lastKind === "IMAGE" ? "[图片]" : ""),
+            senderType: lastSenderType,
+            createdAt: lastAt,
+          }
+        : null,
+      unreadCount,
       waitingForReply,
-      lastAt: last.createdAt,
+      lastAt,
     });
   }
 
   threads.sort((a, b) => {
+    // 接待中在前；同为接待中时待回复优先、最近消息倒序；已结束按最近关闭/消息倒序
+    if (a.state !== b.state) return a.state === "ACTIVE" ? -1 : 1;
     if (a.waitingForReply !== b.waitingForReply) return a.waitingForReply ? -1 : 1;
     const diff = Date.parse(b.lastAt) - Date.parse(a.lastAt);
     if (diff !== 0) return diff;
     return a.sessionId.localeCompare(b.sessionId);
   });
+  const activeThreads = threads.filter((thread) => thread.state === "ACTIVE");
   return {
     threads,
-    totalUnread: threads.reduce((sum, thread) => sum + thread.unreadCount, 0),
-    waitingCount: threads.filter((thread) => thread.waitingForReply).length,
+    totalUnread: activeThreads.reduce((sum, thread) => sum + thread.unreadCount, 0),
+    waitingCount: activeThreads.filter((thread) => thread.waitingForReply).length,
+    ...timeline,
   };
 }
 
@@ -576,15 +657,19 @@ export async function listGuestChatMessagesForStaff(
 ): Promise<StaffGuestChatMessagesPage> {
   const staff = await requireGuestChatStaff();
   const row = await staffSessionInStore(query.sessionId, staff.storeId);
-  const closed =
-    !isActiveStatus(row.session.status) || guestChatStore.isSessionClosed(row.session.id);
-  const messages = guestChatStore.listMessages(row.session.id);
-  const { page, hasMore } = paginateMessages(messages, query.before, query.limit);
+  const [closedByRedis, page, timeline] = await Promise.all([
+    guestChatStore.isSessionClosed(row.session.id),
+    pageMessages(row.session.id, query),
+    timelineMeta(),
+  ]);
+  const closed = !isActiveStatus(row.session.status) || closedByRedis;
   return {
-    messages: page.map((message) => toStaffMessageDto(message, row.tableName, row.session.partySize)),
-    hasMore,
+    messages: page.messages.map((message) =>
+      toStaffMessageDto(message, row.tableName, row.session.partySize),
+    ),
+    hasMore: page.hasMore,
     closed,
-    serverTime: new Date().toISOString(),
+    ...timeline,
   };
 }
 
@@ -596,7 +681,7 @@ export async function sendGuestChatStaffMessage(
   const row = await staffSessionInStore(input.sessionId, staff.storeId);
   const sessionId = row.session.id;
 
-  const existing = guestChatStore.findMessageByClientMsgId(sessionId, input.clientMsgId);
+  const existing = await guestChatStore.findMessageByClientMsgId(sessionId, input.clientMsgId);
   if (existing) {
     if (existing.senderType !== "STAFF") {
       throw new BusinessError(ERROR_CODES.CONFLICT, "clientMsgId 已被占用，请重试", 409);
@@ -604,7 +689,7 @@ export async function sendGuestChatStaffMessage(
     return toStaffMessageDto(existing, row.tableName, row.session.partySize);
   }
 
-  if (!isActiveStatus(row.session.status) || guestChatStore.isSessionClosed(sessionId)) {
+  if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(sessionId))) {
     throw sessionClosedError();
   }
 
@@ -613,16 +698,16 @@ export async function sendGuestChatStaffMessage(
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "消息内容不能为空", 400);
   }
 
-  const replyTarget = resolveReplyTarget(sessionId, input.replyToMessageId);
+  const replyTarget = await resolveReplyTarget(sessionId, input.replyToMessageId);
   let mediaId: string | null = null;
   let media: GuestChatMediaSnapshot | null = null;
   if (input.kind === "IMAGE") {
-    const resolved = resolveMediaForSend(sessionId, staff.storeId, "STAFF", input.mediaId);
+    const resolved = await resolveMediaForSend(sessionId, staff.storeId, "STAFF", input.mediaId);
     mediaId = resolved.mediaId;
     media = resolved.snapshot;
   }
 
-  const message: StoredGuestChatMessage = {
+  const draft: Omit<StoredGuestChatMessage, "seq"> = {
     id: randomUUID(),
     storeId: staff.storeId,
     sessionId,
@@ -639,8 +724,24 @@ export async function sendGuestChatStaffMessage(
     clientMsgId: input.clientMsgId,
     createdAt: new Date().toISOString(),
   };
-  if (!guestChatStore.appendMessage(message)) throw sessionClosedError();
+  const appended = await guestChatStore.appendMessage(draft, appendOptions());
+  if (appended.status === "CLOSED" || appended.status === "STORE_MISMATCH") {
+    throw sessionClosedError();
+  }
+  if (appended.status === "QUOTA") throw quotaExceededError();
+  if (appended.status === "DUPLICATE") {
+    if (appended.message.senderType !== "STAFF") {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "clientMsgId 已被占用，请重试", 409);
+    }
+    return toStaffMessageDto(appended.message, row.tableName, row.session.partySize);
+  }
 
+  const message = appended.message;
+  if (mediaId) {
+    await guestChatStore.attachMedia(mediaId, sessionId, message.id).catch((err) => {
+      pinoLogger.warn({ err, mediaId, sessionId }, "guest chat media attach failed");
+    });
+  }
   emitGuestChatMessage(message, row);
   pinoLogger.info(
     {
@@ -656,16 +757,20 @@ export async function sendGuestChatStaffMessage(
   return toStaffMessageDto(message, row.tableName, row.session.partySize);
 }
 
-/** `POST /chat/guest/read`：标记本员工对该桌已读到服务端当前时间（水位只前进不倒退） */
+/** `POST /chat/guest/read`：标记本员工对该桌已读到服务端当前 seq（水位只前进不倒退） */
 export async function markGuestChatRead(
   input: GuestChatStaffReadInput,
 ): Promise<{ sessionId: string; unreadCount: number; readAt: string }> {
   const staff = await requireGuestChatStaff();
   const row = await staffSessionInStore(input.sessionId, staff.storeId);
-  const readAt = guestChatStore.markRead(staff.userId, row.session.id, new Date().toISOString());
+  const readAt = await guestChatStore.markRead(
+    staff.userId,
+    row.session.id,
+    new Date().toISOString(),
+  );
   return {
     sessionId: row.session.id,
-    unreadCount: unreadCountForEmployee(staff.userId, row.session.id),
+    unreadCount: await guestChatStore.countUnread(staff.userId, row.session.id),
     readAt,
   };
 }
@@ -679,24 +784,28 @@ export async function uploadGuestChatStaffMedia(
   const parsed = await parseGuestChatMultipart(rawBody, contentType);
   const sessionId = assertUuid(parsed.sessionId, "桌台会话 ID");
   const row = await staffSessionInStore(sessionId, staff.storeId);
-  if (!isActiveStatus(row.session.status) || guestChatStore.isSessionClosed(row.session.id)) {
+  if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(row.session.id))) {
     throw sessionClosedError();
   }
   const saved = await saveGuestChatMediaFile(parsed.file);
   const mediaId = randomUUID();
-  guestChatStore.saveMedia({
-    id: mediaId,
-    storeId: staff.storeId,
-    sessionId: row.session.id,
-    uploaderType: "STAFF",
-    uploaderId: staff.userId,
-    objectKey: saved.objectKey,
-    mime: parsed.file.mime,
-    size: parsed.file.size,
-    width: parsed.file.width,
-    height: parsed.file.height,
-    createdAt: new Date().toISOString(),
-  });
+  await guestChatStore.saveMedia(
+    {
+      id: mediaId,
+      storeId: staff.storeId,
+      sessionId: row.session.id,
+      uploaderType: "STAFF",
+      uploaderId: staff.userId,
+      objectKey: saved.objectKey,
+      mime: parsed.file.mime,
+      size: parsed.file.size,
+      width: parsed.file.width,
+      height: parsed.file.height,
+      status: "PENDING",
+      createdAt: new Date().toISOString(),
+    },
+    pendingMediaTtlSeconds(),
+  );
   return {
     mediaId,
     mime: parsed.file.mime,
@@ -713,7 +822,7 @@ export async function readGuestChatMediaForStaff(
   if (!UUID_RE.test(mediaId)) {
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片不存在或已过期", 404);
   }
-  const media = guestChatStore.getMedia(mediaId);
+  const media = await guestChatStore.getMedia(mediaId);
   if (!media || media.storeId !== staff.storeId) {
     throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片不存在或已过期", 404);
   }
@@ -725,17 +834,22 @@ export async function readGuestChatMediaForStaff(
 
 /**
  * 桌台关闭通知（由 table-session.service 在 CLOSED / ABANDONED 落定后调用）：
- * - 只写内存关闭标记，不删消息（员工只读可查直到每日清空）；
- * - 同时广播顾客端 consumer:chat:closed 与员工端 store:guest-chat:closed。
+ * - 写 Redis 关闭标记，不删消息（员工只读可查直到 04:00 sweep）；
+ * - 同时广播顾客端 consumer:chat:closed 与员工端 store:guest-chat:closed；
+ * - Redis 异常只记日志不抛出：DB 已是关闭态，列表/读取仍按 DB 关闭态处理。
  */
-export function notifyGuestChatSessionClosed(
+export async function notifyGuestChatSessionClosed(
   sessionId: string,
   storeId: string,
   status: "CLOSED" | "ABANDONED" = "CLOSED",
   closedAt: Date = new Date(),
-): void {
+): Promise<void> {
   const at = closedAt.toISOString();
-  guestChatStore.markSessionClosed(sessionId, storeId, status, at);
+  try {
+    await guestChatStore.markSessionClosed(sessionId, storeId, status, at);
+  } catch (err) {
+    pinoLogger.warn({ err, storeId, sessionId }, "guest chat mark closed failed (kept DB closed)");
+  }
   const payload = { storeId, sessionId, status, closedAt: at };
   emitToConsumerSession(sessionId, SOCKET_EVENTS.CONSUMER_CHAT_CLOSED, payload);
   emitToStore(storeId, SOCKET_EVENTS.STORE_GUEST_CHAT_CLOSED, payload);
@@ -745,8 +859,7 @@ export function notifyGuestChatSessionClosed(
   );
 }
 
-/** 测试 / 清理任务用：重置内存并返回清掉的规模 */
-export function resetGuestChatState(): GuestChatStoreCounts {
+/** 测试 / 清理任务用：重置 Redis 并返回清掉的规模 */
+export async function resetGuestChatState(): Promise<GuestChatStoreCounts> {
   return guestChatStore.resetAll();
 }
-

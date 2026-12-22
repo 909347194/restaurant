@@ -5,8 +5,9 @@ export {
   msUntilNextShanghaiReset,
   parseGuestChatResetSchedule,
   runGuestChatDailyReset,
+  runGuestChatSweep,
   startGuestChatCleanup,
   stopGuestChatCleanup,
 } from "./guest-chat.cleanup.js";
 export { guestChatStore } from "./guest-chat.store.js";
-export { clearGuestChatMediaFiles, guestChatUploadDir } from "./guest-chat.media.js";
+export { clearGuestChatMediaFiles, deleteGuestChatMediaObjects, guestChatUploadDir } from "./guest-chat.media.js";

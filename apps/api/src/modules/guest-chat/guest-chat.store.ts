@@ -1,17 +1,34 @@
 /**
- * 顾客接待聊天进程内存储（2026-12-22 最新口径：不落库，仅驻留 API 进程内存）。
+ * 顾客接待聊天 Redis 仓储（不落 PostgreSQL 业务表；Redis 为强依赖）。
  *
- * 五类 Map：
- * - messagesBySession：sessionId → 消息数组（按 createdAt, id 正序；清台后保留只读直到每日清空/重启）
- * - sessionMeta：sessionId → { storeId, closed, closedAt, status }
- * - clientMsgIndex：`${sessionId}:${clientMsgId}` → messageId（同日幂等）
- * - messageById：messageId → { sessionId, message }（引用校验 / 幂等回查）
- * - mediaById：mediaId → 当天图片元数据（文件本体在临时目录，随每日清空删除）
- * - readByEmployee：`${employeeId}:${sessionId}` → 已读水位（readAt + 会话内消息序号 seq；只前进不倒退）
+ * 键空间（统一前缀 gc:）：
+ * - gc:meta:epoch                       全局清空纪元（INCR）
+ * - gc:meta:stores                      有聊天线程的门店集合
+ * - gc:store:{storeId}:sessions         ZSET member=sessionId score=lastAtMs
+ * - gc:session:{sessionId}:meta         HASH storeId/closed/closedAt/status/seq/last*
+ * - gc:session:{sessionId}:msgs         ZSET member=messageId score=seq
+ * - gc:session:{sessionId}:guest-msgs   ZSET 仅顾客消息（未读 = 总数 - 已读 seq 以内条数）
+ * - gc:session:{sessionId}:client:{id}  幂等索引 → messageId
+ * - gc:session:{sessionId}:read         HASH employeeId → `${seq}|${readAt}`
+ * - gc:session:{sessionId}:quota:{day}  HASH messageCount/mediaCount/mediaBytes
+ * - gc:store:{storeId}:quota:{day}      HASH mediaCount/mediaBytes
+ * - gc:msg:{messageId}                  STRING 消息 JSON（含 seq，TTL 48h）
+ * - gc:media:{mediaId}                  STRING 媒体元数据 JSON（TTL 48h，PENDING 由上层降为 30m）
+ * - gc:lock:sweep                       sweep 互斥锁
  *
- * 所有方法同步执行：单实例 Node 事件循环内天然串行，关闭标记与 append 之间不插入 await。
+ * 关键写入（追加/幂等/关闭检查/配额）走 Lua 原子执行，避免并发重试重复追加或关台后写入。
  */
-import type { GuestChatKind, GuestChatMediaMime, GuestChatSenderType } from "@restaurant/shared";
+import { Redis } from "ioredis";
+import {
+  ERROR_CODES,
+  GUEST_CHAT_REDIS_TTL_SECONDS,
+  type GuestChatKind,
+  type GuestChatMediaMime,
+  type GuestChatSenderType,
+} from "@restaurant/shared";
+import { BusinessError } from "../../core/errors/business.error.js";
+import { pinoLogger } from "../../core/middleware/logger.js";
+import { getGuestChatRedis } from "../../infra/cache/redis.client.js";
 
 export interface GuestChatMediaSnapshot {
   id: string;
@@ -25,9 +42,10 @@ export interface StoredGuestChatMedia extends GuestChatMediaSnapshot {
   sessionId: string;
   uploaderType: "GUEST" | "STAFF";
   uploaderId: string;
-  /** 相对 guestChatUploadDir 的路径，如 `2026-12-22/<uuid>.jpg` */
+  /** 相对 guestChatUploadDir 的路径，如 `<storeId>/<sessionId>/<uuid>.jpg` */
   objectKey: string;
   size: number;
+  status?: "PENDING" | "ATTACHED";
   createdAt: string;
 }
 
@@ -56,6 +74,8 @@ export interface StoredGuestChatMessage {
   replyToMessageId: string | null;
   replyTo: StoredGuestChatReply | null;
   clientMsgId: string;
+  /** 会话内单调序号（由 Redis Lua HINCRBY 分配） */
+  seq: number;
   createdAt: string;
 }
 
@@ -64,6 +84,12 @@ export interface StoredGuestChatSessionMeta {
   closed: boolean;
   closedAt: string | null;
   status: string | null;
+  seq: number;
+  lastKind: GuestChatKind | null;
+  lastPreview: string | null;
+  lastSenderType: GuestChatSenderType | null;
+  lastAt: string | null;
+  lastAtMs: number | null;
 }
 
 export interface GuestChatStoreCounts {
@@ -73,163 +99,612 @@ export interface GuestChatStoreCounts {
   readStateCount: number;
 }
 
-function clientMsgKey(sessionId: string, clientMsgId: string): string {
-  return `${sessionId}:${clientMsgId}`;
+export type AppendGuestChatResult =
+  | { status: "OK" | "DUPLICATE"; message: StoredGuestChatMessage }
+  | { status: "CLOSED" }
+  | { status: "QUOTA" }
+  | { status: "STORE_MISMATCH" };
+
+const PREFIX = "gc:";
+const TTL_SECONDS = GUEST_CHAT_REDIS_TTL_SECONDS;
+const EPOCH_KEY = `${PREFIX}meta:epoch`;
+const STORES_KEY = `${PREFIX}meta:stores`;
+const SWEEP_LOCK_KEY = `${PREFIX}lock:sweep`;
+
+function metaKey(sessionId: string): string {
+  return `${PREFIX}session:${sessionId}:meta`;
+}
+function msgsKey(sessionId: string): string {
+  return `${PREFIX}session:${sessionId}:msgs`;
+}
+function guestMsgsKey(sessionId: string): string {
+  return `${PREFIX}session:${sessionId}:guest-msgs`;
+}
+function clientKey(sessionId: string, clientMsgId: string): string {
+  return `${PREFIX}session:${sessionId}:client:${clientMsgId}`;
+}
+function readKey(sessionId: string): string {
+  return `${PREFIX}session:${sessionId}:read`;
+}
+function mediaSetKey(sessionId: string): string {
+  return `${PREFIX}session:${sessionId}:media`;
+}
+function sessionQuotaKey(sessionId: string, dayKey: string): string {
+  return `${PREFIX}session:${sessionId}:quota:${dayKey}`;
+}
+function storeSessionsKey(storeId: string): string {
+  return `${PREFIX}store:${storeId}:sessions`;
+}
+function storeQuotaKey(storeId: string, dayKey: string): string {
+  return `${PREFIX}store:${storeId}:quota:${dayKey}`;
+}
+function msgKey(messageId: string): string {
+  return `${PREFIX}msg:${messageId}`;
+}
+function mediaKey(mediaId: string): string {
+  return `${PREFIX}media:${mediaId}`;
 }
 
-function readKey(employeeId: string, sessionId: string): string {
-  return `${employeeId}:${sessionId}`;
+function unavailableError(): BusinessError {
+  return new BusinessError(
+    ERROR_CODES.GUEST_CHAT_UNAVAILABLE,
+    "顾客聊天服务暂不可用，请稍后重试",
+    503,
+  );
 }
 
-const messagesBySession = new Map<string, StoredGuestChatMessage[]>();
-const sessionMeta = new Map<string, StoredGuestChatSessionMeta>();
-const clientMsgIndex = new Map<string, string>();
-const messageById = new Map<string, { sessionId: string; message: StoredGuestChatMessage }>();
-const mediaById = new Map<string, StoredGuestChatMedia>();
-/** 员工已读水位：{ readAt 对外回显, seq 会话内单调序号（避免同毫秒消息误判已读） } */
-const readByEmployee = new Map<string, { readAt: string; seq: number }>();
-/** 消息单调序号：单进程同步递增，不受系统时钟回拨/毫秒精度影响 */
-const sessionSeq = new Map<string, number>();
-const seqByMessageId = new Map<string, number>();
-let seqCounter = 0;
+async function withRedis<T>(fn: (redis: Redis) => Promise<T>): Promise<T> {
+  try {
+    const redis = await getGuestChatRedis();
+    return await fn(redis);
+  } catch (err) {
+    if (err instanceof BusinessError) throw err;
+    pinoLogger.error({ err }, "guest chat redis operation failed");
+    throw unavailableError();
+  }
+}
+
+function parseMessage(raw: string | null | undefined): StoredGuestChatMessage | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as StoredGuestChatMessage;
+    if (!parsed || typeof parsed.id !== "string") return null;
+    if (typeof parsed.seq !== "number") return null;
+    // Redis Lua cjson 会把空数组编码为 {}；读取时归一化为数组，保证 DTO 契约稳定
+    if (!Array.isArray(parsed.senderRoles)) parsed.senderRoles = [];
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** 原子追加：幂等优先 → 关闭检查 → 会话日条数配额 → HINCRBY seq → 写消息/索引/摘要/门店 ZSET */
+const APPEND_SCRIPT = `
+local existing = redis.call('GET', KEYS[5])
+if existing then
+  return {'DUPLICATE', existing}
+end
+if redis.call('HGET', KEYS[1], 'closed') == '1' then
+  return {'CLOSED'}
+end
+local metaStore = redis.call('HGET', KEYS[1], 'storeId')
+if metaStore and metaStore ~= ARGV[3] then
+  return {'STORE_MISMATCH'}
+end
+local limit = tonumber(ARGV[4])
+if limit > 0 then
+  local count = tonumber(redis.call('HGET', KEYS[8], 'messageCount') or '0')
+  if count >= limit then
+    return {'QUOTA'}
+  end
+end
+local seq = redis.call('HINCRBY', KEYS[1], 'seq', 1)
+local msg = cjson.decode(ARGV[2])
+msg.seq = seq
+local encoded = cjson.encode(msg)
+redis.call('SET', KEYS[4], encoded, 'EX', ARGV[10])
+redis.call('ZADD', KEYS[2], seq, ARGV[1])
+if ARGV[12] == '1' then
+  redis.call('ZADD', KEYS[3], seq, ARGV[1])
+  redis.call('EXPIRE', KEYS[3], ARGV[10])
+end
+redis.call('SET', KEYS[5], ARGV[1], 'EX', ARGV[10])
+redis.call('HSET', KEYS[1],
+  'storeId', ARGV[3],
+  'closed', '0',
+  'lastKind', ARGV[5],
+  'lastPreview', ARGV[6],
+  'lastSenderType', ARGV[7],
+  'lastAt', ARGV[8],
+  'lastAtMs', ARGV[9]
+)
+redis.call('EXPIRE', KEYS[1], ARGV[10])
+redis.call('EXPIRE', KEYS[2], ARGV[10])
+redis.call('EXPIRE', KEYS[5], ARGV[10])
+redis.call('ZADD', KEYS[6], ARGV[9], ARGV[13])
+redis.call('SADD', KEYS[7], ARGV[3])
+redis.call('HINCRBY', KEYS[8], 'messageCount', 1)
+redis.call('EXPIRE', KEYS[8], ARGV[10])
+return {'OK', tostring(seq), encoded}
+`;
+
+const MARK_CLOSED_SCRIPT = `
+if redis.call('HGET', KEYS[1], 'storeId') == ARGV[1] and redis.call('HGET', KEYS[1], 'closed') == '1' then
+  return 0
+end
+local existingStore = redis.call('HGET', KEYS[1], 'storeId')
+redis.call('HSET', KEYS[1],
+  'storeId', existingStore or ARGV[1],
+  'closed', '1',
+  'closedAt', ARGV[2],
+  'status', ARGV[3]
+)
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+return 1
+`;
+
+/** 员工已读水位：只前进不倒退，value = `${seq}|${readAt}` */
+const MARK_READ_SCRIPT = `
+local currentSeq = tonumber(redis.call('HGET', KEYS[1], 'seq') or '0')
+local cur = redis.call('HGET', KEYS[2], ARGV[1])
+if cur then
+  local sep = string.find(cur, '|', 1, true)
+  if sep then
+    local curSeq = tonumber(string.sub(cur, 1, sep - 1))
+    local curAt = string.sub(cur, sep + 1)
+    if curSeq and curSeq >= currentSeq then
+      return {tostring(curSeq), curAt}
+    end
+  end
+end
+local at = ARGV[2]
+redis.call('HSET', KEYS[2], ARGV[1], tostring(currentSeq) .. '|' .. at)
+redis.call('EXPIRE', KEYS[2], ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+return {tostring(currentSeq), at}
+`;
+
+/** 比较并删除 sweep 锁，避免锁过期后误删别人的锁 */
+const RELEASE_LOCK_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
+async function fetchMessagesByIds(redis: Redis, ids: string[]): Promise<StoredGuestChatMessage[]> {
+  if (ids.length === 0) return [];
+  const raws = await redis.mget(ids.map((id) => msgKey(id)));
+  const messages: StoredGuestChatMessage[] = [];
+  for (const raw of raws) {
+    const message = parseMessage(raw);
+    if (message) messages.push(message);
+  }
+  return messages;
+}
+
+async function touchSession(redis: Redis, sessionId: string): Promise<void> {
+  try {
+    const pipeline = redis.pipeline();
+    pipeline.expire(metaKey(sessionId), TTL_SECONDS);
+    pipeline.expire(msgsKey(sessionId), TTL_SECONDS);
+    pipeline.expire(guestMsgsKey(sessionId), TTL_SECONDS);
+    pipeline.expire(readKey(sessionId), TTL_SECONDS);
+    pipeline.expire(mediaSetKey(sessionId), TTL_SECONDS);
+    await pipeline.exec();
+  } catch {
+    // 滑动 TTL 失败不影响本次读取
+  }
+}
+
+async function scanKeys(redis: Redis, pattern: string): Promise<string[]> {
+  const keys: string[] = [];
+  let cursor = "0";
+  do {
+    const [next, batch] = await redis.scan(cursor, "MATCH", pattern, "COUNT", 500);
+    cursor = next;
+    keys.push(...batch);
+  } while (cursor !== "0");
+  return keys;
+}
 
 export const guestChatStore = {
-  /** 幂等查找：同会话同 clientMsgId 直接返回原消息（即使会话刚关闭） */
-  findMessageByClientMsgId(
+  /** 当前清空纪元 */
+  async getResetEpoch(): Promise<number> {
+    return withRedis(async (redis) => {
+      const raw = await redis.get(EPOCH_KEY);
+      const value = raw ? Number(raw) : 0;
+      return Number.isFinite(value) ? value : 0;
+    });
+  },
+
+  async incrementResetEpoch(): Promise<number> {
+    return withRedis(async (redis) => redis.incr(EPOCH_KEY));
+  },
+
+  async findMessageByClientMsgId(
     sessionId: string,
     clientMsgId: string,
-  ): StoredGuestChatMessage | null {
-    const messageId = clientMsgIndex.get(clientMsgKey(sessionId, clientMsgId));
-    if (!messageId) return null;
-    const entry = messageById.get(messageId);
-    if (!entry || entry.sessionId !== sessionId) return null;
-    return entry.message;
+  ): Promise<StoredGuestChatMessage | null> {
+    return withRedis(async (redis) => {
+      const messageId = await redis.get(clientKey(sessionId, clientMsgId));
+      if (!messageId) return null;
+      const raw = await redis.get(msgKey(messageId));
+      const message = parseMessage(raw);
+      if (!message || message.sessionId !== sessionId) return null;
+      return message;
+    });
   },
 
-  findMessageById(sessionId: string, messageId: string): StoredGuestChatMessage | null {
-    const entry = messageById.get(messageId);
-    if (!entry || entry.sessionId !== sessionId) return null;
-    return entry.message;
+  async findMessageById(sessionId: string, messageId: string): Promise<StoredGuestChatMessage | null> {
+    return withRedis(async (redis) => {
+      const message = parseMessage(await redis.get(msgKey(messageId)));
+      if (!message || message.sessionId !== sessionId) return null;
+      return message;
+    });
   },
 
-  listMessages(sessionId: string): StoredGuestChatMessage[] {
-    const list = messagesBySession.get(sessionId) ?? [];
-    return [...list].sort(
-      (a, b) =>
-        Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id),
-    );
+  /** 全量消息（按 seq 正序；分页接口优先使用 listMessagesPage） */
+  async listMessages(sessionId: string): Promise<StoredGuestChatMessage[]> {
+    return withRedis(async (redis) => {
+      await touchSession(redis, sessionId);
+      const ids = await redis.zrange(msgsKey(sessionId), 0, -1);
+      return fetchMessagesByIds(redis, ids);
+    });
   },
 
-  /** 同步追加：写入消息、幂等索引与线程元信息（若线程已关闭则拒绝，防止关台后继续写入） */
-  appendMessage(message: StoredGuestChatMessage): boolean {
-    const meta = sessionMeta.get(message.sessionId);
-    if (meta?.closed) return false;
-    if (meta && meta.storeId !== message.storeId) return false;
-    if (!meta) {
-      sessionMeta.set(message.sessionId, {
-        storeId: message.storeId,
-        closed: false,
-        closedAt: null,
-        status: null,
-      });
-    }
-    const list = messagesBySession.get(message.sessionId) ?? [];
-    list.push(message);
-    messagesBySession.set(message.sessionId, list);
-    messageById.set(message.id, { sessionId: message.sessionId, message });
-    clientMsgIndex.set(clientMsgKey(message.sessionId, message.clientMsgId), message.id);
-    seqCounter += 1;
-    sessionSeq.set(message.sessionId, seqCounter);
-    seqByMessageId.set(message.id, seqCounter);
-    return true;
+  /** 按 seq 游标分页：返回一页正序消息（旧→新）与是否还有更早 */
+  async listMessagesPage(
+    sessionId: string,
+    beforeSeq: number | undefined,
+    limit: number,
+  ): Promise<{ messages: StoredGuestChatMessage[]; hasMore: boolean }> {
+    return withRedis(async (redis) => {
+      await touchSession(redis, sessionId);
+      const key = msgsKey(sessionId);
+      let ids: string[];
+      let hasMore = false;
+      if (beforeSeq !== undefined) {
+        ids = await redis.zrevrangebyscore(
+          key,
+          `(${beforeSeq}`,
+          "-inf",
+          "LIMIT",
+          0,
+          limit + 1,
+        );
+        hasMore = ids.length > limit;
+        if (hasMore) ids = ids.slice(0, limit);
+        ids.reverse();
+      } else {
+        ids = await redis.zrevrange(key, 0, limit);
+        hasMore = ids.length > limit;
+        if (hasMore) ids = ids.slice(0, limit);
+        ids.reverse();
+      }
+      return { messages: await fetchMessagesByIds(redis, ids), hasMore };
+    });
   },
 
-  getMessageSeq(messageId: string): number | null {
-    return seqByMessageId.get(messageId) ?? null;
+  /**
+   * 原子追加消息：幂等索引已存在返回 DUPLICATE；关闭返回 CLOSED；会话日条数超限返回 QUOTA。
+   * 调用方传入的消息对象不需要 seq（由 Lua 分配并写回）。
+   */
+  async appendMessage(
+    message: Omit<StoredGuestChatMessage, "seq">,
+    options: { sessionMsgDailyLimit: number; dayKey: string },
+  ): Promise<AppendGuestChatResult> {
+    return withRedis(async (redis) => {
+      const preview =
+        message.kind === "IMAGE" ? "[图片]" : (message.content ?? "").slice(0, 80);
+      const lastAtMs = Date.parse(message.createdAt) || Date.now();
+      const result = (await redis.eval(
+        APPEND_SCRIPT,
+        8,
+        metaKey(message.sessionId),
+        msgsKey(message.sessionId),
+        guestMsgsKey(message.sessionId),
+        msgKey(message.id),
+        clientKey(message.sessionId, message.clientMsgId),
+        storeSessionsKey(message.storeId),
+        STORES_KEY,
+        sessionQuotaKey(message.sessionId, options.dayKey),
+        message.id,
+        JSON.stringify(message),
+        message.storeId,
+        String(options.sessionMsgDailyLimit),
+        message.kind,
+        preview,
+        message.senderType,
+        message.createdAt,
+        String(lastAtMs),
+        String(TTL_SECONDS),
+        options.dayKey,
+        message.senderType === "GUEST" ? "1" : "0",
+        message.sessionId,
+      )) as unknown[];
+      const status = String(result?.[0] ?? "");
+      if (status === "DUPLICATE") {
+        const existingId = String(result?.[1] ?? "");
+        const existing = existingId ? parseMessage(await redis.get(msgKey(existingId))) : null;
+        if (existing) return { status: "DUPLICATE", message: existing };
+        return { status: "CLOSED" };
+      }
+      if (status === "CLOSED") return { status: "CLOSED" };
+      if (status === "QUOTA") return { status: "QUOTA" };
+      if (status === "STORE_MISMATCH") return { status: "STORE_MISMATCH" };
+      const saved = parseMessage(String(result?.[2] ?? ""));
+      if (!saved) throw unavailableError();
+      return { status: "OK", message: saved };
+    });
   },
 
-  getSessionMeta(sessionId: string): StoredGuestChatSessionMeta | null {
-    return sessionMeta.get(sessionId) ?? null;
+  async getSessionMeta(sessionId: string): Promise<StoredGuestChatSessionMeta | null> {
+    return withRedis(async (redis) => {
+      await touchSession(redis, sessionId);
+      const raw = await redis.hgetall(metaKey(sessionId));
+      if (!raw || Object.keys(raw).length === 0 || !raw.storeId) return null;
+      const seq = Number(raw.seq ?? "0");
+      const lastAtMs = raw.lastAtMs ? Number(raw.lastAtMs) : null;
+      return {
+        storeId: raw.storeId,
+        closed: raw.closed === "1",
+        closedAt: raw.closedAt ?? null,
+        status: raw.status ?? null,
+        seq: Number.isFinite(seq) ? seq : 0,
+        lastKind: (raw.lastKind as GuestChatKind | undefined) ?? null,
+        lastPreview: raw.lastPreview ?? null,
+        lastSenderType: (raw.lastSenderType as GuestChatSenderType | undefined) ?? null,
+        lastAt: raw.lastAt ?? null,
+        lastAtMs: lastAtMs !== null && Number.isFinite(lastAtMs) ? lastAtMs : null,
+      };
+    });
   },
 
-  isSessionClosed(sessionId: string): boolean {
-    return sessionMeta.get(sessionId)?.closed === true;
+  async isSessionClosed(sessionId: string): Promise<boolean> {
+    return withRedis(async (redis) => (await redis.hget(metaKey(sessionId), "closed")) === "1");
   },
 
-  /** 关闭会话：只写内存关闭标记（不删消息，员工仍可只读），供关台/清台/幽灵释放调用 */
-  markSessionClosed(
+  /** 关闭会话：只写关闭标记（不删消息，员工仍可只读直到 sweep） */
+  async markSessionClosed(
     sessionId: string,
     storeId: string,
     status: "CLOSED" | "ABANDONED",
     closedAt: string,
-  ): StoredGuestChatSessionMeta {
-    const existing = sessionMeta.get(sessionId);
-    const next: StoredGuestChatSessionMeta = {
-      storeId: existing?.storeId ?? storeId,
-      closed: true,
-      closedAt: existing?.closedAt ?? closedAt,
-      status: existing?.status ?? status,
-    };
-    sessionMeta.set(sessionId, next);
-    return next;
+  ): Promise<StoredGuestChatSessionMeta> {
+    return withRedis(async (redis) => {
+      await redis.eval(
+        MARK_CLOSED_SCRIPT,
+        1,
+        metaKey(sessionId),
+        storeId,
+        closedAt,
+        status,
+        String(TTL_SECONDS),
+      );
+      const meta = await redis.hgetall(metaKey(sessionId));
+      return {
+        storeId: meta.storeId ?? storeId,
+        closed: true,
+        closedAt: meta.closedAt ?? closedAt,
+        status: meta.status ?? status,
+        seq: Number(meta.seq ?? "0") || 0,
+        lastKind: (meta.lastKind as GuestChatKind | undefined) ?? null,
+        lastPreview: meta.lastPreview ?? null,
+        lastSenderType: (meta.lastSenderType as GuestChatSenderType | undefined) ?? null,
+        lastAt: meta.lastAt ?? null,
+        lastAtMs: meta.lastAtMs ? Number(meta.lastAtMs) : null,
+      };
+    });
   },
 
-  /** 某门店当前有消息的线程 sessionId 列表（活跃过滤与排序由 service 结合 DB 状态完成） */
-  listSessionIdsByStore(storeId: string): string[] {
-    const ids: string[] = [];
-    for (const [sessionId, meta] of sessionMeta) {
-      if (meta.storeId !== storeId) continue;
-      if ((messagesBySession.get(sessionId)?.length ?? 0) === 0) continue;
-      ids.push(sessionId);
-    }
-    return ids;
+  /** 某门店有聊天的 sessionId（按最近消息倒序；活跃/已结束由 service 结合 DB 与 meta 分类） */
+  async listSessionIdsByStore(storeId: string): Promise<string[]> {
+    return withRedis(async (redis) =>
+      redis.zrevrange(storeSessionsKey(storeId), 0, -1),
+    );
   },
 
-  saveMedia(media: StoredGuestChatMedia): void {
-    mediaById.set(media.id, media);
+  async listStores(): Promise<string[]> {
+    return withRedis(async (redis) => redis.smembers(STORES_KEY));
   },
 
-  getMedia(mediaId: string): StoredGuestChatMedia | null {
-    return mediaById.get(mediaId) ?? null;
+  /** 员工已读水位（只前进不倒退）；返回生效后的 readAt */
+  async markRead(employeeId: string, sessionId: string, at: string): Promise<string> {
+    return withRedis(async (redis) => {
+      const result = (await redis.eval(
+        MARK_READ_SCRIPT,
+        2,
+        metaKey(sessionId),
+        readKey(sessionId),
+        employeeId,
+        at,
+        String(TTL_SECONDS),
+      )) as unknown[];
+      return String(result?.[1] ?? at);
+    });
   },
 
-  /** 员工已读水位：只前进不倒退（按消息序号而非毫秒时间，返回生效后的 readAt） */
-  markRead(employeeId: string, sessionId: string, at: string): string {
-    const key = readKey(employeeId, sessionId);
-    const seq = sessionSeq.get(sessionId) ?? 0;
-    const current = readByEmployee.get(key);
-    if (current && current.seq >= seq) return current.readAt;
-    readByEmployee.set(key, { readAt: at, seq });
-    return at;
+  async getReadState(
+    employeeId: string,
+    sessionId: string,
+  ): Promise<{ readAt: string; seq: number } | null> {
+    return withRedis(async (redis) => {
+      const raw = await redis.hget(readKey(sessionId), employeeId);
+      if (!raw) return null;
+      const sep = raw.indexOf("|");
+      if (sep < 0) return null;
+      const seq = Number(raw.slice(0, sep));
+      const readAt = raw.slice(sep + 1);
+      if (!Number.isFinite(seq)) return null;
+      return { seq, readAt };
+    });
   },
 
-  getReadState(employeeId: string, sessionId: string): { readAt: string; seq: number } | null {
-    return readByEmployee.get(readKey(employeeId, sessionId)) ?? null;
+  /** 未读数：顾客消息中 seq 大于已读水位的条数（O(log N)，不遍历消息） */
+  async countUnread(employeeId: string, sessionId: string): Promise<number> {
+    return withRedis(async (redis) => {
+      const readState = await this.getReadState(employeeId, sessionId);
+      const readSeq = readState?.seq ?? 0;
+      const [total, upToRead] = await Promise.all([
+        redis.zcard(guestMsgsKey(sessionId)),
+        readSeq > 0 ? redis.zcount(guestMsgsKey(sessionId), "-inf", readSeq) : Promise.resolve(0),
+      ]);
+      return Math.max(0, total - upToRead);
+    });
   },
 
-  counts(): GuestChatStoreCounts {
-    let messageCount = 0;
-    for (const list of messagesBySession.values()) messageCount += list.length;
-    return {
-      sessionCount: sessionMeta.size,
-      messageCount,
-      mediaCount: mediaById.size,
-      readStateCount: readByEmployee.size,
-    };
+  async saveMedia(media: StoredGuestChatMedia, ttlSeconds: number = TTL_SECONDS): Promise<void> {
+    return withRedis(async (redis) => {
+      await redis.set(mediaKey(media.id), JSON.stringify(media), "EX", ttlSeconds);
+    });
   },
 
-  /** 每日 02:00 / 测试：清空全部顾客聊天内存态（不影响员工群与任何 DB 数据） */
-  resetAll(): GuestChatStoreCounts {
-    const removed = this.counts();
-    messagesBySession.clear();
-    sessionMeta.clear();
-    clientMsgIndex.clear();
-    messageById.clear();
-    mediaById.clear();
-    readByEmployee.clear();
-    sessionSeq.clear();
-    seqByMessageId.clear();
-    seqCounter = 0;
+  /** 媒体绑定到消息：PENDING → ATTACHED，TTL 跟随会话（48h），并登记到会话媒体集合 */
+  async attachMedia(mediaId: string, sessionId: string, messageId: string): Promise<void> {
+    return withRedis(async (redis) => {
+      const key = mediaKey(mediaId);
+      const raw = await redis.get(key);
+      if (!raw) return;
+      try {
+        const media = JSON.parse(raw) as StoredGuestChatMedia;
+        media.status = "ATTACHED";
+        await redis.set(key, JSON.stringify(media), "EX", TTL_SECONDS);
+      } catch {
+        return;
+      }
+      await redis.sadd(mediaSetKey(sessionId), mediaId);
+      await redis.expire(mediaSetKey(sessionId), TTL_SECONDS);
+      // 发送成功后清除该会话待发送消息的 pending 关联（由 messageId 记录，便于 sweep 区分）
+      await redis.hset(metaKey(sessionId), "lastMessageId", messageId);
+      await redis.expire(metaKey(sessionId), TTL_SECONDS);
+    });
+  },
+
+  async getMedia(mediaId: string): Promise<StoredGuestChatMedia | null> {
+    return withRedis(async (redis) => {
+      const raw = await redis.get(mediaKey(mediaId));
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as StoredGuestChatMedia;
+      } catch {
+        return null;
+      }
+    });
+  },
+
+  async getMediaTtl(mediaId: string): Promise<number> {
+    return withRedis(async (redis) => redis.ttl(mediaKey(mediaId)));
+  },
+
+  async deleteMedia(mediaId: string): Promise<void> {
+    return withRedis(async (redis) => {
+      const raw = await redis.get(mediaKey(mediaId));
+      await redis.del(mediaKey(mediaId));
+      if (raw) {
+        try {
+          const media = JSON.parse(raw) as StoredGuestChatMedia;
+          await redis.srem(mediaSetKey(media.sessionId), mediaId);
+        } catch {
+          // 元数据损坏时忽略集合清理
+        }
+      }
+    });
+  },
+
+  async listSessionMediaIds(sessionId: string): Promise<string[]> {
+    return withRedis(async (redis) => redis.smembers(mediaSetKey(sessionId)));
+  },
+
+  /**
+   * 删除一个会话在 Redis 中的全部键（sweep 使用）；返回门店与媒体 id 列表供上层删文件。
+   * 不删除 gc:meta:epoch 与门店集合里的门店。
+   */
+  async deleteSession(
+    sessionId: string,
+  ): Promise<{ storeId: string | null; media: Array<{ id: string; objectKey: string }> }> {
+    return withRedis(async (redis) => {
+      const meta = await redis.hgetall(metaKey(sessionId));
+      const storeId = meta.storeId ?? null;
+      const mediaIds = await redis.smembers(mediaSetKey(sessionId));
+      const mediaRaw = mediaIds.length > 0 ? await redis.mget(mediaIds.map((id) => mediaKey(id))) : [];
+      const media: Array<{ id: string; objectKey: string }> = [];
+      for (const raw of mediaRaw) {
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw) as StoredGuestChatMedia;
+          if (parsed.id && parsed.objectKey) media.push({ id: parsed.id, objectKey: parsed.objectKey });
+        } catch {
+          // 损坏元数据忽略
+        }
+      }
+      const msgIds = await redis.zrange(msgsKey(sessionId), 0, -1);
+      const clientKeys = await scanKeys(redis, `${PREFIX}session:${sessionId}:client:*`);
+      const keys = [
+        metaKey(sessionId),
+        msgsKey(sessionId),
+        guestMsgsKey(sessionId),
+        readKey(sessionId),
+        mediaSetKey(sessionId),
+        ...msgIds.map((id) => msgKey(id)),
+        ...mediaIds.map((id) => mediaKey(id)),
+        ...clientKeys,
+      ];
+      if (keys.length > 0) {
+        for (let i = 0; i < keys.length; i += 200) {
+          await redis.del(...keys.slice(i, i + 200));
+        }
+      }
+      if (storeId) await redis.zrem(storeSessionsKey(storeId), sessionId);
+      return { storeId, media };
+    });
+  },
+
+  async acquireSweepLock(token: string, ttlMs = 60_000): Promise<boolean> {
+    return withRedis(async (redis) => {
+      const result = await redis.set(SWEEP_LOCK_KEY, token, "PX", ttlMs, "NX");
+      return result === "OK";
+    });
+  },
+
+  async releaseSweepLock(token: string): Promise<void> {
+    await withRedis(async (redis) => {
+      await redis.eval(RELEASE_LOCK_SCRIPT, 1, SWEEP_LOCK_KEY, token);
+    });
+  },
+
+  async counts(): Promise<GuestChatStoreCounts> {
+    return withRedis(async (redis) => {
+      const keys = await scanKeys(redis, `${PREFIX}*`);
+      const counts: GuestChatStoreCounts = {
+        sessionCount: 0,
+        messageCount: 0,
+        mediaCount: 0,
+        readStateCount: 0,
+      };
+      for (const key of keys) {
+        if (/^gc:session:[^:]+:meta$/.test(key)) counts.sessionCount += 1;
+        else if (key.startsWith(`${PREFIX}msg:`)) counts.messageCount += 1;
+        else if (key.startsWith(`${PREFIX}media:`)) counts.mediaCount += 1;
+        else if (/^gc:session:[^:]+:read$/.test(key)) counts.readStateCount += 1;
+      }
+      return counts;
+    });
+  },
+
+  /** 测试/迁移兜底：清空全部 gc:* 键（生产由 04:00 sweep 按会话状态清理，不会调用） */
+  async resetAll(): Promise<GuestChatStoreCounts> {
+    const removed = await this.counts();
+    await withRedis(async (redis) => {
+      const keys = await scanKeys(redis, `${PREFIX}*`);
+      for (let i = 0; i < keys.length; i += 200) {
+        await redis.del(...keys.slice(i, i + 200));
+      }
+    });
     return removed;
   },
+
+  /** 供媒体配额阶段使用：会话/门店配额键名 */
+  sessionQuotaKey,
+  storeQuotaKey,
 };

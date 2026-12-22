@@ -1,7 +1,7 @@
 /**
- * 集成测试：顾客桌台聊天 + 门店员工顾客接待（内存态，不落库；每日 02:00 清空）。
+ * 集成测试：顾客桌台聊天 + 门店员工顾客接待（Redis 持久化，不落库；04:00 活跃豁免 sweep）。
  * 覆盖：顾客/员工收发与幂等、Socket 双端广播、员工未读/待回复独立水位、权限隔离、
- *       图片上传/鉴权读取/格式校验、关闭会话只读与关闭事件、每日清算与定时计算。
+ *       图片上传/鉴权读取/格式校验、关闭会话只读与关闭事件、sweep 活跃豁免/resetEpoch 与定时计算。
  */
 import { randomUUID } from "node:crypto";
 import { createServer, type Server as HttpServer } from "node:http";
@@ -24,10 +24,11 @@ import { signGuestToken } from "../src/core/auth/guest-jwt.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
+import { closeRedis } from "../src/infra/cache/redis.client.js";
 import {
   msUntilNextShanghaiReset,
   parseGuestChatResetSchedule,
-  runGuestChatDailyReset,
+  runGuestChatSweep,
 } from "../src/modules/guest-chat/guest-chat.index.js";
 import { guestChatStore } from "../src/modules/guest-chat/guest-chat.store.js";
 
@@ -170,6 +171,8 @@ function guestTokenFor(sessionId: string, storeId: string, guestId = randomUUID(
 }
 
 beforeAll(async () => {
+  // Redis 持久化：测试开始前清空顾客聊天键空间，避免上次运行残留影响
+  await guestChatStore.resetAll();
   await pool.query(
     `TRUNCATE TABLE table_sessions, dining_tables, stores, org_closure, org_units,
        refresh_tokens, operation_logs, employees RESTART IDENTITY CASCADE`,
@@ -210,10 +213,11 @@ afterAll(async () => {
   if (httpServer) {
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   }
+  await closeRedis();
   await pool.end();
 });
 
-describe("顾客桌台聊天（内存态）", () => {
+describe("顾客桌台聊天（Redis 持久化）", () => {
   let firstMessageId = "";
   let guestMediaId = "";
   let staffMediaId = "";
@@ -230,6 +234,8 @@ describe("顾客桌台聊天（内存态）", () => {
     expect(state.status).toBe("OPEN");
     expect(state.canSend).toBe(true);
     expect(state.sessionId).toBe(sessionA1Id);
+    expect(state.dayKey).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(typeof state.resetEpoch).toBe("number");
   });
 
   it("初始无线程；总部账号被员工接待接口 403", async () => {
@@ -237,7 +243,7 @@ describe("顾客桌台聊天（内存态）", () => {
       .get("/api/v1/chat/guest/overview")
       .set(auth(managerAToken));
     expect(overview.status).toBe(200);
-    expect(overview.body.data).toEqual({ threads: [], totalUnread: 0, waitingCount: 0 });
+    expect(overview.body.data).toMatchObject({ threads: [], totalUnread: 0, waitingCount: 0 });
 
     const hq = await request(app)
       .get("/api/v1/chat/guest/overview")
@@ -297,7 +303,7 @@ describe("顾客桌台聊天（内存态）", () => {
       .send({ kind: "TEXT", content: "麻烦加杯水", clientMsgId: "c:hello-1" });
     expect(retry.status).toBe(201);
     expect(retry.body.data.id).toBe(message.id);
-    expect(guestChatStore.listMessages(sessionA1Id)).toHaveLength(1);
+    expect(await guestChatStore.listMessages(sessionA1Id)).toHaveLength(1);
 
     const page = await request(app)
       .get("/api/v1/consumer/chat/messages")
@@ -307,6 +313,8 @@ describe("顾客桌台聊天（内存态）", () => {
     const pageData = page.body.data as GuestChatMessagesPage;
     expect(pageData.messages.map((m) => m.id)).toEqual([message.id]);
     expect(pageData.hasMore).toBe(false);
+    expect(pageData.dayKey).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(pageData.messages[0]?.seq).toBe(1);
 
     const overview = await request(app)
       .get("/api/v1/chat/guest/overview")
@@ -464,7 +472,7 @@ describe("顾客桌台聊天（内存态）", () => {
         replyToMessageId: firstMessageId,
         clientMsgId: "s:reply-1",
       });
-    expect(reply.status).toBe(201);
+    expect(reply.status, JSON.stringify(reply.body)).toBe(201);
     expect(reply.body.data).toMatchObject({
       sessionId: sessionA1Id,
       tableName: "A01",
@@ -594,20 +602,31 @@ describe("顾客桌台聊天（内存态）", () => {
     expect(latest.status).toBe(200);
     expect(latest.body.data.messages).toHaveLength(2);
     expect(latest.body.data.hasMore).toBe(true);
-    const earliest = latest.body.data.messages[0].createdAt as string;
+    expect(latest.body.data.resetEpoch).toEqual(expect.any(Number));
+    const earliestSeq = latest.body.data.messages[0].seq as number;
 
+    // 新游标 beforeSeq：只取更早的一页，seq 严格更小
     const older = await request(app)
       .get("/api/v1/chat/guest/messages")
       .set(auth(managerAToken))
-      .query({ sessionId: sessionA1Id, limit: 2, before: earliest });
+      .query({ sessionId: sessionA1Id, limit: 2, beforeSeq: earliestSeq });
     expect(older.status).toBe(200);
     expect(older.body.data.messages.length).toBeGreaterThanOrEqual(1);
-    for (const message of older.body.data.messages as Array<{ createdAt: string }>) {
-      expect(Date.parse(message.createdAt)).toBeLessThan(Date.parse(earliest));
+    for (const message of older.body.data.messages as Array<{ seq: number }>) {
+      expect(message.seq).toBeLessThan(earliestSeq);
     }
+
+    // 旧 createdAt before 兼容
+    const earliest = latest.body.data.messages[0].createdAt as string;
+    const legacyOlder = await request(app)
+      .get("/api/v1/chat/guest/messages")
+      .set(auth(managerAToken))
+      .query({ sessionId: sessionA1Id, limit: 2, before: earliest });
+    expect(legacyOlder.status).toBe(200);
+    expect(legacyOlder.body.data.messages.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("SETTLED 仍可聊；清台后双端关闭事件、只读保留、幂等重试与 overview 移除", async () => {
+  it("SETTLED 仍可聊；清台后双端关闭事件、只读保留、overview 移入已结束", async () => {
     // 结账（无未收款订单）→ SETTLED，仍可发
     const settle = await request(app)
       .post(`/api/v1/table-sessions/${sessionA1Id}/settle`)
@@ -703,52 +722,68 @@ describe("顾客桌台聊天（内存态）", () => {
     const overview = await request(app)
       .get("/api/v1/chat/guest/overview")
       .set(auth(managerAToken));
-    expect(
-      overview.body.data.threads.some(
-        (t: { sessionId: string }) => t.sessionId === sessionA1Id,
-      ),
-    ).toBe(false);
-    expect(
-      overview.body.data.threads.some((t: { sessionId: string }) => t.sessionId === sessionA2Id),
-    ).toBe(true);
+    const closedThread = overview.body.data.threads.find(
+      (t: { sessionId: string }) => t.sessionId === sessionA1Id,
+    );
+    expect(closedThread).toMatchObject({
+      sessionId: sessionA1Id,
+      state: "CLOSED",
+      waitingForReply: false,
+      unreadCount: 0,
+    });
+    expect(closedThread.closedAt).toBeTruthy();
+    expect(overview.body.data.totalUnread).toBe(1); // 仅统计接待中（A02 顾客消息 1 条未读）
+    const activeThread = overview.body.data.threads.find(
+      (t: { sessionId: string }) => t.sessionId === sessionA2Id,
+    );
+    expect(activeThread.state).toBe("ACTIVE");
   });
 
-  it("每日 02:00 清空：内存与临时文件清空，活跃桌台可继续聊，关闭会话仍按关闭处理", async () => {
-    const before = guestChatStore.counts();
+  it("04:00 sweep：只清已结束会话、活跃桌台豁免，resetEpoch 递增，关闭会话仍按关闭处理", async () => {
+    const before = await guestChatStore.counts();
+    const epochBefore = await guestChatStore.getResetEpoch();
     expect(before.messageCount).toBeGreaterThan(0);
     expect(before.mediaCount).toBeGreaterThan(0);
 
-    const reset = await runGuestChatDailyReset(new Date());
-    expect(reset.removed.messageCount).toBeGreaterThan(0);
-    expect(guestChatStore.counts()).toEqual({
-      sessionCount: 0,
-      messageCount: 0,
-      mediaCount: 0,
-      readStateCount: 0,
-    });
+    const sweep = await runGuestChatSweep(new Date());
+    expect(sweep.skipped).toBe(false);
+    expect(sweep.removedSessionIds).toContain(sessionA1Id);
+    expect(sweep.removedSessionIds).not.toContain(sessionA2Id);
+    expect(sweep.resetEpoch).toBe(epochBefore + 1);
 
-    // 清空后媒体不可读
+    // 活跃会话 A02 的消息与媒体保留，历史仍可读
+    const a2Page = await request(app)
+      .get("/api/v1/consumer/chat/messages")
+      .set(auth(guestA2Token));
+    expect(a2Page.status).toBe(200);
+    expect(a2Page.body.data.messages.map((m: { content: string }) => m.content)).toContain("A02 的消息");
+    expect(a2Page.body.data.resetEpoch).toBe(sweep.resetEpoch);
+
+    // 被清会话 A01 的媒体不可读、线程从 overview 移除
     const mediaGone = await request(app)
       .get(`/api/v1/chat/guest/media/${guestMediaId}`)
       .set(auth(managerAToken));
     expect(mediaGone.status).toBe(404);
 
-    // 活跃会话 A02 历史为空、可继续发送并懒建线程
-    const emptyPage = await request(app)
-      .get("/api/v1/consumer/chat/messages")
-      .set(auth(guestA2Token));
-    expect(emptyPage.status).toBe(200);
-    expect(emptyPage.body.data).toEqual({ messages: [], hasMore: false });
-
-    const overviewEmpty = await request(app)
+    const overviewAfter = await request(app)
       .get("/api/v1/chat/guest/overview")
       .set(auth(managerAToken));
-    expect(overviewEmpty.body.data).toEqual({ threads: [], totalUnread: 0, waitingCount: 0 });
+    expect(
+      overviewAfter.body.data.threads.some(
+        (t: { sessionId: string }) => t.sessionId === sessionA1Id,
+      ),
+    ).toBe(false);
+    expect(
+      overviewAfter.body.data.threads.some(
+        (t: { sessionId: string }) => t.sessionId === sessionA2Id,
+      ),
+    ).toBe(true);
 
+    // 活跃会话可继续发送
     const afterReset = await request(app)
       .post("/api/v1/consumer/chat/messages")
       .set(auth(guestA2Token))
-      .send({ kind: "TEXT", content: "新的一天", clientMsgId: "c:a2-1" });
+      .send({ kind: "TEXT", content: "新的一天", clientMsgId: "c:a2-new-day" });
     expect(afterReset.status).toBe(201);
 
     // 已关闭会话仍按关闭态处理
@@ -759,18 +794,18 @@ describe("顾客桌台聊天（内存态）", () => {
     expect(closedAfterReset.body.code).toBe(ERROR_CODES.GUEST_CHAT_SESSION_CLOSED);
   });
 
-  it("每日清空调度按 Asia/Shanghai 02:00 计算，cron 可配置", () => {
-    const schedule = parseGuestChatResetSchedule("0 2 * * *");
-    // 01:30 -> 02:00 还有 30 分钟
+  it("每日 sweep 调度按 Asia/Shanghai 04:00 计算，cron 可配置", () => {
+    const schedule = parseGuestChatResetSchedule("0 4 * * *");
+    // 03:30 -> 04:00 还有 30 分钟（UTC 19:30 对应东八区次日 03:30）
     expect(
-      msUntilNextShanghaiReset(new Date("2026-12-22T17:30:00.000Z"), schedule),
+      msUntilNextShanghaiReset(new Date("2026-12-22T19:30:00.000Z"), schedule),
     ).toBe(30 * 60 * 1000);
-    // 02:00 整点触发后下一次是 24 小时后
+    // 04:00 整点触发后下一次是 24 小时后
     expect(
-      msUntilNextShanghaiReset(new Date("2026-12-22T18:00:00.000Z"), schedule),
+      msUntilNextShanghaiReset(new Date("2026-12-22T20:00:00.000Z"), schedule),
     ).toBe(24 * 60 * 60 * 1000);
     expect(parseGuestChatResetSchedule("30 3 * * *")).toEqual({ hour: 3, minute: 30 });
-    expect(parseGuestChatResetSchedule("bad-cron")).toEqual({ hour: 2, minute: 0 });
+    expect(parseGuestChatResetSchedule("bad-cron")).toEqual({ hour: 4, minute: 0 });
   });
 });
 

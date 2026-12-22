@@ -1,25 +1,40 @@
 /**
- * 顾客接待聊天域每日清理（Asia/Shanghai 02:00，固定 UTC+8 无夏令时）：
- * - 触发：清空全部内存态（消息 / 会话元信息 / 幂等索引 / 媒体元数据 / 员工已读水位）
- *   并递归删除当天临时图片目录；只清顾客聊天域，不影响员工群、订单与桌台会话；
- * - 启动：内存天然为空，同时清理临时目录中上次进程残留的图片文件；
- * - 配置：env.GUEST_CHAT_DAILY_RESET_CRON，默认 `0 2 * * *`（仅支持 `分 时 * * *` 每日定点）；
- * - 清空后不发 Socket 事件，客户端通过 30s 兜底轮询/聚焦重拉感知空态。
+ * 顾客接待聊天域每日 sweep（Asia/Shanghai 04:00，固定 UTC+8 无夏令时）：
+ * - 只清理 DB 中已不是 OPEN/SETTLED（CLOSED/ABANDONED）或 DB 已不存在的会话；活跃桌台豁免；
+ * - Redis 分布式锁保证多实例同一时刻只有一个 sweep 执行；
+ * - 清理会话全部 Redis 键与对应媒体对象，并 INCR 全局 resetEpoch；
+ * - 对受影响门店广播 store:guest-chat:reset、对每个被清会话广播 consumer:chat:reset，
+ *   客户端按 resetEpoch/dayKey 丢弃缓存，不再自行推算 02:00；
+ * - 配置：env.GUEST_CHAT_SWEEP_CRON，默认 `0 4 * * *`（仅支持 `分 时 * * *` 每日定点）。
  */
+import { randomUUID } from "node:crypto";
+import { SOCKET_EVENTS } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
-import { clearGuestChatMediaFiles } from "./guest-chat.media.js";
-import { guestChatStore, type GuestChatStoreCounts } from "./guest-chat.store.js";
+import { emitToConsumerSession, emitToStore } from "../../infra/socket/socket.gateway.js";
+import { sessionRepo } from "../session/table-session.repo.js";
+import { deleteGuestChatMediaObjects } from "./guest-chat.media.js";
+import { guestChatStore } from "./guest-chat.store.js";
+import { guestChatDayKey } from "./guest-chat.time.js";
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const SWEEP_LOCK_TTL_MS = 120_000;
 
 export interface GuestChatResetSchedule {
   hour: number;
   minute: number;
 }
 
-/** 解析每日清空时间（默认 02:00）；非法配置回退默认并记录告警 */
+export interface GuestChatSweepResult {
+  skipped: boolean;
+  resetEpoch: number;
+  removedSessionIds: string[];
+  removedMediaCount: number;
+  resetAt: string;
+}
+
+/** 解析每日 sweep 时间（默认 04:00）；非法配置回退默认并记录告警 */
 export function parseGuestChatResetSchedule(
   cron: string = env.GUEST_CHAT_SWEEP_CRON,
 ): GuestChatResetSchedule {
@@ -38,7 +53,7 @@ export function parseGuestChatResetSchedule(
   return { hour: 4, minute: 0 };
 }
 
-/** 距离下一次 Asia/Shanghai 定点清空的毫秒数（严格大于 0，不含当前时刻） */
+/** 距离下一次 Asia/Shanghai 定点 sweep 的毫秒数（严格大于 0，不含当前时刻） */
 export function msUntilNextShanghaiReset(
   now: Date = new Date(),
   schedule: GuestChatResetSchedule = parseGuestChatResetSchedule(),
@@ -59,19 +74,114 @@ export function msUntilNextShanghaiReset(
   return target - now.getTime();
 }
 
-/** 执行一次清空（定时器与测试共用）；返回清空前的内存规模 */
-export async function runGuestChatDailyReset(now: Date = new Date()): Promise<{
-  removed: GuestChatStoreCounts;
-  resetAt: string;
-}> {
-  const removed = guestChatStore.resetAll();
-  await clearGuestChatMediaFiles();
-  pinoLogger.info(
-    { event: "guest_chat_daily_reset", resetAt: now.toISOString(), removed },
-    "guest chat memory and temporary media cleared",
-  );
-  return { removed, resetAt: now.toISOString() };
+function isActiveStatus(status: string): boolean {
+  return status === "OPEN" || status === "SETTLED";
 }
+
+/**
+ * 执行一次 sweep（定时器、测试、运维手工共用）。
+ * 仅清 CLOSED/ABANDONED 或 DB 已不存在的会话；OPEN/SETTLED 活跃桌台保留（含跨零点夜宵桌）。
+ */
+export async function runGuestChatSweep(now: Date = new Date()): Promise<GuestChatSweepResult> {
+  const token = randomUUID();
+  const acquired = await guestChatStore.acquireSweepLock(token, SWEEP_LOCK_TTL_MS);
+  if (!acquired) {
+    return {
+      skipped: true,
+      resetEpoch: await guestChatStore.getResetEpoch(),
+      removedSessionIds: [],
+      removedMediaCount: 0,
+      resetAt: now.toISOString(),
+    };
+  }
+  const startedAt = Date.now();
+  try {
+    const stores = await guestChatStore.listStores();
+    const sessionsByStore = new Map<string, string[]>();
+    const allSessionIds: string[] = [];
+    for (const storeId of stores) {
+      const ids = await guestChatStore.listSessionIdsByStore(storeId);
+      if (ids.length === 0) continue;
+      sessionsByStore.set(storeId, ids);
+      allSessionIds.push(...ids);
+    }
+
+    const rows = await sessionRepo.listWithTableByIds(allSessionIds);
+    const rowById = new Map(rows.map((row) => [row.session.id, row]));
+
+    const removedByStore = new Map<string, string[]>();
+    const removedSessionIds: string[] = [];
+    const removedMediaKeys: string[] = [];
+
+    for (const [storeId, ids] of sessionsByStore) {
+      for (const sessionId of ids) {
+        const row = rowById.get(sessionId);
+        // 活跃桌台豁免：OPEN（用餐中）/ SETTLED（待清台）一律保留
+        if (row && isActiveStatus(row.session.status)) continue;
+        const deleted = await guestChatStore.deleteSession(sessionId);
+        const effectiveStoreId = deleted.storeId ?? storeId;
+        removedSessionIds.push(sessionId);
+        removedMediaKeys.push(...deleted.media.map((item) => item.objectKey));
+        const list = removedByStore.get(effectiveStoreId) ?? [];
+        list.push(sessionId);
+        removedByStore.set(effectiveStoreId, list);
+      }
+    }
+
+    let resetEpoch = await guestChatStore.getResetEpoch();
+    if (removedSessionIds.length > 0) {
+      resetEpoch = await guestChatStore.incrementResetEpoch();
+      const dayKey = guestChatDayKey(now);
+      const removedClosedAt = now.toISOString();
+      for (const [storeId, removedIds] of removedByStore) {
+        emitToStore(storeId, SOCKET_EVENTS.STORE_GUEST_CHAT_RESET, {
+          storeId,
+          dayKey,
+          resetEpoch,
+          removedSessionIds: removedIds,
+          removedClosedAt,
+        });
+      }
+      for (const [storeId, removedIds] of removedByStore) {
+        for (const sessionId of removedIds) {
+          emitToConsumerSession(sessionId, SOCKET_EVENTS.CONSUMER_CHAT_RESET, {
+            storeId,
+            sessionId,
+            dayKey,
+            resetEpoch,
+          });
+        }
+      }
+      await deleteGuestChatMediaObjects(removedMediaKeys);
+    }
+
+    pinoLogger.info(
+      {
+        event: "guest_chat_sweep",
+        resetAt: now.toISOString(),
+        removedSessions: removedSessionIds.length,
+        removedMedia: removedMediaKeys.length,
+        resetEpoch,
+        durationMs: Date.now() - startedAt,
+      },
+      "guest chat sweep finished",
+    );
+    return {
+      skipped: false,
+      resetEpoch,
+      removedSessionIds,
+      removedMediaCount: removedMediaKeys.length,
+      resetAt: now.toISOString(),
+    };
+  } finally {
+    await guestChatStore.releaseSweepLock(token).catch((err) => {
+      pinoLogger.warn({ err }, "guest chat sweep lock release failed");
+    });
+  }
+}
+
+/** 向后兼容旧导出名：行为已改为活跃桌台豁免的 sweep */
+export const runGuestChatDailyReset = runGuestChatSweep;
 
 let timer: NodeJS.Timeout | null = null;
 let started = false;
@@ -81,9 +191,9 @@ function scheduleNextReset(): void {
   const delay = msUntilNextShanghaiReset(new Date());
   timer = setTimeout(() => {
     timer = null;
-    void runGuestChatDailyReset(new Date())
+    void runGuestChatSweep(new Date())
       .catch((err) => {
-        pinoLogger.error({ err }, "guest chat daily reset failed");
+        pinoLogger.error({ err }, "guest chat sweep failed");
       })
       .finally(() => {
         scheduleNextReset();
@@ -92,24 +202,19 @@ function scheduleNextReset(): void {
   timer.unref();
 }
 
-/** 启动每日清理定时器 + 清理启动前残留的临时媒体目录（服务启动时调用一次，先清理完再监听端口） */
+/** 启动每日 sweep 定时器（服务启动时调用一次；不再启动时清空媒体，避免误伤活跃桌台） */
 export async function startGuestChatCleanup(): Promise<void> {
   if (started) return;
   started = true;
-  try {
-    await clearGuestChatMediaFiles();
-  } catch (err) {
-    pinoLogger.warn({ err }, "failed to clear residual guest chat media on startup");
-  }
   const schedule = parseGuestChatResetSchedule();
   pinoLogger.info(
     { hour: schedule.hour, minute: schedule.minute, timezone: "Asia/Shanghai" },
-    "guest chat daily cleanup scheduled",
+    "guest chat sweep scheduled",
   );
   scheduleNextReset();
 }
 
-/** 停止每日清理定时器（优雅退出时调用） */
+/** 停止每日 sweep 定时器（优雅退出时调用） */
 export function stopGuestChatCleanup(): void {
   started = false;
   if (timer) clearTimeout(timer);

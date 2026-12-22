@@ -2,6 +2,7 @@
  * 应用装配：中间件顺序 + 挂载模块路由。
  * 顺序是硬约定（后端规范 2 节）：限流在请求体解析之前；健康检查在鉴权之前；404 与错误中间件永远最后。
  */
+import { createHash } from "node:crypto";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express } from "express";
@@ -14,6 +15,7 @@ import { checkReadiness } from "./core/health/readiness.js";
 import { pool } from "./infra/db/client.js";
 import { getGuestChatRedis } from "./infra/cache/redis.client.js";
 import { requestContext } from "./core/middleware/request-context.js";
+import { createRedisRateLimitStore } from "./core/middleware/rate-limit.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
@@ -53,13 +55,28 @@ export function createApp(): Express {
   app.use(helmet());
   app.use(cors({ origin: corsOrigins, credentials: true }));
 
-  // 2. 限流——放在请求体解析之前（多实例需 Redis 共享计数，一期单机先用内存）
+  // 2. 全局限流——放在请求体解析之前；Redis 共享计数（多实例生效）。
+  // 已登录/带令牌请求按令牌摘要分桶，避免门店 NAT 下多人共用出口 IP 互相误伤；匿名请求回退 IP。
   app.use(
     rateLimit({
       windowMs: 60_000,
       limit: 300,
       standardHeaders: "draft-7",
       legacyHeaders: false,
+      store: createRedisRateLimitStore("global"),
+      passOnStoreError: true,
+      skip: (req) => req.path.startsWith("/health/"),
+      keyGenerator: (req) => {
+        const authorization = req.headers.authorization ?? "";
+        if (authorization.startsWith("Bearer ")) {
+          const digest = createHash("sha256")
+            .update(authorization.slice("Bearer ".length).trim())
+            .digest("hex")
+            .slice(0, 16);
+          return `tok:${digest}`;
+        }
+        return `ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+      },
     }),
   );
 
