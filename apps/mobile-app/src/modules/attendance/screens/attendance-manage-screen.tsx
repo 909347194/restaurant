@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { useEffect, useMemo, useState , useCallback } from "react";
+import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, ShieldAlert } from "lucide-react-native";
 import {
@@ -17,6 +17,8 @@ import { hasPermission } from "@/src/core/permissions/access";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { cn } from "@/lib/utils";
 import { readableError } from "@/src/modules/pos/lib/format";
@@ -92,6 +94,14 @@ export function AttendanceManageScreen() {
     queryFn: () => attendanceApi.manageSummary(storeId as string, range.from, range.to),
     enabled: allowed,
   });
+
+  const refetchBoard = boardQuery.refetch;
+  const refetchSummary = summaryQuery.refetch;
+  const refreshAll = useCallback(() => {
+    void refetchBoard();
+    void refetchSummary();
+  }, [refetchBoard, refetchSummary]);
+  useRefreshOnFocus(refreshAll, allowed);
 
   const reviewMutation = useMutation({
     mutationFn: (vars: { recordId: string; employeeName: string }) =>
@@ -174,11 +184,6 @@ export function AttendanceManageScreen() {
       <ScreenHeader
         title="考勤管理"
         description={`${storeName} · ${range.from} 至 ${range.to}`}
-        right={
-          activeQuery.isFetching && !activeQuery.isLoading ? (
-            <Text className="text-muted-foreground text-[11px]">刷新中…</Text>
-          ) : undefined
-        }
       />
 
       <View className="flex-1">
@@ -187,16 +192,7 @@ export function AttendanceManageScreen() {
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                void boardQuery.refetch();
-                void summaryQuery.refetch();
-              }}
-              tintColor="#677383"
-            />
-          }
+          refreshControl={appRefreshControl(refreshing, refreshAll)}
         >
           {/* 区间快捷：手机上一秒切换才是刚需，不做日期选择器（后端上限 62 天） */}
           <View className="mb-3 flex-row gap-1.5 px-0.5">

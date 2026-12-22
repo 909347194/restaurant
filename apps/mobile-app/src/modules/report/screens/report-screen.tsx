@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, View } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChartColumn,
@@ -21,6 +21,8 @@ import { canViewSalesReport, isHeadquarters } from "@/src/core/permissions/acces
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { ScreenScroll } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { Segmented } from "@/src/core/ui/segmented";
 import { readableError } from "@/src/modules/pos/lib/format";
@@ -127,6 +129,13 @@ export function ReportScreen({ embedded = false }: { embedded?: boolean } = {}) 
     ? (stores.find((store) => store.storeId === drillStoreId)?.storeName ?? "本店")
     : null;
   const refreshing = query.isRefetching || prevQuery.isRefetching;
+  const refetchReport = query.refetch;
+  const refetchPrev = prevQuery.refetch;
+  const syncReport = useCallback(() => {
+    void refetchReport();
+    if (headquarters) void refetchPrev();
+  }, [headquarters, refetchPrev, refetchReport]);
+  useRefreshOnFocus(syncReport, enabled);
 
   if (!allowed) {
     return (
@@ -153,16 +162,7 @@ export function ReportScreen({ embedded = false }: { embedded?: boolean } = {}) 
   return (
     <ScreenScroll
       bottomInset={embedded ? 112 : 32}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            void query.refetch();
-            if (headquarters) void prevQuery.refetch();
-          }}
-          tintColor="#677383"
-        />
-      }
+      refreshControl={appRefreshControl(refreshing, syncReport)}
     >
       {/* 头部：Tab 页不写与底栏重复的大标题，把空间留给结论区；进单店时用面包屑代替标题 */}
       {embedded && headquarters ? (

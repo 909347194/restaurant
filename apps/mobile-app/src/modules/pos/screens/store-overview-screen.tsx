@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Armchair, ChevronLeft, Users } from "lucide-react-native";
-import { router, useFocusEffect } from "expo-router";
+import { router } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { gridTileWidth } from "@/src/core/ui/responsive";
 import { PendingFeature } from "@/src/core/ui/pending-feature";
 import { useSessionStore } from "@/src/core/auth/session.store";
@@ -93,21 +95,14 @@ export function StoreOverviewScreen({
    * 回到本页（切回门店 Tab / 从点单或桌台浮层返回）立即静默同步一次：
    * 在点单页刚开台、刚下过单，回来不该再等下一个轮询周期。首次挂载交给 useQuery 自己拉，不重复请求。
    */
-  const focusedOnceRef = useRef(false);
-  // 只依赖稳定的 refetch 引用：查询结果对象每次渲染都是新引用，放进依赖会让聚焦回调随每次渲染重跑
   const refetchTables = tablesQuery.refetch;
   const refetchSessions = sessionsQuery.refetch;
-  useFocusEffect(
-    useCallback(() => {
-      if (!focusedOnceRef.current) {
-        focusedOnceRef.current = true;
-        return;
-      }
-      if (!allowed) return;
-      void refetchTables();
-      void refetchSessions();
-    }, [allowed, refetchSessions, refetchTables]),
-  );
+  const syncTableState = useCallback(() => {
+    void refetchTables();
+    void refetchSessions();
+  }, [refetchSessions, refetchTables]);
+  // 回到门店页（切回 Tab / 从点单或桌台浮层返回）立即静默同步；首次挂载交给查询自己拉
+  useRefreshOnFocus(syncTableState, allowed);
 
   // 开台时长要自己走：接口不会每秒推，页面停留时按 30s 重算，避免显示"坐了 0 分钟"直到手动刷新
   useEffect(() => {
@@ -215,14 +210,7 @@ export function StoreOverviewScreen({
       <ScrollView
         className="flex-1 bg-background"
         contentContainerStyle={{ paddingBottom: embedded ? 112 : 32 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={refreshAll}
-            tintColor="#089151"
-            colors={["#089151"]}
-          />
-        }
+        refreshControl={appRefreshControl(refreshing, refreshAll)}
         showsVerticalScrollIndicator={false}
       >
         {/* 顶部一行：返回（栈页）+ 店名 + 在桌概况（Tab 页不重复放页面名；不设刷新按钮——数据自动同步，手动下拉刷新） */}

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { RefreshControl, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { ChevronLeft, MapPin } from "lucide-react-native";
 import { Pressable } from "react-native";
@@ -7,6 +7,8 @@ import { Pressable } from "react-native";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { reloadProfile } from "@/src/core/auth/session.actions";
 import { isHeadquarters, isStoreManagement, roleLabels } from "@/src/core/permissions/access";
@@ -44,19 +46,16 @@ export function WorkbenchScreen() {
     setRefreshing(false);
   }, []);
 
+  // 回到工作台静默同步身份与门店信息（不转圈；下拉刷新才显示指示器）
+  useRefreshOnFocus(reloadProfile);
+
   return (
     <Screen>
       <ScrollView
         className="bg-background flex-1"
         contentContainerStyle={{ flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void onRefresh()}
-            tintColor="#677383"
-          />
-        }
+        refreshControl={appRefreshControl(refreshing, () => void onRefresh())}
       >
         {/* 紧凑头部：返回 + 标题 + 门店；问候与身份压成两行，不再用大块品牌头图占空间 */}
         <View className="px-4 pb-3 pt-2">

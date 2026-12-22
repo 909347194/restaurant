@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import {
@@ -31,6 +31,8 @@ import { PayrollPanel } from "@/src/modules/payroll/components/payroll-panel";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { roleLabels } from "@/src/core/permissions/access";
 import { cn } from "@/lib/utils";
 import { readableError } from "@/src/modules/pos/lib/format";
@@ -232,11 +234,16 @@ export function AttendanceScreen() {
     onSettled: () => setPhase("idle"),
   });
 
+  // 只依赖稳定的 refetch 引用：回调引用稳定，聚焦静默同步不会随渲染重复触发
+  const refetchToday = todayQuery.refetch;
+  const refetchRecords = recordsQuery.refetch;
+  const refetchSchedule = scheduleQuery.refetch;
   const refreshAll = useCallback(() => {
-    void todayQuery.refetch();
-    void recordsQuery.refetch();
-    void scheduleQuery.refetch();
-  }, [recordsQuery, scheduleQuery, todayQuery]);
+    void refetchToday();
+    void refetchRecords();
+    void refetchSchedule();
+  }, [refetchRecords, refetchSchedule, refetchToday]);
+  useRefreshOnFocus(refreshAll, authenticated);
 
   /** 某天在月历上的标记：优先真实记录；没记录但有排班的过去日期标「缺」 */
   const markerFor = (date: string): CalendarMarker | null => {
@@ -308,13 +315,7 @@ export function AttendanceScreen() {
         className="flex-1 bg-background"
         contentContainerStyle={{ flexGrow: 1, paddingBottom: 112 }}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={todayQuery.isRefetching || recordsQuery.isRefetching}
-            onRefresh={refreshAll}
-            tintColor="#677383"
-          />
-        }
+        refreshControl={appRefreshControl(todayQuery.isRefetching || recordsQuery.isRefetching, refreshAll)}
       >
         {/* 紧凑标题：页面名底栏已有，不再重复；只留这页要回答的问题 + 本人身份 */}
         <View className="px-4 pb-3 pt-2">

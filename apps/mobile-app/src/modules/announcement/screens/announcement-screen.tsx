@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Pressable, RefreshControl, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellOff, Megaphone, Plus } from "lucide-react-native";
 import { router } from "expo-router";
@@ -12,6 +12,8 @@ import { canPublishAnnouncement } from "@/src/core/permissions/access";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { ScreenScroll } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { cn } from "@/lib/utils";
@@ -52,6 +54,8 @@ export function AnnouncementScreen({ embedded = false }: { embedded?: boolean } 
     enabled: Boolean(user),
     staleTime: 30_000,
   });
+
+  useRefreshOnFocus(query.refetch, Boolean(user));
 
   const revokeMutation = useMutation({
     mutationFn: (id: string) => announcementApi.revoke(id),
@@ -96,13 +100,7 @@ export function AnnouncementScreen({ embedded = false }: { embedded?: boolean } 
     <ScreenScroll
       className="bg-background"
       bottomInset={embedded ? 112 : 24}
-      refreshControl={
-        <RefreshControl
-          refreshing={query.isRefetching}
-          onRefresh={() => void query.refetch()}
-          tintColor="#089151"
-        />
-      }
+      refreshControl={appRefreshControl(query.isRefetching, () => void query.refetch())}
     >
       <ScreenHeader
         title="公告"

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { RefreshControl, View } from "react-native";
+import { View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarOff, Clock3, RefreshCw } from "lucide-react-native";
 import {
@@ -15,6 +15,8 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { ScreenScroll } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { scheduleApi, scheduleKeys } from "../api";
@@ -56,6 +58,10 @@ export function ScheduleScreen() {
     enabled: sessionStatus === "authenticated" && Boolean(user?.id),
     staleTime: 60_000,
   });
+  useRefreshOnFocus(scheduleQuery.refetch, Boolean(user?.id));
+
+
+  useRefreshOnFocus(scheduleQuery.refetch, Boolean(user?.id));
 
   /** 日期 → 排班行 */
   const entryByDate = useMemo(() => {
@@ -101,13 +107,7 @@ export function ScheduleScreen() {
 
   return (
     <ScreenScroll
-      refreshControl={
-        <RefreshControl
-          refreshing={scheduleQuery.isRefetching}
-          onRefresh={() => void scheduleQuery.refetch()}
-          tintColor="#677383"
-        />
-      }
+      refreshControl={appRefreshControl(scheduleQuery.isRefetching, () => void scheduleQuery.refetch())}
     >
       <ScreenHeader title="我的排班" description="本月班次与休息日 · 由店长或厨师长安排" />
 

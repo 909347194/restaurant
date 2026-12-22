@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pressable, RefreshControl, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
@@ -19,6 +19,8 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { ScreenScroll } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { cn } from "@/lib/utils";
@@ -109,6 +111,8 @@ export function NotificationScreen() {
     },
   });
 
+  useRefreshOnFocus(query.refetch);
+
   const items = query.data?.items ?? [];
   const unreadCount = query.data?.unreadCount ?? 0;
   const nowMs = Date.now();
@@ -139,13 +143,7 @@ export function NotificationScreen() {
     <ScreenScroll
       className="bg-background"
       bottomInset={32}
-      refreshControl={
-        <RefreshControl
-          refreshing={query.isRefetching}
-          onRefresh={() => void query.refetch()}
-          tintColor="#089151"
-        />
-      }
+      refreshControl={appRefreshControl(query.isRefetching, () => void query.refetch())}
     >
       <ScreenHeader
         title="通知"

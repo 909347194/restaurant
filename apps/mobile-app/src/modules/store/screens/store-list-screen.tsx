@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
+import { FlatList, Pressable, View } from "react-native";
 import { router } from "expo-router";
 import { ChevronRight, MapPin, Store as StoreIcon } from "lucide-react-native";
 import type { Store } from "@restaurant/shared";
@@ -9,6 +9,8 @@ import { Text } from "@/components/ui/text";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { useMyStores } from "@/src/modules/profile/api";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,8 @@ export function StoreListScreen() {
   const onRefresh = useCallback(async () => {
     await query.refetch();
   }, [query.refetch]);
+
+  useRefreshOnFocus(query.refetch);
 
   const renderItem = ({ item }: { item: Store }) => {
     const status = STATUS_META[item.status] ?? STATUS_META.DISABLED!;
@@ -110,13 +114,7 @@ export function StoreListScreen() {
             alignSelf: "center",
           }}
           showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={query.isRefetching}
-              onRefresh={() => void onRefresh()}
-              tintColor="#089151"
-            />
-          }
+          refreshControl={appRefreshControl(query.isRefetching, () => void onRefresh())}
           ItemSeparatorComponent={() => <View className="bg-border/60 ml-[58px] h-px" />}
           ListEmptyComponent={
             <View className="flex-1 items-center justify-center px-8 py-16">

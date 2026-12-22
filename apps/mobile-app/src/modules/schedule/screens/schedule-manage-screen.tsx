@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, RefreshCw, ShieldAlert } from "lucide-react-native";
 import {
@@ -18,6 +18,8 @@ import { hasPermission } from "@/src/core/permissions/access";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { useStoreName } from "@/src/modules/profile/api";
 import { readableError } from "@/src/modules/pos/lib/format";
@@ -85,6 +87,8 @@ export function ScheduleManageScreen() {
     enabled: sessionStatus === "authenticated" && allowed && Boolean(storeId),
     staleTime: 30_000,
   });
+  useRefreshOnFocus(storeQuery.refetch, sessionStatus === "authenticated" && allowed && Boolean(storeId));
+
 
   const employees = useMemo(() => storeQuery.data?.employees ?? [], [storeQuery.data]);
 
@@ -211,11 +215,6 @@ export function ScheduleManageScreen() {
       <ScreenHeader
         title="排班与休息安排"
         description={`${storeName} · 点员工班次后统一保存`}
-        right={
-          storeQuery.isFetching && !storeQuery.isLoading ? (
-            <Text className="text-muted-foreground text-[11px]">刷新中…</Text>
-          ) : undefined
-        }
       />
 
       <ScrollView
@@ -223,13 +222,7 @@ export function ScheduleManageScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={storeQuery.isRefetching}
-            onRefresh={() => void storeQuery.refetch()}
-            tintColor="#677383"
-          />
-        }
+        refreshControl={appRefreshControl(storeQuery.isRefetching, () => void storeQuery.refetch())}
       >
         <MonthCalendar
           month={month}

@@ -4,7 +4,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  RefreshControl,
   ScrollView,
   TextInput,
   View,
@@ -31,6 +30,7 @@ import { readableMessage } from "@/src/core/http/errors";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { connectStaffSocket, type RealtimeStatus } from "@/src/core/realtime/socket";
 import { cn } from "@/lib/utils";
 import { chatApi, chatKeys } from "../api";
@@ -439,13 +439,7 @@ export function StoreChatScreen({
                 onContentSizeChange={() => {
                   if (stickToBottom.current) listRef.current?.scrollToEnd({ animated: false });
                 }}
-                refreshControl={
-                  <RefreshControl
-                    refreshing={refreshing}
-                    onRefresh={() => void onRefresh()}
-                    tintColor="#089151"
-                  />
-                }
+                refreshControl={appRefreshControl(refreshing, () => void onRefresh())}
                 ListHeaderComponent={
                   hasMore ? (
                     <Pressable

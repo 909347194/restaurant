@@ -1,6 +1,6 @@
 import { useCallback } from "react";
-import { FlatList, Pressable, RefreshControl, View } from "react-native";
-import { router, useFocusEffect } from "expo-router";
+import { FlatList, Pressable, View } from "react-native";
+import { router } from "expo-router";
 import { MessagesSquare } from "lucide-react-native";
 import type { StoreChatGroupSummary } from "@restaurant/shared";
 
@@ -9,6 +9,8 @@ import { Text } from "@/components/ui/text";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
+import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { cn } from "@/lib/utils";
 import { NotificationBell } from "@/src/modules/notification/components/notification-bell";
@@ -33,13 +35,8 @@ export function ChatGroupsScreen() {
   const items = data?.items ?? [];
   const totalUnread = data?.totalUnread ?? 0;
 
-  // 从某个门店群返回列表时，最新消息/未读必须立刻反映刚看到的状态
-  useFocusEffect(
-    useCallback(() => {
-      void query.refetch();
-      // query.refetch 在 TanStack Query 中引用稳定，只在获得焦点时触发
-    }, [query.refetch]),
-  );
+  // 从某个门店群返回列表时，最新消息/未读必须立刻反映刚看到的状态（首次挂载由查询自己拉）
+  useRefreshOnFocus(query.refetch);
 
   const onRefresh = useCallback(async () => {
     await query.refetch();
@@ -135,13 +132,7 @@ export function ChatGroupsScreen() {
             alignSelf: "center",
           }}
           showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={query.isRefetching}
-              onRefresh={() => void onRefresh()}
-              tintColor="#089151"
-            />
-          }
+          refreshControl={appRefreshControl(query.isRefetching, () => void onRefresh())}
           ItemSeparatorComponent={() => <View className="bg-border/60 ml-[58px] h-px" />}
           ListEmptyComponent={
             <View className="flex-1 items-center justify-center px-8 py-16">
