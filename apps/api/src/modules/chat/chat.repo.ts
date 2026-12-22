@@ -20,6 +20,7 @@ export const chatRepo = {
     imageWidth?: number | null;
     imageHeight?: number | null;
     originalUrl?: string | null;
+    originalStatus?: "NONE" | "PENDING" | "READY";
     clientMsgId: string;
   }): Promise<{ row: StoreChatMessageRow; inserted: boolean }> {
     const [insertedRow] = await db
@@ -87,7 +88,7 @@ export const chatRepo = {
   async setOriginalUrl(id: string, originalUrl: string): Promise<StoreChatMessageRow | null> {
     const [updated] = await db
       .update(storeChatMessages)
-      .set({ originalUrl })
+      .set({ originalUrl, originalStatus: "READY" })
       .where(and(eq(storeChatMessages.id, id), isNull(storeChatMessages.originalUrl)))
       .returning();
     if (updated) return updated;

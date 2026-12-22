@@ -8,6 +8,7 @@
  * - 发送人姓名/角色取服务端身份并快照落库，不信任客户端传值；
  * - 新消息落库后向门店 Room 广播 STORE_CHAT_MESSAGE，在线员工毫秒级收到（对讲机体验）。
  */
+import type { Readable } from "node:stream";
 import {
   ERROR_CODES,
   SOCKET_EVENTS,
@@ -22,6 +23,7 @@ import {
   type StoreChatMessage,
   type StoreChatMessageList,
   type StoreChatUnread,
+  type UploadStoreChatImageBinaryQuery,
 } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { getContext } from "../../core/context/als.js";
@@ -37,10 +39,11 @@ import {
 } from "./chat.auth.js";
 import {
   decodeChatImageBase64,
-  decodeChatOriginalImage,
   deleteChatImageByUrl,
   saveChatImageBuffer,
-  saveChatOriginalBuffer,
+  saveChatImageStream,
+  saveChatOriginalStream,
+  signChatMediaUrl,
 } from "./chat.media.js";
 import { chatRepo } from "./chat.repo.js";
 import type { StoreChatMessageRow } from "./chat.table.js";
@@ -51,18 +54,28 @@ export function chatRetentionCutoff(now: Date = new Date()): Date {
 }
 
 function toDto(row: StoreChatMessageRow): StoreChatMessage {
+  const isImage = row.kind === "IMAGE";
+  const originalUrl = isImage ? signChatMediaUrl(row.originalUrl) : null;
+  const originalStatus: "NONE" | "PENDING" | "READY" = !isImage
+    ? "NONE"
+    : originalUrl
+      ? "READY"
+      : row.originalStatus === "PENDING"
+        ? "PENDING"
+        : "NONE";
   return {
     id: row.id,
     storeId: row.storeId,
     senderId: row.senderId,
     senderName: row.senderName,
     senderRoles: row.senderRoles,
-    kind: row.kind === "IMAGE" ? "IMAGE" : "TEXT",
+    kind: isImage ? "IMAGE" : "TEXT",
     content: row.content,
-    imageUrl: row.kind === "IMAGE" ? (row.imageUrl ?? null) : null,
-    imageWidth: row.kind === "IMAGE" ? (row.imageWidth ?? null) : null,
-    imageHeight: row.kind === "IMAGE" ? (row.imageHeight ?? null) : null,
-    originalUrl: row.kind === "IMAGE" ? (row.originalUrl ?? null) : null,
+    imageUrl: isImage ? signChatMediaUrl(row.imageUrl) : null,
+    imageWidth: isImage ? (row.imageWidth ?? null) : null,
+    imageHeight: isImage ? (row.imageHeight ?? null) : null,
+    originalUrl,
+    originalStatus,
     clientMsgId: row.clientMsgId,
     createdAt: row.createdAt.toISOString(),
   };
@@ -253,6 +266,45 @@ export async function sendStoreChatMessage(
  * 3. 校验 JPEG 魔数后写入本地临时目录，DB 只存相对 URL 与宽高；
  * 4. 落库失败/并发幂等冲突时删除刚写入的文件，避免孤儿文件。
  */
+async function persistChatImageMessage(
+  sender: { userId: string; senderName: string; senderRoles: string[] },
+  meta: {
+    storeId: string;
+    clientMsgId: string;
+    width: number;
+    height: number;
+    hasOriginal?: boolean;
+  },
+  saved: { url: string },
+): Promise<StoreChatMessage> {
+  try {
+    const { row, inserted } = await chatRepo.insertIdempotent({
+      storeId: meta.storeId,
+      senderId: sender.userId,
+      senderName: sender.senderName,
+      senderRoles: sender.senderRoles,
+      kind: "IMAGE",
+      content: "[图片]",
+      imageUrl: saved.url,
+      imageWidth: meta.width,
+      imageHeight: meta.height,
+      originalStatus: meta.hasOriginal ? "PENDING" : "NONE",
+      clientMsgId: meta.clientMsgId,
+    });
+    if (!inserted) {
+      // 并发重试：另一请求已先落库，当前文件是重复的，删掉并返回已有消息
+      await deleteChatImageByUrl(saved.url).catch(() => undefined);
+      return toDto(row);
+    }
+    const dto = toDto(row);
+    emitToStore(meta.storeId, SOCKET_EVENTS.STORE_CHAT_MESSAGE, dto);
+    return dto;
+  } catch (err) {
+    await deleteChatImageByUrl(saved.url).catch(() => undefined);
+    throw err;
+  }
+}
+
 export async function sendStoreChatImage(
   input: SendStoreChatImageInput,
 ): Promise<StoreChatMessage> {
@@ -266,31 +318,22 @@ export async function sendStoreChatImage(
 
   const buffer = decodeChatImageBase64(input.imageBase64);
   const saved = await saveChatImageBuffer(buffer);
-  try {
-    const { row, inserted } = await chatRepo.insertIdempotent({
-      storeId: input.storeId,
-      senderId: sender.userId,
-      senderName: sender.senderName,
-      senderRoles: sender.senderRoles,
-      kind: "IMAGE",
-      content: "[图片]",
-      imageUrl: saved.url,
-      imageWidth: input.width,
-      imageHeight: input.height,
-      clientMsgId: input.clientMsgId,
-    });
-    if (!inserted) {
-      // 并发重试：另一请求已先落库，当前文件是重复的，删掉并返回已有消息
-      await deleteChatImageByUrl(saved.url).catch(() => undefined);
-      return toDto(row);
-    }
-    const dto = toDto(row);
-    emitToStore(input.storeId, SOCKET_EVENTS.STORE_CHAT_MESSAGE, dto);
-    return dto;
-  } catch (err) {
-    await deleteChatImageByUrl(saved.url).catch(() => undefined);
-    throw err;
+  return persistChatImageMessage(sender, input, saved);
+}
+
+/** 过渡协议：压缩图以原始二进制流上传（query 传元数据），避免 Base64 膨胀与整包内存驻留 */
+export async function sendStoreChatImageBinary(
+  query: UploadStoreChatImageBinaryQuery,
+  stream: Readable,
+): Promise<StoreChatMessage> {
+  const sender = await resolveStoreChatSender(query.storeId);
+  const existing = await chatRepo.findByClientMsgId(query.storeId, sender.userId, query.clientMsgId);
+  if (existing) {
+    stream.resume();
+    return toDto(existing);
   }
+  const saved = await saveChatImageStream(stream);
+  return persistChatImageMessage(sender, query, saved);
 }
 
 /**
@@ -302,7 +345,7 @@ export async function sendStoreChatImage(
  */
 export async function uploadStoreChatImageOriginal(
   messageId: string,
-  rawBody: unknown,
+  stream: Readable,
 ): Promise<StoreChatMessage> {
   const ctx = getContext();
   if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
@@ -316,10 +359,12 @@ export async function uploadStoreChatImageOriginal(
   }
   // 发送人身份之外再校验「当前仍可在该门店群发言」（调店/停用/只读后旧令牌不可继续写旧群）
   await resolveStoreChatSender(row.storeId);
-  if (row.originalUrl) return toDto(row);
+  if (row.originalUrl) {
+    stream.resume();
+    return toDto(row);
+  }
 
-  const decoded = decodeChatOriginalImage(rawBody);
-  const saved = await saveChatOriginalBuffer(decoded.buffer, decoded.ext);
+  const saved = await saveChatOriginalStream(stream);
   let updated: StoreChatMessageRow | null;
   try {
     updated = await chatRepo.setOriginalUrl(row.id, saved.url);
@@ -340,7 +385,7 @@ export async function uploadStoreChatImageOriginal(
   emitToStore(row.storeId, SOCKET_EVENTS.STORE_CHAT_IMAGE_ORIGINAL, {
     storeId: row.storeId,
     messageId: row.id,
-    originalUrl: saved.url,
+    originalUrl: dto.originalUrl,
   });
   return dto;
 }

@@ -135,8 +135,23 @@ export const sendStoreChatImageSchema = z.object({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/, "图片数据必须为 Base64"),
   width: z.number().int().min(1).max(STORE_CHAT_IMAGE_MAX_DIMENSION),
   height: z.number().int().min(1).max(STORE_CHAT_IMAGE_MAX_DIMENSION),
+  /** 客户端是否会在后台补传原图；true 时消息 originalStatus=PENDING，补传成功变 READY */
+  hasOriginal: z.boolean().optional(),
 });
 export type SendStoreChatImageInput = z.infer<typeof sendStoreChatImageSchema>;
+
+/** 图片二进制流式上传（过渡协议）：元数据在 query，正文为 image/jpeg 原始字节 */
+export const uploadStoreChatImageBinaryQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  clientMsgId: z.string().min(8, "clientMsgId 至少 8 位").max(64),
+  width: z.coerce.number().int().min(1).max(STORE_CHAT_IMAGE_MAX_DIMENSION),
+  height: z.coerce.number().int().min(1).max(STORE_CHAT_IMAGE_MAX_DIMENSION),
+  hasOriginal: z
+    .enum(["true", "false", "1", "0"])
+    .optional()
+    .transform((value) => value === "true" || value === "1"),
+});
+export type UploadStoreChatImageBinaryQuery = z.infer<typeof uploadStoreChatImageBinaryQuerySchema>;
 
 /** 发消息：clientMsgId 用于弱网重试幂等（同人同店同 clientMsgId 只落一条） */
 export const sendStoreChatMessageSchema = z.object({

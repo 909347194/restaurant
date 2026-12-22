@@ -19,8 +19,7 @@ import { createRedisRateLimitStore } from "./core/middleware/rate-limit.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
-import { chatRouter } from "./modules/chat/chat.index.js";
-import { chatUploadDir } from "./modules/chat/chat.media.js";
+import { chatRouter, serveChatMediaHandler } from "./modules/chat/chat.index.js";
 import { guestChatStaffRouter } from "./modules/guest-chat/guest-chat.index.js";
 import { dishRouter } from "./modules/dish/dish.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
@@ -106,20 +105,9 @@ export function createApp(): Express {
   app.use(requestContext);
   app.use(cookieParser());
   app.use(express.json({ limit: "4mb" }));
-  // 门店群图片静态访问：文件名为随机 UUID，只读、禁止列目录；响应头禁嗅探/禁脚本执行
-  app.use(
-    "/uploads/chat",
-    express.static(chatUploadDir(), {
-      index: false,
-      dotfiles: "deny",
-      maxAge: "90d",
-      immutable: true,
-      setHeaders: (res) => {
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Security-Policy", "default-src 'none'");
-      },
-    }),
-  );
+  // 门店群图片私有访问：不再挂公开静态目录，只接受服务端签发的短时签名 URL（exp+sig），
+  // 禁止目录列举/嗅探；签名缺失、过期、篡改均 403。
+  app.get("/uploads/chat/:fileName", serveChatMediaHandler);
   const api = `/api/${API_VERSION}`;
   app.use(`${api}/auth`, authRouter);
   app.use(`${api}/employees`, employeeRouter);

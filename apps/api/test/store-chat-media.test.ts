@@ -210,8 +210,20 @@ describe("门店群：拍照图片消息", () => {
     expect(message.imageWidth).toBe(1280);
     expect(message.imageHeight).toBe(960);
     expect(res.body.data.originalUrl).toBeNull();
-    expect(message.imageUrl).toMatch(/^\/uploads\/chat\/[0-9a-f-]{36}\.jpg$/);
+    expect(res.body.data.originalStatus).toBe("NONE");
+    expect(message.imageUrl).toMatch(
+      /^\/uploads\/chat\/[0-9a-f-]{36}\.jpg\?exp=\d+&sig=[A-Za-z0-9_-]+$/,
+    );
     createdImageUrls.push(message.imageUrl as string);
+
+    // 私有访问：无签名/篡改签名/过期签名一律 403
+    const barePath = (message.imageUrl as string).split("?")[0] as string;
+    expect((await request(app).get(barePath)).status).toBe(403);
+    expect((await request(app).get(`${barePath}?exp=9999999999&sig=bad`)).status).toBe(403);
+    expect(
+      (await request(app).get(`${barePath}?exp=1&sig=${(message.imageUrl as string).split("sig=")[1]}`))
+        .status,
+    ).toBe(403);
 
     const fileRes = await request(app).get(message.imageUrl as string);
     expect(fileRes.status).toBe(200);
@@ -225,7 +237,7 @@ describe("门店群：拍照图片消息", () => {
     expect(list.status).toBe(200);
     const found = (list.body.data.messages as StoreChatMessage[]).find((m) => m.id === message.id);
     expect(found?.kind).toBe("IMAGE");
-    expect(found?.imageUrl).toBe(message.imageUrl);
+    expect((found?.imageUrl as string).split("?")[0]).toBe((message.imageUrl as string).split("?")[0]);
 
     const groups = await request(app).get("/api/v1/chat/groups").set(auth(staffA2Token));
     expect(groups.status).toBe(200);
@@ -254,7 +266,9 @@ describe("门店群：拍照图片消息", () => {
       .send(payload);
     expect(retry.status).toBe(201);
     expect(retry.body.data.id).toBe(first.body.data.id);
-    expect(retry.body.data.imageUrl).toBe(first.body.data.imageUrl);
+    expect((retry.body.data.imageUrl as string).split("?")[0]).toBe(
+      (first.body.data.imageUrl as string).split("?")[0],
+    );
 
     const count = await pool.query(
       `SELECT count(*)::int AS total FROM store_chat_messages
@@ -390,6 +404,7 @@ describe("门店群：图片原图补传（上传压缩图，保存相册用原�
     const message = sent.body.data as StoreChatMessage;
     createdImageUrls.push(message.imageUrl as string);
     expect(message.originalUrl).toBeNull();
+    expect(message.originalStatus).toBe("NONE");
 
     const receiver = await connect(staffA2Token);
     try {
@@ -406,8 +421,12 @@ describe("门店群：图片原图补传（上传压缩图，保存相册用原�
       expect(uploaded.status).toBe(200);
       const updated = uploaded.body.data as StoreChatMessage;
       expect(updated.id).toBe(message.id);
-      expect(updated.imageUrl).toBe(message.imageUrl);
-      expect(updated.originalUrl).toMatch(/^\/uploads\/chat\/[0-9a-f-]{36}-orig\.jpg$/);
+      expect(updated.imageUrl).toMatch(/^\/uploads\/chat\/[0-9a-f-]{36}\.jpg\?exp=\d+&sig=/);
+      expect((updated.imageUrl as string).split("?")[0]).toBe((message.imageUrl as string).split("?")[0]);
+      expect(updated.originalUrl).toMatch(
+        /^\/uploads\/chat\/[0-9a-f-]{36}-orig\.jpg\?exp=\d+&sig=[A-Za-z0-9_-]+$/,
+      );
+      expect(updated.originalStatus).toBe("READY");
       createdImageUrls.push(updated.originalUrl as string);
 
       const event = await eventPromise;
@@ -432,8 +451,13 @@ describe("门店群：图片原图补传（上传压缩图，保存相册用原�
       const found = (list.body.data.messages as StoreChatMessage[]).find(
         (m) => m.id === message.id,
       );
-      expect(found?.imageUrl).toBe(message.imageUrl);
-      expect(found?.originalUrl).toBe(updated.originalUrl);
+      expect(found?.originalStatus).toBe("READY");
+      expect((found?.imageUrl as string).split("?")[0]).toBe((message.imageUrl as string).split("?")[0]);
+      expect((found?.originalUrl as string).split("?")[0]).toBe(
+        (updated.originalUrl as string).split("?")[0],
+      );
+      const foundOriginalRes = await request(app).get(found?.originalUrl as string);
+      expect(foundOriginalRes.status).toBe(200);
 
       // 重复上传幂等：返回已有原图地址，不再覆盖
       const duplicate = await request(app)
@@ -442,7 +466,10 @@ describe("门店群：图片原图补传（上传压缩图，保存相册用原�
         .set("Content-Type", "image/jpeg")
         .send(fakeJpegBuffer(0x55, 2048));
       expect(duplicate.status).toBe(200);
-      expect(duplicate.body.data.originalUrl).toBe(updated.originalUrl);
+      expect((duplicate.body.data.originalUrl as string).split("?")[0]).toBe(
+        (updated.originalUrl as string).split("?")[0],
+      );
+      expect(duplicate.body.data.originalStatus).toBe("READY");
     } finally {
       receiver.disconnect();
     }
@@ -487,13 +514,97 @@ describe("门店群：图片原图补传（上传压缩图，保存相册用原�
       .send(pngBuffer);
     expect(png.status).toBe(200);
     const updated = png.body.data as StoreChatMessage;
-    expect(updated.originalUrl).toMatch(/^\/uploads\/chat\/[0-9a-f-]{36}-orig\.png$/);
+    expect(updated.originalUrl).toMatch(
+      /^\/uploads\/chat\/[0-9a-f-]{36}-orig\.png\?exp=\d+&sig=[A-Za-z0-9_-]+$/,
+    );
+    expect(updated.originalStatus).toBe("READY");
     createdImageUrls.push(updated.originalUrl as string);
 
     const pngRes = await request(app).get(updated.originalUrl as string);
     expect(pngRes.status).toBe(200);
     expect(pngRes.headers["content-type"]).toContain("image/png");
     expect(Buffer.compare(pngRes.body as Buffer, pngBuffer)).toBe(0);
+  });
+});
+
+describe("门店群：流式二进制上传与原图状态机", () => {
+  it("二进制流上传压缩图（hasOriginal=true）：originalStatus=PENDING，补传原图后变 READY", async () => {
+    const sent = await request(app)
+      .post("/api/v1/chat/images/binary")
+      .query({
+        storeId: storeAId,
+        clientMsgId: "image-bin-0001",
+        width: 1024,
+        height: 768,
+        hasOriginal: "true",
+      })
+      .set(auth(staffA1Token))
+      .set("Content-Type", "image/jpeg")
+      .send(fakeJpegBuffer(0x4a, 2048));
+    expect(sent.status).toBe(201);
+    const message = sent.body.data as StoreChatMessage;
+    expect(message.kind).toBe("IMAGE");
+    expect(message.originalUrl).toBeNull();
+    expect(message.originalStatus).toBe("PENDING");
+    expect(message.imageUrl).toMatch(/^\/uploads\/chat\/[0-9a-f-]{36}\.jpg\?exp=\d+&sig=/);
+    createdImageUrls.push(message.imageUrl as string);
+
+    const imageRes = await request(app).get(message.imageUrl as string);
+    expect(imageRes.status).toBe(200);
+    expect(imageRes.headers["content-type"]).toContain("image/jpeg");
+
+    // 同 clientMsgId 重试仍返回同一条，不重复落库
+    const retry = await request(app)
+      .post("/api/v1/chat/images/binary")
+      .query({ storeId: storeAId, clientMsgId: "image-bin-0001", width: 1024, height: 768 })
+      .set(auth(staffA1Token))
+      .set("Content-Type", "image/jpeg")
+      .send(fakeJpegBuffer(0x4b, 1024));
+    expect(retry.status).toBe(201);
+    expect(retry.body.data.id).toBe(message.id);
+
+    const original = await request(app)
+      .post(`/api/v1/chat/images/${message.id}/original`)
+      .set(auth(staffA1Token))
+      .set("Content-Type", "image/webp")
+      .send(
+        Buffer.concat([
+          Buffer.from("RIFF"),
+          Buffer.alloc(4, 0),
+          Buffer.from("WEBP"),
+          Buffer.alloc(1024, 0x77),
+        ]),
+      );
+    expect(original.status).toBe(200);
+    expect(original.body.data.originalStatus).toBe("READY");
+    expect(original.body.data.originalUrl).toMatch(
+      /^\/uploads\/chat\/[0-9a-f-]{36}-orig\.webp\?exp=\d+&sig=/,
+    );
+    createdImageUrls.push(original.body.data.originalUrl as string);
+  });
+
+  it("二进制流上传拒绝非 JPEG / 伪装内容，不产生消息", async () => {
+    const wrongType = await request(app)
+      .post("/api/v1/chat/images/binary")
+      .query({ storeId: storeAId, clientMsgId: "image-bin-bad-01", width: 640, height: 480 })
+      .set(auth(staffA1Token))
+      .set("Content-Type", "image/png")
+      .send(fakePngBuffer());
+    expect(wrongType.status).toBe(400);
+
+    const fakeJpeg = await request(app)
+      .post("/api/v1/chat/images/binary")
+      .query({ storeId: storeAId, clientMsgId: "image-bin-bad-02", width: 640, height: 480 })
+      .set(auth(staffA1Token))
+      .set("Content-Type", "image/jpeg")
+      .send(Buffer.from("<html><script>alert(1)</script></html>".repeat(8)));
+    expect(fakeJpeg.status).toBe(400);
+
+    const count = await pool.query(
+      "SELECT count(*)::int AS total FROM store_chat_messages WHERE client_msg_id IN ($1, $2)",
+      ["image-bin-bad-01", "image-bin-bad-02"],
+    );
+    expect(count.rows[0].total).toBe(0);
   });
 });
 
