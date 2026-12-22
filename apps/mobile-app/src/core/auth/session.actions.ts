@@ -5,6 +5,7 @@ import { toApiError, readableMessage } from "../http/errors";
 import { clearAccessToken, loadAccessToken, saveAccessToken } from "./token-store";
 import { changePasswordRequest, fetchMe, loginRequest, logoutRequest } from "./auth.api";
 import { initialSessionState, useSessionStore, type SessionState } from "./session.store";
+import { clearPushToken, resetPushTokenState, syncPushToken } from "@/src/modules/notification/lib/push";
 
 function setState(patch: Partial<SessionState>): void {
   useSessionStore.setState(patch);
@@ -22,6 +23,8 @@ export async function bootstrapSession(): Promise<void> {
   try {
     const user = await fetchMe();
     setState({ status: "authenticated", user, expiredReason: null, error: null });
+    // 已登录：补一次推送令牌注册（权限可能上次没给、令牌可能轮换）；失败静默，不阻塞启动
+    void syncPushToken(user.id);
   } catch (error) {
     const apiError = toApiError(error);
     if (apiError.isUnauthorized) {
@@ -49,6 +52,8 @@ export async function signIn(input: LoginInput): Promise<boolean> {
       expiredReason: null,
       error: null,
     });
+    // 登录成功后申请权限并上报推送令牌（Expo Go / Web / 未配置 EAS 项目时安全跳过）
+    void syncPushToken(result.user.id);
     return true;
   } catch (error) {
     setState({ submitting: false, error: readableMessage(error) });
@@ -57,6 +62,8 @@ export async function signIn(input: LoginInput): Promise<boolean> {
 }
 
 export async function signOut(): Promise<void> {
+  // 先注销本机推送令牌（还带着登录态时才能调），再登出：避免下一班人收到上一班人的推送
+  await clearPushToken();
   try {
     await logoutRequest();
   } catch (error) {
@@ -95,6 +102,7 @@ export async function submitPasswordChange(input: ChangePasswordInput): Promise<
 
 /** 由 HTTP 层在「刷新也救不回来」时回调：清令牌、清缓存、回登录页 */
 export async function handleSessionExpired(reason: "expired" | "invalid" = "expired"): Promise<void> {
+  resetPushTokenState();
   await clearAccessToken();
   queryClient.clear();
   useSessionStore.setState({

@@ -5,6 +5,7 @@ import { useState } from "react";
 import {
   CalendarDays,
   ChevronRight,
+  ContactRound,
   LayoutGrid,
   Info,
   KeyRound,
@@ -36,8 +37,9 @@ const STATUS_LABELS: Record<string, string> = {
  * 顶部深绿头图区写大标题与在职状态 → 白色身份卡上叠（头像 + 姓名 + 角色 + 工号/手机/门店）
  * → 米白底上的分组列表 → 底部退出。
  *
- * 只展示身份信息，不展示薪资/工资卡等敏感档案——那些要「员工管理」权限，
- * App 端调员工管理接口等于把全店档案暴露给任何登录员工。
+ * 身份卡只展示 GET /auth/me 的身份字段（姓名/角色/状态/工号/手机/门店）。
+ * 完整本人档案（联系方式、证件、紧急联系人、薪酬与发卡）在「我的档案」只读页（/my-profile），
+ * 走本人视角 GET /employees/me（零参数只看自己，默认打码敏感项）；绝不调员工管理接口看他人。
  * 退出走二次确认：门店共用设备误触退出，会让下一班人无法立刻开工。
  */
 export function ProfileScreen() {
@@ -129,6 +131,15 @@ export function ProfileScreen() {
                 <ListRow icon={Wallet} title="工资" onPress={() => router.push("/payroll")} last />
               </>
             )}
+          </ListGroup>
+
+          <ListGroup title="个人信息">
+            <ListRow
+              icon={ContactRound}
+              title="我的档案"
+              onPress={() => router.push("/my-profile")}
+              last
+            />
           </ListGroup>
 
           <ListGroup title="账号与安全">

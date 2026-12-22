@@ -18,6 +18,7 @@ export type FeatureKey =
   | "payroll"
   | "announcement"
   | "storeChat"
+  | "notifications"
   | "myProfile"
   | "posTables"
   | "posOrdering"
@@ -39,8 +40,8 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
   myProfile: {
     label: "个人信息",
     app: "ready",
-    backend: "partial",
-    note: "身份/工号/角色/门店/状态取自 GET /auth/me；档案详情（身份证、工资卡、紧急联系人）后端无「本人视角」接口，仅超管可查。",
+    backend: "ready",
+    note: "身份卡取自 GET /auth/me；完整本人档案（联系方式、证件、紧急联系人、薪酬与发卡）在「我 → 我的档案」只读页，走 GET /employees/me 本人视角（零参数只看自己；证件号/工资卡号/月薪默认打码，点页头眼睛显示）。",
   },
   attendance: {
     label: "签到打卡",
@@ -82,7 +83,13 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "门店群",
     app: "ready",
     backend: "ready",
-    note: "对讲机式全员群已上线：按门店自动派生（无群表/成员表），GET /chat/store、GET/POST /chat/messages + Socket STORE_CHAT_MESSAGE 实时直达，消息落库 store_chat_messages。未读（M7）：GET /chat/unread 与 POST /chat/read 按「上次已读时间」现算（store_chat_read_states 一人一店一行，自己的消息不算未读，无已读基线时不报未读）；App 首页 Tab 未读角标、停留群聊即已读并合并连发上报、停在别的 Tab 时新消息轻触感提示。暂无远程推送（需 Dev Build）。",
+    note: "对讲机式全员群已上线：按门店自动派生（无群表/成员表），GET /chat/store、GET/POST /chat/messages + Socket STORE_CHAT_MESSAGE 实时直达，消息落库 store_chat_messages。未读（M7）：GET /chat/unread 与 POST /chat/read 按「上次已读时间」现算（store_chat_read_states 一人一店一行，自己的消息不算未读，无已读基线时不报未读）；App 首页 Tab 未读角标、停留群聊即已读并合并连发上报、停在别的 Tab 时新消息轻触感提示。群聊消息本身不单独推送（高频社交消息留 v2，需 @我/免打扰规则）；排班/考勤/公告的业务通知走通知中心 + Expo 远程推送（见 notifications）。",
+  },
+  notifications: {
+    label: "通知中心",
+    app: "ready",
+    backend: "ready",
+    note: "通知触达 v1（2026-12-22）：站内通知表 notifications + 设备令牌表 device_tokens（迁移 0053）；接口 GET /notifications（最近 50 条 + 未读数）、GET /notifications/unread-count、POST /notifications/:id/read、POST /notifications/read-all、POST/DELETE /notifications/device-tokens。触发点只推与我相关的业务变动：排班改动、补卡、复核、立即生效的公告（操作者本人不通知自己）。App：群聊页头铃铛（未读角标 30s 轮询 + 回前台刷新）→ /notifications 通知中心（今天/昨天/更早分组、乐观已读、点开按 data.route 白名单跳转）；登录后上报 ExpoPushToken、退出前注销。远程推送需 EXPO_PUSH_ENABLED=true + 服务端配置 Expo 凭证 + Dev Build/正式包（EAS_PROJECT_ID）；Expo Go / Web / 未配置时安全跳过，仅站内通知。",
   },
   posTables: {
     label: "桌台与桌态",

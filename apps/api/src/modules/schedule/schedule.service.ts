@@ -28,6 +28,7 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { getAuthState } from "../employee/employee.service.js";
+import { notifyEmployees } from "../notification/notification.service.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { storeRepo } from "../store/store.repo.js";
 import {
@@ -153,6 +154,14 @@ export async function batchUpsertSchedules(
   const from = dates[0]!;
   const to = dates[dates.length - 1]!;
 
+  // 写前快照：用于算「谁哪几天的排班真的变了」，只通知被改动的人（未变的行不打扰）
+  const beforeRows = await scheduleRepo.listByKeys(
+    input.entries.map((entry) => ({ employeeId: entry.employeeId, workDate: entry.workDate })),
+  );
+  const beforeByKey = new Map(
+    beforeRows.map((row) => [`${row.employeeId}:${row.workDate}`, row] as const),
+  );
+
   await db.transaction(async (tx) => {
     await scheduleRepo.applyBatchInTx(tx, rows, {
       storeId: input.storeId,
@@ -185,6 +194,34 @@ export async function batchUpsertSchedules(
   const saved = await scheduleRepo.listByKeys(
     input.entries.map((entry) => ({ employeeId: entry.employeeId, workDate: entry.workDate })),
   );
+
+  // 排班变动通知：按员工汇总被改动（新增 / 换班次 / 清空 / 备注变化）的日期，操作者本人不通知自己
+  const changedDatesByEmployee = new Map<string, string[]>();
+  for (const entry of input.entries) {
+    const before = beforeByKey.get(`${entry.employeeId}:${entry.workDate}`);
+    const beforeShift = before?.shiftCode ?? null;
+    const beforeNote = before?.note ?? null;
+    const nextShift = entry.shiftCode ?? null;
+    const nextNote = entry.shiftCode !== null && entry.note?.trim() ? entry.note.trim() : null;
+    if (beforeShift === nextShift && beforeNote === nextNote) continue;
+    const list = changedDatesByEmployee.get(entry.employeeId);
+    if (list) list.push(entry.workDate);
+    else changedDatesByEmployee.set(entry.employeeId, [entry.workDate]);
+  }
+  for (const [employeeId, employeeDates] of changedDatesByEmployee) {
+    const sorted = [...employeeDates].sort();
+    const label = sorted.slice(0, 3).map((d) => d.slice(5)).join("、");
+    const suffix = sorted.length > 3 ? ` 等 ${sorted.length} 天` : "";
+    await notifyEmployees({
+      employeeIds: [employeeId],
+      type: "SCHEDULE_CHANGED",
+      title: "排班有变动",
+      body: `${label}${suffix} 排班已调整，点开查看最新安排`,
+      data: { route: "/schedule" },
+      excludeEmployeeId: operator.id,
+    });
+  }
+
   return { entries: saved.map(toDto) };
 }
 

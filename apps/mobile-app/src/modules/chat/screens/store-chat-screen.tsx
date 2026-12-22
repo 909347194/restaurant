@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, LayoutGrid, Radio, Send, Store } from "lucide-react-native";
+import { NotificationBell } from "@/src/modules/notification/components/notification-bell";
 import * as Haptics from "expo-haptics";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -374,6 +375,7 @@ export function StoreChatScreen({
               {connectionMeta.label}
             </Text>
           </View>
+          <NotificationBell size={32} iconSize={16} />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="工作台"

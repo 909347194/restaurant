@@ -33,6 +33,9 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { eq } from "drizzle-orm";
 import { db } from "../../infra/db/client.js";
 import { getAuthState } from "../employee/employee.service.js";
+import { notifyEmployees } from "../notification/notification.service.js";
+import { notificationRepo } from "../notification/notification.repo.js";
+import { pinoLogger } from "../../core/middleware/logger.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { storeRepo } from "../store/store.repo.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
@@ -278,6 +281,28 @@ export async function publishAnnouncement(input: CreateAnnouncementInput): Promi
 
   const targets =
     storeIds.length > 0 ? ((await announcementRepo.listTargets([row.id])).get(row.id) ?? []) : [];
+
+  // 新公告通知可见范围内的在职员工（立即生效才通知；定时公告一期不补推，见设计文档）；
+  // 收件人解析 / 通知失败只记日志，不影响公告发布结果；发布人自己不通知自己
+  if (startAt.getTime() <= now.getTime()) {
+    try {
+      const recipientIds =
+        target.scopeType === "ALL"
+          ? await notificationRepo.listActiveEmployeeIdsForStores("ALL")
+          : await notificationRepo.listActiveEmployeeIdsForStores(storeIds);
+      await notifyEmployees({
+        employeeIds: recipientIds,
+        type: "ANNOUNCEMENT_PUBLISHED",
+        title: "新公告",
+        body: input.title,
+        data: { route: "/announcements", announcementId: row.id },
+        excludeEmployeeId: operator.id,
+      });
+    } catch (error) {
+      pinoLogger.warn({ err: String(error) }, "公告通知分发失败（忽略，不影响发布）");
+    }
+  }
+
   return toDto(row, false, now, targets);
 }
 

@@ -178,7 +178,11 @@ export const http = {
   put<T>(path: string, body?: unknown, options?: RequestOptions & HttpRequestConfig): Promise<T> {
     return request<T>({ method: "PUT", url: path, data: body, headers: options?.headers }, options);
   },
-  del<T>(path: string, options?: RequestOptions & HttpRequestConfig): Promise<T> {
-    return request<T>({ method: "DELETE", url: path, headers: options?.headers }, options);
+  del<T>(
+    path: string,
+    body?: unknown,
+    options?: RequestOptions & HttpRequestConfig,
+  ): Promise<T> {
+    return request<T>({ method: "DELETE", url: path, data: body, headers: options?.headers }, options);
   },
 };

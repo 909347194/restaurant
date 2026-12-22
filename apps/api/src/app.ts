@@ -22,6 +22,7 @@ import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
 import { orderAdjustmentRouter } from "./modules/order/order-adjustment.route.js";
 import { orderRouter } from "./modules/order/order.index.js";
+import { notificationRouter } from "./modules/notification/notification.index.js";
 import { operationLogRouter } from "./modules/operation-log/operation-log.index.js";
 import { printRouter } from "./modules/print/print.index.js";
 import { rbacRouter } from "./modules/rbac/rbac.route.js";
@@ -92,6 +93,7 @@ export function createApp(): Express {
   app.use(`${api}/schedules`, scheduleRouter);
   app.use(`${api}/payroll`, payrollRouter);
   app.use(`${api}/announcements`, announcementRouter);
+  app.use(`${api}/notifications`, notificationRouter);
   app.use(`${api}/attendance`, attendanceRouter);
   // 5. 404 兜底 → 全局错误中间件（永远最后）
   app.use(notFound);

@@ -34,6 +34,16 @@ const envSchema = z.object({
   /** 微信小程序 appid / secret（jscode2session）；不配置时微信登录接口返回未开放，不阻断其他功能 */
   WECHAT_MINI_APPID: z.string().optional(),
   WECHAT_MINI_SECRET: z.string().optional(),
+  /**
+   * 远程推送（Expo Push）总开关：开发/测试默认关闭（测试环境永不发真实网络请求），
+   * 生产需显式 EXPO_PUSH_ENABLED=true；令牌未注册时只落站内通知，不影响业务。
+   */
+  EXPO_PUSH_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  /** Expo 推送服务访问令牌（Expo 项目开启 Push Security 时必填；未开启留空） */
+  EXPO_PUSH_ACCESS_TOKEN: z.string().optional(),
   /** 顾客 H5 对外访问基地址（用于生成桌码绝对 URL：scanUrl = base + scanPath） */
   CONSUMER_APP_BASE_URL: z.string().url().default("http://localhost:5175"),
   /** 敏感字段（工资卡号）AES-256-GCM 加密密钥：32 字节 hex；生产必填，后续由 KMS 注入 */

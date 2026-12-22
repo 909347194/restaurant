@@ -11,6 +11,7 @@ import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { cn } from "@/lib/utils";
+import { NotificationBell } from "@/src/modules/notification/components/notification-bell";
 import { NameAvatar } from "../components/name-avatar";
 import { useChatGroups } from "../hooks";
 import { formatChatTime, unreadBadgeText } from "../lib/format";
@@ -92,13 +93,16 @@ export function ChatGroupsScreen() {
 
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
-      <View className="px-5 pb-2 pt-3">
-        <Text className="text-foreground text-[28px] font-bold">群聊</Text>
-        <Text className="text-muted-foreground mt-1 text-[13px]">
-          {data
-            ? `${items.length} 个门店群${totalUnread > 0 ? ` · ${totalUnread} 条未读` : " · 全部已读"}`
-            : "全部门店群 · 按数据范围展示"}
-        </Text>
+      <View className="flex-row items-start justify-between px-5 pb-2 pt-3">
+        <View className="flex-1">
+          <Text className="text-foreground text-[28px] font-bold">群聊</Text>
+          <Text className="text-muted-foreground mt-1 text-[13px]">
+            {data
+              ? `${items.length} 个门店群${totalUnread > 0 ? ` · ${totalUnread} 条未读` : " · 全部已读"}`
+              : "全部门店群 · 按数据范围展示"}
+          </Text>
+        </View>
+        <NotificationBell size={36} iconSize={18} className="mt-0.5" />
       </View>
 
       {query.isLoading && !data ? (

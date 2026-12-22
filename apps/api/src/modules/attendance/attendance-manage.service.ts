@@ -39,6 +39,7 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { employees } from "../employee/employee.table.js";
 import { getAuthState } from "../employee/employee.service.js";
+import { notifyEmployees } from "../notification/notification.service.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { scheduleRepo } from "../schedule/schedule.repo.js";
 import type { EmployeeScheduleRow } from "../schedule/schedule.table.js";
@@ -537,6 +538,16 @@ export async function patchAttendance(input: AttendancePatchInput): Promise<Atte
     return row;
   });
 
+  // 补卡结果通知本人（操作者给自己补卡不通知）
+  await notifyEmployees({
+    employeeIds: [employee.id],
+    type: "ATTENDANCE_PATCHED",
+    title: "考勤补卡已完成",
+    body: `${input.workDate} 考勤已由 ${operator.name} 补卡，点开查看`,
+    data: { route: "/attendance" },
+    excludeEmployeeId: operator.id,
+  });
+
   return toDto(saved, store.name, now);
 }
 
@@ -594,6 +605,16 @@ export async function reviewAttendance(input: AttendanceReviewInput): Promise<At
       operatorName: operator.name,
     });
     return updated;
+  });
+
+  // 复核结果通知本人（操作者给自己复核不通知）
+  await notifyEmployees({
+    employeeIds: [record.employeeId],
+    type: "ATTENDANCE_REVIEWED",
+    title: "考勤异常已复核",
+    body: `${record.workDate} 的考勤记录已由 ${operator.name} 复核`,
+    data: { route: "/attendance" },
+    excludeEmployeeId: operator.id,
   });
 
   return toDto(saved, storeName, now);
