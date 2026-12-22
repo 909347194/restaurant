@@ -33,6 +33,7 @@ import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { storeApi } from "@/modules/store/api/store.api";
 import { announcementApi } from "../api/announcement.api";
+import { formatBeijingDateTime, parseBeijingInput, toBeijingInput } from "@/shared/utils/date";
 
 const auth = useAuthStore();
 const queryClient = useQueryClient();
@@ -55,10 +56,8 @@ const DURATION_PRESETS = [
   { label: "7 天", hours: 168 },
 ] as const;
 
-function toLocalInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+// datetime-local 输入框一律按北京挂钟时间：写入用 toBeijingInput，读回用 parseBeijingInput（+08:00 解析）
+const toLocalInput = toBeijingInput;
 
 // ---------- 当前登录人：总部职能域判定与署名预览 ----------
 const hqRole = computed<RoleCode | null>(
@@ -137,8 +136,8 @@ function clearSelectedStores(): void {
 }
 
 const durationText = computed(() => {
-  const start = new Date(form.startAt).getTime();
-  const end = new Date(form.endAt).getTime();
+  const start = parseBeijingInput(form.startAt).getTime();
+  const end = parseBeijingInput(form.endAt).getTime();
   if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return "";
   const hours = (end - start) / HOUR_MS;
   return hours >= 24 && hours % 24 === 0
@@ -147,7 +146,7 @@ const durationText = computed(() => {
 });
 
 function applyDuration(hours: number): void {
-  const start = new Date(form.startAt);
+  const start = parseBeijingInput(form.startAt);
   const base = Number.isNaN(start.getTime()) ? new Date() : start;
   form.endAt = toLocalInput(new Date(base.getTime() + hours * HOUR_MS));
 }
@@ -163,8 +162,8 @@ async function submit(): Promise<void> {
     toast.error("请填写公告标题和内容");
     return;
   }
-  const start = new Date(form.startAt);
-  const end = new Date(form.endAt);
+  const start = parseBeijingInput(form.startAt);
+  const end = parseBeijingInput(form.endAt);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
     toast.error("请填写生效开始和结束时间");
     return;
@@ -251,7 +250,7 @@ function resetFilters(): void {
 }
 
 function formatTime(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString("zh-CN", { hour12: false }) : "—";
+  return formatBeijingDateTime(iso);
 }
 
 function statusVariant(status: AnnouncementStatus): string {

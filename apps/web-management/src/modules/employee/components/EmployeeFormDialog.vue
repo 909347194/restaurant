@@ -26,6 +26,7 @@ import {
   type UpdateEmployeeInput,
 } from "@restaurant/shared";
 import { employeeApi } from "../api/employee.api";
+import { todayISO } from "@/shared/utils/date";
 import { permissionApi } from "../../permission/api/permission.api";
 import { storeApi } from "../../store/api/store.api";
 import PermissionEditor from "./PermissionEditor.vue";
@@ -189,7 +190,7 @@ function fillForm() {
     gender: e?.gender ?? "UNKNOWN",
     roles: e?.roles ?? [ROLE_CODES.STAFF],
     storeId: e?.storeId ?? "",
-    hireDate: e?.hireDate ?? new Date().toISOString().slice(0, 10),
+    hireDate: e?.hireDate ?? todayISO(),
     monthlySalary: e ? String(e.monthlySalary) : "",
     bankCardNo: e?.bankCardNo ?? "",
     bankName: e?.bankName ?? "",

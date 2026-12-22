@@ -111,6 +111,10 @@ export const POS_ACCESS_PERMISSION: Record<PosAccessKey, PermissionCode> = {
 
 /**
  * 从 PAGE_ACCESS / POS_ACCESS 反推每个角色的直接授权。
+ *
+ * ⚠️ 改动本函数（尤其「收回某角色已有权限」）必须同时补一条迁移做 `DELETE FROM role_permissions`：
+ * `seedRbacConfig` 只增量 INSERT、从不 DELETE，历史库不会自动跟随 shared 的收回；
+ * 兜底断言见 `apps/api/test/rbac-default-consistency.test.ts`（迁移 + seed 后 DB 必须与这里逐行相等）。
  * 遍历矩阵每个 key 的放行角色，把对应权限码授予这些角色——与现有运行时行为严格等价。
  * 再叠加两个新增权限码（menu:store:write / store:config:write）。
  */

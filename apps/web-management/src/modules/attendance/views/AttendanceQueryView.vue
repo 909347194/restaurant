@@ -26,6 +26,7 @@ import {
 } from "@restaurant/shared";
 import { useStoreContext } from "@/modules/store/store-context";
 import { attendanceApi } from "../api/attendance.api";
+import { formatBeijingTime } from "@/shared/utils/date";
 
 const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true });
 
@@ -114,13 +115,7 @@ const errorText = computed(() => {
 });
 
 function formatTime(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleTimeString("zh-CN", {
-    hourCycle: "h23",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Shanghai",
-  });
+  return formatBeijingTime(iso);
 }
 
 /** 12-21 周一（完整日期放 title）。按日历日取星期，不能用 +08:00 解析后的 getUTCDay（会差一天） */

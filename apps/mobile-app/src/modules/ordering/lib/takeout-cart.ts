@@ -1,10 +1,13 @@
-import type {
-  CreateOrderInput,
-  GoodsSku,
-  Option,
-  OptionGroup,
-  Order,
-  StoreGoods,
+import {
+  resolveTopCategoryId,
+  topLevelCategories,
+  type CategoryTreeNode,
+  type CreateOrderInput,
+  type GoodsSku,
+  type Option,
+  type OptionGroup,
+  type Order,
+  type StoreGoods,
 } from "@restaurant/shared";
 
 /**
@@ -188,4 +191,38 @@ export function takeoutMenuables(items: readonly StoreGoods[]): StoreGoods[] {
   return items.filter(
     (item) => item.status === "ON_SALE" && item.goods?.pricingType !== "WEIGHTED" && item.goods,
   );
+}
+
+export interface TakeoutMenuSection {
+  /** 顶级分类 id；「未分类」兜底组为 "other" */
+  id: string;
+  title: string;
+  items: StoreGoods[];
+}
+
+/**
+ * 外带菜单按「顶级分类」分组：与顾客点餐端 `groupConsumerMenu`、desktop 点单端同一套口径
+ * （共享 `resolveTopCategoryId` / `topLevelCategories`，祖孙三级都归到顶级祖先）。
+ * - 顶级分类按 categories 的排序顺序出现，空组不展示；
+ * - categoryId 为空或不在树中的菜品归入末尾「未分类」——不丢菜，也不造一个假分类。
+ */
+export function groupTakeoutMenu(
+  menu: readonly StoreGoods[],
+  categories: readonly CategoryTreeNode[],
+): TakeoutMenuSection[] {
+  const itemsByTop = new Map<string, StoreGoods[]>();
+  for (const item of menu) {
+    const key = resolveTopCategoryId(item.goods?.categoryId, categories) ?? "other";
+    const bucket = itemsByTop.get(key);
+    if (bucket) bucket.push(item);
+    else itemsByTop.set(key, [item]);
+  }
+  const sections: TakeoutMenuSection[] = [];
+  for (const category of topLevelCategories(categories)) {
+    const items = itemsByTop.get(category.id);
+    if (items?.length) sections.push({ id: category.id, title: category.name, items });
+  }
+  const other = itemsByTop.get("other");
+  if (other?.length) sections.push({ id: "other", title: "未分类", items: other });
+  return sections;
 }

@@ -20,6 +20,7 @@ import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -187,7 +188,7 @@ async function openDetail(row: PurchaseOrder): Promise<void> {
           <span v-if="detail.approvedByName" class="flex items-center gap-1.5">
             核对人：{{ detail.approvedByName }} <WriteSourceBadge :source="detail.approvedSource" />
           </span>
-          <span v-if="detail.approvedAt">核对时间：{{ new Date(detail.approvedAt).toLocaleString('zh-CN') }}</span>
+          <span v-if="detail.approvedAt">核对时间：{{ formatBeijingDateTime(detail.approvedAt) }}</span>
         </div>
         <div class="flex-1 overflow-y-auto rounded-md border">
           <table class="w-full text-left text-sm">

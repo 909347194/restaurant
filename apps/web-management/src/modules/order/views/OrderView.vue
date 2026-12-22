@@ -24,6 +24,7 @@ import {
 import { useStoreContext } from '@/modules/store/store-context'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { orderApi } from '../api/order.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -120,7 +121,7 @@ function goAdjustment() {
             <td class="px-3 py-2 text-xs">{{ ORDER_DINE_TYPE_LABELS[o.dineType] }}<span v-if="o.tableNo"> · {{ o.tableNo }}</span></td>
             <td class="px-3 py-2">¥{{ o.totalAmount.toFixed(2) }}</td>
             <td class="px-3 py-2 text-xs">{{ ORDER_STATUS_LABELS[o.status] }}</td>
-            <td class="px-3 py-2 text-xs text-muted-foreground">{{ new Date(o.createdAt).toLocaleString() }}</td>
+            <td class="px-3 py-2 text-xs text-muted-foreground">{{ formatBeijingDateTime(o.createdAt) }}</td>
             <td class="px-3 py-2">
               <button class="rounded border px-2 py-1 text-xs hover:bg-muted" @click="openDetail(o.id)">详情</button>
             </td>
@@ -143,7 +144,7 @@ function goAdjustment() {
           <span>门店：{{ storeName(detail.storeId) }}</span>
           <span>状态：{{ ORDER_STATUS_LABELS[detail.status] }}</span>
           <span>类型：{{ ORDER_DINE_TYPE_LABELS[detail.dineType] }}<template v-if="detail.tableNo"> · {{ detail.tableNo }}</template></span>
-          <span>下单时间：{{ new Date(detail.createdAt).toLocaleString() }}</span>
+          <span>下单时间：{{ formatBeijingDateTime(detail.createdAt) }}</span>
         </div>
         <div class="mt-4 min-h-[120px] flex-1 overflow-y-auto rounded-md border">
           <table class="w-full text-left text-sm">
@@ -187,7 +188,7 @@ function goAdjustment() {
           <div v-for="adj in detail.adjustments" :key="adj.id" class="border-b px-3 py-2 text-xs last:border-b-0">
             <div class="flex flex-wrap justify-between gap-2">
               <span>{{ ORDER_ADJUSTMENT_TYPE_LABELS[adj.type] }} <span class="font-medium">-¥{{ adj.amount.toFixed(2) }}</span></span>
-              <span class="text-muted-foreground">{{ adj.operatorName }} · {{ new Date(adj.createdAt).toLocaleString() }}</span>
+              <span class="text-muted-foreground">{{ adj.operatorName }} · {{ formatBeijingDateTime(adj.createdAt) }}</span>
             </div>
             <div class="mt-1 text-muted-foreground">{{ adj.reason }}</div>
             <div v-if="adj.items?.length" class="mt-1 text-muted-foreground">

@@ -21,6 +21,7 @@ import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -58,7 +59,7 @@ function statusVariant(status: PrintTaskStatus): string {
 }
 
 function formatTime(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN') : '—'
+  return formatBeijingDateTime(value)
 }
 
 // ---------- 详情时间线 ----------

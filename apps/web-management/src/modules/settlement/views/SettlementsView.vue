@@ -21,6 +21,7 @@ import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { settlementApi } from '../api/settlement.api'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -28,7 +29,7 @@ const auth = useAuthStore()
 const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.dailySettlement))
 
 const money = (n: number) => `¥${n.toFixed(2)}`
-const fmt = (v: string | null) => (v ? new Date(v).toLocaleString('zh-CN') : '—')
+const fmt = (v: string | null) => formatBeijingDateTime(v)
 
 /** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
 const { storeList, isCrossStore, storeId } = useStoreContext()

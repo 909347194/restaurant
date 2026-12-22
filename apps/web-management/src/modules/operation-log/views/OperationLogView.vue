@@ -21,6 +21,7 @@ import {
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { storeApi } from '@/modules/store/api/store.api'
 import { operationLogApi } from '../api/operation-log.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 /** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
  * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
@@ -59,7 +60,7 @@ const total = computed(() => data.value?.total ?? 0)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString('zh-CN')
+  return formatBeijingDateTime(iso, { withSeconds: true })
 }
 
 /** 把 before/after JSON 文本按 action 语义转成可读文案（未知结构原样展示）。 */

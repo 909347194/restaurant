@@ -354,9 +354,9 @@ export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 /**
  * 本人修改密码。
  *
- * `oldPassword` 可选：这是「已登录态下的改密」，身份已由 access token 证明，
- * 再让员工在手机小键盘上敲一遍旧密码属于纯摩擦（移动端已去掉该字段）。
- * - 传了 → 仍然校验（管理端/Web 保持原有二次确认，兼容旧客户端）；
+ * `oldPassword` 可选：这是「已登录态下的改密」，身份已由 access token 证明，再敲一遍旧密码属于纯摩擦。
+ * 三端口径统一（2026-12-22）：移动端 / Web 管理端 / 桌面收银台都不再要求原密码。
+ * - 传了 → 仍然校验（兼容旧客户端 / 外部调用方）；
  * - 没传 → 凭登录态直接允许，服务端仍拦「新密码与当前密码相同」。
  */
 export const changePasswordSchema = z.object({

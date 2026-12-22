@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GoodsSku, OptionGroup, StoreGoods } from "@restaurant/shared";
+import type { Category, GoodsSku, OptionGroup, StoreGoods } from "@restaurant/shared";
 
 import {
   addLine,
@@ -8,6 +8,7 @@ import {
   changeQuantity,
   enabledGroups,
   enabledSkus,
+  groupTakeoutMenu,
   hasCustomization,
   isTakeoutOrder,
   selectionError,
@@ -87,7 +88,6 @@ function storeGoods(overrides: Partial<StoreGoods> = {}): StoreGoods {
       id: "g-1",
       code: "DISH",
       name: "招牌小炒",
-      category: "热菜",
       categoryId: "cat-1",
       description: null,
       imageUrl: null,
@@ -252,5 +252,67 @@ describe("下单载荷与菜单过滤", () => {
     });
     const ok = storeGoods({ id: "sg-ok" });
     expect(takeoutMenuables([soldOut, offSale, weighted, ok]).map((i) => i.id)).toEqual(["sg-ok"]);
+  });
+});
+
+describe("外带菜单按分类树分组", () => {
+  function category(overrides: Partial<Category> & Pick<Category, "id" | "name">): Category {
+    return {
+      code: overrides.id.toUpperCase(),
+      parentId: null,
+      sortOrder: 0,
+      status: "ACTIVE",
+      createdAt: "2026-12-22T00:00:00.000Z",
+      ...overrides,
+    };
+  }
+
+  it("按顶级祖先聚合（三级分类归到顶级），并按分类树顺序输出", () => {
+    const categories: Category[] = [
+      category({ id: "hot", name: "热菜", sortOrder: 1 }),
+      category({ id: "hot-meat", name: "荤菜", parentId: "hot", sortOrder: 1 }),
+      category({ id: "hot-beef", name: "牛肉", parentId: "hot-meat", sortOrder: 1 }),
+      category({ id: "drink", name: "饮品", sortOrder: 2 }),
+      category({ id: "empty", name: "空分类", sortOrder: 3 }),
+    ];
+    const beef = storeGoods({
+      id: "sg-beef",
+      goods: { ...storeGoods().goods!, categoryId: "hot-beef" },
+    });
+    const tea = storeGoods({
+      id: "sg-tea",
+      goods: { ...storeGoods().goods!, categoryId: "drink" },
+    });
+    const sections = groupTakeoutMenu([tea, beef], categories);
+    expect(sections.map((s) => [s.id, s.title, s.items.map((i) => i.id)])).toEqual([
+      ["hot", "热菜", ["sg-beef"]],
+      ["drink", "饮品", ["sg-tea"]],
+    ]);
+  });
+
+  it("categoryId 为空或不在树中归入末尾「未分类」，不丢菜也不造假分类", () => {
+    const categories: Category[] = [category({ id: "hot", name: "热菜", sortOrder: 1 })];
+    const noCat = storeGoods({
+      id: "sg-none",
+      goods: { ...storeGoods().goods!, categoryId: null },
+    });
+    const ghost = storeGoods({
+      id: "sg-ghost",
+      goods: { ...storeGoods().goods!, categoryId: "deleted-cat" },
+    });
+    const hot = storeGoods({
+      id: "sg-hot",
+      goods: { ...storeGoods().goods!, categoryId: "hot" },
+    });
+    const sections = groupTakeoutMenu([noCat, ghost, hot], categories);
+    expect(sections.map((s) => [s.title, s.items.map((i) => i.id)])).toEqual([
+      ["热菜", ["sg-hot"]],
+      ["未分类", ["sg-none", "sg-ghost"]],
+    ]);
+  });
+
+  it("分类树为空时全部归入「未分类」", () => {
+    const sections = groupTakeoutMenu([storeGoods({ id: "sg-a" })], []);
+    expect(sections).toEqual([{ id: "other", title: "未分类", items: [storeGoods({ id: "sg-a" })] }]);
   });
 });

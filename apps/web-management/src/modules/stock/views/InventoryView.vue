@@ -23,6 +23,7 @@ import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
 import { exportExcel } from '@/shared/utils/export-excel'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
+import { formatBeijingDateTime, todayISO } from '@/shared/utils/date'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -71,7 +72,7 @@ async function onExport(): Promise<void> {
     const chunks = await Promise.all(batch)
     for (const chunk of chunks) all.push(...chunk.list)
   }
-  await exportExcel(`库存台账_${new Date().toISOString().slice(0, 10)}.xlsx`, [
+  await exportExcel(`库存台账_${todayISO()}.xlsx`, [
     {
       name: '库存台账',
       headers: ['门店', '商品编码', '商品名称', '单位', '库存数量', '平均成本', '库存金额', '更新时间'],
@@ -222,7 +223,7 @@ function openMovements(row: Inventory): void {
               <tr v-if="movementPending"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">加载中…</td></tr>
               <tr v-else-if="movementRows.length === 0"><td colspan="7" class="px-3 py-8 text-center text-muted-foreground">暂无流水</td></tr>
               <tr v-for="m in movementRows" :key="m.id" class="border-b last:border-b-0">
-                <td class="px-3 py-2 text-xs">{{ new Date(m.createdAt).toLocaleString('zh-CN') }}</td>
+                <td class="px-3 py-2 text-xs">{{ formatBeijingDateTime(m.createdAt) }}</td>
                 <td class="px-3 py-2 text-xs">{{ INVENTORY_MOVEMENT_TYPE_LABELS[m.type] }}</td>
                 <td class="px-3 py-2">{{ m.qtyDelta > 0 ? '+' : '' }}{{ m.qtyDelta }}</td>
                 <td class="px-3 py-2">{{ formatMoney(m.avgCostAfter) }}</td>

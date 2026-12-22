@@ -21,6 +21,7 @@ import {
 } from "@restaurant/shared";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import { exportExcel } from "@/shared/utils/export-excel";
+import { todayISO } from "@/shared/utils/date";
 import { storeApi } from "@/modules/store/api/store.api";
 import { employeeApi } from "@/modules/employee/api/employee.api";
 
@@ -120,7 +121,7 @@ function onConfirm() {
 }
 
 async function doExport() {
-  await exportExcel(`发薪名册_${new Date().toISOString().slice(0, 10)}.xlsx`, [
+  await exportExcel(`发薪名册_${todayISO()}.xlsx`, [
     {
       name: "发薪名册",
       headers: [

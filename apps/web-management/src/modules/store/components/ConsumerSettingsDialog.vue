@@ -23,6 +23,7 @@ import {
 } from '@restaurant/shared'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 import { storeApi } from '../api/store.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const props = defineProps<{
   open: boolean
@@ -190,9 +191,9 @@ function revisionSummary(rev: ConsumerSettingsRevision): string {
   return parts.join(' · ')
 }
 
+/** 修订时间：北京时间的「MM-DD HH:mm」（显式 Asia/Shanghai，不随浏览器时区漂移） */
 function formatTime(iso: string): string {
-  const d = new Date(iso)
-  return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return formatBeijingDateTime(iso).slice(5)
 }
 
 /** 回滚是「立即发布」的写操作：先弹确认框（danger 高亮 + loading 防连点），确认后才调接口 */

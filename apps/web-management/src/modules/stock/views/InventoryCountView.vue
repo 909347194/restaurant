@@ -19,6 +19,7 @@ import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -166,7 +167,7 @@ async function doReview(): Promise<void> {
             <td class="px-3 py-2">{{ row.storeName ?? '—' }}</td>
             <td class="px-3 py-2"><span :class="statusClass(row.status)">{{ INVENTORY_COUNT_STATUS_LABELS[row.status] }}</span></td>
             <td class="px-3 py-2 text-xs">{{ row.createdByName }}</td>
-            <td class="px-3 py-2 text-xs">{{ new Date(row.createdAt).toLocaleString('zh-CN') }}</td>
+            <td class="px-3 py-2 text-xs">{{ formatBeijingDateTime(row.createdAt) }}</td>
             <td class="px-3 py-2 text-xs">{{ row.reviewedByName ?? '—' }}</td>
             <td class="px-3 py-2"><WriteSourceBadge :source="row.source" /></td>
             <td class="px-3 py-2">
@@ -203,12 +204,12 @@ async function doReview(): Promise<void> {
           <div class="mb-3 grid grid-cols-2 gap-2 text-sm text-muted-foreground">
             <span>状态：<span :class="statusClass(detail.status)">{{ INVENTORY_COUNT_STATUS_LABELS[detail.status] }}</span></span>
             <span class="flex items-center gap-1.5">录入人：{{ detail.createdByName }} <WriteSourceBadge :source="detail.source" /></span>
-            <span>提交时间：{{ new Date(detail.createdAt).toLocaleString('zh-CN') }}</span>
+            <span>提交时间：{{ formatBeijingDateTime(detail.createdAt) }}</span>
             <span v-if="detail.reviewedByName" class="flex items-center gap-1.5">
               核对人：{{ detail.reviewedByName }}
               <WriteSourceBadge v-if="detail.reviewedSource" :source="detail.reviewedSource" />
             </span>
-            <span v-if="detail.reviewedAt">核对时间：{{ new Date(detail.reviewedAt).toLocaleString('zh-CN') }}</span>
+            <span v-if="detail.reviewedAt">核对时间：{{ formatBeijingDateTime(detail.reviewedAt) }}</span>
             <span v-if="detail.note" class="col-span-2">备注：{{ detail.note }}</span>
             <span v-if="detail.reviewNote" class="col-span-2">核对意见：{{ detail.reviewNote }}</span>
           </div>

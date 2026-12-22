@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@restaurant/ui'
 import { Button } from '@restaurant/ui'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import { exportExcel } from '@/shared/utils/export-excel'
+import { todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
 import { financeApi } from '../api/finance.api'
 
@@ -27,7 +28,7 @@ const num = (n: number) => n.toLocaleString('zh-CN')
 async function onExport() {
   const d = data.value
   if (!d) return
-  await exportExcel(`薪资核算_${new Date().toISOString().slice(0, 10)}.xlsx`, [
+  await exportExcel(`薪资核算_${todayISO()}.xlsx`, [
     {
       name: '门店汇总',
       headers: ['门店', '在职人数', '月薪合计'],

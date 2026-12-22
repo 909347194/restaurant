@@ -13,6 +13,7 @@ import {
   type StoreConsumerSettings,
 } from '@restaurant/shared'
 import { storeApi } from '../api/store.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 import ConsumerSettingsDialog from '../components/ConsumerSettingsDialog.vue'
 
 const queryClient = useQueryClient()
@@ -86,8 +87,7 @@ function onSaved(): void {
 
 function formatTime(iso: string | null): string {
   if (!iso) return '未发布'
-  const d = new Date(iso)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return formatBeijingDateTime(iso)
 }
 </script>
 

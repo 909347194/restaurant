@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 修改密码：首次登录 / 被重置密码后强制进入（守卫拦截，不可跳过） */
+/** 修改密码：首次登录 / 被重置密码后强制进入（守卫拦截，不可跳过）；三端口径一致，已登录态改密不要求原密码 */
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useForm } from "vee-validate";
@@ -24,10 +24,9 @@ const { handleSubmit, defineField, errors, isSubmitting } = useForm<
   ChangePasswordInput & { confirmPassword: string }
 >({
   validationSchema: formSchema,
-  initialValues: { oldPassword: "", newPassword: "", confirmPassword: "" },
+  initialValues: { newPassword: "", confirmPassword: "" },
 });
 
-const [oldPassword, oldAttrs] = defineField("oldPassword");
 const [newPassword, newAttrs] = defineField("newPassword");
 const [confirmPassword, confirmAttrs] = defineField("confirmPassword");
 
@@ -38,10 +37,7 @@ const errorMessage = ref("");
 const onSubmit = handleSubmit(async (values) => {
   errorMessage.value = "";
   try {
-    await authStore.changePassword({
-      oldPassword: values.oldPassword,
-      newPassword: values.newPassword,
-    });
+    await authStore.changePassword({ newPassword: values.newPassword });
     await router.replace({ name: "home" });
   } catch (err) {
     errorMessage.value = err instanceof ApiError ? err.message : "修改失败，请稍后重试";
@@ -59,12 +55,6 @@ const onSubmit = handleSubmit(async (values) => {
     </div>
 
     <form class="flex flex-col gap-4 rounded-xl border bg-card p-6 shadow-sm" @submit.prevent="onSubmit">
-      <label class="flex flex-col gap-1 text-sm">
-        <span>原密码</span>
-        <input v-model="oldPassword" v-bind="oldAttrs" type="password" autocomplete="current-password" class="h-10 rounded-md border px-3" />
-        <span v-if="errors.oldPassword" class="text-xs text-destructive">{{ errors.oldPassword }}</span>
-      </label>
-
       <label class="flex flex-col gap-1 text-sm">
         <span>新密码</span>
         <input v-model="newPassword" v-bind="newAttrs" type="password" autocomplete="new-password" placeholder="至少 8 位，含字母和数字" class="h-10 rounded-md border px-3" />

@@ -22,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useStoreContext } from '@/modules/store/store-context'
 import { adjustmentApi } from '@/modules/order/api/adjustment.api'
 import { orderApi } from '@/modules/order/api/order.api'
+import { formatBeijingDateTime } from '@/shared/utils/date'
 
 const route = useRoute()
 const router = useRouter()
@@ -386,7 +387,7 @@ const money = (n: number) => `¥${n.toFixed(2)}`
               <TableCell class="text-right font-medium">{{ money(row.amount) }}</TableCell>
               <TableCell class="max-w-[260px] truncate">{{ row.reason }}</TableCell>
               <TableCell>{{ row.operatorName }}</TableCell>
-              <TableCell class="text-xs text-muted-foreground">{{ new Date(row.createdAt).toLocaleString() }}</TableCell>
+              <TableCell class="text-xs text-muted-foreground">{{ formatBeijingDateTime(row.createdAt) }}</TableCell>
             </TableRow>
           </TableBody>
         </Table>

@@ -2,6 +2,7 @@
 /**
  * 修改密码：首次登录 / 被重置密码后强制进入（守卫拦截，不可跳过）。
  * 校验复用 shared 的 changePasswordSchema；成功后解除 mustChangePassword 并回跳原目标页（无则回首页）。
+ * 口径与移动端 / 桌面端一致：已登录态改密不再要求输入原密码（身份已由登录令牌证明），只需新密码 + 确认。
  */
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -25,10 +26,9 @@ const formSchema = computed(() =>
 
 const { handleSubmit, defineField, errors, isSubmitting } = useForm<ChangePasswordInput & { confirmPassword: string }>({
   validationSchema: formSchema,
-  initialValues: { oldPassword: '', newPassword: '', confirmPassword: '' },
+  initialValues: { newPassword: '', confirmPassword: '' },
 })
 
-const [oldPassword, oldAttrs] = defineField('oldPassword')
 const [newPassword, newAttrs] = defineField('newPassword')
 const [confirmPassword, confirmAttrs] = defineField('confirmPassword')
 
@@ -54,7 +54,7 @@ function onCancel(): void {
 const onSubmit = handleSubmit(async (values) => {
   errorMessage.value = ''
   try {
-    await authStore.changePassword({ oldPassword: values.oldPassword, newPassword: values.newPassword })
+    await authStore.changePassword({ newPassword: values.newPassword })
     await router.replace(resolveRedirect() ?? { name: 'dashboard' })
   } catch (err) {
     errorMessage.value = err instanceof ApiError ? err.message : '修改失败，请稍后重试'
@@ -74,12 +74,6 @@ const onSubmit = handleSubmit(async (values) => {
     </div>
 
     <form class="flex flex-col gap-4 rounded-xl border bg-card p-6 shadow-sm" @submit.prevent="onSubmit">
-      <label class="flex flex-col gap-1 text-sm">
-        <span>原密码</span>
-        <input v-model="oldPassword" v-bind="oldAttrs" type="password" autocomplete="current-password" class="h-9 rounded-md border px-3" />
-        <span v-if="errors.oldPassword" class="text-xs text-destructive">{{ errors.oldPassword }}</span>
-      </label>
-
       <label class="flex flex-col gap-1 text-sm">
         <span>新密码</span>
         <input v-model="newPassword" v-bind="newAttrs" type="password" autocomplete="new-password" class="h-9 rounded-md border px-3" placeholder="至少 8 位，含字母和数字" />

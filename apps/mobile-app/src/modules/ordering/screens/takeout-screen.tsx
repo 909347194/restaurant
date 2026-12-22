@@ -27,6 +27,7 @@ import {
   changeQuantity,
   enabledGroups,
   enabledSkus,
+  groupTakeoutMenu,
   hasCustomization,
   isTakeoutOrder,
   takeoutLineKey,
@@ -74,6 +75,13 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
     staleTime: 30_000,
   });
 
+  // 分类树：外带菜单按顶级分类分组（旧 goods.category 文本列已移除，分类唯一真相是 categories 树）
+  const categoriesQuery = useQuery({
+    queryKey: posKeys.categories(),
+    queryFn: () => posApi.categories(),
+    staleTime: 5 * 60_000,
+  });
+
   // 待收款外带单：仅收银权限才展示（没有 pos:cashier:write 的员工收了款后端也会拒）
   const pendingQuery = useQuery({
     queryKey: posKeys.orders(storeId, "CREATED"),
@@ -87,14 +95,10 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
     () => (pendingQuery.data?.list ?? []).filter(isTakeoutOrder),
     [pendingQuery.data],
   );
-  const sections = useMemo(() => {
-    const grouped = new Map<string, StoreGoods[]>();
-    for (const item of menu) {
-      const key = item.goods?.category?.trim() || "未分类";
-      grouped.set(key, [...(grouped.get(key) ?? []), item]);
-    }
-    return [...grouped.entries()].map(([title, items]) => ({ title, items }));
-  }, [menu]);
+  const sections = useMemo(
+    () => groupTakeoutMenu(menu, categoriesQuery.data ?? []),
+    [menu, categoriesQuery.data],
+  );
   const summary = useMemo(() => cartSummary(cart), [cart]);
 
   const addToCart = (line: TakeoutLine) => {
@@ -169,8 +173,8 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
   });
 
   // 页面内的浮层定位基准：弹层只盖内容区（标题栏还在，方便直接点返回/切流程）
-  const loading = goodsQuery.isLoading;
-  const loadError = goodsQuery.error;
+  const loading = goodsQuery.isLoading || categoriesQuery.isLoading;
+  const loadError = goodsQuery.error ?? categoriesQuery.error;
 
   return (
     <View className="flex-1">
@@ -225,7 +229,13 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
           ) : loadError ? (
             <View className="gap-3 py-6">
               <InlineError message={readableError(loadError, "菜品加载失败")} />
-              <Button variant="outline" onPress={() => void goodsQuery.refetch()}>
+              <Button
+                variant="outline"
+                onPress={() => {
+                  void goodsQuery.refetch();
+                  void categoriesQuery.refetch();
+                }}
+              >
                 <Text>重试</Text>
               </Button>
             </View>
@@ -235,7 +245,7 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
             </Text>
           ) : (
             sections.map((section) => (
-              <View key={section.title} className="mb-4">
+              <View key={section.id} className="mb-4">
                 <Text className="text-foreground mb-2 text-[14px] font-bold">{section.title}</Text>
                 <View className="gap-2">
                   {section.items.map((item) => (

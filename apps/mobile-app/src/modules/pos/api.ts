@@ -1,4 +1,5 @@
 import type {
+  Category,
   CreateOrderInput,
   CreateTableSessionInput,
   DiningTable,
@@ -44,6 +45,12 @@ export const posApi = {
   storeGoods: (storeId: string, params: Record<string, unknown> = {}) =>
     http.get<PageData<StoreGoods>>(`/store/stores/${storeId}/goods`, { params }),
 
+  /**
+   * 商品分类树（外带菜单按顶级分类分组用；只读，登录即可）。
+   * 分类唯一真相是 categories 树 + goods.categoryId（旧 goods.category 文本列已在 0052 移除）。
+   */
+  categories: () => http.get<Category[]>("/store/categories"),
+
   /** 菜品可用规格（外带点单选规格用；只读，登录即可） */
   goodsSkus: (goodsId: string) => http.get<GoodsSku[]>(`/store/goods/${goodsId}/skus`),
 
@@ -88,6 +95,7 @@ export const posKeys = {
   sessions: (storeId: string) => [...posKeys.all, "sessions", storeId] as const,
   sessionDetail: (id: string) => [...posKeys.all, "session-detail", id] as const,
   storeGoods: (storeId: string) => [...posKeys.all, "goods", storeId] as const,
+  categories: () => [...posKeys.all, "categories"] as const,
   goodsSkus: (goodsId: string) => [...posKeys.all, "skus", goodsId] as const,
   goodsOptionGroups: (goodsId: string) => [...posKeys.all, "option-groups", goodsId] as const,
   orders: (storeId: string, status: OrderStatus | "ALL") =>

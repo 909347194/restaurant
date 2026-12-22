@@ -13,6 +13,7 @@ import {
 } from '@restaurant/shared'
 import { useStoreContext } from '@/modules/store/store-context'
 import { cashShiftApi } from '../api/cash-shift.api'
+import { formatBeijingDateTime, isoDate } from '@/shared/utils/date'
 
 /**
  * 当前门店（全局门店上下文）：交班记录按单店查询，requireStore 在上下文为「全部门店」时
@@ -20,19 +21,15 @@ import { cashShiftApi } from '../api/cash-shift.api'
  */
 const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 
-function toDateInput(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
+const toDateInput = (d: Date): string => isoDate(d)
 const fromDate = ref(toDateInput(new Date(Date.now() - 7 * 86_400_000)))
 const toDate = ref(toDateInput(new Date()))
 
 const query = computed(() => ({
   storeId: storeId.value,
-  from: fromDate.value ? new Date(`${fromDate.value}T00:00:00`).toISOString() : undefined,
-  to: toDate.value ? new Date(`${toDate.value}T23:59:59`).toISOString() : undefined,
+  // 起止按北京自然日边界（显式 +08:00），不随浏览器时区漂移
+  from: fromDate.value ? new Date(`${fromDate.value}T00:00:00+08:00`).toISOString() : undefined,
+  to: toDate.value ? new Date(`${toDate.value}T23:59:59+08:00`).toISOString() : undefined,
 }))
 
 const { data, isPending, isError, error, isFetching, refetch } = useQuery({
@@ -57,8 +54,7 @@ function activeChannels(row: CashShiftReport): CashShiftChannelSummary[] {
   return row.channelSummary.filter((c) => c.count > 0 || c.amount !== 0 || c.changeAmount !== 0)
 }
 function formatTime(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString('zh-CN', { hour12: false })
+  return formatBeijingDateTime(iso)
 }
 </script>
 
