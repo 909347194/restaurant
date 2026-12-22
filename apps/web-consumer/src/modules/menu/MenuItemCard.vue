@@ -21,7 +21,9 @@ const describe = computed(() => {
   const parts: string[] = []
   if (props.item.portionNote) parts.push(props.item.portionNote)
   if (props.item.skus.length > 1) parts.push(`${props.item.skus.length} 种规格`)
-  if (props.item.optionGroups.length > 0) parts.push('可选口味')
+  if (props.item.optionGroups.length > 0) {
+    parts.push(props.item.optionGroups.some((g) => g.required) ? '需选口味' : '可选口味')
+  }
   return parts.join(' · ')
 })
 </script>
