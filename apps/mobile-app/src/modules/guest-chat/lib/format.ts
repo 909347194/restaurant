@@ -358,7 +358,11 @@ export function isGuestChatTimelineStale(
   next: { dayKey?: string | null; resetEpoch?: number | null } | null | undefined,
 ): boolean {
   if (!prev || !next) return false;
-  if (prev.resetEpoch != null && next.resetEpoch != null && prev.resetEpoch !== next.resetEpoch) {
+  if (
+    typeof prev.resetEpoch === "number" &&
+    typeof next.resetEpoch === "number" &&
+    prev.resetEpoch !== next.resetEpoch
+  ) {
     return true;
   }
   if (prev.dayKey && next.dayKey && prev.dayKey !== next.dayKey) return true;

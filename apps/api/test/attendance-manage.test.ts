@@ -16,7 +16,7 @@
  * - 汇总：应出勤 / 实出勤 / 迟到早退次数与分钟 / 缺卡 / 未排班 / 休息日 / 工时（只算上下班卡齐全的天）。
  */
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PERMISSIONS, ROLE_CODES } from "@restaurant/shared";
 import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
@@ -600,20 +600,32 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
   it("复核：正常的按时打卡记录 → 400 无需复核；跨店复核 403；不存在 404", async () => {
     // 丁：今天排 FULL 并在店内 APP 打卡（有坐标、距离已校验 → 不算异常记录）
     await putSchedules([{ employeeId: staffPunchId, workDate: today, shiftCode: "FULL" }]);
-    const punch = await request(app)
-      .post("/api/v1/attendance/clock-in")
-      .set(auth(staffPunchToken))
-      .send(INSIDE);
-    expect(punch.status).toBe(201);
-    expect(["NORMAL", "LATE"]).toContain(punch.body.data.status);
-    expect(punch.body.data.clockInDistance).not.toBeNull();
-    const recordId = punch.body.data.id as string;
+    // 只冻结 Date（不动定时器），把「此刻」固定在班次内 09:25：
+    // 否则在 21:30 之后跑测试时，缺下班卡的记录会被读时推导成 MISSING，断言随跑测时间飘。
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let punchStatus = "";
+    let recordId = "";
+    try {
+      vi.setSystemTime(new Date(`${today}T09:25:00+08:00`));
+      const punch = await request(app)
+        .post("/api/v1/attendance/clock-in")
+        .set(auth(staffPunchToken))
+        .send(INSIDE);
+      expect(punch.status).toBe(201);
+      expect(["NORMAL", "LATE"]).toContain(punch.body.data.status);
+      expect(punch.body.data.clockInDistance).not.toBeNull();
+      punchStatus = punch.body.data.status as string;
+      recordId = punch.body.data.id as string;
 
-    const reviewNormal = await request(app)
-      .post("/api/v1/attendance/manage/review")
-      .set(auth(managerAToken))
-      .send({ recordId });
-    expect(reviewNormal.status).toBe(400);
+      const reviewNormal = await request(app)
+        .post("/api/v1/attendance/manage/review")
+        .set(auth(managerAToken))
+        .send({ recordId });
+      expect(reviewNormal.status).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(punchStatus).not.toBe("MISSING");
 
     // B 店店长（无数据范围）复核 A 店记录 → 403
     const crossStore = await request(app)

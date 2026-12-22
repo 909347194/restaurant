@@ -421,7 +421,7 @@ export const guestChatStore = {
       await touchSession(redis, sessionId);
       const key = msgsKey(sessionId);
       let ids: string[];
-      let hasMore = false;
+      let hasMore: boolean;
       if (beforeSeq !== undefined) {
         ids = await redis.zrevrangebyscore(
           key,
