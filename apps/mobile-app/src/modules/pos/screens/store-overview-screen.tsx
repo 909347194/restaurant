@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { Armchair, ChevronLeft, RefreshCw, Users } from "lucide-react-native";
-import { router } from "expo-router";
+import { Armchair, ChevronLeft, Users } from "lucide-react-native";
+import { router, useFocusEffect } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
@@ -85,8 +85,29 @@ export function StoreOverviewScreen({
     queryFn: () => posApi.sessions({ storeId: storeId as string }),
     enabled: allowed,
     staleTime: 10_000,
-    refetchInterval: 30_000,
+    // 桌态是现场共享数据：停留时后台静默轮询（不闪 loading），App 回到前台由 query focus 自动重拉
+    refetchInterval: 15_000,
   });
+
+  /**
+   * 回到本页（切回门店 Tab / 从点单或桌台浮层返回）立即静默同步一次：
+   * 在点单页刚开台、刚下过单，回来不该再等下一个轮询周期。首次挂载交给 useQuery 自己拉，不重复请求。
+   */
+  const focusedOnceRef = useRef(false);
+  // 只依赖稳定的 refetch 引用：查询结果对象每次渲染都是新引用，放进依赖会让聚焦回调随每次渲染重跑
+  const refetchTables = tablesQuery.refetch;
+  const refetchSessions = sessionsQuery.refetch;
+  useFocusEffect(
+    useCallback(() => {
+      if (!focusedOnceRef.current) {
+        focusedOnceRef.current = true;
+        return;
+      }
+      if (!allowed) return;
+      void refetchTables();
+      void refetchSessions();
+    }, [allowed, refetchSessions, refetchTables]),
+  );
 
   // 开台时长要自己走：接口不会每秒推，页面停留时按 30s 重算，避免显示"坐了 0 分钟"直到手动刷新
   useEffect(() => {
@@ -195,11 +216,16 @@ export function StoreOverviewScreen({
         className="flex-1 bg-background"
         contentContainerStyle={{ paddingBottom: embedded ? 112 : 32 }}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refreshAll} tintColor="#677383" />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refreshAll}
+            tintColor="#089151"
+            colors={["#089151"]}
+          />
         }
         showsVerticalScrollIndicator={false}
       >
-        {/* 顶部一行：返回（栈页）+ 店名 + 在桌概况 + 刷新（Tab 页不重复放页面名） */}
+        {/* 顶部一行：返回（栈页）+ 店名 + 在桌概况（Tab 页不重复放页面名；不设刷新按钮——数据自动同步，手动下拉刷新） */}
         <View className="flex-row items-center justify-between gap-2 px-5 pb-3 pt-2">
           {!embedded ? (
             <Pressable
@@ -231,14 +257,6 @@ export function StoreOverviewScreen({
             </View>
           </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="刷新门店现场"
-            onPress={refreshAll}
-            className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border active:opacity-80"
-          >
-            <Icon as={RefreshCw} size={16} className="text-foreground" />
-          </Pressable>
         </View>
 
         {/* 内容区：概览卡 + 桌位（不展示营业金额） */}
@@ -353,8 +371,8 @@ export function StoreOverviewScreen({
           <View className="bg-muted/70 mt-5 rounded-2xl p-4">
             <Text className="text-muted-foreground text-[12px] leading-5">
               {hq
-                ? "总部只读视角：桌态与收银台是同一份数据（每 30 秒自动刷新），点桌卡可查看桌况与账单；开台、收款、结账等店内作业由门店账号在门店端完成。"
-                : "点桌卡进入现场作业：空闲桌可开台，用餐中可看单、逐单收款、结账，待清台可清台或重新开台。桌态与收银台是同一份数据（每 30 秒自动刷新）；本页不显示营业金额，点开桌卡才看账单与收款。代客点单 / 加菜走底部「点单」Tab。 正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。"}
+                ? "总部只读视角：桌态与收银台是同一份数据（回到页面自动更新，停留时每 15 秒静默刷新），点桌卡可查看桌况与账单；开台、收款、结账等店内作业由门店账号在门店端完成。"
+                : "点桌卡进入现场作业：空闲桌可开台，用餐中可看单、逐单收款、结账，待清台可清台或重新开台。桌态与收银台是同一份数据（回到页面自动更新，停留时每 15 秒静默刷新）；本页不显示营业金额，点开桌卡才看账单与收款。代客点单 / 加菜走底部「点单」Tab。 正式收银、打印与退款仍在门店桌面端完成，两端不会各记一套账。"}
             </Text>
           </View>
         </View>
