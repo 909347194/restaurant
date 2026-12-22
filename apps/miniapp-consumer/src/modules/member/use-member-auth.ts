@@ -60,6 +60,8 @@ export function useMemberAuth() {
         useGuestStore.getState().save({
           sessionId,
           sessionToken: result.guestToken,
+          // 重签只换 memberId 绑定，游客标识不变；不保留进本地凭据会导致「我加的/同桌加的」与实时提示失准
+          guestId: existing?.guestId,
           expiresAt: result.guestExpiresAt ?? existing?.expiresAt,
         });
         await queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) });
@@ -97,6 +99,7 @@ export function useMemberAuth() {
         useGuestStore.getState().save({
           sessionId,
           sessionToken: result.guestToken,
+          guestId: existing?.guestId,
           expiresAt: result.guestExpiresAt ?? existing?.expiresAt,
         });
         await queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) });

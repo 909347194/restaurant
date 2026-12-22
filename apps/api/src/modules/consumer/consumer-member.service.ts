@@ -47,7 +47,7 @@ function toConsumerMember(row: ConsumerMemberRow): ConsumerMember {
   };
 }
 
-/** 重新签发会话令牌（保留游客标识/桌会话/渠道；memberId 传入 null 即清除绑定） */
+/** 重新签发会话令牌（保留游客标识/桌会话/渠道/代客员工身份；memberId 传入 null 即清除绑定） */
 async function reissueGuestToken(
   claims: GuestTokenClaims,
   memberId: string | null,
@@ -60,6 +60,9 @@ async function reissueGuestToken(
     sessionId: claims.sessionId,
     memberId,
     channel: claims.channel ?? "H5",
+    // 代客凭证登录/登出会员后仍是一次代客操作：丢了 staff 声明会把 STAFF 单记成顾客自助单
+    staff:
+      claims.staffId && claims.staffName ? { id: claims.staffId, name: claims.staffName } : null,
   });
 }
 

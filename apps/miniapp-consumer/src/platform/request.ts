@@ -62,6 +62,10 @@ async function request<T>(
   body?: unknown,
 ): Promise<T> {
   const url = joinUrl(API_BASE_URL, path);
+  // 令牌/认证类型是每次调用前同步设置的；必须在发起请求时快照，不能在响应回来后再读全局值，
+  // 否则并发的游客轮询与会员请求会互相覆盖，会员 401 可能误清桌会话，或游客 401 误清会员态。
+  const requestToken = authToken;
+  const requestAuthKind = authKind;
   try {
     const res = await Taro.request<ApiResponse<T>>({
       url,
@@ -70,7 +74,7 @@ async function request<T>(
       timeout: TIMEOUT_MS,
       header: {
         "Content-Type": "application/json",
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}),
       },
     });
 
@@ -84,8 +88,8 @@ async function request<T>(
       !url.includes("/consumer/qr/resolve") &&
       !url.includes("/consumer/stores")
     ) {
-      if (authKind === "member") onMemberUnauthorized?.();
-      else if (authKind === "guest") onUnauthorized?.();
+      if (requestAuthKind === "member") onMemberUnauthorized?.();
+      else if (requestAuthKind === "guest") onUnauthorized?.();
     }
 
     if (status < 200 || status >= 300 || code !== SUCCESS_CODE) {

@@ -30,6 +30,13 @@ function auth(token: string) {
   return { Authorization: `Bearer ${token}` };
 }
 
+function decodeJwt(token: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+}
+
 async function login(employeeNo: string, password: string): Promise<string> {
   const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
   if (res.status !== 200) throw new Error(`login failed ${res.status}`);
@@ -206,6 +213,23 @@ describe("换票兑换成代客游客凭证", () => {
     });
     expect(res.body.data.guestToken).toBeTruthy();
     expect(res.body.data.expiresAt).toBeTruthy();
+  });
+
+  it("会员登出重签游客凭证时保留原游客标识与代客员工身份", async () => {
+    const { sessionId } = await openTable();
+    const ticket = (await issueTicket(sessionId)).body.data.ticket as string;
+    const guestToken = (await exchange(ticket)).body.data.guestToken as string;
+    const before = decodeJwt(guestToken);
+    expect(before.staffId).toBeTruthy();
+    const out = await request(app).post("/api/v1/consumer/auth/logout").set(auth(guestToken));
+    expect(out.status).toBe(200);
+    const after = decodeJwt(out.body.data.guestToken as string);
+    expect(after).toMatchObject({
+      sub: before.sub,
+      staffId: before.staffId,
+      staffName: "代客员工",
+      sessionId,
+    });
   });
 
   it("同一 ticket 第二次兑换 401（一次性）", async () => {
