@@ -101,7 +101,7 @@ async function onCallStaff(): Promise<void> {
         </p>
 
         <div class="mt-4 space-y-2.5">
-          <!-- 选项一：呼叫服务员到桌（服务端 30 秒去重 + 本机 30 秒冷却） -->
+          <!-- 选项一：叫服务员到桌（站内通知，不是拨打电话；服务端 30 秒去重 + 本机 30 秒冷却） -->
           <button
             type="button"
             class="press flex w-full items-center gap-3 rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3.5 text-left disabled:opacity-60"
@@ -111,24 +111,25 @@ async function onCallStaff(): Promise<void> {
             <span
               class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--c-primary)]/10 text-[var(--c-primary)]"
             >
-              <AppIcon name="phone" :size="17" />
+              <AppIcon name="bell" :size="17" />
             </span>
             <span class="min-w-0 flex-1">
               <span class="block text-[14px] font-semibold leading-tight">
-                {{ serviceCall.calling.value ? '呼叫中…' : '呼叫服务员到桌' }}
+                {{ serviceCall.calling.value ? '正在通知服务员…' : '叫服务员到桌' }}
               </span>
               <span class="mt-1 block text-[12px] leading-snug text-[var(--c-muted)]">
-                {{
-                  serviceCall.remaining.value > 0
-                    ? `已通知服务员，${serviceCall.remaining.value}s 后可再呼叫`
-                    : '服务员会尽快过来，不用重复按'
-                }}
+                <template v-if="serviceCall.remaining.value > 0">
+                  已通知门店，{{ serviceCall.remaining.value }}s 后可再按
+                </template>
+                <template v-else>
+                  门店会收到本桌提醒，服务员过来处理<span class="whitespace-nowrap">（不是打电话）</span>
+                </template>
               </span>
             </span>
             <AppIcon name="chevron-right" :size="15" class="shrink-0 text-[var(--c-muted)]" />
           </button>
 
-          <!-- 选项二：发消息给门店（店内开启时显示） -->
+          <!-- 选项二：给门店留言（店内开启时显示；异步留言，不是打电话） -->
           <button
             v-if="chatEnabled"
             type="button"
@@ -138,12 +139,12 @@ async function onCallStaff(): Promise<void> {
             <span
               class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--c-accent)]/12 text-[var(--c-accent)]"
             >
-              <AppIcon name="service" :size="17" />
+              <AppIcon name="chat" :size="17" />
             </span>
             <span class="min-w-0 flex-1">
-              <span class="block text-[14px] font-semibold leading-tight">发消息给门店</span>
+              <span class="block text-[14px] font-semibold leading-tight">给门店留言</span>
               <span class="mt-1 block truncate text-[12px] leading-snug text-[var(--c-muted)]">
-                {{ latestReply ? `最新回复：${latestReply}` : '可发文字或图片，服务员看到会回复' }}
+                {{ latestReply ? `最新回复：${latestReply}` : '发文字或图片，服务员看到后在这里回复' }}
               </span>
             </span>
             <span
@@ -155,6 +156,11 @@ async function onCallStaff(): Promise<void> {
             <AppIcon v-else name="chevron-right" :size="15" class="shrink-0 text-[var(--c-muted)]" />
           </button>
         </div>
+
+        <!-- 防误解说明：两项都在小程序/网页内完成，不会拨打电话 -->
+        <p class="mt-3 text-[11.5px] leading-relaxed text-[var(--c-muted)]">
+          以上都不会拨打门店电话：着急的事用「叫服务员到桌」，其他问题用「给门店留言」。
+        </p>
       </div>
     </BottomSheet>
   </template>

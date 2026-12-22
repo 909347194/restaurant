@@ -392,7 +392,7 @@ function goInfo(): void {
             :disabled="!canCallStaff"
             @click="callStaff"
           >
-            {{ callStaffRemaining > 0 ? `${callStaffRemaining}s 后可再呼叫` : callingStaff ? '呼叫中…' : '呼叫服务员' }}
+            {{ callStaffRemaining > 0 ? `${callStaffRemaining}s 后可再按` : callingStaff ? '通知中…' : '叫服务员' }}
           </button>
         </div>
         <div v-if="payNotice" class="notice notice-warn">

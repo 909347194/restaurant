@@ -167,7 +167,7 @@ function reportOutcome(outcome: GuestChatSendOutcome, what: string): void {
       toast('消息内容不符合要求，请修改后再试', 'error')
       return
     case 'DISABLED':
-      toast('本店暂未开启在线沟通，可直接呼叫服务员', 'error')
+      toast('本店暂未开启在线沟通，可直接叫服务员到桌', 'error')
       return
     case 'NO_TOKEN':
       toast('页面已过期，请重新扫码', 'error')
@@ -247,13 +247,13 @@ onMounted(() => {
           v-if="!staffMode && !snapshot.closed"
           class="press hit-area icon-btn h-9 gap-1 whitespace-nowrap px-2.5 disabled:opacity-50"
           style="width: auto"
-          aria-label="呼叫服务员到桌"
+          aria-label="叫服务员到桌（站内通知，不是打电话）"
           :disabled="!callState.canCall.value"
           @click="callState.call"
         >
-          <AppIcon name="phone" :size="14" />
+          <AppIcon name="bell" :size="14" />
           <span class="text-[12px] font-medium">
-            {{ callState.remaining.value > 0 ? `${callState.remaining.value}s` : callState.calling.value ? '呼叫中' : '呼叫' }}
+            {{ callState.remaining.value > 0 ? `${callState.remaining.value}s` : callState.calling.value ? '通知中' : '叫服务员' }}
           </span>
         </button>
       </div>
@@ -280,7 +280,7 @@ onMounted(() => {
         </div>
         <div v-else-if="snapshot.enabled === false" class="notice notice-warn">
           <AppIcon name="info" :size="15" class="mt-0.5 shrink-0" />
-          <span>本店暂未开启在线沟通，可直接呼叫服务员到桌。</span>
+          <span>本店暂未开启在线沟通，可直接点右上角「叫服务员」。</span>
         </div>
 
         <!-- 首次加载骨架 -->

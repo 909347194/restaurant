@@ -217,7 +217,7 @@ export default function ChatPage() {
         toast("消息内容不符合要求，请修改后再试");
         return;
       case "DISABLED":
-        toast("本店暂未开启在线沟通，可直接呼叫服务员");
+        toast("本店暂未开启在线沟通，可直接叫服务员到桌");
         return;
       case "NO_TOKEN":
         toast("页面已过期，请重新扫码");
@@ -312,10 +312,10 @@ export default function ChatPage() {
           >
             <Text className="whitespace-nowrap text-[23rpx] font-semibold text-[var(--c-primary)]">
               {serviceCall.remaining > 0
-                ? `${serviceCall.remaining}s 后可再呼叫`
+                ? `${serviceCall.remaining}s 后可再按`
                 : serviceCall.calling
-                  ? "呼叫中…"
-                  : "呼叫服务员"}
+                  ? "通知中…"
+                  : "叫服务员"}
             </Text>
           </View>
         ) : null}
@@ -340,7 +340,7 @@ export default function ChatPage() {
           ) : snapshot.enabled === false ? (
             <View className="c-notice c-notice-warn">
               <Text className="text-[25rpx] leading-relaxed">
-                本店暂未开启在线沟通，可直接呼叫服务员到桌。
+                本店暂未开启在线沟通，可直接点右上角「叫服务员」。
               </Text>
             </View>
           ) : null}

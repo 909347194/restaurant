@@ -734,6 +734,40 @@ image {
   border-bottom: 0.22em solid currentColor;
   transform: rotate(42deg);
 }
+.glyph-bell::before {
+  top: 0.12em;
+  left: 0.16em;
+  width: 0.68em;
+  height: 0.64em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.36em 0.36em 0.1em 0.1em;
+}
+.glyph-bell::after {
+  bottom: 0.08em;
+  left: 50%;
+  width: 0.2em;
+  height: 0.12em;
+  border-radius: 50%;
+  background-color: currentColor;
+  transform: translateX(-50%);
+}
+.glyph-chat::before {
+  top: 0.14em;
+  left: 0.08em;
+  width: 0.84em;
+  height: 0.6em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.22em;
+}
+.glyph-chat::after {
+  left: 0.24em;
+  bottom: 0.08em;
+  width: 0;
+  height: 0;
+  border-left: 0.16em solid transparent;
+  border-right: 0.16em solid transparent;
+  border-top: 0.2em solid currentColor;
+}
 .glyph-image::before {
   inset: 0.1em;
   border: 0.12em solid currentColor;

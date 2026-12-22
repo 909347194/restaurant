@@ -9,13 +9,13 @@ export interface ServiceCallState {
   /** 冷却剩余秒数（0 = 可再次呼叫） */
   remaining: ComputedRef<number>
   canCall: ComputedRef<boolean>
-  /** 呼叫按钮文案：呼叫中… / 呼叫服务员 / 已通知服务员（Ns 后可再呼叫） */
+  /** 呼叫按钮文案：正在通知服务员… / 叫服务员到桌 / 已通知门店（Ns 后可再按） */
   buttonLabel: ComputedRef<string>
   call: () => Promise<boolean>
 }
 
 /**
- * 「呼叫服务员到桌」共享逻辑：服务面板、聊天页快捷按钮、状态提示条都走这一份。
+ * 「叫服务员到桌」共享逻辑（站内通知，不是拨打电话）：服务面板、聊天页快捷按钮、状态提示条都走这一份。
  * 服务端有 30 秒去重，本机再加一层同样的冷却（跨组件、跨页面刷新经 sessionStorage 保留），避免连点。
  */
 export function useServiceCall(sessionId: string, getToken: () => string | null): ServiceCallState {
@@ -55,9 +55,9 @@ export function useServiceCall(sessionId: string, getToken: () => string | null)
   const canCall = computed(() => !!sessionId && remaining.value === 0 && !calling.value)
 
   const buttonLabel = computed(() => {
-    if (calling.value) return '呼叫中…'
-    if (remaining.value > 0) return `已通知服务员（${remaining.value}s 后可再呼叫）`
-    return '呼叫服务员'
+    if (calling.value) return '正在通知服务员…'
+    if (remaining.value > 0) return `已通知门店（${remaining.value}s 后可再按）`
+    return '叫服务员到桌'
   })
 
   async function call(): Promise<boolean> {
