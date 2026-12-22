@@ -389,7 +389,7 @@ export function GuestChatScreen() {
               {headerTitle}
             </Text>
             <Text className="text-muted-foreground text-[11px] leading-4" numberOfLines={1}>
-              {thread.closed ? "本桌已结束 · 只读记录" : "仅本桌可见 · 回复直达顾客 · 每日 02:00 清空"}
+              {thread.closed ? "本桌已结束 · 只读记录" : "仅本桌可见 · 回复直达顾客 · 次日 04:00 清理"}
             </Text>
           </View>
           <View className="bg-muted flex-row items-center gap-1.5 rounded-full px-2.5 py-1">
@@ -491,7 +491,7 @@ export function GuestChatScreen() {
                     </Text>
                     <Text className="text-muted-foreground mt-1.5 text-center text-[13px] leading-5">
                       回复会直接发到本桌顾客；顾客只能在「本桌」看到这条对话。
-                      {"\n"}聊天记录仅当日保留，每日 02:00 自动清空。
+                      {"\n"}已结束会话仅当日保留，次日 04:00 自动清理。
                     </Text>
                   </View>
                 )

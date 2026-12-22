@@ -4,20 +4,19 @@ import {
   applyGuestChatMessageToOverview,
   applyGuestChatReadToOverview,
   applyOwnGuestChatReplyToOverview,
-  filterGuestChatMessagesSinceReset,
   guestChatMessagePreview,
-  guestChatResetBoundaryMs,
   guestChatSenderName,
   guestChatTableViewTitle,
   guestChatThreadPreview,
   guestChatThreadUnreadBadge,
   guestChatThreadSenderPrefix,
   isTableSessionClosedError,
+  markGuestChatThreadClosed,
   mergeGuestChatFeed,
   newGuestChatClientMsgId,
   normalizeGuestChatMessage,
   normalizeGuestChatOverview,
-  removeGuestChatThreadFromOverview,
+  splitGuestChatThreads,
   sortGuestChatThreads,
   upsertGuestChatMessage,
 } from "@/src/modules/guest-chat/lib/format";
@@ -53,6 +52,8 @@ function thread(overrides: Partial<GuestChatThreadSummary> = {}): GuestChatThrea
     sessionId: "s1",
     tableName: "A08",
     partySize: 2,
+    state: "ACTIVE",
+    closedAt: null,
     lastMessage: {
       kind: "TEXT",
       preview: "你好",
@@ -199,6 +200,8 @@ describe("overview 增量维护", () => {
     ],
     totalUnread: 1,
     waitingCount: 1,
+    dayKey: "2026-12-22",
+    resetEpoch: 3,
   };
 
   it("顾客新消息：该桌未读 +1、置待回复、排序置顶、总未读与待回复重算", () => {
@@ -253,25 +256,57 @@ describe("overview 增量维护", () => {
     expect(viaHttp.waitingCount).toBe(0);
   });
 
-  it("进入单桌已读：只清该桌未读并重算总未读；会话关闭：移除线程", () => {
+  it("进入单桌已读：只清该桌未读并重算总未读", () => {
     const read = applyGuestChatReadToOverview(base, "s1")!;
     expect(read.totalUnread).toBe(0);
     expect(read.threads.find((item) => item.sessionId === "s1")!.unreadCount).toBe(0);
     expect(read.waitingCount).toBe(1);
-
-    const removed = removeGuestChatThreadFromOverview(base, "s1")!;
-    expect(removed.threads.map((item) => item.sessionId)).toEqual(["s2"]);
-    expect(removed.totalUnread).toBe(0);
-    expect(removed.waitingCount).toBe(0);
   });
 
-  it("排序：待回复优先，其次按最近消息倒序；无损归一化", () => {
+  it("会话关闭：线程保留为已结束，未读与待回复清零且不计入角标", () => {
+    const next = markGuestChatThreadClosed(base, "s1", {
+      closedAt: "2026-12-22T10:30:00.000Z",
+    })!;
+    const closed = next.threads.find((item) => item.sessionId === "s1")!;
+    expect(closed.state).toBe("CLOSED");
+    expect(closed.closedAt).toBe("2026-12-22T10:30:00.000Z");
+    expect(closed.unreadCount).toBe(0);
+    expect(closed.waitingForReply).toBe(false);
+    expect(next.totalUnread).toBe(0);
+    expect(next.waitingCount).toBe(0);
+
+    const split = splitGuestChatThreads(next);
+    expect(split.active.map((item) => item.sessionId)).toEqual(["s2"]);
+    expect(split.closed.map((item) => item.sessionId)).toEqual(["s1"]);
+  });
+
+  it("排序：接待中在前（待回复优先、最近消息倒序）；已结束按关闭时间倒序", () => {
     const sorted = sortGuestChatThreads([
+      thread({
+        sessionId: "closed-old",
+        state: "CLOSED",
+        closedAt: "2026-12-22T08:00:00.000Z",
+        unreadCount: 0,
+        waitingForReply: false,
+      }),
       thread({ sessionId: "old", waitingForReply: false, lastAt: "2026-12-22T08:00:00.000Z" }),
       thread({ sessionId: "new", waitingForReply: true, lastAt: "2026-12-22T09:00:00.000Z" }),
       thread({ sessionId: "recent", waitingForReply: false, lastAt: "2026-12-22T11:00:00.000Z" }),
+      thread({
+        sessionId: "closed-new",
+        state: "CLOSED",
+        closedAt: "2026-12-22T10:00:00.000Z",
+        unreadCount: 0,
+        waitingForReply: false,
+      }),
     ]);
-    expect(sorted.map((item) => item.sessionId)).toEqual(["new", "recent", "old"]);
+    expect(sorted.map((item) => item.sessionId)).toEqual([
+      "new",
+      "recent",
+      "old",
+      "closed-new",
+      "closed-old",
+    ]);
 
     const normalized = normalizeGuestChatOverview({
       threads: [
@@ -279,39 +314,27 @@ describe("overview 增量维护", () => {
           unreadCount: -5,
           lastMessage: null,
         }),
+        thread({
+          sessionId: "s-closed",
+          state: "CLOSED",
+          closedAt: "2026-12-22T10:30:00.000Z",
+          unreadCount: 4,
+          waitingForReply: true,
+        }),
       ],
       totalUnread: 999,
       waitingCount: 999,
+      dayKey: "2026-12-22",
+      resetEpoch: 7,
     });
     expect(normalized.totalUnread).toBe(0);
     expect(normalized.waitingCount).toBe(1);
+    expect(normalized.dayKey).toBe("2026-12-22");
+    expect(normalized.resetEpoch).toBe(7);
     expect(normalized.threads[0]!.lastMessage).toBeNull();
-  });
-});
-
-describe("每日 02:00 清空边界（服务端时间）", () => {
-  it("按 Asia/Shanghai 计算最近一次 02:00 清空时刻", () => {
-    // UTC 2026-12-22 18:30 = 上海 2026-12-23 02:30 → 边界为上海 02:00（UTC 18:00）
-    expect(guestChatResetBoundaryMs("2026-12-22T18:30:00.000Z")).toBe(
-      Date.parse("2026-12-22T18:00:00.000Z"),
-    );
-    // UTC 2026-12-22 17:30 = 上海 2026-12-23 01:30（尚未到当日 02:00）→ 边界为前一日 02:00
-    expect(guestChatResetBoundaryMs("2026-12-22T17:30:00.000Z")).toBe(
-      Date.parse("2026-12-21T18:00:00.000Z"),
-    );
-    expect(guestChatResetBoundaryMs(null)).toBeNull();
-    expect(guestChatResetBoundaryMs("not-a-date")).toBeNull();
-  });
-
-  it("过滤跨日旧缓存：清空后新消息保留，清空前消息丢弃", () => {
-    const serverTime = "2026-12-22T18:30:00.000Z";
-    const older = message({ id: "old", createdAt: "2026-12-22T17:59:59.000Z" });
-    const fresh = message({ id: "new", createdAt: "2026-12-22T18:00:01.000Z" });
-    expect(
-      filterGuestChatMessagesSinceReset([older, fresh], serverTime).map((item) => item.id),
-    ).toEqual(["new"]);
-    // 无有效服务端时间时保持原样，避免客户端时钟异常误删消息
-    expect(filterGuestChatMessagesSinceReset([older, fresh], null)).toHaveLength(2);
+    const closed = normalized.threads.find((item) => item.sessionId === "s-closed")!;
+    expect(closed.unreadCount).toBe(0);
+    expect(closed.waitingForReply).toBe(false);
   });
 });
 

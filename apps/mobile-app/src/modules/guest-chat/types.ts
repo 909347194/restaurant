@@ -22,7 +22,11 @@ export const GUEST_CHAT_PAGE_SIZE = GUEST_CHAT_PAGE_SIZE_MAX;
 export const GUEST_CHAT_SOCKET_EVENTS = {
   MESSAGE: SOCKET_EVENTS.STORE_GUEST_CHAT_MESSAGE,
   CLOSED: SOCKET_EVENTS.STORE_GUEST_CHAT_CLOSED,
+  /** 04:00 sweep 清理已结束会话后服务端广播：客户端清空 guest-chat 缓存并重拉 */
+  RESET: SOCKET_EVENTS.STORE_GUEST_CHAT_RESET,
 } as const;
+
+export type GuestChatThreadState = "ACTIVE" | "CLOSED";
 
 export type GuestChatSenderType = (typeof GUEST_CHAT_SENDER_TYPES)[number];
 export type GuestChatKind = (typeof GUEST_CHAT_KINDS)[number];
@@ -65,6 +69,8 @@ export interface GuestChatMessage {
   /** 员工消息始终等于所在线程 sessionId，明确「仅该桌可见」 */
   targetSessionId?: string | null;
   clientMsgId: string;
+  /** 会话内单调序号（分页游标 beforeSeq） */
+  seq?: number | null;
   createdAt: string;
   /** 兼容字段：若后端只给 mediaId / imageUrl 时归一化会补齐 media */
   mediaId?: string | null;
@@ -93,6 +99,9 @@ export interface GuestChatThreadSummary {
   sessionId: string;
   tableName: string;
   partySize: number;
+  /** ACTIVE=接待中（OPEN/SETTLED）；CLOSED=已结束（当天未清理，只读） */
+  state: GuestChatThreadState;
+  closedAt: string | null;
   lastMessage: GuestChatThreadLastMessage | null;
   unreadCount: number;
   waitingForReply: boolean;
@@ -103,15 +112,19 @@ export interface GuestChatOverview {
   threads: GuestChatThreadSummary[];
   totalUnread: number;
   waitingCount: number;
+  /** 服务端业务日（Asia/Shanghai 04:00 切分）与清空纪元 */
+  dayKey?: string;
+  resetEpoch?: number;
 }
 
 export interface GuestChatMessagesPage {
   messages: GuestChatMessage[];
   hasMore: boolean;
-  /** 服务端时间（员工端返回）：用于识别最近一次每日 02:00 清空边界，丢弃跨日旧缓存 */
-  serverTime?: string | null;
-  /** 客户端扩展：收到关闭事件 / 发送返回已关闭时标记，仅存在于当前 App 缓存 */
+  /** 服务端会话是否已结束（关闭后只读） */
   closed?: boolean;
+  /** 服务端业务日与清空纪元：变化即表示缓存跨日/被 sweep 清理 */
+  dayKey?: string | null;
+  resetEpoch?: number | null;
 }
 
 export interface SendGuestChatMessageInput {
@@ -152,4 +165,12 @@ export interface GuestChatClosedEventPayload {
   sessionId: string;
   closedAt?: string;
   status?: string;
+}
+
+export interface GuestChatResetEventPayload {
+  storeId: string;
+  dayKey?: string;
+  resetEpoch?: number;
+  removedSessionIds?: string[];
+  removedClosedAt?: string;
 }

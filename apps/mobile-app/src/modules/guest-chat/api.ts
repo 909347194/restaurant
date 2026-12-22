@@ -18,8 +18,8 @@ export const guestChatApi = {
   /** 本店活跃顾客线程列表（待回复优先 + 最近消息倒序） */
   overview: () => http.get<GuestChatOverview>("/chat/guest/overview"),
 
-  /** 单桌历史（按时间正序；before 传上一页最早一条的 createdAt） */
-  messages: (query: { sessionId: string; before?: string; limit?: number }) =>
+  /** 单桌历史（按时间正序；优先 beforeSeq 传上一页最早一条的 seq，兼容旧 before） */
+  messages: (query: { sessionId: string; before?: string; beforeSeq?: number; limit?: number }) =>
     http.get<GuestChatMessagesPage>("/chat/guest/messages", { params: { ...query } }),
 
   /** 回复本桌顾客：sessionId 必填，clientMsgId 幂等 */

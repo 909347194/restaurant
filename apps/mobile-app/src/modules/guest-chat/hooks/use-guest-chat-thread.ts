@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { readableMessage } from "@/src/core/http/errors";
@@ -6,15 +6,14 @@ import { guestChatApi, guestChatKeys } from "../api";
 import {
   applyOwnGuestChatReplyToOverview,
   buildGuestChatReplyPreview,
-  filterGuestChatMessagesSinceReset,
-  guestChatResetBoundaryMs,
+  isGuestChatTimelineStale,
   isTableSessionClosedError,
   markGuestChatMessagesClosed,
+  markGuestChatThreadClosed,
   mergeGuestChatFeed,
   newGuestChatClientMsgId,
   normalizeGuestChatMessage,
   normalizeGuestChatMessagesPage,
-  removeGuestChatThreadFromOverview,
   sortGuestChatMessages,
   upsertGuestChatMessage,
   type GuestChatFeedMessage,
@@ -45,7 +44,8 @@ export interface GuestChatImageInput {
 
 /**
  * 单桌顾客对话的本地状态与发送编排：
- * - 服务端消息查询 + 本地历史翻页；
+ * - 服务端消息查询 + 本地历史翻页（优先 beforeSeq 游标）；
+ * - 业务日/resetEpoch 变化（04:00 sweep / 服务重启）时丢弃 older 缓存与未确认 outbox；
  * - outbox 乐观消息（文本/图片共用），失败保留重试，已关闭回滚；
  * - 同 clientMsgId 幂等：HTTP 返回与 Socket 广播统一 upsert 去重；
  * - 员工自己回复成功后同步 overview 摘要（清待回复，不增未读）。
@@ -80,7 +80,20 @@ export function useGuestChatThread(
     setClosedByError(false);
   }, [sessionId]);
 
-  // 每日 02:00 服务端清空（或进程重启）后最新页为空：同步丢弃本地已翻页的 older 缓存，回到空态
+  // 服务端业务日/resetEpoch 变化（04:00 sweep 清空或服务重启）后丢弃本地已翻页缓存
+  const timelineRef = useRef<{ dayKey?: string | null; resetEpoch?: number | null } | null>(null);
+  useEffect(() => {
+    const page = messagesQuery.data;
+    if (!page) return;
+    if (isGuestChatTimelineStale(timelineRef.current, page)) {
+      setOlder([]);
+      setOlderHasMore(null);
+      setOutbox([]);
+    }
+    timelineRef.current = { dayKey: page.dayKey, resetEpoch: page.resetEpoch };
+  }, [messagesQuery.data]);
+
+  // 最新页为空（新的一天尚无消息 / 被 sweep 清理）：同步丢弃本地 older 缓存，回到空态
   useEffect(() => {
     const page = messagesQuery.data;
     if (!page || page.messages.length > 0) return;
@@ -88,17 +101,7 @@ export function useGuestChatThread(
     setOlderHasMore(null);
   }, [messagesQuery.data]);
 
-  // 若清空后已有新消息（最新页非空），按服务端时间推导出的清空边界丢弃跨日旧缓存，避免昨日消息混进今日会话
-  const serverTime = messagesQuery.data?.serverTime;
-  useEffect(() => {
-    if (!serverTime) return;
-    setOlder((prev) => {
-      const next = filterGuestChatMessagesSinceReset(prev, serverTime);
-      return next.length === prev.length ? prev : next;
-    });
-  }, [serverTime]);
-
-  // 关闭态在当前会话内保持粘性：30s 轮询/聚焦重拉替换缓存后也不会把输入框重新放开
+  // 关闭态在当前会话内保持粘性：轮询/聚焦重拉替换缓存后也不会把输入框重新放开
   useEffect(() => {
     if (messagesQuery.data?.closed) setClosedByError(true);
   }, [messagesQuery.data?.closed]);
@@ -106,20 +109,9 @@ export function useGuestChatThread(
   const closed = closedByError || Boolean(messagesQuery.data?.closed);
 
   const allServerMessages = useMemo(() => {
-    const boundary = guestChatResetBoundaryMs(serverTime);
-    const freshOlder =
-      boundary === null
-        ? older
-        : older.filter((message) => {
-            const at = Date.parse(message.createdAt);
-            return Number.isNaN(at) || at >= boundary;
-          });
-    const freshLatest =
-      boundary === null
-        ? (messagesQuery.data?.messages ?? [])
-        : filterGuestChatMessagesSinceReset(messagesQuery.data?.messages ?? [], serverTime);
+    const latest = messagesQuery.data?.messages ?? [];
     const byId = new Map<string, GuestChatMessage>();
-    for (const message of [...freshOlder, ...freshLatest]) {
+    for (const message of [...older, ...latest]) {
       const normalized = normalizeGuestChatMessage(message, {
         sessionId,
         tableName: metaTableName,
@@ -128,7 +120,7 @@ export function useGuestChatThread(
       byId.set(normalized.id, normalized);
     }
     return sortGuestChatMessages([...byId.values()]);
-  }, [metaPartySize, metaTableName, messagesQuery.data?.messages, older, serverTime, sessionId]);
+  }, [metaPartySize, metaTableName, messagesQuery.data?.messages, older, sessionId]);
 
   const feed: GuestChatFeedMessage[] = useMemo(
     () => mergeGuestChatFeed(allServerMessages, outbox),
@@ -152,18 +144,21 @@ export function useGuestChatThread(
     setOutbox((prev) => prev.filter((item) => item.clientMsgId !== clientMsgId));
   }, []);
 
-  const markClosed = useCallback(() => {
-    setClosedByError(true);
-    if (!sessionId) return;
-    queryClient.setQueryData<GuestChatMessagesPage | undefined>(
-      guestChatKeys.messages(sessionId),
-      (prev) => markGuestChatMessagesClosed(prev),
-    );
-    queryClient.setQueryData<GuestChatOverview | undefined>(
-      guestChatKeys.overview(storeId ?? "none"),
-      (prev) => removeGuestChatThreadFromOverview(prev, sessionId),
-    );
-  }, [queryClient, sessionId, storeId]);
+  const markClosed = useCallback(
+    (closedAt?: string | null) => {
+      setClosedByError(true);
+      if (!sessionId) return;
+      queryClient.setQueryData<GuestChatMessagesPage | undefined>(
+        guestChatKeys.messages(sessionId),
+        (prev) => markGuestChatMessagesClosed(prev),
+      );
+      queryClient.setQueryData<GuestChatOverview | undefined>(
+        guestChatKeys.overview(storeId ?? "none"),
+        (prev) => markGuestChatThreadClosed(prev, sessionId, { closedAt }),
+      );
+    },
+    [queryClient, sessionId, storeId],
+  );
 
   const cacheServerMessage = useCallback(
     (saved: GuestChatMessage) => {
@@ -400,7 +395,9 @@ export function useGuestChatThread(
       const page = normalizeGuestChatMessagesPage(
         await guestChatApi.messages({
           sessionId,
-          before: oldest.createdAt,
+          ...(typeof oldest.seq === "number" && oldest.seq > 0
+            ? { beforeSeq: oldest.seq }
+            : { before: oldest.createdAt }),
           limit: GUEST_CHAT_PAGE_SIZE,
         }),
       );

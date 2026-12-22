@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { AppState } from "react-native";
 import { usePathname } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -9,8 +10,8 @@ import { useGuestChatScope } from "../hooks/use-guest-chat";
 import {
   applyGuestChatMessageToOverview,
   markGuestChatMessagesClosed,
+  markGuestChatThreadClosed,
   normalizeGuestChatMessage,
-  removeGuestChatThreadFromOverview,
   upsertGuestChatMessage,
 } from "../lib/format";
 import {
@@ -19,6 +20,7 @@ import {
   type GuestChatMessageEventPayload,
   type GuestChatMessagesPage,
   type GuestChatOverview,
+  type GuestChatResetEventPayload,
 } from "../types";
 
 /**
@@ -26,8 +28,9 @@ import {
  *
  * 与员工群 `store:chat:message` 完全分开处理：
  * - 收 `store:guest-chat:message`：更新该桌消息缓存 + overview（未读/待回复/排序）；
- * - 收 `store:guest-chat:closed`：移除活跃线程 + 标记已打开对话页为已结束；
- * - 断线重连后 invalidate 顾客聊天全部缓存，按服务端补拉兜底。
+ * - 收 `store:guest-chat:closed`：线程移入「已结束」列（只读），标记已打开对话页为已结束；
+ * - 收 `store:guest-chat:reset`：04:00 sweep 清理后清空 guest-chat 缓存并重拉；
+ * - 断线重连 / App 回前台后 invalidate 顾客聊天全部缓存，按服务端补拉兜底。
  */
 export function GuestChatRealtimeBridge() {
   const { enabled, storeId } = useGuestChatScope();
@@ -116,17 +119,34 @@ export function GuestChatRealtimeBridge() {
           if (!sessionId) return;
           queryClient.setQueryData<GuestChatOverview | undefined>(
             guestChatKeys.overview(storeId),
-            (prev) => removeGuestChatThreadFromOverview(prev, sessionId),
+            (prev) =>
+              markGuestChatThreadClosed(prev, sessionId, { closedAt: data.closedAt ?? null }),
           );
           queryClient.setQueryData<GuestChatMessagesPage | undefined>(
             guestChatKeys.messages(sessionId),
             (prev) => markGuestChatMessagesClosed(prev),
           );
+          return;
+        }
+
+        if (event === GUEST_CHAT_SOCKET_EVENTS.RESET) {
+          const data = payload as GuestChatResetEventPayload | null;
+          if (!data || (data.storeId && data.storeId !== storeId)) return;
+          // 04:00 sweep 已清理旧会话：清空本命名空间消息缓存并立即重拉 overview
+          queryClient.removeQueries({ queryKey: guestChatKeys.messagesRoot() });
+          void queryClient.invalidateQueries({ queryKey: guestChatKeys.overviewRoot() });
         }
       },
     });
 
+    const appStateSub = AppState.addEventListener("change", (next) => {
+      if (next === "active") {
+        void queryClient.invalidateQueries({ queryKey: guestChatKeys.all });
+      }
+    });
+
     return () => {
+      appStateSub.remove();
       disconnect();
     };
   }, [enabled, storeId, queryClient]);

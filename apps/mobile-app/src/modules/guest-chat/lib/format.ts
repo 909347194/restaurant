@@ -235,11 +235,22 @@ export function mergeGuestChatFeed(
   ]);
 }
 
-/** 线程排序：待回复优先，再按最近消息时间倒序 */
+/** 线程排序：接待中在前（待回复优先，再按最近消息时间倒序）；已结束在后按关闭时间倒序 */
 export function compareGuestChatThreads(
   a: GuestChatThreadSummary,
   b: GuestChatThreadSummary,
 ): number {
+  const aClosed = a.state === "CLOSED";
+  const bClosed = b.state === "CLOSED";
+  if (aClosed !== bClosed) return aClosed ? 1 : -1;
+  if (aClosed && bClosed) {
+    const ac = Date.parse(a.closedAt ?? a.lastAt);
+    const bc = Date.parse(b.closedAt ?? b.lastAt);
+    const av = Number.isNaN(ac) ? 0 : ac;
+    const bv = Number.isNaN(bc) ? 0 : bc;
+    if (av !== bv) return bv - av;
+    return a.sessionId.localeCompare(b.sessionId);
+  }
   if (a.waitingForReply !== b.waitingForReply) return a.waitingForReply ? -1 : 1;
   const at = Date.parse(a.lastAt);
   const bt = Date.parse(b.lastAt);
@@ -255,13 +266,31 @@ export function sortGuestChatThreads(
   return [...threads].sort(compareGuestChatThreads);
 }
 
+/** 汇总 overview：未读与待回复只统计接待中线程（已结束不计角标） */
 export function summarizeGuestChatThreads(
   threads: readonly GuestChatThreadSummary[],
+  meta?: { dayKey?: string; resetEpoch?: number },
 ): GuestChatOverview {
+  const sorted = sortGuestChatThreads(threads);
+  const active = sorted.filter((thread) => thread.state !== "CLOSED");
   return {
-    threads: sortGuestChatThreads(threads),
-    totalUnread: threads.reduce((sum, thread) => sum + Math.max(0, thread.unreadCount), 0),
-    waitingCount: threads.filter((thread) => thread.waitingForReply).length,
+    threads: sorted,
+    totalUnread: active.reduce((sum, thread) => sum + Math.max(0, thread.unreadCount), 0),
+    waitingCount: active.filter((thread) => thread.waitingForReply).length,
+    ...(meta?.dayKey !== undefined ? { dayKey: meta.dayKey } : {}),
+    ...(meta?.resetEpoch !== undefined ? { resetEpoch: meta.resetEpoch } : {}),
+  };
+}
+
+/** 拆分接待中 / 已结束两列（门店页分段筛选使用） */
+export function splitGuestChatThreads(overview: GuestChatOverview | undefined): {
+  active: GuestChatThreadSummary[];
+  closed: GuestChatThreadSummary[];
+} {
+  const threads = overview?.threads ?? [];
+  return {
+    active: threads.filter((thread) => thread.state !== "CLOSED"),
+    closed: threads.filter((thread) => thread.state === "CLOSED"),
   };
 }
 
@@ -276,62 +305,33 @@ function normalizeThread(raw: GuestChatThreadSummary): GuestChatThreadSummary {
         createdAt: asString(lastRaw.createdAt) ?? "",
       }
     : null;
+  const state = record.state === "CLOSED" ? "CLOSED" : "ACTIVE";
+  const closedAt = state === "CLOSED" ? (asString(record.closedAt) ?? null) : null;
   return {
     sessionId: asString(record.sessionId) ?? "",
     tableName: asString(record.tableName) ?? "本桌",
     partySize: asNumber(record.partySize) ?? 0,
+    state,
+    closedAt,
     lastMessage,
-    unreadCount: Math.max(0, Math.floor(asNumber(record.unreadCount) ?? 0)),
-    waitingForReply: Boolean(record.waitingForReply),
+    // 已结束只读会话不保留未读/待回复，避免角标与标签误导
+    unreadCount:
+      state === "CLOSED" ? 0 : Math.max(0, Math.floor(asNumber(record.unreadCount) ?? 0)),
+    waitingForReply: state === "CLOSED" ? false : Boolean(record.waitingForReply),
     lastAt:
-      asString(record.lastAt) ??
-      lastMessage?.createdAt ??
-      new Date(0).toISOString(),
+      asString(record.lastAt) ?? closedAt ?? lastMessage?.createdAt ?? new Date(0).toISOString(),
   };
 }
 
 export function normalizeGuestChatOverview(raw: GuestChatOverview | null | undefined): GuestChatOverview {
   if (!raw) return { threads: [], totalUnread: 0, waitingCount: 0 };
+  const record = raw as unknown as Record<string, unknown>;
   const threads = Array.isArray(raw.threads) ? raw.threads.map(normalizeThread) : [];
-  return summarizeGuestChatThreads(threads);
-}
-
-const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
-const GUEST_CHAT_RESET_HOUR = 2;
-
-/**
- * 最近一次 Asia/Shanghai 02:00 清空时刻（毫秒），依据服务端时间计算，避免客户端时钟偏差。
- * 服务端清空后，早于该时刻的消息不应再出现在当前会话/本地 older 缓存里。
- */
-export function guestChatResetBoundaryMs(serverTime?: string | null): number | null {
-  const serverMs = serverTime ? Date.parse(serverTime) : Number.NaN;
-  if (!Number.isFinite(serverMs)) return null;
-  const shifted = new Date(serverMs + SHANGHAI_OFFSET_MS);
-  let boundary =
-    Date.UTC(
-      shifted.getUTCFullYear(),
-      shifted.getUTCMonth(),
-      shifted.getUTCDate(),
-      GUEST_CHAT_RESET_HOUR,
-      0,
-      0,
-      0,
-    ) - SHANGHAI_OFFSET_MS;
-  if (boundary > serverMs) boundary -= DAY_MS;
-  return boundary;
-}
-
-/** 过滤掉早于最近一次每日清空时刻的跨日旧消息（解析失败的保留，避免误删） */
-export function filterGuestChatMessagesSinceReset<T extends { createdAt: string }>(
-  messages: readonly T[],
-  serverTime?: string | null,
-): T[] {
-  const boundary = guestChatResetBoundaryMs(serverTime);
-  if (boundary === null) return [...messages];
-  return messages.filter((message) => {
-    const at = Date.parse(message.createdAt);
-    return Number.isNaN(at) || at >= boundary;
+  const dayKey = asString(record.dayKey);
+  const resetEpoch = asNumber(record.resetEpoch);
+  return summarizeGuestChatThreads(threads, {
+    ...(dayKey ? { dayKey } : {}),
+    ...(resetEpoch !== null ? { resetEpoch } : {}),
   });
 }
 
@@ -339,20 +339,37 @@ export function normalizeGuestChatMessagesPage(
   raw: GuestChatMessagesPage | null | undefined,
 ): GuestChatMessagesPage {
   if (!raw) return { messages: [], hasMore: false };
+  const record = raw as unknown as Record<string, unknown>;
   return {
     ...raw,
     messages: sortGuestChatMessages(
       Array.isArray(raw.messages) ? raw.messages.map((message) => normalizeGuestChatMessage(message)) : [],
     ),
     hasMore: Boolean(raw.hasMore),
+    closed: Boolean(raw.closed),
+    dayKey: asString(record.dayKey),
+    resetEpoch: asNumber(record.resetEpoch),
   };
+}
+
+/** 判断两页业务日/清空纪元是否不同（不同即需要丢弃本地翻页缓存） */
+export function isGuestChatTimelineStale(
+  prev: { dayKey?: string | null; resetEpoch?: number | null } | null | undefined,
+  next: { dayKey?: string | null; resetEpoch?: number | null } | null | undefined,
+): boolean {
+  if (!prev || !next) return false;
+  if (prev.resetEpoch != null && next.resetEpoch != null && prev.resetEpoch !== next.resetEpoch) {
+    return true;
+  }
+  if (prev.dayKey && next.dayKey && prev.dayKey !== next.dayKey) return true;
+  return false;
 }
 
 /**
  * 把一条实时/HTTPS 消息合并进 overview 缓存：
- * - 线程不存在时新建（需消息带 tableName/partySize）；
- * - 仅顾客消息 +1 未读并置待回复；员工回复（自己或其他同事）不增未读；
- * - 最后一条消息始终按最新 createdAt 更新，最终重算 totalUnread / waitingCount。
+ * - 线程不存在时新建（需消息带 tableName/partySize）；已结束线程不因迟到消息重开未读；
+ * - 仅接待中的顾客消息 +1 未读并置待回复；员工回复（自己或其他同事）不增未读；
+ * - 最后一条消息始终按最新 createdAt 更新，最终重算 totalUnread / waitingCount（只算接待中）。
  */
 export function applyGuestChatMessageToOverview(
   prev: GuestChatOverview | undefined,
@@ -363,7 +380,8 @@ export function applyGuestChatMessageToOverview(
   if (!message.sessionId) return prev;
   const existing = prev.threads.find((thread) => thread.sessionId === message.sessionId);
   const isGuest = message.senderType === "GUEST";
-  const unreadIncrement = isGuest ? 1 : 0;
+  const existingClosed = existing?.state === "CLOSED";
+  const unreadIncrement = isGuest && !existingClosed ? 1 : 0;
 
   const incomingTime = Date.parse(message.createdAt);
   const existingTime = existing ? Date.parse(existing.lastAt) : Number.NaN;
@@ -380,23 +398,29 @@ export function applyGuestChatMessageToOverview(
         partySize: message.partySize ?? existing.partySize,
         lastMessage: isNewer ? guestChatLastMessageOf(message) : existing.lastMessage,
         lastAt: isNewer ? message.createdAt : existing.lastAt,
-        waitingForReply: isNewer ? isGuest : existing.waitingForReply,
+        waitingForReply: existingClosed
+          ? false
+          : isNewer
+            ? isGuest
+            : existing.waitingForReply,
         unreadCount: existing.unreadCount + unreadIncrement,
       }
     : {
         sessionId: message.sessionId,
         tableName: message.tableName ?? "本桌",
         partySize: message.partySize ?? 0,
+        state: "ACTIVE",
+        closedAt: null,
         lastMessage: guestChatLastMessageOf(message),
         unreadCount: unreadIncrement,
         waitingForReply: isGuest,
         lastAt: message.createdAt,
       };
 
-  return summarizeGuestChatThreads([
-    ...prev.threads.filter((thread) => thread.sessionId !== message.sessionId),
-    updated,
-  ]);
+  return summarizeGuestChatThreads(
+    [...prev.threads.filter((thread) => thread.sessionId !== message.sessionId), updated],
+    { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
+  );
 }
 
 /** 员工自己回复成功后同步 overview 摘要（不增未读，清待回复） */
@@ -409,30 +433,38 @@ export function applyOwnGuestChatReplyToOverview(
   if (!message.sessionId) return prev;
   const existing = prev.threads.find((thread) => thread.sessionId === message.sessionId);
   if (!existing) {
-    return summarizeGuestChatThreads([
-      ...prev.threads,
-      {
-        sessionId: message.sessionId,
-        tableName: message.tableName ?? "本桌",
-        partySize: message.partySize ?? 0,
-        lastMessage: guestChatLastMessageOf(message),
-        unreadCount: 0,
-        waitingForReply: false,
-        lastAt: message.createdAt,
-      },
-    ]);
+    return summarizeGuestChatThreads(
+      [
+        ...prev.threads,
+        {
+          sessionId: message.sessionId,
+          tableName: message.tableName ?? "本桌",
+          partySize: message.partySize ?? 0,
+          state: "ACTIVE",
+          closedAt: null,
+          lastMessage: guestChatLastMessageOf(message),
+          unreadCount: 0,
+          waitingForReply: false,
+          lastAt: message.createdAt,
+        },
+      ],
+      { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
+    );
   }
-  return summarizeGuestChatThreads([
-    ...prev.threads.filter((thread) => thread.sessionId !== message.sessionId),
-    {
-      ...existing,
-      tableName: message.tableName ?? existing.tableName,
-      partySize: message.partySize ?? existing.partySize,
-      lastMessage: guestChatLastMessageOf(message),
-      lastAt: message.createdAt,
-      waitingForReply: false,
-    },
-  ]);
+  return summarizeGuestChatThreads(
+    [
+      ...prev.threads.filter((thread) => thread.sessionId !== message.sessionId),
+      {
+        ...existing,
+        tableName: message.tableName ?? existing.tableName,
+        partySize: message.partySize ?? existing.partySize,
+        lastMessage: guestChatLastMessageOf(message),
+        lastAt: message.createdAt,
+        waitingForReply: false,
+      },
+    ],
+    { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
+  );
 }
 
 /** 进入单桌对话页标记已读后：该线程未读清零，重算总未读与待回复 */
@@ -448,17 +480,33 @@ export function applyGuestChatReadToOverview(
     return { ...thread, unreadCount: 0 };
   });
   if (!changed) return prev;
-  return summarizeGuestChatThreads(threads);
+  return summarizeGuestChatThreads(threads, { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch });
 }
 
-export function removeGuestChatThreadFromOverview(
+/** 会话关闭：线程保留在「已结束」列，只读；未读/待回复清零并从角标移除 */
+export function markGuestChatThreadClosed(
   prev: GuestChatOverview | undefined,
   sessionId: string,
+  info?: { closedAt?: string | null },
 ): GuestChatOverview | undefined {
   if (!prev) return prev;
-  const threads = prev.threads.filter((thread) => thread.sessionId !== sessionId);
-  if (threads.length === prev.threads.length) return prev;
-  return summarizeGuestChatThreads(threads);
+  const existing = prev.threads.find((thread) => thread.sessionId === sessionId);
+  if (!existing) return prev;
+  const closedAt = info?.closedAt ?? existing.closedAt ?? new Date().toISOString();
+  return summarizeGuestChatThreads(
+    prev.threads.map((thread) =>
+      thread.sessionId === sessionId
+        ? {
+            ...thread,
+            state: "CLOSED",
+            closedAt,
+            unreadCount: 0,
+            waitingForReply: false,
+          }
+        : thread,
+    ),
+    { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
+  );
 }
 
 export function markGuestChatMessagesClosed(
@@ -467,7 +515,6 @@ export function markGuestChatMessagesClosed(
   if (!prev || prev.closed) return prev;
   return { ...prev, closed: true };
 }
-
 /** 会话关闭错误识别：HTTP 409 / 业务码 GUEST_CHAT_SESSION_CLOSED / TABLE_SESSION_CLOSED */
 export function isTableSessionClosedError(error: unknown): boolean {
   const candidate = error as {

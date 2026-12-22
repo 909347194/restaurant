@@ -15,6 +15,11 @@ import {
 } from "../lib/format";
 import { GUEST_CHAT_PAGE_SIZE, type GuestChatOverview } from "../types";
 
+/** 轮询间隔：60s ±10s 随机抖动（50–70s），避免多端同时打点 */
+export function guestChatPollInterval(): number {
+  return 50_000 + Math.floor(Math.random() * 20_001);
+}
+
 /**
  * 顾客接待能力范围：
  * - 必须已登录；
@@ -31,10 +36,10 @@ export function useGuestChatScope() {
 }
 
 /**
- * 本店活跃顾客线程 overview。
+ * 本店顾客线程 overview（接待中 + 已结束）。
  *
- * 刷新策略与群聊未读一致：停留时 Socket 实时更新为主，30 秒轮询 + 回前台刷新兜底；
- * 列表、门店页顶部「顾客」Tab 角标、底部「门店」Tab 角标共用这一份查询缓存。
+ * Socket 实时为主；轮询 60s ±10s 抖动兜底；断线重连 / App 回前台由 RealtimeBridge 立即失效重拉。
+ * 04:00 sweep 后收到 store:guest-chat:reset 会清理缓存并重拉。
  */
 export function useGuestChatOverview() {
   const { enabled, storeId } = useGuestChatScope();
@@ -42,8 +47,8 @@ export function useGuestChatOverview() {
     queryKey: guestChatKeys.overview(storeId ?? "none"),
     queryFn: async () => normalizeGuestChatOverview(await guestChatApi.overview()),
     enabled,
-    staleTime: 10_000,
-    refetchInterval: 30_000,
+    staleTime: 20_000,
+    refetchInterval: guestChatPollInterval,
     refetchOnWindowFocus: true,
     retry: 1,
   });
@@ -60,7 +65,7 @@ export function useStaffRealtimeStatus(): RealtimeStatus | "connecting" {
   return status;
 }
 
-/** 顾客消息总未读（顶部/底部角标共用；禁用或无数据时返回 0） */
+/** 顾客消息总未读（顶部/底部角标共用；只统计接待中；禁用或无数据时返回 0） */
 export function useGuestChatUnread(): number {
   const { enabled } = useGuestChatScope();
   const query = useGuestChatOverview();
@@ -78,9 +83,9 @@ export function useGuestChatMessages(sessionId: string | undefined) {
         await guestChatApi.messages({ sessionId: sessionId as string, limit: GUEST_CHAT_PAGE_SIZE }),
       ),
     enabled: enabled && Boolean(sessionId),
-    // 服务端聊天仅内存保存、每日 02:00 清空：每次进入单桌都以服务端最新页为准，不信任跨清空旧缓存
-    staleTime: 0,
-    refetchInterval: 30_000,
+    // 服务端每日 04:00 sweep 清理；缓存失效由 resetEpoch/dayKey 与 reset 事件驱动
+    staleTime: 5_000,
+    refetchInterval: guestChatPollInterval,
     refetchOnWindowFocus: true,
     retry: 1,
   });
