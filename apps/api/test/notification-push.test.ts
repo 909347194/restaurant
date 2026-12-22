@@ -4,13 +4,15 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ANDROID_NOTICE_CHANNEL_ID,
   ANDROID_NOTIFICATION_CHANNEL_ID,
+  PUSH_SOUND_FILE,
   buildExpoPushMessage,
   isPushEnabled,
 } from "../src/modules/notification/notification.push.js";
 
 describe("Expo Push 消息体", () => {
-  it("带默认提示音、normal 优先级、Android 渠道「work」与 data；不带 badge 字段", () => {
+  it("有声（排班 / 考勤）：App 自带轻提示音 + normal 优先级 + Android 渠道「work」+ data；不带 badge", () => {
     const message = buildExpoPushMessage({
       to: "ExponentPushToken[abc]",
       title: "排班有变动",
@@ -22,12 +24,33 @@ describe("Expo Push 消息体", () => {
       title: "排班有变动",
       body: "12-22 排班已调整，点开查看最新安排",
       data: { route: "/schedule" },
-      sound: "default",
+      sound: PUSH_SOUND_FILE,
       priority: "default",
       channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
     });
+    expect(PUSH_SOUND_FILE).toBe("gentle_chime.wav");
     expect(ANDROID_NOTIFICATION_CHANNEL_ID).toBe("work");
     expect("badge" in message).toBe(false);
+  });
+
+  it("静默（公告）：不带 sound（iOS 不响），走 Android 静默渠道「notice」，其余字段照常", () => {
+    const message = buildExpoPushMessage({
+      to: "ExponentPushToken[abc]",
+      title: "新公告",
+      body: "今晚停电检修",
+      data: { route: "/announcements", type: "ANNOUNCEMENT_PUBLISHED" },
+      silent: true,
+    });
+    expect(message).toEqual({
+      to: "ExponentPushToken[abc]",
+      title: "新公告",
+      body: "今晚停电检修",
+      data: { route: "/announcements", type: "ANNOUNCEMENT_PUBLISHED" },
+      priority: "default",
+      channelId: ANDROID_NOTICE_CHANNEL_ID,
+    });
+    expect("sound" in message).toBe(false);
+    expect(ANDROID_NOTICE_CHANNEL_ID).toBe("notice");
   });
 
   it("data 缺省时为 {}，不产生 undefined 字段", () => {

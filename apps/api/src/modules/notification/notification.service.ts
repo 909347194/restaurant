@@ -6,6 +6,7 @@
  * - 设备令牌注册 / 注销只操作自己名下的令牌。
  */
 import {
+  beijingBizDate,
   ERROR_CODES,
   type NotificationItem,
   type NotificationList,
@@ -16,6 +17,7 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { getAuthState } from "../employee/employee.service.js";
+import { isQuietHours, resolvePushPolicy } from "./notification.policy.js";
 import { isPushEnabled, sendExpoPush } from "./notification.push.js";
 import { notificationRepo } from "./notification.repo.js";
 import type { NotificationRow } from "./notification.table.js";
@@ -75,7 +77,7 @@ export async function notifyEmployees(input: NotifyInput): Promise<number> {
     const rows = await notificationRepo.insertMany(
       ids.map((employeeId) => ({ employeeId, type: input.type, title, body, data })),
     );
-    void dispatchPush(ids, title, body, data).catch((error) => {
+    void dispatchPush(input.type, ids, title, body, data).catch((error) => {
       pinoLogger.warn({ err: String(error) }, "通知推送分发失败（忽略）");
     });
     return rows.length;
@@ -85,17 +87,47 @@ export async function notifyEmployees(input: NotifyInput): Promise<number> {
   }
 }
 
-/** 给员工名下的设备令牌发 Expo 推送；失效令牌顺手清掉 */
+/**
+ * 给员工名下的设备令牌发 Expo 推送（失效令牌顺手清掉）。
+ * 发送前按 `resolvePushPolicy` 过滤：安静时段全不发；排休日只发排班变动；公告静默送达。
+ * 被过滤掉的人只是「不响系统通知」，站内通知已落库，打开 App 一样能在通知中心 / 角标看到。
+ */
 async function dispatchPush(
+  type: NotificationType,
   employeeIds: readonly string[],
   title: string,
   body: string,
   data: Record<string, unknown>,
 ): Promise<void> {
-  if (!isPushEnabled()) return;
-  const targets = await notificationRepo.listTokensByEmployees(employeeIds);
+  if (!isPushEnabled() || employeeIds.length === 0) return;
+  const now = new Date();
+  if (isQuietHours(now)) return;
+
+  // 除排班变动外，先查收件人今天是否排休（REST_FULL）——排休日只落站内，不推送打扰
+  const restingIds =
+    type === "SCHEDULE_CHANGED"
+      ? []
+      : await notificationRepo.listRestFullEmployeeIds(employeeIds, beijingBizDate(now));
+  const resting = new Set(restingIds);
+  const decisions = employeeIds
+    .map((id) => ({ id, policy: resolvePushPolicy({ type, now, isRestDay: resting.has(id) }) }))
+    .filter((item) => item.policy.deliver);
+  if (decisions.length === 0) return;
+  const allowedIds = decisions.map((item) => item.id);
+  const silent = decisions[0]!.policy.silent;
+
+  const targets = await notificationRepo.listTokensByEmployees(allowedIds);
   if (targets.length === 0) return;
-  const result = await sendExpoPush(targets.map((target) => ({ to: target.token, title, body, data })));
+  const result = await sendExpoPush(
+    targets.map((target) => ({
+      to: target.token,
+      title,
+      body,
+      // 带上 type：App 前台收到时据此决定是否播放提示音（公告静默）与是否叠加 App 内轻触感
+      data: { ...data, type },
+      silent,
+    })),
+  );
   if (result.invalidTokens.length > 0) await notificationRepo.deleteTokens(result.invalidTokens);
 }
 

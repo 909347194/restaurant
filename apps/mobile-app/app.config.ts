@@ -189,9 +189,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       "expo-notifications",
       {
-        // 排班变更、公告、代客点单提醒走推送；图标为纯白剪影
+        // 排班 / 考勤 / 公告走推送；图标为纯白剪影
         icon: "./assets/images/notification-icon.png",
         color: "#089151",
+        // App 自带轻提示音（柔和双音，不用系统默认铃音；需重新构建二进制才生效）
+        sounds: ["./assets/sounds/gentle_chime.wav"],
       },
     ],
   ],

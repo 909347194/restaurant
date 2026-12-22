@@ -5,6 +5,7 @@
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../../infra/db/client.js";
 import { employees } from "../employee/employee.table.js";
+import { employeeSchedules } from "../schedule/schedule.table.js";
 import { stores } from "../store/store.table.js";
 import {
   deviceTokens,
@@ -85,6 +86,25 @@ export const notificationRepo = {
     await db
       .delete(deviceTokens)
       .where(and(eq(deviceTokens.employeeId, employeeId), eq(deviceTokens.token, token)));
+  },
+
+  /** 指定员工中「这一天排休一天（REST_FULL）」的人（推送防打扰：排休日不推知会类通知） */
+  async listRestFullEmployeeIds(
+    employeeIds: readonly string[],
+    workDate: string,
+  ): Promise<string[]> {
+    if (employeeIds.length === 0) return [];
+    const rows = await db
+      .select({ employeeId: employeeSchedules.employeeId })
+      .from(employeeSchedules)
+      .where(
+        and(
+          inArray(employeeSchedules.employeeId, [...employeeIds]),
+          eq(employeeSchedules.workDate, workDate),
+          eq(employeeSchedules.shiftCode, "REST_FULL"),
+        ),
+      );
+    return rows.map((row) => row.employeeId);
   },
 
   async listTokensByEmployees(

@@ -15,6 +15,8 @@ export interface PushMessage {
   title: string;
   body: string;
   data?: Record<string, unknown>;
+  /** true = 静默送达（不响铃不震动）：公告专用；省略/false 为有声（App 自带轻提示音） */
+  silent?: boolean;
 }
 
 export interface PushResult {
@@ -23,29 +25,36 @@ export interface PushResult {
 }
 
 /**
- * Android 通知渠道 id（与 App 端 `ANDROID_CHANNEL_ID` 是同一份契约，改动须两端同步）。
- * 渠道在 App 端创建：「业务通知」DEFAULT 重要性（有声音 + 标准震动、不 heads-up 打断）、默认提示音。
- * 单独建渠道（而不是用 default）是为了后续能独立调整提示行为而不影响其它通知。
+ * Android 通知渠道 id（与 App 端 `WORK_CHANNEL_ID` / `NOTICE_CHANNEL_ID` 是同一份契约，改动须两端同步）。
+ * App 端在取 token 之前先把两个渠道建好（Expo 文档：channelId 指向设备上不存在的渠道时通知不会被展示）：
+ * - work「排班与考勤」：DEFAULT 重要性（有声音 + 短震，不 heads-up 打断），提示音用 App 自带轻提示音；
+ * - notice「公告」：LOW 重要性 + 无声音 + 不震动，只进通知栏/通知中心（低打扰）。
  */
 export const ANDROID_NOTIFICATION_CHANNEL_ID = "work";
+export const ANDROID_NOTICE_CHANNEL_ID = "notice";
+
+/** App 自带轻提示音文件名（expo-notifications config plugin `sounds` 打进包；iOS 推送 sound 字段用文件名） */
+export const PUSH_SOUND_FILE = "gentle_chime.wav";
 
 /**
  * Expo Push 消息体（纯函数，便于单测）。
- * - sound: "default"：iOS 跟随系统提示音（手机静音/勿扰时由系统决定不响，App 不自作主张）；
- * - priority: "default"：不要求高优先级强唤醒，省电且不打断；
- * - channelId：Android 8+ 指向 App 创建的「业务通知」渠道，声音/震动由渠道统一决定；
+ * - 有声（排班 / 考勤）：iOS `sound: "gentle_chime.wav"`（App 自带柔和双音，不用系统默认铃音；
+ *   手机静音/专注模式时由系统决定不响）；Android 由 work 渠道决定声音与短震；
+ * - 静默（公告）：不带 `sound` 字段（iOS 不响），Android 走 notice 静默渠道；横幅/通知栏/通知中心照常可见；
+ * - priority: "default"：不要求高优先级强唤醒；
  * - 不带 badge：未读数由 App 内铃铛角标维护（群聊 + 通知同一套），不设桌面角标避免双口径。
  */
 export function buildExpoPushMessage(message: PushMessage) {
-  return {
+  const silent = message.silent === true;
+  const base = {
     to: message.to,
     title: message.title,
     body: message.body,
     data: message.data ?? {},
-    sound: "default",
     priority: "default",
-    channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
+    channelId: silent ? ANDROID_NOTICE_CHANNEL_ID : ANDROID_NOTIFICATION_CHANNEL_ID,
   };
+  return silent ? base : { ...base, sound: PUSH_SOUND_FILE };
 }
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";

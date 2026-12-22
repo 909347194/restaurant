@@ -25,13 +25,28 @@ let registeredToken: string | null = null;
 let handlerConfigured = false;
 let navigationBound = false;
 
-/** 与后端 `ANDROID_NOTIFICATION_CHANNEL_ID` 同一契约：Android「业务通知」渠道 id */
-export const ANDROID_CHANNEL_ID = "work";
+/**
+ * 与后端 `ANDROID_NOTIFICATION_CHANNEL_ID` / `ANDROID_NOTICE_CHANNEL_ID` 同一契约（改动须两端同步）：
+ * - work「排班与考勤」：有声（App 自带轻提示音 gentle_chime.wav）+ 短震，不 heads-up；
+ * - notice「公告」：静默（无声、不震动），只进通知栏 / 通知中心。
+ * 两个渠道必须在取 token 之前建好：Expo 文档明确 channelId 指向设备上不存在的渠道时通知不会被展示。
+ */
+export const WORK_CHANNEL_ID = "work";
+export const NOTICE_CHANNEL_ID = "notice";
 
-/** 最近一次收到系统通知（前台横幅/点击）的时刻：用于让 App 内轻触感不重复振 */
+/** App 自带轻提示音文件名（app.config.ts 的 expo-notifications 插件 sounds 打进包；与后端 PUSH_SOUND_FILE 一致） */
+export const APP_SOUND_FILE = "gentle_chime.wav";
+
+/** 公告类推送：静默送达（不响铃不震动）——与后端推送策略同一口径 */
+function isSilentNotification(notification: Notifications.Notification): boolean {
+  const data = notification.request.content.data as Record<string, unknown> | undefined;
+  return data?.type === "ANNOUNCEMENT_PUBLISHED";
+}
+
+/** 最近一次收到「有声系统通知」（前台横幅/点击）的时刻：用于让 App 内轻触感不重复振 */
 let lastSystemAlertAt = 0;
 
-/** 5 秒内刚有过系统通知提示（系统已响铃/震动/横幅），App 内不再叠加轻触感 */
+/** 5 秒内刚有过有声系统提示（系统已响铃/震动/横幅），App 内不再叠加轻触感 */
 export function hasRecentSystemAlert(windowMs = 5_000): boolean {
   return Date.now() - lastSystemAlertAt < windowMs;
 }
@@ -43,18 +58,20 @@ function resolveProjectId(): string | null {
 }
 
 /**
- * 前台收到推送：按系统通知样式展示横幅 + 默认提示音（与后台/锁屏一致，不静默丢提示）。
+ * 前台收到推送：展示横幅（与后台/锁屏一致，不静默丢提示），是否出声由通知类型决定：
+ * - 排班 / 考勤：出声（App 自带轻提示音）+ 横幅；
+ * - 公告：静默横幅（不响不震）。
  * 不设桌面角标：未读数由 App 内铃铛角标 + 通知中心统一维护，避免双口径；
- * 声音是否真的响由系统静音开关 / 勿扰模式决定，App 不绕过、不自定义音频。
+ * 声音是否真的响由系统静音开关 / 专注模式决定，App 不绕过。
  */
 export function configureNotificationHandler(): void {
   if (handlerConfigured || Platform.OS === "web") return;
   handlerConfigured = true;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
+    handleNotification: async (notification) => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: true,
+      shouldPlaySound: !isSilentNotification(notification),
       shouldSetBadge: false,
     }),
   });
@@ -76,14 +93,23 @@ export async function syncPushToken(userId: string): Promise<void> {
   }
   try {
     if (Platform.OS === "android") {
-      // 渠道 id 建过即不可再改配置，所以用独立 id「work」；重复调用幂等（同名同配置无副作用）。
-      // DEFAULT：通知栏显示 + 默认提示音 + 标准震动，但不 heads-up 弹窗打断（业务通知不是来电级事件）。
-      await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
-        name: "业务通知",
+      // 渠道 id 建过即不可再改配置（Android 限制），重复用相同配置创建是空操作。
+      // ① 排班与考勤：DEFAULT（有声、进通知栏、不 heads-up 打断）+ App 自带轻提示音 + 单次短震
+      await Notifications.setNotificationChannelAsync(WORK_CHANNEL_ID, {
+        name: "排班与考勤",
         importance: Notifications.AndroidImportance.DEFAULT,
-        sound: "default",
+        sound: APP_SOUND_FILE,
         vibrationPattern: [0, 180],
         enableVibrate: true,
+        enableLights: false,
+        showBadge: false,
+      });
+      // ② 公告：LOW（无声、不震动，只进通知栏/通知中心）——低打扰，用户可在系统设置里单独开关
+      await Notifications.setNotificationChannelAsync(NOTICE_CHANNEL_ID, {
+        name: "公告",
+        importance: Notifications.AndroidImportance.LOW,
+        sound: null,
+        enableVibrate: false,
         enableLights: false,
         showBadge: false,
       });
@@ -143,7 +169,7 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
 
   const handleResponse = (response: Notifications.NotificationResponse | null): void => {
     if (!response) return;
-    lastSystemAlertAt = Date.now();
+    if (!isSilentNotification(response.notification)) lastSystemAlertAt = Date.now();
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
     void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
     const data = response.notification.request.content.data as Record<string, unknown> | undefined;
@@ -153,11 +179,10 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
 
   Notifications.addNotificationResponseReceivedListener(handleResponse);
   Notifications.addNotificationReceivedListener((notification) => {
-    lastSystemAlertAt = Date.now();
+    // 只有有声通知才记为「系统已提示」；公告是静默横幅，App 内新公告仍可给一次轻触感
+    if (!isSilentNotification(notification)) lastSystemAlertAt = Date.now();
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
     void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
-    // 群聊消息不走远程推送（v1）：若未来 v2 接入，在这里按 data.route 刷新对应会话即可
-    void notification;
   });
   void Notifications.getLastNotificationResponseAsync()
     .then(handleResponse)
