@@ -13,7 +13,6 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { ChevronLeft, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next";
 import {
-  orderNetAmount,
   POS_ACCESS_PERMISSION,
   resolveTopCategoryId,
   topLevelCategories,
@@ -41,6 +40,7 @@ import ProductConfigDialog from "../components/ProductConfigDialog.vue";
 import SessionEditDialog from "../components/SessionEditDialog.vue";
 import MergeTableDialog from "../components/MergeTableDialog.vue";
 import ItemOpDialog from "../components/ItemOpDialog.vue";
+import FundAdjustDialog from "../components/FundAdjustDialog.vue";
 import { useOrderItemOps } from "../order-item-ops";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
@@ -110,11 +110,10 @@ const {
   confirmOp,
   refundOpen,
   refundTarget,
-  refundAmount,
-  refundReason,
   refundSubmitting,
   askRefund,
-  confirmRefund,
+  compMode,
+  confirmFund,
 } = useOrderItemOps(sessionId);
 
 /**
@@ -721,41 +720,13 @@ onUnmounted(() => clearInterval(nowTimer));
       :submitting="opSubmitting"
       @confirm="confirmOp"
     />
-    <ConfirmDialog
+    <FundAdjustDialog
       v-model:open="refundOpen"
-      title="整单退款"
-      :description="`订单 ${refundTarget?.orderNo ?? ''} 实收 ${formatMoney(refundTarget?.totalAmount ?? 0)}，当前最多可退 ${formatMoney(refundTarget ? orderNetAmount(refundTarget) : 0)}。退款将计入售后与报表净额，提交后不可撤销。`"
-      :confirm-text="`确认退款 ${formatMoney(refundAmount)}`"
-      danger
-      :loading="refundSubmitting"
-      @confirm="confirmRefund"
-    >
-      <div class="mt-4 space-y-3">
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">退款金额（元）</span>
-          <input
-            v-model.number="refundAmount"
-            type="number"
-            min="0.01"
-            step="0.01"
-            class="h-10 w-full rounded-md border px-3 text-base tabular-nums outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-          />
-        </label>
-        <label class="flex flex-col gap-1.5 text-sm">
-          <span class="font-medium">退款原因</span>
-          <input
-            v-model="refundReason"
-            type="text"
-            maxlength="200"
-            placeholder="如：菜品问题协商整单退 / 顾客投诉（2-200 字）"
-            class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
-            :disabled="refundSubmitting"
-            @keydown.enter.prevent="confirmRefund"
-          />
-        </label>
-      </div>
-    </ConfirmDialog>
+      :comp-mode="compMode"
+      :order="refundTarget"
+      :submitting="refundSubmitting"
+      @confirm="confirmFund"
+    />
     <ConfirmDialog
       v-model:open="cancelOpen"
       title="取消订单"

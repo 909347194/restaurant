@@ -51,6 +51,28 @@ jobs:
             echo "::endgroup::"
           done
 
+  build:
+    name: 构建产物（web-management + desktop-cashier）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # 已有只由编译产物才暴露的缺陷（Tailwind 类未生成、路由分包、Electron 主/预加载脚本）：
+      # typecheck 发现不了，这里只跑现有 build 命令，不改业务代码。
+      - name: 构建 web-management（vite build）
+        run: pnpm --filter "$(node -p "require('./apps/web-management/package.json').name")" build
+
+      - name: 构建 desktop-cashier（electron-vite build）
+        run: pnpm --filter "$(node -p "require('./apps/desktop-cashier/package.json').name")" build
+
   integration:
     name: API 集成测试 + 来源端巡检
     runs-on: ubuntu-24.04

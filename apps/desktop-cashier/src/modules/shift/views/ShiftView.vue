@@ -24,6 +24,7 @@ import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
 import { tableSessionApi } from "@/modules/session/api/session.api";
 import { shiftApi } from "../api/shift.api";
+import ErrorState from "@/shared/feedback/ErrorState.vue";
 
 const authStore = useAuthStore();
 const posStore = usePosStore();
@@ -315,6 +316,13 @@ const channelRows = computed(() => {
             </button>
           </div>
           <p v-if="listQuery.isPending.value" class="py-8 text-center text-sm text-muted-foreground">加载中…</p>
+          <ErrorState
+            v-else-if="listQuery.isError.value"
+            card
+            message="交班记录加载失败"
+            hint="请检查网络后重试"
+            @retry="listQuery.refetch()"
+          />
           <p v-else-if="history.length === 0" class="py-8 text-center text-sm text-muted-foreground">暂无交班记录</p>
           <div v-else class="overflow-x-auto">
             <table class="w-full text-sm">

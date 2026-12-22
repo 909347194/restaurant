@@ -295,9 +295,10 @@ function canUnlock(row: Settlement): boolean {
     <!-- 详情：当日汇总 + 审计链 -->
     <Dialog v-model:open="detailOpen">
       <DialogContent class="flex max-h-[85vh] w-[620px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[620px]">
-        <template v-if="detailData || detailError">
+        <!-- 不按 detailData 加 v-if：首次打开查询仍在 pending 时也要渲染标题与加载态，否则是空白弹窗 -->
+        <template>
           <DialogHeader class="border-b px-6 py-4">
-            <DialogTitle>{{ detailData?.bizDate ?? '' }} · 本店日结</DialogTitle>
+            <DialogTitle>{{ detailData?.bizDate ?? detailTarget?.bizDate ?? '' }} · 本店日结</DialogTitle>
             <DialogDescription>
               状态 {{ detailData ? SETTLEMENT_STATUS_LABELS[detailData.status] : '—' }} · 汇总取资金日报同口径
             </DialogDescription>
