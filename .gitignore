@@ -11,3 +11,4 @@ coverage/
 *.tsbuildinfo
 # 门店群图片本地上传目录（运行期生成，不提交）
 uploads/
+docs/测试账号与测试数据总览.md
