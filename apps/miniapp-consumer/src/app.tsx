@@ -34,11 +34,19 @@ function App({ children }: PropsWithChildren) {
       unauthorizedHandling = true;
       useGuestStore.getState().clear();
       queryClient.clear();
-      void Taro.reLaunch({ url: "/modules/scan/index?expired=1" }).finally(() => {
+      const reset = () => {
         setTimeout(() => {
           unauthorizedHandling = false;
         }, 1000);
-      });
+      };
+      // 首页探活发现已结束的旧凭证时，只清理并留在首页，不强制跳到“页面已过期”
+      const pages = Taro.getCurrentPages();
+      const currentRoute = pages[pages.length - 1]?.route;
+      if (currentRoute === "modules/home/index") {
+        reset();
+        return;
+      }
+      void Taro.reLaunch({ url: "/modules/scan/index?expired=1" }).finally(reset);
     });
     setMemberUnauthorizedHandler(() => {
       useMemberStore.getState().clear();

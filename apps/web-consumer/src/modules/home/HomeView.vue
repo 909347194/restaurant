@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { isCredentialExpired } from '@restaurant/consumer-core'
@@ -31,9 +31,25 @@ const filtered = computed(() => {
 })
 
 const expired = computed(() => route.query.expired === '1')
-const hasActiveSession = computed(() =>
+const hasStoredSession = computed(() =>
   Boolean(guest.sessionId && guest.token && !isCredentialExpired(guest.expiresAt)),
 )
+// 本地凭证未过期不代表桌会话还开着：清台/撤台后重新打开首页时，向服务端核验一次会话状态
+const sessionProbe = useQuery({
+  queryKey: computed(() => ['consumer-home-session-probe', guest.sessionId, guest.token]),
+  queryFn: () => consumerApi.getSession(guest.token as string),
+  enabled: hasStoredSession,
+  staleTime: 0,
+  retry: false,
+})
+const hasActiveSession = computed(() => {
+  if (!hasStoredSession.value) return false
+  const status = sessionProbe.data.value?.status
+  return status !== 'CLOSED' && status !== 'ABANDONED'
+})
+watch(sessionProbe.data, (probe) => {
+  if (probe && (probe.status === 'CLOSED' || probe.status === 'ABANDONED')) guest.clearCurrent()
+})
 
 function locate(): void {
   if (!('geolocation' in navigator)) {

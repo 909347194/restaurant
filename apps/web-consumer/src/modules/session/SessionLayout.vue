@@ -197,6 +197,10 @@ const loadErrorMessage = computed(() => {
 })
 
 const isMenu = computed(() => route.name === 'menu')
+const sessionEnded = computed(() => {
+  const status = session.value?.status
+  return status === 'CLOSED' || status === 'ABANDONED'
+})
 const statusNotice = computed(() => {
   const s = session.value
   if (!s) return null
@@ -219,6 +223,7 @@ watch([session, isMenu], () => {
 })
 
 function goHome(): void {
+  if (sessionEnded.value && !staffMode.value) guest.clearCurrent()
   applyTheme('CLASSIC')
   void router.push('/')
 }
@@ -354,6 +359,13 @@ function goInfo(): void {
             @click="guest.clearCurrent(); goHome()"
           >
             返回选桌
+          </button>
+          <button
+            v-else-if="sessionEnded"
+            class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px]"
+            @click="guest.clearCurrent(); goHome()"
+          >
+            重新扫码
           </button>
           <button
             v-else

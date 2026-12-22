@@ -34,11 +34,17 @@ setUnauthorizedHandler(() => {
   const guest = useGuestStore()
   guest.clearCurrent()
   queryClient.clear()
-  void router.replace({ path: '/scan', query: { expired: '1' } }).finally(() => {
+  const reset = () => {
     window.setTimeout(() => {
       unauthorizedHandling = false
     }, 1000)
-  })
+  }
+  // 首页探活发现已结束的旧凭证时，只清理并留在首页，不把用户甩到“页面已过期”页
+  if (router.currentRoute.value.path === '/') {
+    reset()
+    return
+  }
+  void router.replace({ path: '/scan', query: { expired: '1' } }).finally(reset)
 })
 
 app.mount('#app')

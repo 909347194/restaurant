@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Image, Text, View } from "@tarojs/components";
 import Taro, { useDidShow, usePullDownRefresh, stopPullDownRefresh } from "@tarojs/taro";
@@ -59,6 +59,24 @@ export default function HomePage() {
     staleTime: CONSUMER_MEMBER_QUERY_TIMING.ordersStaleMs,
     retry: false,
   });
+
+  // 本地凭据未过期不代表桌会话还开着：重新进入首页时核验会话是否已结束
+  const sessionProbe = useQuery({
+    queryKey: ["consumer-home-session-probe", currentSessionId, currentCredential?.sessionToken],
+    queryFn: () => consumerApi.getSession(currentCredential!.sessionToken),
+    enabled: hasCurrentSession,
+    staleTime: 0,
+    retry: false,
+  });
+  const sessionEnded =
+    sessionProbe.data?.status === "CLOSED" || sessionProbe.data?.status === "ABANDONED";
+  const showCurrentSession = hasCurrentSession && !sessionEnded;
+
+  useEffect(() => {
+    if (sessionEnded && currentSessionId) {
+      useGuestStore.getState().remove(currentSessionId);
+    }
+  }, [sessionEnded, currentSessionId]);
 
   const stores = storesQuery.data ?? [];
   const filtered = useMemo(() => {
@@ -156,7 +174,7 @@ export default function HomePage() {
       </View>
 
       {/* 当前桌会话入口 */}
-      {hasCurrentSession ? (
+      {showCurrentSession ? (
         <View className="px-4 pt-4">
           <View
             className="c-card c-press flex items-center justify-between gap-3 px-4 py-3.5"
