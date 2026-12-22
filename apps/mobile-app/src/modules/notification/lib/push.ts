@@ -17,6 +17,9 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { logger } from "@/src/core/config/env";
 import { queryClient } from "@/src/core/query/client";
 import { announcementKeys } from "@/src/modules/announcement/api";
+import { getActiveGuestChatSession } from "@/src/modules/guest-chat/lib/active-session";
+import { guestChatKeys } from "@/src/modules/guest-chat/api";
+import { newMessageTap } from "./feedback";
 import { notificationApi, notificationKeys } from "../api";
 import { resolveNotificationRoute } from "./notification-view";
 
@@ -34,14 +37,26 @@ let navigationBound = false;
  */
 export const WORK_CHANNEL_ID = "work";
 export const NOTICE_CHANNEL_ID = "notice";
+/** 顾客接待推送渠道：高重要性 + 独立提示音 + 强震动（与后端 ANDROID_GUEST_CHAT_CHANNEL_ID 一致） */
+export const GUEST_CHAT_CHANNEL_ID = "guest_chat";
 
 /** App 自带轻提示音文件名（app.config.ts 的 expo-notifications 插件 sounds 打进包；与后端 PUSH_SOUND_FILE 一致） */
 export const APP_SOUND_FILE = "gentle_chime.wav";
+/** 顾客接待提示音文件名（与后端 GUEST_CHAT_PUSH_SOUND_FILE 一致） */
+export const GUEST_CHAT_SOUND_FILE = "guest_chat_alert.wav";
 
 /** 公告类推送：静默送达（不响铃不震动）——与后端推送策略同一口径 */
 function isSilentNotification(notification: Notifications.Notification): boolean {
   const data = notification.request.content.data as Record<string, unknown> | undefined;
   return data?.type === "ANNOUNCEMENT_PUBLISHED";
+}
+
+/** 前台正停留在该顾客会话页：只更新消息流并自动标已读，不弹横幅/不响铃 */
+function isActiveGuestChatNotification(notification: Notifications.Notification): boolean {
+  const data = notification.request.content.data as Record<string, unknown> | undefined;
+  if (data?.type !== "GUEST_CHAT_WAITING") return false;
+  const sessionId = typeof data.sessionId === "string" ? data.sessionId : null;
+  return Boolean(sessionId && getActiveGuestChatSession() === sessionId);
 }
 
 /**
@@ -82,12 +97,15 @@ export function configureNotificationHandler(): void {
   if (handlerConfigured || Platform.OS === "web") return;
   handlerConfigured = true;
   Notifications.setNotificationHandler({
-    handleNotification: async (notification) => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: !isSilentNotification(notification),
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      const inCurrentThread = isActiveGuestChatNotification(notification);
+      return {
+        shouldShowBanner: !inCurrentThread,
+        shouldShowList: !inCurrentThread,
+        shouldPlaySound: !inCurrentThread && !isSilentNotification(notification),
+        shouldSetBadge: false,
+      };
+    },
   });
 }
 
@@ -125,6 +143,17 @@ export async function syncPushToken(userId: string): Promise<void> {
         sound: null,
         enableVibrate: false,
         enableLights: false,
+        showBadge: false,
+      });
+      // ③ 顾客接待：HIGH（heads-up 横幅）+ 独立提示音 + 强震动（与后端 guest_chat 渠道一致）
+      await Notifications.setNotificationChannelAsync(GUEST_CHAT_CHANNEL_ID, {
+        name: "顾客接待",
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: GUEST_CHAT_SOUND_FILE,
+        vibrationPattern: [0, 250, 120, 250],
+        enableVibrate: true,
+        enableLights: true,
+        lightColor: "#089151",
         showBadge: false,
       });
     }
@@ -187,6 +216,9 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
     void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
     const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+    if (data?.type === "GUEST_CHAT_WAITING") {
+      void queryClient.invalidateQueries({ queryKey: guestChatKeys.all });
+    }
     const route = resolveNotificationRoute(data);
     if (!route) return;
     // 已登录且业务栈可进入 → 直接跳；还在启动确认 / 登录页 → 暂存，进入业务区后补跳
@@ -198,7 +230,20 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
   };
 
   Notifications.addNotificationResponseReceivedListener(handleResponse);
+  let lastGuestHapticAt = 0;
   Notifications.addNotificationReceivedListener((notification) => {
+    const data = notification.request.content.data as Record<string, unknown> | undefined;
+    // 顾客接待：消息流/overview 立即重拉；不在当前会话页时叠加一次强震动（系统提示音之外再给触感）
+    if (data?.type === "GUEST_CHAT_WAITING") {
+      void queryClient.invalidateQueries({ queryKey: guestChatKeys.all });
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : null;
+      const inCurrent = Boolean(sessionId && getActiveGuestChatSession() === sessionId);
+      if (!inCurrent && Date.now() - lastGuestHapticAt >= 3_000) {
+        lastGuestHapticAt = Date.now();
+        newMessageTap();
+      }
+      return;
+    }
     // 只有有声通知才记为「系统已提示」；公告是静默横幅，App 内新公告仍可给一次轻触感
     if (!isSilentNotification(notification)) lastSystemAlertAt = Date.now();
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });

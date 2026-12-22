@@ -61,7 +61,14 @@ import { ChatMessageBubble } from "../components/message-bubble";
 import { NameAvatar } from "../components/name-avatar";
 import { isImageMessage, mergeChatFeed, upsertVoiceMessage, type ChatFeedItem } from "../lib/chat-media";
 import { needsTimeDivider, newClientMsgId } from "../lib/format";
-import { prepareChatImageForUpload, prepareChatImageOriginal } from "../lib/image-prepare";
+import { prepareChatImageFileForUpload } from "../lib/image-prepare";
+import {
+  enqueueOriginalUpload,
+  getOriginalUploadTask,
+  resumeOriginalUploadQueue,
+  retryOriginalUpload,
+  subscribeOriginalUpload,
+} from "../lib/original-upload-queue";
 import { useChatImageActions, type CapturedPhoto } from "../hooks/use-chat-image";
 import { useVoicePlayback } from "../hooks/use-voice-playback";
 import {
@@ -148,6 +155,7 @@ function normalizeMessage(message: StoreChatMessage): StoreChatMessage {
     imageWidth: message.imageWidth ?? null,
     imageHeight: message.imageHeight ?? null,
     originalUrl: message.originalUrl ?? null,
+  originalStatus: message.originalStatus ?? (message.originalUrl ? "READY" : "NONE"),
   };
 }
 
@@ -341,18 +349,42 @@ export function StoreChatScreen({
             ? {
                 ...prev,
                 messages: prev.messages.map((m) =>
-                  m.id === messageId ? { ...normalizeMessage(m), originalUrl } : m,
+                  m.id === messageId
+                    ? { ...normalizeMessage(m), originalUrl, originalStatus: "READY" as const }
+                    : m,
                 ),
               }
             : prev,
       );
       setOlder((prev) =>
-        prev.map((m) => (m.id === messageId ? { ...normalizeMessage(m), originalUrl } : m)),
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...normalizeMessage(m), originalUrl, originalStatus: "READY" as const }
+            : m,
+        ),
       );
-      setImageMenu((prev) => (prev && prev.id === messageId ? { ...prev, originalUrl } : prev));
+      setImageMenu((prev) =>
+        prev && prev.id === messageId
+          ? { ...prev, originalUrl, originalStatus: "READY" as const }
+          : prev,
+      );
     },
     [queryClient],
   );
+
+  // 原图补传队列：启动恢复 + 订阅状态变化（失败/就绪更新气泡，回前台继续补传）
+  const [, setOriginalUploadTick] = useState(0);
+  useEffect(() => {
+    const unsubscribe = subscribeOriginalUpload((event) => {
+      if (event.status === "ready" && event.originalUrl) {
+        const task = getOriginalUploadTask(event.messageId);
+        patchMessageOriginal(task?.storeId ?? storeId ?? "", event.messageId, event.originalUrl);
+      }
+      setOriginalUploadTick((tick) => tick + 1);
+    });
+    void resumeOriginalUploadQueue();
+    return unsubscribe;
+  }, [patchMessageOriginal, storeId]);
 
   // 实时通道：同店在线员工进连即在本店 Room，新消息通过 STORE_CHAT_MESSAGE 直达；
   // 语音对讲走 STORE_CHAT_VOICE 瞬时广播（不落库，只进内存消息流）。
@@ -468,22 +500,16 @@ export function StoreChatScreen({
    * 其他人长按保存时即可拿到原图。失败静默降级：发送端保留本机原图可存，接收端保存压缩图兜底。
    */
   const uploadImageOriginalInBackground = useCallback(
-    async (message: StoreChatMessage, photo: CapturedPhoto) => {
-      try {
-        const original = await prepareChatImageOriginal(photo.uri);
-        const updated = await chatApi.uploadImageOriginal(
-          message.id,
-          original.uri,
-          original.mimeType,
-        );
-        if (updated.originalUrl) {
-          patchMessageOriginal(message.storeId, message.id, updated.originalUrl);
-        }
-      } catch {
-        // 原图上传失败不影响已发送消息；长按保存回退到压缩图（发送端可用本机原图）
-      }
+    async (message: StoreChatMessage, input: { clientMsgId: string; photo: CapturedPhoto }) => {
+      // 原图先复制到文档目录并入持久队列：失败自动退避重试，App 重启可恢复
+      await enqueueOriginalUpload({
+        messageId: message.id,
+        storeId: message.storeId,
+        clientMsgId: input.clientMsgId,
+        sourceUri: input.photo.uri,
+      });
     },
-    [patchMessageOriginal],
+    [],
   );
 
   const sendImageMutation = useMutation({
@@ -492,29 +518,39 @@ export function StoreChatScreen({
       clientMsgId: string;
       photo: CapturedPhoto;
     }) => {
-      const prepared = await prepareChatImageForUpload(
+      const prepared = await prepareChatImageFileForUpload(
         input.photo.uri,
         input.photo.width,
         input.photo.height,
       );
-      return chatApi.sendImage({
+      return chatApi.sendImageBinary({
         storeId: input.storeId,
         clientMsgId: input.clientMsgId,
-        imageBase64: prepared.imageBase64,
+        uri: prepared.uri,
         width: prepared.width,
         height: prepared.height,
+        hasOriginal: true,
       });
     },
     onSuccess: (saved, input) => {
       // 发送端在服务端原图就绪前先用本机原图 URI 作为 originalUrl，长按保存可立即存原图
-      const merged = saved.originalUrl ? saved : { ...saved, originalUrl: input.photo.uri };
+      const merged = saved.originalUrl
+        ? saved
+        : {
+            ...saved,
+            originalUrl: input.photo.uri,
+            originalStatus: "PENDING" as const,
+          };
       queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
         const base = prev ?? { messages: [], hasMore: false };
         return { ...base, messages: upsertMessage(base.messages, merged) };
       });
       applyLastMessageToGroups(queryClient, saved);
       setSendError(null);
-      void uploadImageOriginalInBackground(saved, input.photo);
+      void uploadImageOriginalInBackground(saved, {
+        clientMsgId: input.clientMsgId,
+        photo: input.photo,
+      });
     },
     onError: (error, input) => {
       // 上传失败：撤下本地预览乐观气泡并在输入区上方说明原因（用户可重新拍照发送）
@@ -600,6 +636,7 @@ export function StoreChatScreen({
       imageWidth: photo.width || null,
       imageHeight: photo.height || null,
       originalUrl: photo.uri,
+      originalStatus: "PENDING",
       clientMsgId,
       createdAt: new Date().toISOString(),
     };
@@ -670,6 +707,21 @@ export function StoreChatScreen({
         onLongPressImage={
           item.feedKind === "text" && isImageMessage(item.message)
             ? () => setImageMenu(item.message)
+            : undefined
+        }
+        originalUploadState={(() => {
+          if (item.feedKind !== "text") return null;
+          const m = item.message;
+          if (m.senderId !== user?.id || !isImageMessage(m)) return null;
+          const task = getOriginalUploadTask(m.id);
+          if (task) return task.status === "failed" ? ("failed" as const) : ("uploading" as const);
+          if (m.originalStatus === "READY") return "ready" as const;
+          if (m.originalStatus === "PENDING") return "uploading" as const;
+          return null;
+        })()}
+        onRetryOriginalUpload={
+          item.feedKind === "text"
+            ? () => void retryOriginalUpload(item.message.id)
             : undefined
         }
       />

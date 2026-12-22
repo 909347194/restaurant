@@ -54,6 +54,7 @@ import {
   guestChatTableViewTitle,
   type GuestChatFeedMessage,
 } from "../lib/format";
+import { setActiveGuestChatSession } from "../lib/active-session";
 import { resolveGuestChatMediaSource } from "../lib/media";
 import { GUEST_CHAT_CONTENT_MAX, type GuestChatMessage } from "../types";
 
@@ -144,9 +145,11 @@ export function GuestChatScreen() {
   useFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
+      setActiveGuestChatSession(sessionId ?? null);
       if (scope.enabled && sessionId && !thread.closed) markRead(sessionId);
       return () => {
         focusedRef.current = false;
+        setActiveGuestChatSession(null);
         if (markReadTimer.current) {
           clearTimeout(markReadTimer.current);
           markReadTimer.current = null;

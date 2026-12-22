@@ -34,6 +34,10 @@ export interface ChatMessageBubbleProps {
   onPressVoice?: () => void;
   /** 长按图片（由页面弹出保存菜单） */
   onLongPressImage?: () => void;
+  /** 发送端原图补传状态（仅自己的图片消息展示）：uploading / failed / ready */
+  originalUploadState?: "uploading" | "failed" | "ready" | null;
+  /** 点击「原图上传失败·点击重试」 */
+  onRetryOriginalUpload?: () => void;
 }
 
 export function ChatMessageBubble({
@@ -44,6 +48,8 @@ export function ChatMessageBubble({
   playingVoice = false,
   onPressVoice,
   onLongPressImage,
+  originalUploadState = null,
+  onRetryOriginalUpload,
 }: ChatMessageBubbleProps) {
   // 只给总部职能部门挂角标；门店侧职称（店长/厨师长/经理/员工…）不显示
   const roleLabel = own ? null : hqRoleBadge(message.senderRoles);
@@ -173,6 +179,24 @@ export function ChatMessageBubble({
 
           {pending ? (
             <Text className="text-muted-foreground mt-1 px-1 text-[10px]">发送中…</Text>
+          ) : own && originalUploadState ? (
+            originalUploadState === "failed" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="原图上传失败，点击重试"
+                onPress={onRetryOriginalUpload}
+                hitSlop={8}
+                className="mt-1 px-1 active:opacity-70"
+              >
+                <Text className="text-destructive text-[10px] font-medium">
+                  原图上传失败 · 点击重试
+                </Text>
+              </Pressable>
+            ) : (
+              <Text className="text-muted-foreground mt-1 px-1 text-[10px]">
+                {originalUploadState === "uploading" ? "原图上传中…" : "原图已就绪"}
+              </Text>
+            )
           ) : null}
         </View>
       </View>
