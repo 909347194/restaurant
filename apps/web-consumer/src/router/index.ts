@@ -62,6 +62,12 @@ const router = createRouter({
           meta: { title: "本桌订单" },
         },
         {
+          path: "chat",
+          name: "chat",
+          component: () => import("@/modules/chat/ChatView.vue"),
+          meta: { title: "联系门店" },
+        },
+        {
           path: "info",
           name: "info",
           component: () => import("@/modules/info/InfoView.vue"),

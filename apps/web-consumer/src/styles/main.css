@@ -862,3 +862,24 @@ img {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ===================== 顾客桌台聊天（联系门店） ===================== */
+/* 聊天页锁定一屏高度：头/输入栏固定，只有消息列表滚动；宽屏下内容列 720px 居中 */
+.chat-page {
+  height: 100dvh;
+  background: var(--c-bg);
+}
+.chat-scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.chat-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.chat-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c-muted) 30%, transparent);
+}
+.chat-composer textarea {
+  font: inherit;
+}
