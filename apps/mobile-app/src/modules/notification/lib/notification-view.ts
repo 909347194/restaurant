@@ -18,13 +18,30 @@ export const NOTIFICATION_ICON_KEY: Record<NotificationType, NotificationIconKey
   GUEST_CHAT_WAITING: "chat",
 };
 
-/** App 内可跳转的白名单路由（与 app/(app) 下真实存在的页面一一对应） */
+/** App 内可跳转的静态白名单路由（与 app/(app) 下真实存在的页面一一对应） */
 export const NOTIFICATION_ROUTE_WHITELIST = ["/schedule", "/attendance", "/announcements"] as const;
+
+/** 顾客接待单桌对话页：/guest-chat/<sessionId>（sessionId 仅允许安全字符，杜绝路径注入） */
+const GUEST_CHAT_ROUTE_RE = /^\/guest-chat\/([A-Za-z0-9-]{8,64})$/;
 
 export function resolveNotificationRoute(data: Record<string, unknown> | undefined): string | null {
   const route = typeof data?.route === "string" ? data.route : null;
   if (!route) return null;
-  return (NOTIFICATION_ROUTE_WHITELIST as readonly string[]).includes(route) ? route : null;
+  if ((NOTIFICATION_ROUTE_WHITELIST as readonly string[]).includes(route)) return route;
+  if (GUEST_CHAT_ROUTE_RE.test(route)) return route;
+  return null;
+}
+
+/** 从 GUEST_CHAT_WAITING 推送 data 中解析目标会话 ID（用于当前会话去重与跳转） */
+export function resolveGuestChatSessionIdFromPush(
+  data: Record<string, unknown> | undefined,
+): string | null {
+  if (!data || data.type !== "GUEST_CHAT_WAITING") return null;
+  const sessionId = typeof data.sessionId === "string" ? data.sessionId : null;
+  if (sessionId && /^[A-Za-z0-9-]{8,64}$/.test(sessionId)) return sessionId;
+  const route = typeof data.route === "string" ? data.route : "";
+  const match = GUEST_CHAT_ROUTE_RE.exec(route);
+  return match ? (match[1] ?? null) : null;
 }
 
 /** 未读角标文本：0 → 不显示；>99 → 99+ */

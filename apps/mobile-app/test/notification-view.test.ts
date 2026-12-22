@@ -6,6 +6,7 @@ import {
   applyMarkRead,
   formatNotificationTime,
   groupNotificationsByDay,
+  resolveGuestChatSessionIdFromPush,
   resolveNotificationRoute,
   unreadBadgeText,
 } from "../src/modules/notification/lib/notification-view";
@@ -65,6 +66,24 @@ describe("通知展示纯函数", () => {
     expect(resolveNotificationRoute({ route: "/my-profile" })).toBeNull();
     expect(resolveNotificationRoute({})).toBeNull();
     expect(resolveNotificationRoute(undefined)).toBeNull();
+    // 顾客接待深链：仅放行 /guest-chat/<安全 sessionId>
+    expect(
+      resolveNotificationRoute({ route: "/guest-chat/11111111-2222-3333-4444-555555555555" }),
+    ).toBe("/guest-chat/11111111-2222-3333-4444-555555555555");
+    expect(resolveNotificationRoute({ route: "/guest-chat/../../admin" })).toBeNull();
+    expect(resolveNotificationRoute({ route: "/guest-chat/short" })).toBeNull();
+    expect(resolveNotificationRoute({ route: "/guest-chat/abc?x=1" })).toBeNull();
+  });
+
+  it("GUEST_CHAT_WAITING 推送解析会话 ID（当前会话去重 / 深链）", () => {
+    expect(
+      resolveGuestChatSessionIdFromPush({
+        type: "GUEST_CHAT_WAITING",
+        sessionId: "11111111-2222-3333-4444-555555555555",
+      }),
+    ).toBe("11111111-2222-3333-4444-555555555555");
+    expect(resolveGuestChatSessionIdFromPush({ type: "SCHEDULE_CHANGED", sessionId: "x" })).toBeNull();
+    expect(resolveGuestChatSessionIdFromPush({ type: "GUEST_CHAT_WAITING" })).toBeNull();
   });
 
   it("未读角标：0 不显示，>99 显示 99+", () => {

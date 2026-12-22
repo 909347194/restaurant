@@ -233,7 +233,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         icon: "./assets/images/notification-icon.png",
         color: "#089151",
         // App 自带轻提示音（柔和双音，不用系统默认铃音；需重新构建二进制才生效）
-        sounds: ["./assets/sounds/gentle_chime.wav"],
+        sounds: ["./assets/sounds/gentle_chime.wav", "./assets/sounds/guest_chat_alert.wav"],
       },
     ],
   ],
