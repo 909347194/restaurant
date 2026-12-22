@@ -239,7 +239,7 @@ onMounted(() => {
           <AppIcon name="arrow-left" :size="17" />
         </button>
         <div class="min-w-0 flex-1">
-          <p class="eyebrow">Service Chat</p>
+          <p class="eyebrow whitespace-nowrap">Service Chat</p>
           <h1 class="type-serif mt-0.5 truncate text-[16px] leading-none">{{ title }}</h1>
         </div>
         <!-- 聊天中同样能一键呼叫服务员到桌（与服务面板共用 30 秒冷却） -->

@@ -118,9 +118,10 @@ defineExpose({ setText, focus })
           >
             <template v-if="counterVisible">{{ text.length }}/{{ maxLength }}</template>
           </span>
+          <!-- 不能用 btn-primary：它带 width:100% / min-height:50px，会撑满整行 -->
           <button
             type="button"
-            class="press btn-primary h-8 rounded-full px-4 text-[13px] disabled:opacity-40"
+            class="press chat-send-btn"
             :disabled="!canSend"
             @click="submit"
           >

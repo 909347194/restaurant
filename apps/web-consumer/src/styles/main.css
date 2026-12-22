@@ -883,3 +883,24 @@ img {
 .chat-composer textarea {
   font: inherit;
 }
+.chat-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--c-primary);
+  color: var(--c-on-primary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.chat-send-btn:disabled {
+  opacity: 0.4;
+}
+.chat-send-btn:active {
+  transform: scale(0.97);
+}
