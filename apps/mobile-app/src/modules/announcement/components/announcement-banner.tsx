@@ -20,7 +20,8 @@ import { pickNewAnnouncementIds, remainingHint } from "../lib/view";
  * - 若 5 秒内刚有系统远端推送提示（横幅 + 声音/震动），不再叠加 App 内轻触感。
  */
 const seenAnnouncementIds = new Set<string>();
-let announcementSeenInitialized = false;
+/** 已见集合归属的账号：换账号登录时重置基准，避免上一班的「已见」压掉新账号的首次轻触感，或把旧公告当新的振一次 */
+let seenOwnerId: string | null = null;
 
 export interface AnnouncementBannerProps {
   /** 点击悬浮条：把当前全部生效公告交给页面打开详情浮层 */
@@ -49,11 +50,12 @@ export function AnnouncementBanner({ onOpen, className }: AnnouncementBannerProp
   const items = query.data?.items ?? [];
 
   useEffect(() => {
-    if (!query.data) return;
+    if (!query.data || !user) return;
     const list = query.data.items;
-    if (!announcementSeenInitialized) {
+    if (seenOwnerId !== user.id) {
+      seenAnnouncementIds.clear();
       for (const item of list) seenAnnouncementIds.add(item.id);
-      announcementSeenInitialized = true;
+      seenOwnerId = user.id;
       return;
     }
     const fresh = pickNewAnnouncementIds(seenAnnouncementIds, list);
@@ -61,7 +63,7 @@ export function AnnouncementBanner({ onOpen, className }: AnnouncementBannerProp
     for (const id of fresh) seenAnnouncementIds.add(id);
     // 新公告生效：一次轻触感（不发声；公告本身有顶部悬浮条 + 未读红点 + 铃铛角标三重可见提示）
     if (!hasRecentSystemAlert()) lightTap();
-  }, [query.data]);
+  }, [query.data, user]);
 
   const first = items[0];
   if (!first) return null;

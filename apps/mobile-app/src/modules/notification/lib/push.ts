@@ -13,6 +13,7 @@ import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
+import { useSessionStore } from "@/src/core/auth/session.store";
 import { logger } from "@/src/core/config/env";
 import { queryClient } from "@/src/core/query/client";
 import { announcementKeys } from "@/src/modules/announcement/api";
@@ -41,6 +42,19 @@ export const APP_SOUND_FILE = "gentle_chime.wav";
 function isSilentNotification(notification: Notifications.Notification): boolean {
   const data = notification.request.content.data as Record<string, unknown> | undefined;
   return data?.type === "ANNOUNCEMENT_PUBLISHED";
+}
+
+/**
+ * 冷启动深链暂存：点击通知拉起 App 时，启动流程还在确认登录态（booting / 服务不可用 / 未登录），
+ * 此时直接 push 会被路由守卫吞掉。这里先存下路由，等业务栈真正可进入后再由业务区布局取走。
+ */
+let pendingRoute: string | null = null;
+
+/** 取出并清空冷启动暂存的通知路由（业务区布局在「已登录且无需强制改密」时调用一次） */
+export function consumePendingNotificationRoute(): string | null {
+  const route = pendingRoute;
+  pendingRoute = null;
+  return route;
 }
 
 /** 最近一次收到「有声系统通知」（前台横幅/点击）的时刻：用于让 App 内轻触感不重复振 */
@@ -174,7 +188,13 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
     void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
     const data = response.notification.request.content.data as Record<string, unknown> | undefined;
     const route = resolveNotificationRoute(data);
-    if (route) navigate(route);
+    if (!route) return;
+    // 已登录且业务栈可进入 → 直接跳；还在启动确认 / 登录页 → 暂存，进入业务区后补跳
+    if (useSessionStore.getState().status === "authenticated") {
+      navigate(route);
+    } else {
+      pendingRoute = route;
+    }
   };
 
   Notifications.addNotificationResponseReceivedListener(handleResponse);
@@ -184,7 +204,12 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
     void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
   });
+  // 冷启动若由点通知拉起：补跳一次并立即清理最后响应，避免之后每次冷启动重复跳到旧页面
   void Notifications.getLastNotificationResponseAsync()
-    .then(handleResponse)
+    .then((response) => {
+      if (!response) return;
+      handleResponse(response);
+      return Notifications.clearLastNotificationResponseAsync();
+    })
     .catch(() => undefined);
 }

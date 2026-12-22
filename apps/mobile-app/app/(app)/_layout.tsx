@@ -1,9 +1,11 @@
-import { Redirect, Stack } from "expo-router";
+import { useEffect } from "react";
+import { Redirect, Stack, router } from "expo-router";
 
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { bootstrapSession } from "@/src/core/auth/session.actions";
 import { mustChangePassword } from "@/src/core/permissions/access";
 import { BootView, UnavailableView } from "@/src/core/ui/session-gate-views";
+import { consumePendingNotificationRoute } from "@/src/modules/notification/lib/push";
 
 /**
  * 已登录区的唯一守卫。
@@ -16,6 +18,14 @@ export default function AppLayout() {
   const status = useSessionStore((state) => state.status);
   const user = useSessionStore((state) => state.user);
   const error = useSessionStore((state) => state.error);
+  const canEnter = status === "authenticated" && !mustChangePassword(user);
+
+  // 冷启动被点通知拉起时，路由在启动确认期间被暂存；业务栈可进入后再补跳一次
+  useEffect(() => {
+    if (!canEnter) return;
+    const route = consumePendingNotificationRoute();
+    if (route) router.push(route as never);
+  }, [canEnter]);
 
   if (status === "booting") return <BootView />;
   if (status === "unavailable") {

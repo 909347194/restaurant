@@ -115,7 +115,8 @@ export function NotificationScreen() {
   const sections = groupNotificationsByDay(items, nowMs);
 
   const onOpen = (item: NotificationItem) => {
-    if (item.readAt === null && !markRead.isPending) markRead.mutate(item.id);
+    // 不等上一条完成：乐观更新已把该条标为已读，连点不同条目都会各自发请求并各自回滚
+    if (item.readAt === null) markRead.mutate(item.id);
     const route = resolveNotificationRoute(item.data);
     if (route) router.push(route as never);
   };
