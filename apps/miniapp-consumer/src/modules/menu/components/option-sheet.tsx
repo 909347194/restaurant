@@ -110,6 +110,11 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                   {item.description}
                 </Text>
               ) : null}
+              {item.portionNote ? (
+                <Text className="mt-1 block text-[22rpx] leading-[1.6] text-[var(--c-accent)]">
+                  出品口径：{item.portionNote}
+                </Text>
+              ) : null}
               <View className="mt-2.5 flex items-baseline gap-1">
                 <Text className="c-serif text-[34rpx] font-semibold text-[var(--c-primary)]">
                   {formatMoney(unitPrice)}

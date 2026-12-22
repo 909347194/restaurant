@@ -14,6 +14,7 @@ interface MenuItemCardProps {
 
 function describeItem(item: ConsumerMenuItem): string {
   const parts: string[] = [];
+  if (item.portionNote) parts.push(item.portionNote);
   if (item.skus.length > 1) parts.push(`${item.skus.length} 种规格`);
   if (item.optionGroups.length > 0) parts.push("可选口味");
   return parts.join(" · ");

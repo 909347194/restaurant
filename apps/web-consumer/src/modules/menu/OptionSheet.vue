@@ -111,6 +111,9 @@ function submit(): void {
           <p v-if="item.description" class="mt-1.5 text-[12px] leading-[1.7] text-[var(--c-muted)]">
             {{ item.description }}
           </p>
+          <p v-if="item.portionNote" class="mt-1 text-[11px] leading-[1.6] text-[var(--c-accent)]">
+            出品口径：{{ item.portionNote }}
+          </p>
           <p class="type-serif mt-2.5 text-[17px] font-semibold text-[var(--c-primary)]">
             {{ formatMoney(unitPrice) }}
             <span class="font-sans text-[11px] font-normal text-[var(--c-muted)]">/ {{ item.unit }}</span>
