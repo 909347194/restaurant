@@ -3,14 +3,13 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGuestChatStore } from '@/stores/guest-chat'
 import { useGuestStore } from '@/stores/guest'
-import { toast } from '@/shared/ui/toast'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 
 /**
  * 顾客端「服务」入口：点一下直接进入本桌会话（向服务员求助 / 咨询 / 催菜 / 加餐具等）。
  * - 不再单设「叫服务员到桌」按钮：求助与留言统一在聊天里表达，服务员回复也留在聊天记录；
  * - 未读角标 / 最新回复摘要来自 guest-chat 控制器快照；
- * - 本店未开启在线沟通时只提示，不提供其它通道。
+ * - 本店未开启在线沟通时跳到「门店信息」页（打电话联系门店在那边）。
  */
 const props = withDefaults(
   defineProps<{
@@ -18,7 +17,7 @@ const props = withDefaults(
     storeName?: string
     tableName?: string
     partySize?: number
-    /** 父级判定是否可呼（会话 OPEN/SETTLED 且非代客点单） */
+    /** 父级判定是否可显示（会话 OPEN/SETTLED 且非代客点单） */
     visible?: boolean
     /** 菜单页头用带文字胶囊（图标 + 服务），子页头用紧凑纯图标 */
     pill?: boolean
@@ -36,12 +35,9 @@ const badge = computed(() => (show.value ? chatStore.badgeCount(props.sessionId)
 const badgeLabel = computed(() => (badge.value > 99 ? '99+' : String(badge.value)))
 const chatEnabled = computed(() => snapshot.value.enabled === true && !snapshot.value.closed)
 
+/** 在线咨询未开启时去门店信息页（那里可拨打门店电话），不提供其它通道 */
 function onOpen(): void {
-  if (!chatEnabled.value) {
-    toast('本店暂未开启在线咨询，请直接联系身边的服务员')
-    return
-  }
-  void router.push(`/s/${props.sessionId}/chat`)
+  void router.push(chatEnabled.value ? `/s/${props.sessionId}/chat` : `/s/${props.sessionId}/info`)
 }
 </script>
 

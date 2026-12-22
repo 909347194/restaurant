@@ -734,6 +734,32 @@ image {
   border-bottom: 0.22em solid currentColor;
   transform: rotate(42deg);
 }
+.glyph-phone::before {
+  top: 0.14em;
+  left: 0.3em;
+  width: 0.4em;
+  height: 0.72em;
+  border: 0.14em solid currentColor;
+  border-radius: 0.18em;
+  transform: rotate(-35deg);
+}
+.glyph-arrow-left::before {
+  top: 50%;
+  left: 0.1em;
+  width: 0.74em;
+  height: 0.12em;
+  background-color: currentColor;
+  transform: translateY(-50%);
+}
+.glyph-arrow-left::after {
+  top: 50%;
+  left: 0.14em;
+  width: 0.36em;
+  height: 0.36em;
+  border-left: 0.12em solid currentColor;
+  border-bottom: 0.12em solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+}
 .glyph-bell::before {
   top: 0.12em;
   left: 0.16em;

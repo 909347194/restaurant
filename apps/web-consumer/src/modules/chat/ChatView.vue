@@ -45,7 +45,7 @@ const storeName = computed(
 const tableName = computed(() => session.value?.tableName || chatState.value?.tableName || '')
 const title = computed(() => {
   const parts = [storeName.value, tableName.value ? `${tableName.value} 桌` : ''].filter(Boolean)
-  return parts.length > 0 ? parts.join(' · ') : '联系门店'
+  return parts.length > 0 ? parts.join(' · ') : '联系服务员'
 })
 const subtitle = computed(() => {
   const parts = [
@@ -164,7 +164,7 @@ function reportOutcome(outcome: GuestChatSendOutcome, what: string): void {
       toast('消息内容不符合要求，请修改后再试', 'error')
       return
     case 'DISABLED':
-      toast('本店暂未开启在线咨询，请直接联系身边的服务员', 'error')
+      toast('本店暂未开启在线咨询，可到门店信息拨打门店电话', 'error')
       return
     case 'NO_TOKEN':
       toast('页面已过期，请重新扫码', 'error')
@@ -263,7 +263,13 @@ onMounted(() => {
         </div>
         <div v-else-if="snapshot.enabled === false" class="notice notice-warn">
           <AppIcon name="info" :size="15" class="mt-0.5 shrink-0" />
-          <span>本店暂未开启在线咨询，如需帮助请直接联系身边的服务员。</span>
+          <span class="flex-1">本店暂未开启在线咨询，可到门店信息拨打门店电话，或直接找身边的服务员。</span>
+          <button
+            class="press btn-outline-primary h-7 shrink-0 px-2.5 text-[12px]"
+            @click="router.push(`/s/${sessionId}/info`)"
+          >
+            门店信息
+          </button>
         </div>
 
         <!-- 首次加载骨架 -->

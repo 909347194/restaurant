@@ -84,7 +84,7 @@ export default function ChatPage() {
   );
 
   useEffect(() => {
-    const title = tableName ? `${tableName}桌 · 联系门店` : "联系门店";
+    const title = tableName ? `${tableName}桌 · 联系服务员` : "联系服务员";
     void Taro.setNavigationBarTitle({ title });
   }, [tableName]);
 
@@ -215,7 +215,7 @@ export default function ChatPage() {
         toast("消息内容不符合要求，请修改后再试");
         return;
       case "DISABLED":
-        toast("本店暂未开启在线咨询，请直接联系服务员");
+        toast("本店暂未开启在线咨询，可到门店信息拨打门店电话");
         return;
       case "NO_TOKEN":
         toast("页面已过期，请重新扫码");
@@ -262,7 +262,7 @@ export default function ChatPage() {
   if (!hydrated) {
     return (
       <PageRoot theme="CLASSIC">
-        <LoadingView text="正在进入联系门店…" />
+        <LoadingView text="正在进入联系服务员…" />
       </PageRoot>
     );
   }
@@ -291,7 +291,7 @@ export default function ChatPage() {
       <View className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--c-border)] bg-[var(--c-bg)] px-4 py-2.5">
         <View className="min-w-0 flex-1">
           <Text className="c-serif block truncate text-[30rpx] leading-tight text-[var(--c-text)]">
-            {storeName || "联系门店"}
+            {storeName || "联系服务员"}
           </Text>
           <Text className="mt-0.5 block truncate text-[22rpx] leading-none text-[var(--c-muted)]">
             {[tableName ? `${tableName} 桌` : "", partySize ? `${partySize} 人` : ""]
@@ -319,9 +319,25 @@ export default function ChatPage() {
             </View>
           ) : snapshot.enabled === false ? (
             <View className="c-notice c-notice-warn">
-              <Text className="text-[25rpx] leading-relaxed">
-                本店暂未开启在线咨询，如需帮助请直接联系身边的服务员。
-              </Text>
+              <View className="min-w-0 flex-1">
+                <Text className="block text-[25rpx] leading-relaxed">
+                  本店暂未开启在线咨询，可到门店信息拨打门店电话，或直接找身边的服务员。
+                </Text>
+                {session?.storeId ? (
+                  <View
+                    className="c-press c-btn-outline mt-2 h-8 min-h-0 w-[180rpx] rounded-full px-3 py-0"
+                    onClick={() =>
+                      void Taro.navigateTo({
+                        url: `/modules/store/index?storeId=${session.storeId}&inSession=1`,
+                      })
+                    }
+                  >
+                    <Text className="whitespace-nowrap text-[23rpx] font-semibold text-[var(--c-primary)]">
+                      门店信息
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
           ) : null}
 

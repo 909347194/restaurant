@@ -115,16 +115,33 @@ function rescan(): void {
               <p class="mt-1 text-[14px] font-medium tracking-[0.02em]">{{ session.store.businessHours || '以门店实际为准' }}</p>
             </div>
           </div>
-          <a v-if="session.store.phone" :href="`tel:${session.store.phone}`" class="flex items-center gap-3 py-4">
+          <a
+            v-if="session.store.phone"
+            :href="`tel:${session.store.phone}`"
+            class="press flex items-center gap-3 py-4"
+            aria-label="打电话联系门店"
+          >
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
               <AppIcon name="phone" :size="15" />
             </span>
-            <div class="flex-1">
-              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">联系电话（点击拨打）</p>
-              <p class="type-serif mt-1 text-[15px] font-semibold text-[var(--c-primary)]">{{ session.store.phone }}</p>
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">打电话联系门店</p>
+              <p class="type-serif mt-1 text-[15px] font-semibold tracking-[0.02em] text-[var(--c-primary)]">{{ session.store.phone }}</p>
             </div>
-            <AppIcon name="chevron-right" :size="16" class="text-[var(--c-muted)]" />
+            <span class="btn-outline-primary inline-flex h-7 shrink-0 items-center gap-1 px-2.5 text-[12px]">
+              <AppIcon name="phone" :size="12" />
+              拨打
+            </span>
           </a>
+          <div v-else class="flex items-center gap-3 py-4">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-muted)]">
+              <AppIcon name="phone" :size="15" />
+            </span>
+            <div class="flex-1">
+              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">打电话联系门店</p>
+              <p class="mt-1 text-[13px] text-[var(--c-muted)]">门店暂未配置电话</p>
+            </div>
+          </div>
         </div>
 
         <div v-if="session.settings.announcement" class="card p-4">
@@ -174,9 +191,9 @@ function rescan(): void {
         </div>
         <p
           v-if="!staffMode"
-          class="pt-2 text-center text-[11px] tracking-[0.06em] text-[var(--c-muted)]"
+          class="pt-2 text-center text-[11px] leading-relaxed tracking-[0.04em] text-[var(--c-muted)]"
         >
-          如需帮助，请直接呼叫店内服务员
+          加餐具、催菜等需求请点右上角「服务」联系服务员；直接通话请拨打上方门店电话
         </p>
       </section>
       </div>

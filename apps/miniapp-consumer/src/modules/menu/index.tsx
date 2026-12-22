@@ -441,7 +441,14 @@ export default function MenuPage() {
       {/* 门店 / 桌台条 */}
       <View className="px-4 pt-4">
         <View className="flex items-center justify-between gap-3">
-          <View className="min-w-0 flex-1">
+          <View
+            className="c-press min-w-0 flex-1"
+            onClick={() =>
+              void Taro.navigateTo({
+                url: `/modules/store/index?storeId=${session.storeId}&inSession=1`,
+              })
+            }
+          >
             <Text className="c-serif block truncate text-[38rpx]">{session.store.name}</Text>
           </View>
           <View className="flex shrink-0 items-center gap-2">
@@ -462,6 +469,7 @@ export default function MenuPage() {
               <ServiceButton
                 sessionId={sessionId}
                 token={token}
+                storeId={session.storeId}
               />
             ) : null}
             <View className="c-icon-btn c-press c-hit h-8 w-8" onClick={refreshAll}>

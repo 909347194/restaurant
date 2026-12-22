@@ -134,11 +134,14 @@ onBeforeUnmount(() => {
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
               <AppIcon name="phone" :size="15" />
             </span>
-            <div class="flex-1">
-              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">联系电话</p>
-              <p class="type-serif mt-1 text-[15px] font-semibold text-[var(--c-primary)]">{{ store.phone }}</p>
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">打电话联系门店</p>
+              <p class="type-serif mt-1 text-[15px] font-semibold tracking-[0.02em] text-[var(--c-primary)]">{{ store.phone }}</p>
             </div>
-            <AppIcon name="chevron-right" :size="16" class="text-[var(--c-muted)]" />
+            <span class="btn-outline-primary inline-flex h-7 shrink-0 items-center gap-1 px-2.5 text-[12px]">
+              <AppIcon name="phone" :size="12" />
+              拨打
+            </span>
           </a>
         </div>
 

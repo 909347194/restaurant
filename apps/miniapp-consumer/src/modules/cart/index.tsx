@@ -327,6 +327,7 @@ export default function CartPage() {
             <ServiceButton
               sessionId={sessionId}
               token={token}
+              storeId={session.storeId}
             />
           ) : null}
         </View>

@@ -15,6 +15,8 @@ import { ErrorView, LoadingView } from "@/shared/ui/states";
 export default function StorePreviewPage() {
   const { params } = useRouter();
   const storeId = params.storeId ?? "";
+  /** 从桌台会话内进入（菜单页点门店名 / 在线咨询未开启跳转）：底部操作改为返回，不展示扫码点单 */
+  const inSession = params.inSession === "1";
 
   const storeQuery = useQuery({
     queryKey: ["consumer-store", storeId],
@@ -37,6 +39,10 @@ export default function StorePreviewPage() {
 
   function handleScan(): void {
     void Taro.navigateTo({ url: "/modules/scan/index" });
+  }
+
+  function callStore(phone: string): void {
+    void Taro.makePhoneCall({ phoneNumber: phone });
   }
 
   if (!storeId) {
@@ -157,10 +163,11 @@ export default function StorePreviewPage() {
               </View>
               {store.phone ? (
                 <View
-                  className="c-press c-btn-outline mt-4 h-10"
-                  onClick={() => void Taro.makePhoneCall({ phoneNumber: store.phone as string })}
+                  className="c-press c-btn-outline mt-4 flex h-10 items-center gap-1.5"
+                  onClick={() => callStore(store.phone as string)}
                 >
-                  <Text>致电门店</Text>
+                  <GlyphIcon name="phone" className="text-[28rpx]" />
+                  <Text>打电话联系门店</Text>
                 </View>
               ) : null}
             </View>
@@ -180,13 +187,20 @@ export default function StorePreviewPage() {
 
           <View className="mt-5 px-6">
             <Text className="block text-center text-[23rpx] leading-[1.8] tracking-[0.02em] text-[var(--c-muted)]">
-              到店入座后，扫描桌台上的二维码即可点单。本页仅展示门店信息，不支持远程点单或下单。
+              {inSession
+                ? "加餐具、催菜等需求请返回菜单后点「服务」联系服务员；直接通话请拨打上方门店电话。"
+                : "到店入座后，扫描桌台上的二维码即可点单。本页仅展示门店信息，不支持远程点单或下单。"}
             </Text>
           </View>
 
-          {/* 底部操作条：没有桌台上下文时不能直接进入点单，只能扫码 */}
+          {/* 底部操作条：会话内只提供返回；没有桌台上下文时不能直接进入点单，只能扫码 */}
           <View className="c-bottom-bar c-safe-bottom fixed inset-x-0 bottom-0 z-30 px-4 pt-3">
-            {store.orderingEnabled ? (
+            {inSession ? (
+              <View className="c-press c-btn-primary" onClick={() => void Taro.navigateBack()}>
+                <GlyphIcon name="arrow-left" className="text-[32rpx]" />
+                <Text>返回菜单</Text>
+              </View>
+            ) : store.orderingEnabled ? (
               <View className="c-press c-btn-primary" onClick={handleScan}>
                 <GlyphIcon name="scan" className="text-[32rpx]" />
                 <Text>扫码点单 · 扫描桌台二维码</Text>
@@ -202,11 +216,11 @@ export default function StorePreviewPage() {
             <View
               className="c-press mt-2 flex justify-center py-2"
               onClick={() => {
-                if (store.phone) void Taro.makePhoneCall({ phoneNumber: store.phone });
+                if (store.phone) callStore(store.phone);
                 else toast("该门店暂未提供联系电话");
               }}
             >
-              <Text className="text-[23rpx] text-[var(--c-muted)]">联系门店 · 到店咨询</Text>
+              <Text className="text-[23rpx] text-[var(--c-muted)]">打电话联系门店</Text>
             </View>
           </View>
         </>

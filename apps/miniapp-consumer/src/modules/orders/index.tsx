@@ -180,6 +180,7 @@ export default function OrdersPage() {
                   <ServiceButton
                     sessionId={sessionId}
                     token={token}
+                    storeId={session.storeId}
                   />
                 ) : null}
                 <View className="rounded-full border border-[rgba(251,246,236,0.35)] px-2.5 py-0.5">
