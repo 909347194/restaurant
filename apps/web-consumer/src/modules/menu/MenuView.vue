@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
   canSubmitCart,
+  cartItemSummary,
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
@@ -285,7 +286,7 @@ function closeSheet(): void {
 </script>
 
 <template>
-  <div ref="menuRootRef" class="pb-32">
+  <div ref="menuRootRef" class="menu-page pb-32">
     <!-- 公告 -->
     <div
       v-if="session?.settings.announcement && !announcementDismissed"
@@ -338,7 +339,7 @@ function closeSheet(): void {
 
     <template v-else-if="menu">
       <!-- 聚餐模板：主视觉条 -->
-      <div v-if="isGroupTemplate" class="hero-panel mx-4 mt-3 px-5 py-4">
+      <div v-if="isGroupTemplate" class="hero-panel menu-hero mx-4 mt-3 px-5 py-4">
         <span class="hero-watermark" style="right: 12px; bottom: -22px; font-size: 94px" aria-hidden="true">聚</span>
         <div class="relative flex items-center gap-3.5">
           <span class="type-serif flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--c-accent)]/55 text-[16px] text-[var(--c-accent)]">
@@ -354,10 +355,12 @@ function closeSheet(): void {
         </div>
       </div>
 
+      <div class="menu-layout">
+        <div class="menu-primary">
       <!-- 聚餐模板：左侧分类栏 + 大图菜品卡 -->
-      <div v-if="isGroupTemplate" class="flex items-start gap-3 px-4 pt-4">
+      <div v-if="isGroupTemplate" class="menu-pad-x flex items-start gap-3 px-4 pt-4">
         <nav
-          class="no-scrollbar sticky top-[var(--consumer-header-height)] z-20 flex max-h-[calc(100dvh-150px)] w-[80px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--c-border)] pr-2.5"
+          class="menu-cat-rail no-scrollbar sticky top-[var(--consumer-header-height)] z-20 flex max-h-[calc(100dvh-150px)] w-[80px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--c-border)] pr-2.5"
         >
           <button
             class="press cat-rail-btn line-clamp-2 break-words"
@@ -384,7 +387,7 @@ function closeSheet(): void {
               <span class="menu-section-rule"></span>
               <span class="menu-section-count">{{ group.items.length }} 道</span>
             </div>
-            <div class="space-y-3">
+            <div class="dish-grid dish-grid--tile">
               <MenuItemCard
                 v-for="item in group.items"
                 :key="item.storeGoodsId"
@@ -404,7 +407,7 @@ function closeSheet(): void {
 
       <!-- 快捷点单：横向分类锚点 + 横向图文卡 -->
       <template v-else>
-        <nav ref="navRef" class="no-scrollbar glass-header sticky top-[var(--consumer-header-height)] z-20 mt-1 flex gap-2 overflow-x-auto px-4 py-2.5">
+        <nav ref="navRef" class="menu-pad-x no-scrollbar glass-header sticky top-[var(--consumer-header-height)] z-20 mt-1 flex gap-2 overflow-x-auto px-4 py-2.5">
           <button
             class="press cat-pill"
             :aria-pressed="activeCategory === 'all'"
@@ -423,14 +426,14 @@ function closeSheet(): void {
           </button>
         </nav>
 
-        <div class="space-y-7 px-4 pt-5">
+        <div class="menu-pad-x space-y-7 px-4 pt-5">
           <section v-for="group in groups" :key="group.id" :ref="(el) => setSectionRef(group.id, el as Element | null)">
             <div class="mb-3 flex items-center gap-2.5">
               <h2 class="menu-section-title">{{ group.name }}</h2>
               <span class="menu-section-rule"></span>
               <span class="menu-section-count">{{ group.items.length }} 道</span>
             </div>
-            <div class="space-y-3">
+            <div class="dish-grid dish-grid--row">
               <MenuItemCard
                 v-for="item in group.items"
                 :key="item.storeGoodsId"
@@ -448,12 +451,92 @@ function closeSheet(): void {
           </p>
         </div>
       </template>
+        </div>
+
+        <!-- 宽屏常驻购物车栏（手机端隐藏；数据与底部悬浮条、购物车页同源） -->
+        <aside class="menu-aside" aria-label="本桌购物车">
+          <div class="menu-aside-card card overflow-hidden">
+            <div class="border-b border-[var(--c-border)] px-5 pb-4 pt-5">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <p class="eyebrow">Your Order</p>
+                  <h2 class="type-serif mt-2 text-[20px] leading-none">本桌购物车</h2>
+                </div>
+                <span class="shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface-2)]/60 px-2.5 py-1 text-[11px] font-medium text-[var(--c-muted)]">
+                  {{ displayCart?.itemCount ?? 0 }} 件
+                </span>
+              </div>
+              <p class="mt-3 flex items-center gap-1.5 text-[11px] tracking-[0.04em] text-[var(--c-muted)]">
+                <span class="h-1.5 w-1.5 rounded-full bg-[var(--c-accent)]" />
+                同桌共享购物车，伙伴加入或修改会实时同步
+              </p>
+            </div>
+
+            <template v-if="displayCart && displayCart.items.length > 0">
+              <div class="menu-aside-items no-scrollbar space-y-3 px-5 py-4">
+                <div v-for="item in displayCart.items" :key="item.id">
+                  <div class="flex items-start justify-between gap-3">
+                    <p class="min-w-0 flex-1 truncate text-[14px] font-medium">
+                      {{ item.goodsName }}
+                      <span class="ml-1 text-[11px] font-normal text-[var(--c-muted)]">×{{ item.quantity }}</span>
+                    </p>
+                    <span class="shrink-0 text-[12px] font-medium text-[var(--c-muted)]">
+                      {{ formatMoney(item.lineAmount) }}
+                    </span>
+                  </div>
+                  <p v-if="cartItemSummary(item)" class="mt-1 truncate text-[11px] text-[var(--c-muted)]">
+                    {{ cartItemSummary(item) }}
+                  </p>
+                  <p v-if="item.remark" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
+                    备注：{{ item.remark }}
+                  </p>
+                  <p v-if="!item.available" class="mt-1 text-[11px] font-medium text-[#8a3328]">
+                    {{ item.unavailableReason || '已售罄，请到购物车移除' }}
+                  </p>
+                </div>
+              </div>
+              <div class="border-t border-[var(--c-border)] bg-[var(--c-surface-2)]/25 px-5 pb-5 pt-4">
+                <div v-if="displayCart.hasUnavailable" class="notice notice-warn mb-3">
+                  <AppIcon name="warning" :size="14" class="mt-0.5 shrink-0" />
+                  <span>有菜品售罄，请到购物车调整</span>
+                </div>
+                <div class="mb-3 flex items-end justify-between gap-3">
+                  <span class="text-[11px] tracking-[0.05em] text-[var(--c-muted)]">
+                    共 {{ displayCart.itemCount }} 件
+                  </span>
+                  <span class="font-sans text-[14px] font-medium leading-none text-[var(--c-muted)]">
+                    合计 {{ formatMoney(displayCart.totalAmount) }}
+                  </span>
+                </div>
+                <button
+                  class="press btn-primary"
+                  :data-disabled="!(canSubmitCart(displayCart) && canOrder)"
+                  @click="goCart"
+                >
+                  {{ !canOrder ? cartDisabledReason || '当前暂不可下单' : '去购物车提交' }}
+                  <AppIcon v-if="canOrder" name="chevron-right" :size="15" />
+                </button>
+              </div>
+            </template>
+
+            <div v-else class="flex flex-1 flex-col items-center px-6 py-12 text-center">
+              <div class="flex h-14 w-14 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-muted)]">
+                <AppIcon name="bag" :size="23" />
+              </div>
+              <p class="type-serif mt-4 text-[16px] font-semibold">本桌还没有点菜</p>
+              <p class="mt-1.5 text-[12px] leading-relaxed text-[var(--c-muted)]">
+                选好的菜品会出现在这里，同桌伙伴实时同步
+              </p>
+            </div>
+          </div>
+        </aside>
+      </div>
     </template>
 
     <!-- 底部悬浮购物车栏 -->
     <div
       v-if="menu && session"
-      class="fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pb-3 safe-bottom pointer-events-none"
+      class="menu-floating-cart fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pb-3 safe-bottom pointer-events-none"
     >
       <div class="pointer-events-auto">
         <button
@@ -470,11 +553,14 @@ function closeSheet(): void {
             </span>
           </div>
           <div class="min-w-0 flex-1 text-left">
-            <p class="type-serif text-[18px] font-semibold leading-none tracking-[0.02em]">{{ formatMoney(displayCart.totalAmount) }}</p>
+            <p class="type-serif text-[15px] font-semibold leading-none tracking-[0.03em]">
+              共 {{ displayCart.itemCount }} 件
+              <span class="ml-1 font-sans text-[11px] font-normal tracking-[0.03em] text-[var(--c-on-primary)]/62">同桌共享</span>
+            </p>
             <p class="mt-1.5 truncate text-[11px] tracking-[0.03em] text-[var(--c-on-primary)]/64">
               <template v-if="displayCart.hasUnavailable">有菜品售罄，请到购物车调整</template>
               <template v-else-if="!canOrder">{{ cartDisabledReason }}</template>
-              <template v-else>同桌共享购物车 · {{ displayCart.itemCount }} 件</template>
+              <template v-else>合计 {{ formatMoney(displayCart.totalAmount) }}</template>
             </p>
           </div>
           <span

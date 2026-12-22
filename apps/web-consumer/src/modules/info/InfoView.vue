@@ -37,7 +37,7 @@ function rescan(): void {
 
 <template>
   <div class="min-h-[100dvh] pb-10">
-    <header class="glass-header sticky top-0 z-20 flex items-center gap-3 px-4 py-3 safe-top">
+    <header class="glass-header session-subheader sticky top-0 z-20 flex items-center gap-3 px-4 py-3 safe-top">
       <button class="press hit-area icon-btn h-9 w-9" aria-label="返回" @click="backToMenu(router, sessionId)">
         <AppIcon name="arrow-left" :size="17" />
       </button>
@@ -47,13 +47,14 @@ function rescan(): void {
       </div>
     </header>
 
-    <div v-if="!session" class="px-4 pt-4">
+    <div v-if="!session" class="page-frame pt-4">
       <div class="skeleton h-40 rounded-3xl" />
       <div class="skeleton mt-3 h-48 rounded-2xl" />
     </div>
 
     <template v-else>
-      <section class="px-4 pt-4">
+      <div class="page-frame">
+      <section class="pt-4">
         <div class="hero-panel p-5">
           <span class="hero-watermark" style="right: 8px; bottom: -26px; font-size: 118px" aria-hidden="true">店</span>
           <div class="relative flex items-center gap-4">
@@ -80,7 +81,7 @@ function rescan(): void {
         </div>
       </section>
 
-      <section class="mt-5 space-y-3 px-4">
+      <section class="mt-5 space-y-3">
         <div class="card px-4">
           <div class="flex items-start gap-3 border-b border-[var(--c-border)] py-4">
             <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-accent)]">
@@ -164,6 +165,7 @@ function rescan(): void {
           如需帮助，请直接呼叫店内服务员
         </p>
       </section>
+      </div>
     </template>
   </div>
 </template>

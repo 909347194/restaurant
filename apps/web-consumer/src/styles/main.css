@@ -696,3 +696,169 @@ img {
   -webkit-backdrop-filter: saturate(150%) blur(18px);
   border-top: 1px solid var(--c-border);
 }
+
+/* ===== 宽屏点单（平板横屏 / 大屏 WebView） =====
+ * 断点用视口宽高判定，不看 UA、不依赖 App 传参：
+ * - 手机竖屏 / 手机横屏（矮视口）保持现有单栏纸本食单；
+ * - 宽 ≥ 900 且高 ≥ 460（常见平板横屏 WebView，扣除原生顶栏后仍成立）启用宽屏：
+ *   菜单页左菜单 + 右常驻本桌购物车；购物车/订单/门店信息收成居中可读栏；
+ *   底部弹层由 BottomSheet 自己切为居中对话框。
+ */
+.app-shell {
+  max-width: 480px;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.page-frame {
+  width: 100%;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.consumer-bottom-bar {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  z-index: 30;
+  width: 100%;
+  max-width: 480px;
+  transform: translateX(-50%);
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+}
+.dish-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.menu-aside {
+  display: none;
+}
+.orders-summary-grid {
+  display: block;
+}
+.orders-stats {
+  margin-top: 12px;
+}
+.orders-rounds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+@media (min-width: 900px) and (min-height: 460px) {
+  .app-shell--wide {
+    max-width: none;
+  }
+  .session-header {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .session-notices {
+    max-width: 1440px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .session-subheader {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .page-frame {
+    max-width: 820px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .consumer-bottom-bar {
+    max-width: 820px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  /* 菜单页：左菜单 + 右常驻本桌购物车 */
+  .menu-page {
+    padding-bottom: 24px;
+  }
+  .menu-hero {
+    width: calc(100% - 48px);
+    max-width: 1392px;
+    margin: 12px auto 0;
+  }
+  .menu-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 24px;
+    align-items: start;
+    max-width: 1440px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 16px 24px 24px;
+  }
+  .menu-primary {
+    min-width: 0;
+  }
+  .menu-pad-x {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .menu-cat-rail {
+    width: 112px;
+    max-height: calc(100dvh - var(--consumer-header-height) - 32px);
+  }
+  .menu-cat-rail .cat-rail-btn {
+    padding: 10px 12px;
+    text-align: left;
+  }
+  .dish-grid--tile {
+    grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    gap: 14px;
+  }
+  .dish-grid--row {
+    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+    gap: 14px;
+  }
+  .menu-floating-cart {
+    display: none;
+  }
+  .menu-aside {
+    display: block;
+    position: sticky;
+    top: calc(var(--consumer-header-height) + 16px);
+  }
+  .menu-aside-card {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--consumer-header-height) - 32px);
+    overflow: hidden;
+  }
+  .menu-aside-items {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* 订单页：大屏把汇总卡与统计卡并排 */
+  .orders-summary-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+  .orders-stats {
+    margin-top: 0;
+  }
+  .orders-stats > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (min-width: 1024px) and (min-height: 460px) {
+  .orders-rounds {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

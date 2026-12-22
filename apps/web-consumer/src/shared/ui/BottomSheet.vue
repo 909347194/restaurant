@@ -111,7 +111,7 @@ function onDragCancel(): void {
 <template>
   <Teleport to="body">
     <Transition name="sheet">
-      <div v-if="open" class="fixed inset-0 z-50 flex justify-center bg-[#1a140f]/50" @click.self="close">
+      <div v-if="open" class="sheet-root fixed inset-0 z-50 flex justify-center bg-[#1a140f]/50" @click.self="close">
         <div
           class="sheet-panel absolute bottom-0 w-full max-w-[480px] rounded-t-[24px] border-t border-[var(--c-border)] bg-[var(--c-surface)] shadow-[0_-20px_50px_-24px_rgba(30,20,10,.4)] safe-bottom"
           :class="{ 'is-dragging': dragging }"
@@ -146,7 +146,7 @@ function onDragCancel(): void {
               <AppIcon name="close" :size="18" />
             </button>
           </div>
-          <div class="max-h-[82dvh] overflow-y-auto overscroll-contain">
+          <div class="sheet-body max-h-[82dvh] overflow-y-auto overscroll-contain">
             <slot />
           </div>
         </div>
@@ -176,5 +176,42 @@ function onDragCancel(): void {
 .sheet-enter-from,
 .sheet-leave-to {
   opacity: 0;
+}
+
+/* 平板横屏 / 宽屏：底部弹层收敛为居中对话框，内容区内部滚动，不横向拉满 */
+@media (min-width: 900px) and (min-height: 460px) {
+  .sheet-root {
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .sheet-panel {
+    position: relative;
+    bottom: auto;
+    width: 100%;
+    max-width: 560px;
+    max-height: calc(100dvh - 48px);
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-sheet);
+    box-shadow: 0 28px 70px -28px rgba(24, 16, 10, 0.5);
+  }
+  .sheet-panel.safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sheet-grab {
+    display: none;
+  }
+  .sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+  .sheet-enter-from .sheet-panel,
+  .sheet-leave-to .sheet-panel {
+    transform: translateY(14px) scale(0.985);
+  }
 }
 </style>

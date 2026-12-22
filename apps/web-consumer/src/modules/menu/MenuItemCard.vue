@@ -19,11 +19,11 @@ const emit = defineEmits<{ add: [] }>()
 
 const describe = computed(() => {
   const parts: string[] = []
-  if (props.item.portionNote) parts.push(props.item.portionNote)
   if (props.item.skus.length > 1) parts.push(`${props.item.skus.length} 种规格`)
   if (props.item.optionGroups.length > 0) {
     parts.push(props.item.optionGroups.some((g) => g.required) ? '需选口味' : '可选口味')
   }
+  if (props.item.portionNote) parts.push(props.item.portionNote)
   return parts.join(' · ')
 })
 </script>
@@ -48,9 +48,9 @@ const describe = computed(() => {
       </p>
       <div class="mt-3 flex items-end justify-between gap-2 border-t border-[var(--c-border)] pt-2.5">
         <div class="min-w-0">
-          <p class="type-serif text-[17px] font-semibold leading-none text-[var(--c-primary)]">
+          <p class="font-sans text-[13px] font-medium leading-none text-[var(--c-muted)]">
             {{ formatMoney(menuItemFromPrice(item)) }}
-            <span v-if="item.skus.length > 1" class="font-sans text-[11px] font-normal text-[var(--c-muted)]">起</span>
+            <span v-if="item.skus.length > 1" class="ml-0.5 text-[10px] font-normal text-[var(--c-muted)]/85">起</span>
           </p>
           <p v-if="describe" class="mt-1.5 truncate text-[11px] tracking-[0.03em] text-[var(--c-muted)]">{{ describe }}</p>
         </div>
@@ -97,9 +97,9 @@ const describe = computed(() => {
       </p>
       <div class="mt-auto flex items-end justify-between gap-2 pt-2.5">
         <div class="min-w-0">
-          <p class="type-serif text-[17px] font-semibold leading-none text-[var(--c-primary)]">
+          <p class="font-sans text-[13px] font-medium leading-none text-[var(--c-muted)]">
             {{ formatMoney(menuItemFromPrice(item)) }}
-            <span v-if="item.skus.length > 1" class="font-sans text-[11px] font-normal text-[var(--c-muted)]">起</span>
+            <span v-if="item.skus.length > 1" class="ml-0.5 text-[10px] font-normal text-[var(--c-muted)]/85">起</span>
           </p>
           <p v-if="describe" class="mt-1.5 truncate text-[11px] tracking-[0.03em] text-[var(--c-muted)]">
             {{ describe }}

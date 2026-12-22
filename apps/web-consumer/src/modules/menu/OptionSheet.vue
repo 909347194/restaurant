@@ -105,7 +105,7 @@ function submit(): void {
           <p v-if="item.portionNote" class="mt-1 text-[11px] leading-[1.6] text-[var(--c-accent)]">
             出品口径：{{ item.portionNote }}
           </p>
-          <p class="type-serif mt-2.5 text-[17px] font-semibold text-[var(--c-primary)]">
+          <p class="mt-2 font-sans text-[13px] font-medium text-[var(--c-muted)]">
             {{ formatMoney(unitPrice) }}
             <span class="font-sans text-[11px] font-normal text-[var(--c-muted)]">/ {{ item.unit }}</span>
           </p>
@@ -198,7 +198,7 @@ function submit(): void {
         <div class="flex items-center justify-between border-t border-[var(--c-border)] pt-4">
           <div>
             <p class="text-[11px] tracking-[0.08em] text-[var(--c-muted)]">数量</p>
-            <p class="type-serif mt-1 text-[19px] font-semibold text-[var(--c-primary)]">{{ formatMoney(subtotal) }}</p>
+            <p class="mt-0.5 font-sans text-[14px] font-medium text-[var(--c-muted)]">{{ formatMoney(subtotal) }}</p>
           </div>
           <Stepper v-model="quantity" :min="1" :max="CONSUMER_CART_MAX_QUANTITY" />
         </div>
@@ -217,7 +217,7 @@ function submit(): void {
               ? '请选择必选项'
               : submitting
                 ? '加入中…'
-                : `加入购物车 · ${formatMoney(subtotal)}`
+                : '加入购物车'
         }}
       </button>
       <p v-if="unavailable" class="mt-2 text-center text-[12px] text-[#7c2b20]">

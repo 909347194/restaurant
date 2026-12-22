@@ -275,7 +275,7 @@ function goInfo(): void {
       <header
         v-if="isMenu && session"
         ref="headerRef"
-        class="glass-header sticky top-0 z-30 flex items-center gap-2 px-3 py-2 safe-top"
+        class="glass-header session-header sticky top-0 z-30 flex items-center gap-2 px-3 py-2 safe-top"
       >
         <button
           class="press hit-area flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -348,7 +348,7 @@ function goInfo(): void {
       </header>
 
       <!-- 状态与付款提示放在吸顶栏外，随内容滚动，不长期占用首屏高度 -->
-      <div v-if="statusNotice || payNotice" class="space-y-2 px-4 pt-2.5">
+      <div v-if="statusNotice || payNotice" class="session-notices space-y-2 px-4 pt-2.5">
         <div v-if="statusNotice" class="notice notice-warn">
           <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
           <span class="flex-1">{{ statusNotice }}</span>

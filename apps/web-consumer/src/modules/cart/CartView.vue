@@ -190,7 +190,7 @@ function goMenu(): void {
 
 <template>
   <div class="min-h-[100dvh] pb-40">
-    <header class="glass-header sticky top-0 z-20 flex items-center justify-between px-4 py-3 safe-top">
+    <header class="glass-header session-subheader sticky top-0 z-20 flex items-center justify-between px-4 py-3 safe-top">
       <div class="flex items-center gap-3">
         <button class="press hit-area icon-btn h-9 w-9" aria-label="返回菜单" @click="goMenu">
           <AppIcon name="arrow-left" :size="17" />
@@ -210,13 +210,14 @@ function goMenu(): void {
       </button>
     </header>
 
+    <div class="page-frame">
     <!-- 非可下单态提示 -->
-    <div v-if="!canOrder && session" class="notice notice-warn mx-4 mt-3">
+    <div v-if="!canOrder && session" class="notice notice-warn mt-3">
       <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
       <span>{{ blockReason }}</span>
     </div>
 
-    <div class="px-4 pt-3">
+    <div class="pt-3">
       <div v-if="payNotice" class="notice notice-warn mb-3">
         <AppIcon name="clock" :size="15" class="mt-0.5 shrink-0" />
         <span>{{ payNotice }}</span>
@@ -340,7 +341,7 @@ function goMenu(): void {
 
             <div class="mt-3.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-[var(--c-border)] pt-3">
               <div>
-                <p class="type-serif text-[17px] font-semibold text-[var(--c-primary)]">{{ formatMoney(item.lineAmount) }}</p>
+                <p class="font-sans text-[14px] font-medium text-[var(--c-text)]/75">{{ formatMoney(item.lineAmount) }}</p>
                 <p class="mt-1 text-[11px] tracking-[0.03em] text-[var(--c-muted)]">单价 {{ formatMoney(item.unitPrice) }}</p>
               </div>
               <div class="ml-auto flex shrink-0 items-center gap-2.5">
@@ -382,18 +383,19 @@ function goMenu(): void {
         </div>
       </template>
     </div>
+    </div>
 
     <!-- 底部提交栏 -->
     <div
       v-if="cart && items.length > 0"
-      class="bottom-bar fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pt-3 safe-bottom"
+      class="bottom-bar consumer-bottom-bar"
     >
       <div class="mb-2.5 flex items-end justify-between px-1">
         <span class="text-[11px] tracking-[0.05em] text-[var(--c-muted)]">
           共 {{ cart.itemCount }} 件
           <template v-if="unavailableItems.length > 0"> · 含不可点菜品</template>
         </span>
-        <span class="type-serif text-[21px] font-semibold text-[var(--c-primary)]">
+        <span class="font-sans text-[14px] font-medium text-[var(--c-muted)]">
           合计 {{ formatMoney(cart.totalAmount) }}
         </span>
       </div>
@@ -444,12 +446,12 @@ function goMenu(): void {
                 备注：{{ item.remark }}
               </p>
             </div>
-            <span class="shrink-0 font-semibold">{{ formatMoney(item.lineAmount) }}</span>
+            <span class="shrink-0 text-[13px] font-medium text-[var(--c-text)]/80">{{ formatMoney(item.lineAmount) }}</span>
           </div>
         </div>
         <div class="mt-3.5 flex items-center justify-between border-t border-[var(--c-border)] px-0.5 pt-3">
           <span class="text-[12px] text-[var(--c-muted)]">共 {{ cart?.itemCount ?? 0 }} 件</span>
-          <span class="type-serif text-[19px] font-semibold text-[var(--c-primary)]">
+          <span class="font-sans text-[14px] font-medium text-[var(--c-muted)]">
             合计 {{ formatMoney(cart?.totalAmount ?? 0) }}
           </span>
         </div>

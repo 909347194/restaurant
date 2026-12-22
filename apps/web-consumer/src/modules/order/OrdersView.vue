@@ -112,7 +112,7 @@ onMounted(() => {
 
 <template>
   <div class="min-h-[100dvh] pb-32">
-    <header class="glass-header sticky top-0 z-20 flex items-center justify-between px-4 py-3 safe-top">
+    <header class="glass-header session-subheader sticky top-0 z-20 flex items-center justify-between px-4 py-3 safe-top">
       <div class="flex items-center gap-3">
         <button class="press hit-area icon-btn h-9 w-9" aria-label="返回菜单" @click="goMenu">
           <AppIcon name="arrow-left" :size="17" />
@@ -137,14 +137,16 @@ onMounted(() => {
       </div>
     </header>
 
-    <div v-if="!session" class="px-4 pt-4">
+    <div v-if="!session" class="page-frame pt-4">
       <div class="skeleton h-40 rounded-3xl" />
       <div class="skeleton mt-3 h-44 rounded-2xl" />
     </div>
 
     <template v-else>
+      <div class="page-frame">
       <!-- 汇总账单卡 -->
-      <section class="px-4 pt-4">
+      <section class="pt-4">
+        <div class="orders-summary-grid">
         <div class="hero-panel p-5">
           <span class="hero-watermark" style="right: 10px; bottom: -26px; font-size: 118px" aria-hidden="true">账</span>
           <div class="relative">
@@ -157,7 +159,7 @@ onMounted(() => {
               </span>
             </div>
             <p class="mt-5 text-[11px] tracking-[0.12em] text-[var(--c-on-primary)]/62">本桌合计（净额）</p>
-            <p class="type-serif mt-2 text-[36px] font-semibold leading-none tracking-[0.01em]">
+            <p class="type-serif mt-2 text-[28px] font-medium leading-none tracking-[0.01em]">
               {{ formatMoney(session.totals.netAmount) }}
             </p>
             <div class="mt-5 flex flex-wrap gap-x-5 gap-y-1.5 border-t border-[var(--c-on-primary)]/16 pt-3.5 text-[12px] tracking-[0.02em] text-[var(--c-on-primary)]/72">
@@ -170,12 +172,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-if="payNotice" class="notice notice-warn mt-3">
-          <AppIcon name="clock" :size="15" class="mt-0.5 shrink-0" />
-          <span>{{ payNotice }}</span>
-        </div>
-
-        <div class="card mt-3 grid grid-cols-3 divide-x divide-[var(--c-border)]">
+        <div class="card orders-stats grid grid-cols-3 divide-x divide-[var(--c-border)]">
           <div class="px-2 py-4 text-center">
             <p class="type-serif text-[22px] font-semibold leading-none">{{ orders.length }}</p>
             <p class="mt-2 text-[11px] tracking-[0.05em] text-[var(--c-muted)]">已下单轮次</p>
@@ -189,10 +186,16 @@ onMounted(() => {
             <p class="mt-2 text-[11px] tracking-[0.05em] text-[var(--c-muted)]">已完成</p>
           </div>
         </div>
+        </div>
+
+        <div v-if="payNotice" class="notice notice-warn mt-3">
+          <AppIcon name="clock" :size="15" class="mt-0.5 shrink-0" />
+          <span>{{ payNotice }}</span>
+        </div>
       </section>
 
       <!-- 订单轮次 -->
-      <section class="mt-6 px-4">
+      <section class="mt-6">
         <div class="mb-3.5 flex items-end justify-between px-1">
           <div>
             <p class="eyebrow">Order Rounds</p>
@@ -212,11 +215,11 @@ onMounted(() => {
           <button class="btn-primary mt-5 max-w-[160px]" @click="goMenu">去点菜</button>
         </div>
 
-        <div v-else class="space-y-3.5">
+        <div v-else class="orders-rounds">
           <article
             v-for="order in [...orders].reverse()"
             :key="order.orderId"
-            class="card overflow-hidden"
+            class="card flex flex-col overflow-hidden"
             :class="{ 'opacity-70': order.status === 'CANCELLED' }"
           >
             <div class="flex items-center justify-between border-b border-[var(--c-border)] px-4 py-3.5">
@@ -235,7 +238,7 @@ onMounted(() => {
               </span>
             </div>
 
-            <div class="space-y-3 px-4 py-4">
+            <div class="flex-1 space-y-3 px-4 py-4">
               <div v-for="item in order.items" :key="item.id" class="flex items-start justify-between gap-3">
                 <div class="min-w-0 flex-1">
                   <p class="text-[14px] font-medium" :class="{ 'line-through opacity-50': item.effectiveQuantity === 0 }">
@@ -250,7 +253,7 @@ onMounted(() => {
                   </p>
                 </div>
                 <div class="shrink-0 text-right">
-                  <p class="text-[14px] font-semibold">
+                  <p class="text-[13px] font-medium text-[var(--c-text)]/80">
                     {{ item.effectiveQuantity > 0 ? formatMoney(item.effectiveAmount) : '¥0.00' }}
                   </p>
                   <p class="mt-1 text-[11px] text-[var(--c-muted)]">
@@ -286,13 +289,13 @@ onMounted(() => {
                   <span class="text-[var(--c-muted)]">已取消</span>
                 </template>
                 <template v-else-if="order.paidAmount > 0 && order.unpaidAmount <= 0">
-                  <span class="text-[13px] font-semibold">{{ formatMoney(order.netAmount) }}</span>
+                  <span class="text-[13px] font-medium text-[var(--c-text)]/80">{{ formatMoney(order.netAmount) }}</span>
                   <span class="ml-1 text-[var(--c-muted)]">
                     已付{{ order.paymentMethod ? ` · ${paymentLabel(order.paymentMethod)}` : '' }}
                   </span>
                 </template>
                 <template v-else>
-                  <span class="text-[13px] font-semibold">{{ formatMoney(order.netAmount) }}</span>
+                  <span class="text-[13px] font-medium text-[var(--c-text)]/80">{{ formatMoney(order.netAmount) }}</span>
                   <span class="ml-1 text-[var(--c-primary)]">
                     {{ orderPaymentHint(order, session.settings.orderTiming) && !staffMode ? '待前台付款' : '待收款' }}
                   </span>
@@ -310,12 +313,13 @@ onMounted(() => {
           <span v-else class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可呼叫服务员。</span>
         </div>
       </section>
+      </div>
     </template>
 
     <!-- 底部操作 -->
     <div
       v-if="session"
-      class="bottom-bar fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pt-3 safe-bottom"
+      class="bottom-bar consumer-bottom-bar"
     >
       <div :class="staffMode ? 'grid grid-cols-1' : 'grid grid-cols-[auto_1fr] gap-2.5'">
         <button
