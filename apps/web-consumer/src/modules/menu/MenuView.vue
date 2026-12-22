@@ -3,18 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
-  aggregateOrderedDishes,
   canSubmitCart,
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
   groupConsumerMenu,
-  missingRequiredOptionGroup,
   needsOptionSheet,
   newOpId,
-  orderedDishQuantity,
   sessionOrderBlockReason,
-  type ConsumerOrderedDish,
 } from '@restaurant/consumer-core'
 import type { ConsumerCart, ConsumerMenuItem } from '@restaurant/shared'
 import { consumerApi, track } from '@/shared/api'
@@ -23,7 +19,6 @@ import AppIcon from '@/shared/ui/AppIcon.vue'
 import { resolveTemplate } from '@/shared/templates'
 import MenuItemCard from './MenuItemCard.vue'
 import OptionSheet from './OptionSheet.vue'
-import OrderedDishesSheet from './OrderedDishesSheet.vue'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
 const route = useRoute()
@@ -48,11 +43,6 @@ const announcementDismissed = ref(
 /** 菜单页根节点（读 --consumer-header-height）与吸顶分类栏（算滚动基准线，替代写死的 160/170） */
 const menuRootRef = ref<HTMLElement | null>(null)
 const navRef = ref<HTMLElement | null>(null)
-/** 规格弹层的复点预选（普通点菜为 null） */
-const sheetInitial = ref<{ skuId?: string | null; optionIds?: string[]; remark?: string | null } | null>(null)
-/** 「本桌已点」抽屉与正在复点的已点行 */
-const orderedOpen = ref(false)
-const replayingKey = ref<string | null>(null)
 
 const menu = computed(() => menuQuery.data.value ?? null)
 const cart = computed(() => cartQuery.data.value ?? null)
@@ -66,12 +56,6 @@ const displayCart = computed(() => cart.value ?? null)
 const canOrder = computed(() => orderable.value)
 const cartDisabledReason = computed(() =>
   session.value ? sessionOrderBlockReason(session.value, 'compact') : '',
-)
-/** 本桌已点（跨轮次聚合，退菜扣减后）：摘要条份数、本桌已点抽屉与复点共用 */
-const orderedDishes = computed(() => aggregateOrderedDishes(session.value?.orders ?? []))
-const orderedQuantity = computed(() => orderedDishQuantity(orderedDishes.value))
-const orderBlockDetail = computed(() =>
-  session.value ? sessionOrderBlockReason(session.value, 'detail') : '',
 )
 
 function setSectionRef(id: string, el: Element | null): void {
@@ -221,7 +205,6 @@ async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
   }
   if (!item.skus.every(Boolean)) return
   if (needsOptionSheet(item)) {
-    sheetInitial.value = null
     sheetItem.value = item
     return
   }
@@ -295,101 +278,8 @@ function goCart(): void {
   void router.push(`/s/${sessionId}/cart`)
 }
 
-function goOrders(): void {
-  void router.push(`/s/${sessionId}/orders`)
-}
-
 function closeSheet(): void {
   sheetItem.value = null
-  sheetInitial.value = null
-}
-
-function openOrderedSheet(): void {
-  orderedOpen.value = true
-}
-
-function goOrdersFromSheet(): void {
-  orderedOpen.value = false
-  goOrders()
-}
-
-function goCartFromSheet(): void {
-  orderedOpen.value = false
-  goCart()
-}
-
-/**
- * 「再来一份」复点（用餐中加菜）：
- * - 原规格 / 选项 / 备注仍有效 → 直接加入同桌购物车（提交后记为新一轮加菜，后端本来就支持 OPEN 会话多轮下单）；
- * - 规格/选项后来被门店改动 → 打开规格弹层并预选原选择，请顾客确认，不静默改口味；
- * - 已下架 / 售罄 → 抽屉里按钮置灰，不进这里。
- */
-async function handleReplay(dish: ConsumerOrderedDish): Promise<void> {
-  if (!canOrder.value) {
-    toast(cartDisabledReason.value || '当前暂不可点单')
-    return
-  }
-  if (replayingKey.value) return
-  const item = dish.storeGoodsId
-    ? menu.value?.items.find((it) => it.storeGoodsId === dish.storeGoodsId)
-    : undefined
-  if (!item) {
-    toast('该菜品已下架，看看其他菜品吧')
-    return
-  }
-  if (!item.orderable) {
-    toast(item.orderableReason || '该菜品暂不可点')
-    return
-  }
-  const skuValid = item.skus.length === 0 || item.skus.some((sku) => sku.id === dish.skuId)
-  const validOptionIds = new Set(
-    item.optionGroups.flatMap((group) => group.options.map((option) => option.id)),
-  )
-  const keptOptionIds = dish.optionIds.filter((id) => validOptionIds.has(id))
-  const optionsValid = keptOptionIds.length === dish.optionIds.length
-  const requiredOk = missingRequiredOptionGroup(item, keptOptionIds) === null
-  if (needsOptionSheet(item) && (!skuValid || !optionsValid || !requiredOk)) {
-    orderedOpen.value = false
-    sheetInitial.value = { skuId: dish.skuId, optionIds: dish.optionIds, remark: dish.remark }
-    sheetItem.value = item
-    toast('该菜品的规格/选项有变化，请确认后再加入')
-    return
-  }
-  const skuId =
-    item.skus.length === 0
-      ? undefined
-      : dish.skuId && skuValid
-        ? dish.skuId
-        : item.skus[0]!.id
-  const payload = {
-    storeGoodsId: item.storeGoodsId,
-    ...(skuId ? { skuId } : {}),
-    ...(keptOptionIds.length > 0 ? { optionIds: keptOptionIds } : {}),
-    quantity: 1,
-    ...(dish.remark ? { remark: dish.remark } : {}),
-  }
-  const opKey = addPayloadKey(payload)
-  replayingKey.value = dish.key
-  try {
-    const next = await consumerApi.addCartItem(token.value, {
-      opId: retryableAddOpId(opKey),
-      ...payload,
-    })
-    markAddSucceeded(opKey)
-    setCartCache(next)
-    track(
-      'cart_item_added',
-      { storeGoodsId: item.storeGoodsId, quantity: 1, hasOptions: false, replay: true },
-      token.value,
-    )
-    toast(`已加入购物车：${dish.name}`, 'success')
-  } catch (err) {
-    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
-    void cartQuery.refetch()
-    void menuQuery.refetch()
-  } finally {
-    replayingKey.value = null
-  }
 }
 
 </script>
@@ -409,27 +299,6 @@ async function handleReplay(dish: ConsumerOrderedDish): Promise<void> {
     </div>
 
     <div data-menu-top />
-
-    <!-- 已点摘要条（单行）：用餐中查看已点 / 一键「再来一份」加菜 -->
-    <button
-      v-if="session && orderedQuantity > 0"
-      class="press mx-4 mt-2.5 flex w-[calc(100%-32px)] items-center gap-2.5 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-2 text-left"
-      aria-label="本桌已点，再来一份"
-      @click="openOrderedSheet"
-    >
-      <AppIcon name="receipt" :size="14" class="shrink-0 text-[var(--c-primary)]" />
-      <span class="min-w-0 flex-1 truncate text-[12px] tracking-[0.02em] text-[var(--c-muted)]">
-        <b class="font-semibold text-[var(--c-text)]">已点 {{ orderedQuantity }} 份</b>
-        <template v-if="session.totals.unpaidAmount > 0">
-          · 待付 {{ formatMoney(session.totals.unpaidAmount) }}
-        </template>
-        <template v-else> · 合计 {{ formatMoney(session.totals.netAmount) }}</template>
-      </span>
-      <span class="flex shrink-0 items-center gap-0.5 text-[12px] font-semibold text-[var(--c-primary)]">
-        再来一份
-        <AppIcon name="chevron-right" :size="12" />
-      </span>
-    </button>
 
     <!-- 加载 -->
     <div v-if="menuQuery.isPending.value && !menu" class="px-4 pt-4">
@@ -624,26 +493,9 @@ async function handleReplay(dish: ConsumerOrderedDish): Promise<void> {
       </div>
     </div>
 
-    <!-- 本桌已点（用餐中加菜：查看已点 + 一键复点） -->
-    <OrderedDishesSheet
-      :open="orderedOpen"
-      :dishes="orderedDishes"
-      :menu-items="menu?.items ?? []"
-      :can-order="canOrder"
-      :block-reason="orderBlockDetail"
-      :cart-count="displayCart?.itemCount ?? 0"
-      :cart-amount="displayCart?.totalAmount ?? 0"
-      :replaying-key="replayingKey"
-      @close="orderedOpen = false"
-      @replay="handleReplay"
-      @go-cart="goCartFromSheet"
-      @go-orders="goOrdersFromSheet"
-    />
-
     <OptionSheet
       :open="!!sheetItem"
       :item="sheetItem"
-      :initial="sheetInitial"
       :submitting="sheetSubmitting"
       @close="closeSheet"
       @add="handleSheetAdd"

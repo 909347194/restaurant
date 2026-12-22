@@ -131,9 +131,6 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
       );
       return {
         id: it.id,
-        storeGoodsId: it.storeGoodsId ?? null,
-        skuId: it.skuId ?? null,
-        optionIds: modifiers.map((m) => m.optionId),
         goodsName: it.goodsName,
         skuName: it.skuName,
         optionNames: modifiers.map((m) => m.optionName),
