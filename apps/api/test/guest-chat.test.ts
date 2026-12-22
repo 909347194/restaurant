@@ -24,14 +24,18 @@ import { signGuestToken } from "../src/core/auth/guest-jwt.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
-import { closeRedis } from "../src/infra/cache/redis.client.js";
+import { closeRedis, getGuestChatRedis } from "../src/infra/cache/redis.client.js";
 import {
   msUntilNextShanghaiReset,
   parseGuestChatResetSchedule,
+  resetGuestChatPushState,
+  resolveGuestChatPushRecipients,
   runGuestChatPendingMediaReclaim,
+  runGuestChatPushJob,
   runGuestChatSweep,
 } from "../src/modules/guest-chat/guest-chat.index.js";
 import { guestChatStore } from "../src/modules/guest-chat/guest-chat.store.js";
+import type { PushMessage } from "../src/modules/notification/notification.push.js";
 
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
@@ -880,6 +884,210 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
     ).toBe(24 * 60 * 60 * 1000);
     expect(parseGuestChatResetSchedule("30 3 * * *")).toEqual({ hour: 3, minute: 30 });
     expect(parseGuestChatResetSchedule("bad-cron")).toEqual({ hour: 4, minute: 0 });
+  });
+
+  it("推送收件人过滤：非总部在职、当班、非 REST_FULL；无排班门店纳入全部在职", async () => {
+    const { rows } = await pool.query<{ id: string; name: string }>(
+      "SELECT id, name FROM employees WHERE name IN ($1, $2, $3)",
+      ["顾客接待店长", "顾客接待员工二", "B店员工"],
+    );
+    const idByName = new Map(rows.map((row) => [row.name, row.id]));
+    const managerId = idByName.get("顾客接待店长")!;
+    const staff2Id = idByName.get("顾客接待员工二")!;
+    const staffBId = idByName.get("B店员工")!;
+    const superRow = await pool.query<{ id: string }>(
+      "SELECT id FROM employees WHERE 'SUPER_ADMIN' = ANY(roles) LIMIT 1",
+    );
+    const superId = superRow.rows[0]!.id;
+
+    await pool.query(
+      `INSERT INTO device_tokens (employee_id, token, platform)
+       VALUES ($1, 'ExponentPushToken[push-manager-a]', 'ios'),
+              ($2, 'ExponentPushToken[push-staff-a2]', 'android'),
+              ($3, 'ExponentPushToken[push-staff-b]', 'ios'),
+              ($4, 'ExponentPushToken[push-super]', 'ios')
+       ON CONFLICT (token) DO UPDATE SET employee_id = EXCLUDED.employee_id`,
+      [managerId, staff2Id, staffBId, superId],
+    );
+    await pool.query(
+      `INSERT INTO employee_schedules (store_id, employee_id, work_date, shift_code, start_time, end_time)
+       VALUES ($1, $2, '2026-12-22', 'FULL', '09:00', '18:00'),
+              ($1, $3, '2026-12-22', 'REST_FULL', NULL, NULL)
+       ON CONFLICT (employee_id, work_date) DO UPDATE
+         SET store_id = EXCLUDED.store_id, shift_code = EXCLUDED.shift_code,
+             start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time`,
+      [storeAId, managerId, staff2Id],
+    );
+
+    // 上海时间 10:00：店长当班；员工二 REST_FULL；超级管理员是总部职能域；B店员工不在本店
+    const now = new Date("2026-12-22T02:00:00.000Z");
+    const recipientsA = await resolveGuestChatPushRecipients(storeAId, now);
+    expect(recipientsA.map((r) => r.tokens)).toEqual([["ExponentPushToken[push-manager-a]"]]);
+
+    // 上海时间 11:30（UTC 03:30）仍当班；19:00（UTC 11:00）下班后为空
+    expect(await resolveGuestChatPushRecipients(storeAId, new Date("2026-12-22T03:30:00.000Z"))).toHaveLength(1);
+    expect(await resolveGuestChatPushRecipients(storeAId, new Date("2026-12-22T11:00:00.000Z"))).toEqual([]);
+
+    // B 店没有任何排班数据：纳入全部在职非总部员工
+    const recipientsB = await resolveGuestChatPushRecipients(storeBId, now);
+    expect(recipientsB.map((r) => r.tokens)).toEqual([["ExponentPushToken[push-staff-b]"]]);
+  });
+
+  it("推送任务：10s 合并、15s 节流、2 分钟升级一次、新消息重置、员工回复取消、推送关闭降级", async () => {
+    const now = new Date("2026-12-22T02:00:00.000Z");
+    const redis = await getGuestChatRedis(1000);
+    await redis.del(`gc:push:throttle:${sessionA2Id}`, `gc:push:escalate:${sessionA2Id}`);
+
+    const guestSend = await request(app)
+      .post("/api/v1/consumer/chat/messages")
+      .set(auth(guestA2Token))
+      .send({ kind: "TEXT", content: "请来一下", clientMsgId: "c:push-1" });
+    expect(guestSend.status).toBe(201);
+    const seq1 = guestSend.body.data.seq as number;
+
+    const captured: PushMessage[][] = [];
+    const mockSend = async (messages: readonly PushMessage[]) => {
+      captured.push([...messages]);
+      return { sent: messages.length, invalidTokens: [] };
+    };
+
+    const first = await runGuestChatPushJob(
+      { sessionId: sessionA2Id, storeId: storeAId, kind: "INITIAL", seq: seq1 },
+      { now, sendPush: mockSend },
+    );
+    expect(first.status).toBe("SENT");
+    expect(first.recipientCount).toBe(1);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toHaveLength(1);
+    const message = captured[0]![0]!;
+    expect(message.to).toBe("ExponentPushToken[push-manager-a]");
+    expect(message.title).toBe("A02 桌顾客消息");
+    expect(message.body).toBe("请来一下");
+    expect(message.channelId).toBe("guest_chat");
+    expect(message.sound).toBe("guest_chat_alert.wav");
+    expect(message.priority).toBe("high");
+    expect(message.data).toMatchObject({
+      type: "GUEST_CHAT_WAITING",
+      route: `/guest-chat/${sessionA2Id}`,
+      sessionId: sessionA2Id,
+      storeId: storeAId,
+      kind: "INITIAL",
+    });
+    expect(message.data?.unreadCount as number).toBeGreaterThanOrEqual(1);
+
+    // 15 秒内重复触发被节流，不重复推送，返回剩余等待时间供队列重排
+    const throttled = await runGuestChatPushJob(
+      { sessionId: sessionA2Id, storeId: storeAId, kind: "INITIAL", seq: seq1 },
+      { now, sendPush: mockSend },
+    );
+    expect(throttled.status).toBe("THROTTLED");
+    expect(throttled.retryAfterMs).toBeGreaterThan(0);
+    expect(captured).toHaveLength(1);
+
+    // 2 分钟升级提醒：同一等待周期只发一次
+    const escalate = await runGuestChatPushJob(
+      { sessionId: sessionA2Id, storeId: storeAId, kind: "ESCALATE", seq: seq1 },
+      { now: new Date(now.getTime() + 120_000), sendPush: mockSend },
+    );
+    expect(escalate.status).toBe("SENT");
+    expect(captured).toHaveLength(2);
+    expect(captured[1]![0]!.body).toBe("已等待 2 分钟，请尽快回复");
+    const escalateAgain = await runGuestChatPushJob(
+      { sessionId: sessionA2Id, storeId: storeAId, kind: "ESCALATE", seq: seq1 },
+      { now: new Date(now.getTime() + 130_000), sendPush: mockSend },
+    );
+    expect(escalateAgain.status).toBe("SKIPPED");
+    expect(captured).toHaveLength(2);
+
+    // 顾客再发新消息：旧等待周期的升级任务作废；重置后新周期可再次升级
+    const guestSend2 = await request(app)
+      .post("/api/v1/consumer/chat/messages")
+      .set(auth(guestA2Token))
+      .send({ kind: "TEXT", content: "还在吗", clientMsgId: "c:push-2" });
+    expect(guestSend2.status).toBe(201);
+    const seq2 = guestSend2.body.data.seq as number;
+    expect(seq2).toBeGreaterThan(seq1);
+    const staleEscalate = await runGuestChatPushJob(
+      { sessionId: sessionA2Id, storeId: storeAId, kind: "ESCALATE", seq: seq1 },
+      { now: new Date(now.getTime() + 150_000), sendPush: mockSend },
+    );
+    expect(staleEscalate.status).toBe("SKIPPED");
+    await resetGuestChatPushState(sessionA2Id);
+    const newEscalate = await runGuestChatPushJob(
+      { sessionId: sessionA2Id, storeId: storeAId, kind: "ESCALATE", seq: seq2 },
+      { now: new Date(now.getTime() + 150_000), sendPush: mockSend },
+    );
+    expect(newEscalate.status).toBe("SENT");
+    expect(captured).toHaveLength(3);
+
+    // 推送关闭降级：测试环境 EXPO_PUSH_ENABLED=false，不真正发送，返回 DISABLED
+    await redis.del(`gc:push:throttle:${sessionA2Id}`);
+    const guestSend3 = await request(app)
+      .post("/api/v1/consumer/chat/messages")
+      .set(auth(guestA2Token))
+      .send({ kind: "TEXT", content: "有推送吗", clientMsgId: "c:push-3" });
+    expect(guestSend3.status).toBe(201);
+    const disabled = await runGuestChatPushJob(
+      {
+        sessionId: sessionA2Id,
+        storeId: storeAId,
+        kind: "INITIAL",
+        seq: guestSend3.body.data.seq as number,
+      },
+      { now },
+    );
+    expect(disabled.status).toBe("DISABLED");
+
+    // 员工回复后：待执行推送任务直接跳过（不向员工推送自己的回复）
+    const reply = await request(app)
+      .post("/api/v1/chat/guest/messages")
+      .set(auth(managerAToken))
+      .send({
+        sessionId: sessionA2Id,
+        kind: "TEXT",
+        content: "马上来",
+        clientMsgId: "s:push-reply-1",
+      });
+    expect(reply.status).toBe(201);
+    const afterReply = await runGuestChatPushJob(
+      {
+        sessionId: sessionA2Id,
+        storeId: storeAId,
+        kind: "ESCALATE",
+        seq: guestSend3.body.data.seq as number,
+      },
+      { now, sendPush: mockSend },
+    );
+    expect(afterReply.status).toBe("SKIPPED");
+    expect(captured).toHaveLength(3);
+
+    // 失效 token 由推送结果清理
+    const guestSend4 = await request(app)
+      .post("/api/v1/consumer/chat/messages")
+      .set(auth(guestA2Token))
+      .send({ kind: "TEXT", content: "最后一条", clientMsgId: "c:push-4" });
+    expect(guestSend4.status).toBe(201);
+    await redis.del(`gc:push:throttle:${sessionA2Id}`);
+    const invalid = await runGuestChatPushJob(
+      {
+        sessionId: sessionA2Id,
+        storeId: storeAId,
+        kind: "INITIAL",
+        seq: guestSend4.body.data.seq as number,
+      },
+      {
+        now,
+        sendPush: async (messages) => ({
+          sent: messages.length,
+          invalidTokens: ["ExponentPushToken[push-manager-a]"],
+        }),
+      },
+    );
+    expect(invalid.status).toBe("SENT");
+    const tokensLeft = await pool.query(
+      "SELECT 1 FROM device_tokens WHERE token = 'ExponentPushToken[push-manager-a]'",
+    );
+    expect(tokensLeft.rowCount).toBe(0);
   });
 });
 

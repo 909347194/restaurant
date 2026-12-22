@@ -10,7 +10,9 @@ import { startSessionIdle, stopSessionIdle } from "./core/jobs/session-idle.js";
 import { startChatRetention, stopChatRetention } from "./core/jobs/chat-retention.js";
 import {
   startGuestChatCleanup,
+  startGuestChatPushWorker,
   stopGuestChatCleanup,
+  stopGuestChatPushWorker,
 } from "./modules/guest-chat/guest-chat.index.js";
 import { pinoLogger } from "./core/middleware/logger.js";
 import { closeDb } from "./infra/db/client.js";
@@ -24,6 +26,7 @@ startSessionIdle();
 startChatRetention();
 // 先清掉上次进程残留的临时图片目录，再开始监听，避免启动瞬间误删新上传图片
 await startGuestChatCleanup();
+await startGuestChatPushWorker();
 const server = app.listen(env.PORT, () => {
   // HTTP server 起来后挂 Socket.IO：共用同一端口，握手鉴权见 infra/socket。
   initSocket(server);
@@ -43,6 +46,11 @@ async function shutdown(signal: string) {
     stopSessionIdle();
     stopChatRetention();
     stopGuestChatCleanup();
+    try {
+      await stopGuestChatPushWorker();
+    } catch (err) {
+      pinoLogger.error({ err }, "stop guest chat push worker failed");
+    }
     try {
       await closeSocket();
     } catch (err) {

@@ -48,6 +48,7 @@ import {
   type StoredGuestChatReply,
 } from "./guest-chat.store.js";
 import { guestChatDayKey } from "./guest-chat.time.js";
+import { resetGuestChatPushState, scheduleGuestChatPush } from "./guest-chat.push.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -612,6 +613,9 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
     });
   }
   emitGuestChatMessage(message, row);
+  void scheduleGuestChatPush({ sessionId, storeId: guest.storeId, seq: message.seq }).catch((err) => {
+    pinoLogger.warn({ err, sessionId }, "guest chat push schedule failed (ignored)");
+  });
   pinoLogger.info(
     { event: "guest_chat_message_sent", storeId: guest.storeId, sessionId, messageId: message.id, kind: message.kind },
     "guest chat message sent",
@@ -820,6 +824,9 @@ export async function sendGuestChatStaffMessage(
     });
   }
   emitGuestChatMessage(message, row);
+  void resetGuestChatPushState(sessionId).catch((err) => {
+    pinoLogger.warn({ err, sessionId }, "guest chat push reset failed (ignored)");
+  });
   pinoLogger.info(
     {
       event: "guest_chat_staff_reply",
@@ -910,6 +917,7 @@ export async function notifyGuestChatSessionClosed(
     pinoLogger.warn({ err, storeId, sessionId }, "guest chat mark closed failed (kept DB closed)");
   }
   const payload = { storeId, sessionId, status, closedAt: at };
+  void resetGuestChatPushState(sessionId).catch(() => undefined);
   emitToConsumerSession(sessionId, SOCKET_EVENTS.CONSUMER_CHAT_CLOSED, payload);
   emitToStore(storeId, SOCKET_EVENTS.STORE_GUEST_CHAT_CLOSED, payload);
   pinoLogger.info(

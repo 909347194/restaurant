@@ -17,6 +17,11 @@ export interface PushMessage {
   data?: Record<string, unknown>;
   /** true = 静默送达（不响铃不震动）：公告专用；省略/false 为有声（App 自带轻提示音） */
   silent?: boolean;
+  /** Android 渠道 id；省略时按 silent 走 work / notice */
+  channelId?: string;
+  /** iOS 提示音文件名；undefined=默认提示音，null=不带 sound 字段（无声） */
+  sound?: string | null;
+  priority?: "default" | "normal" | "high";
 }
 
 export interface PushResult {
@@ -32,9 +37,13 @@ export interface PushResult {
  */
 export const ANDROID_NOTIFICATION_CHANNEL_ID = "work";
 export const ANDROID_NOTICE_CHANNEL_ID = "notice";
+/** 顾客接待专用 Android 高优先级渠道（App 端必须同名创建，含独立提示音与震动序列） */
+export const ANDROID_GUEST_CHAT_CHANNEL_ID = "guest_chat";
 
 /** App 自带轻提示音文件名（expo-notifications config plugin `sounds` 打进包；iOS 推送 sound 字段用文件名） */
 export const PUSH_SOUND_FILE = "gentle_chime.wav";
+/** 顾客接待提示音文件名（与轻提示音区分，App 端打包同名文件） */
+export const GUEST_CHAT_PUSH_SOUND_FILE = "guest_chat_alert.wav";
 
 /**
  * Expo Push 消息体（纯函数，便于单测）。
@@ -46,15 +55,19 @@ export const PUSH_SOUND_FILE = "gentle_chime.wav";
  */
 export function buildExpoPushMessage(message: PushMessage) {
   const silent = message.silent === true;
+  const channelId =
+    message.channelId ??
+    (silent ? ANDROID_NOTICE_CHANNEL_ID : ANDROID_NOTIFICATION_CHANNEL_ID);
   const base = {
     to: message.to,
     title: message.title,
     body: message.body,
     data: message.data ?? {},
-    priority: "default",
-    channelId: silent ? ANDROID_NOTICE_CHANNEL_ID : ANDROID_NOTIFICATION_CHANNEL_ID,
+    priority: message.priority ?? "default",
+    channelId,
   };
-  return silent ? base : { ...base, sound: PUSH_SOUND_FILE };
+  if (silent || message.sound === null) return base;
+  return { ...base, sound: message.sound ?? PUSH_SOUND_FILE };
 }
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
