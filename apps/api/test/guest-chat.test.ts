@@ -28,6 +28,7 @@ import { closeRedis } from "../src/infra/cache/redis.client.js";
 import {
   msUntilNextShanghaiReset,
   parseGuestChatResetSchedule,
+  runGuestChatPendingMediaReclaim,
   runGuestChatSweep,
 } from "../src/modules/guest-chat/guest-chat.index.js";
 import { guestChatStore } from "../src/modules/guest-chat/guest-chat.store.js";
@@ -792,6 +793,79 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
       .set(auth(guestA1Token));
     expect(closedAfterReset.status).toBe(409);
     expect(closedAfterReset.body.code).toBe(ERROR_CODES.GUEST_CHAT_SESSION_CLOSED);
+  });
+
+  it("媒体配额原子预占/回滚、PENDING 30 分钟回收、会话消息日配额", async () => {
+    const fakeSessionId = randomUUID();
+    const dayKey = "2099-01-01";
+    const limits = { sessionCount: 1, sessionBytes: 10_000, storeCount: 2, storeBytes: 20_000 };
+    const first = await guestChatStore.reserveMediaQuota(fakeSessionId, storeAId, dayKey, 400, limits);
+    expect(first.status).toBe("OK");
+    const second = await guestChatStore.reserveMediaQuota(fakeSessionId, storeAId, dayKey, 400, limits);
+    expect(second.status).toBe("SESSION_COUNT");
+    await guestChatStore.releaseMediaQuota(fakeSessionId, storeAId, dayKey, 400);
+    const reReserved = await guestChatStore.reserveMediaQuota(
+      fakeSessionId,
+      storeAId,
+      dayKey,
+      400,
+      limits,
+    );
+    expect(reReserved.status).toBe("OK");
+    const overBytes = await guestChatStore.reserveMediaQuota(
+      fakeSessionId,
+      storeAId,
+      dayKey,
+      9_800,
+      { ...limits, sessionCount: 5 },
+    );
+    expect(overBytes.status).toBe("SESSION_BYTES");
+
+    // 会话消息日配额：Lua 原子校验，超限返回 QUOTA
+    const draft = {
+      id: randomUUID(),
+      storeId: storeAId,
+      sessionId: fakeSessionId,
+      senderType: "GUEST" as const,
+      senderEmployeeId: null,
+      senderName: null,
+      senderRoles: [],
+      kind: "TEXT" as const,
+      content: "配额",
+      mediaId: null,
+      media: null,
+      replyToMessageId: null,
+      replyTo: null,
+      clientMsgId: "quota-1",
+      createdAt: new Date().toISOString(),
+    };
+    expect((await guestChatStore.appendMessage(draft, { sessionMsgDailyLimit: 1, dayKey })).status).toBe("OK");
+    const over = await guestChatStore.appendMessage(
+      { ...draft, id: randomUUID(), clientMsgId: "quota-2" },
+      { sessionMsgDailyLimit: 1, dayKey },
+    );
+    expect(over.status).toBe("QUOTA");
+    await guestChatStore.deleteSession(fakeSessionId);
+
+    // 活跃会话 A02 上传图片但不发送 → 超过 30 分钟后回收对象与元数据
+    const upload = await request(app)
+      .post("/api/v1/consumer/chat/media")
+      .set(auth(guestA2Token))
+      .field("sessionId", sessionA2Id)
+      .attach("file", fakeJpeg(300, 800, 600), { filename: "pending.jpg", contentType: "image/jpeg" });
+    expect(upload.status).toBe(201);
+    const pendingMediaId = upload.body.data.mediaId as string;
+    const readable = await request(app)
+      .get(`/api/v1/consumer/chat/media/${pendingMediaId}`)
+      .set(auth(guestA2Token));
+    expect(readable.status).toBe(200);
+
+    const reclaimed = await runGuestChatPendingMediaReclaim(new Date(Date.now() + 60 * 60 * 1000));
+    expect(reclaimed.reclaimedCount).toBeGreaterThanOrEqual(1);
+    const gone = await request(app)
+      .get(`/api/v1/consumer/chat/media/${pendingMediaId}`)
+      .set(auth(guestA2Token));
+    expect(gone.status).toBe(404);
   });
 
   it("每日 sweep 调度按 Asia/Shanghai 04:00 计算，cron 可配置", () => {

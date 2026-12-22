@@ -92,6 +92,19 @@ const envSchema = z.object({
   STORE_CHAT_MEDIA_SIGN_TTL_SECONDS: z.coerce.number().int().positive().default(600),
   /** 群聊媒体签名密钥；生产必须覆盖默认开发值 */
   STORE_CHAT_MEDIA_SIGN_SECRET: z.string().min(16).default("dev-only-chat-media-sign-secret"),
+  /** 媒体存储驱动：local=本地 uploads（开发/单机）；s3=S3/MinIO 私有桶（生产） */
+  MEDIA_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  MEDIA_S3_BUCKET: z.string().optional(),
+  MEDIA_S3_REGION: z.string().default("us-east-1"),
+  MEDIA_S3_ENDPOINT: z.string().optional(),
+  MEDIA_S3_ACCESS_KEY_ID: z.string().optional(),
+  MEDIA_S3_SECRET_ACCESS_KEY: z.string().optional(),
+  MEDIA_S3_FORCE_PATH_STYLE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** PENDING 媒体回收定时扫描间隔（毫秒，默认 60 秒） */
+  GUEST_CHAT_MEDIA_RECLAIM_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
 });
 
 const parsed = envSchema.safeParse(process.env);

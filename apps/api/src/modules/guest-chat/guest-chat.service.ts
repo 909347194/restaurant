@@ -35,10 +35,11 @@ import { requireGuestContext } from "../consumer/consumer.auth.js";
 import { storeRepo } from "../store/store.repo.js";
 import { sessionRepo, type SessionWithTable } from "../session/table-session.repo.js";
 import {
-  parseGuestChatMultipart,
+  parseGuestChatMultipartStream,
   readGuestChatMediaFile,
   saveGuestChatMediaFile,
 } from "./guest-chat.media.js";
+import { getGuestChatMediaStorage } from "./guest-chat.storage.js";
 import {
   guestChatStore,
   type GuestChatMediaSnapshot,
@@ -395,7 +396,101 @@ function appendOptions(): { sessionMsgDailyLimit: number; dayKey: string } {
 }
 
 function pendingMediaTtlSeconds(): number {
-  return Math.max(60, Math.ceil(env.GUEST_CHAT_MEDIA_PENDING_TTL_MS / 1000));
+  // +5 分钟宽限：确保 30 分钟回收任务按 createdAt 扫到 PENDING 时，元数据还没被 TTL 删除，能拿到 objectKey 删文件
+  return Math.max(60, Math.ceil(env.GUEST_CHAT_MEDIA_PENDING_TTL_MS / 1000)) + 300;
+}
+
+function mediaQuotaError(result: {
+  status: "SESSION_COUNT" | "SESSION_BYTES" | "STORE_COUNT" | "STORE_BYTES";
+}): BusinessError {
+  const message =
+    result.status === "STORE_COUNT" || result.status === "STORE_BYTES"
+      ? "门店今日图片发送量已达上限，请明天再试"
+      : "本桌今日图片数量或容量已达上限，请明天再试";
+  return new BusinessError(ERROR_CODES.GUEST_CHAT_QUOTA_EXCEEDED, message, 429);
+}
+
+/**
+ * 图片上传统一落盘：磁盘水位熔断 → 原子预占会话/门店日配额 → 写对象存储 → 写 Redis PENDING 元数据。
+ * 任一步失败回滚已写对象与已预占配额，避免泄漏存储空间或额度。
+ */
+async function persistGuestChatUpload(input: {
+  storeId: string;
+  sessionId: string;
+  uploaderType: "GUEST" | "STAFF";
+  uploaderId: string;
+  file: Awaited<ReturnType<typeof parseGuestChatMultipartStream>>["file"];
+}): Promise<GuestChatMediaUploadResult> {
+  const freeRatio = await getGuestChatMediaStorage().freeSpaceRatio();
+  if (freeRatio !== null && freeRatio < env.GUEST_CHAT_DISK_MIN_FREE_RATIO) {
+    throw new BusinessError(
+      ERROR_CODES.GUEST_CHAT_QUOTA_EXCEEDED,
+      "服务器存储空间不足，暂时无法发送图片，请稍后再试",
+      429,
+    );
+  }
+  const dayKey = guestChatDayKey();
+  const reserved = await guestChatStore.reserveMediaQuota(
+    input.sessionId,
+    input.storeId,
+    dayKey,
+    input.file.size,
+    {
+      sessionCount: env.GUEST_CHAT_SESSION_MEDIA_DAILY_LIMIT,
+      sessionBytes: env.GUEST_CHAT_SESSION_MEDIA_DAILY_BYTES,
+      storeCount: env.GUEST_CHAT_STORE_MEDIA_DAILY_LIMIT,
+      storeBytes: env.GUEST_CHAT_STORE_MEDIA_DAILY_BYTES,
+    },
+  );
+  if (reserved.status !== "OK") throw mediaQuotaError(reserved);
+
+  let saved: { objectKey: string } | null = null;
+  const mediaId = randomUUID();
+  try {
+    saved = await saveGuestChatMediaFile(input.file, {
+      storeId: input.storeId,
+      sessionId: input.sessionId,
+    });
+    await guestChatStore.saveMedia(
+      {
+        id: mediaId,
+        storeId: input.storeId,
+        sessionId: input.sessionId,
+        uploaderType: input.uploaderType,
+        uploaderId: input.uploaderId,
+        objectKey: saved.objectKey,
+        mime: input.file.mime,
+        size: input.file.size,
+        width: input.file.width,
+        height: input.file.height,
+        status: "PENDING",
+        createdAt: new Date().toISOString(),
+      },
+      pendingMediaTtlSeconds(),
+    );
+  } catch (err) {
+    if (saved) {
+      await deleteGuestChatMediaObjectSafe(saved.objectKey);
+    }
+    await guestChatStore
+      .releaseMediaQuota(input.sessionId, input.storeId, dayKey, input.file.size)
+      .catch(() => {});
+    throw err;
+  }
+  return {
+    mediaId,
+    mime: input.file.mime,
+    width: input.file.width,
+    height: input.file.height,
+  };
+}
+
+async function deleteGuestChatMediaObjectSafe(objectKey: string): Promise<void> {
+  try {
+    await getGuestChatMediaStorage().deleteObjects([objectKey]);
+  } catch (err) {
+    pinoLogger.warn({ err, objectKey }, "guest chat media object cleanup failed");
+  }
 }
 
 // ============================== 顾客端 ==============================
@@ -524,9 +619,9 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
   return toConsumerMessageDto(message);
 }
 
-/** `POST /consumer/chat/media`：顾客上传本桌图片（流式解析在 Phase 2 替换；当前先落临时文件 + Redis PENDING 元数据） */
+/** `POST /consumer/chat/media`：顾客上传本桌图片（busboy 流式解析 + 配额 + PENDING 元数据） */
 export async function uploadGuestChatMedia(
-  rawBody: unknown,
+  stream: NodeJS.ReadableStream,
   contentType: string | undefined,
 ): Promise<GuestChatMediaUploadResult> {
   const guest = requireGuestContext();
@@ -534,35 +629,17 @@ export async function uploadGuestChatMedia(
   if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(guest.sessionId))) {
     throw sessionClosedError();
   }
-  const parsed = await parseGuestChatMultipart(rawBody, contentType);
+  const parsed = await parseGuestChatMultipartStream(stream, contentType);
   if (parsed.sessionId && parsed.sessionId !== guest.sessionId) {
     throw mediaInvalidError("图片不属于当前桌台会话");
   }
-  const saved = await saveGuestChatMediaFile(parsed.file);
-  const mediaId = randomUUID();
-  await guestChatStore.saveMedia(
-    {
-      id: mediaId,
-      storeId: guest.storeId,
-      sessionId: guest.sessionId,
-      uploaderType: "GUEST",
-      uploaderId: guest.guestId,
-      objectKey: saved.objectKey,
-      mime: parsed.file.mime,
-      size: parsed.file.size,
-      width: parsed.file.width,
-      height: parsed.file.height,
-      status: "PENDING",
-      createdAt: new Date().toISOString(),
-    },
-    pendingMediaTtlSeconds(),
-  );
-  return {
-    mediaId,
-    mime: parsed.file.mime,
-    width: parsed.file.width,
-    height: parsed.file.height,
-  };
+  return persistGuestChatUpload({
+    storeId: guest.storeId,
+    sessionId: guest.sessionId,
+    uploaderType: "GUEST",
+    uploaderId: guest.guestId,
+    file: parsed.file,
+  });
 }
 
 /** `GET /consumer/chat/media/:id`：鉴权读取本桌媒体（不属于本桌一律 404，不泄露存在性） */
@@ -777,41 +854,23 @@ export async function markGuestChatRead(
 
 /** `POST /chat/guest/media`：员工发图上传（multipart sessionId + file；归属本店 + 目标活跃会话） */
 export async function uploadGuestChatStaffMedia(
-  rawBody: unknown,
+  stream: NodeJS.ReadableStream,
   contentType: string | undefined,
 ): Promise<StaffGuestChatMediaUploadResult> {
   const staff = await requireGuestChatStaff();
-  const parsed = await parseGuestChatMultipart(rawBody, contentType);
+  const parsed = await parseGuestChatMultipartStream(stream, contentType);
   const sessionId = assertUuid(parsed.sessionId, "桌台会话 ID");
   const row = await staffSessionInStore(sessionId, staff.storeId);
   if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(row.session.id))) {
     throw sessionClosedError();
   }
-  const saved = await saveGuestChatMediaFile(parsed.file);
-  const mediaId = randomUUID();
-  await guestChatStore.saveMedia(
-    {
-      id: mediaId,
-      storeId: staff.storeId,
-      sessionId: row.session.id,
-      uploaderType: "STAFF",
-      uploaderId: staff.userId,
-      objectKey: saved.objectKey,
-      mime: parsed.file.mime,
-      size: parsed.file.size,
-      width: parsed.file.width,
-      height: parsed.file.height,
-      status: "PENDING",
-      createdAt: new Date().toISOString(),
-    },
-    pendingMediaTtlSeconds(),
-  );
-  return {
-    mediaId,
-    mime: parsed.file.mime,
-    width: parsed.file.width,
-    height: parsed.file.height,
-  };
+  return persistGuestChatUpload({
+    storeId: staff.storeId,
+    sessionId: row.session.id,
+    uploaderType: "STAFF",
+    uploaderId: staff.userId,
+    file: parsed.file,
+  });
 }
 
 /** `GET /chat/guest/media/:id`：员工读取本店媒体（跨店 404，不泄露存在性） */

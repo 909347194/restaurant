@@ -1,29 +1,33 @@
 /**
- * 顾客接待聊天图片（当天临时文件，不入库、不落公开静态目录）：
- * - 上传：multipart 字段 `file` + 可选 `sessionId`；校验魔数仅允许 JPEG/PNG/WebP，单张 ≤ 5MB，
- *   文件写入 `uploads/guest-chat/<yyyy-mm-dd>/<uuid>.<ext>`（日期按 Asia/Shanghai）；
- * - 读取：必须经鉴权接口，由 service 校验归属后用 readGuestChatMediaFile 读取，不暴露公开 URL；
- * - 清理：每日 02:00 与启动时删除整个临时目录；进程重启后旧文件即使残留也失去内存元数据不可访问。
+ * 顾客接待聊天图片（临时媒体，不落业务表、不暴露公开静态目录）：
+ * - 上传：busboy 流式解析 multipart（字段 `file` + 可选 `sessionId`），单张 ≤ 5MB，
+ *   按魔数仅允许 JPEG/PNG/WebP；单文件有界缓冲，不再整包 express.raw + FormData 多次拷贝；
+ * - 存储：经 MediaStorage（local 本地 / s3 私有桶），objectKey = `<storeId>/<sessionId>/<uuid>.<ext>`；
+ * - 读取：必须经鉴权接口，由 service 校验归属后读取；
+ * - 清理：04:00 sweep 按会话删对象；PENDING 媒体超过 30 分钟由回收任务删对象。
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { rm } from "node:fs/promises";
+import busboy from "busboy";
 import { GUEST_CHAT_IMAGE_MAX_BYTES, GUEST_CHAT_MEDIA_MIMES, ERROR_CODES } from "@restaurant/shared";
-import { env } from "../../core/config/env.js";
 import { BusinessError } from "../../core/errors/business.error.js";
+import {
+  getGuestChatMediaStorage,
+  guestChatUploadDir,
+} from "./guest-chat.storage.js";
 
 export type GuestChatImageMime = (typeof GUEST_CHAT_MEDIA_MIMES)[number];
 export type GuestChatImageExt = "jpg" | "png" | "webp";
 
 const MIN_IMAGE_BYTES = 32;
-/** multipart 边界与字段头额外开销余量 */
-export const GUEST_CHAT_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
+/** multipart 边界与字段头额外开销余量（仅用于 HTTP 层粗上限） */
+export const GUEST_CHAT_MULTIPART_OVERHEAD_BYTES = 64 * 1024;
 export const GUEST_CHAT_UPLOAD_LIMIT_BYTES =
   GUEST_CHAT_IMAGE_MAX_BYTES + GUEST_CHAT_MULTIPART_OVERHEAD_BYTES;
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-/** Asia/Shanghai 日期键（YYYY-MM-DD），用于临时文件分目录与每日清空口径 */
+/** Asia/Shanghai 日期键（YYYY-MM-DD） */
 export function shanghaiDateKey(date: Date = new Date()): string {
   const shifted = new Date(date.getTime() + SHANGHAI_OFFSET_MS);
   const y = shifted.getUTCFullYear();
@@ -32,12 +36,7 @@ export function shanghaiDateKey(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-/** 临时媒体根目录：显式 GUEST_CHAT_UPLOAD_DIR 优先；缺省为 API 进程工作目录下 uploads/guest-chat */
-export function guestChatUploadDir(): string {
-  return env.GUEST_CHAT_UPLOAD_DIR
-    ? path.resolve(env.GUEST_CHAT_UPLOAD_DIR)
-    : path.resolve(process.cwd(), "uploads/guest-chat");
-}
+export { guestChatUploadDir };
 
 function invalidMedia(message = "图片格式不符合要求，请重新选择"): BusinessError {
   return new BusinessError(ERROR_CODES.GUEST_CHAT_MEDIA_INVALID, message, 400);
@@ -164,93 +163,141 @@ export function validateGuestChatImageBuffer(buffer: Buffer): GuestChatUploadedF
 }
 
 /**
- * 解析聊天图片上传的 multipart 请求体。
- * 路由级 express.raw 已按大小上限把原始字节放进 req.body（Buffer），这里用标准 FormData 解析
- * `file` 与 `sessionId`，不引入额外 multipart 依赖。
+ * busboy 流式解析 multipart/form-data：只保留当前单文件的有界缓冲（≤5MB），
+ * 杜绝 express.raw 整包 + FormData 多次拷贝带来的内存峰值。
  */
-export async function parseGuestChatMultipart(
-  rawBody: unknown,
+export function parseGuestChatMultipartStream(
+  stream: NodeJS.ReadableStream,
   contentType: string | undefined,
 ): Promise<{ sessionId: string | null; file: GuestChatUploadedFile }> {
-  if (!Buffer.isBuffer(rawBody)) throw invalidMedia("图片上传格式无效");
   if (!contentType?.toLowerCase().startsWith("multipart/form-data")) {
-    throw invalidMedia("图片上传格式无效");
+    return Promise.reject(invalidMedia("图片上传格式无效"));
   }
-  let form: FormData;
-  try {
-    const request = new Request("http://localhost/guest-chat-upload", {
-      method: "POST",
-      headers: { "content-type": contentType },
-      body: new Uint8Array(rawBody),
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let sessionId: string | null = null;
+    let fileSeen = false;
+    let tooLarge = false;
+    let tooManyFiles = false;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+
+    const fail = (err: BusinessError): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    let parser: busboy.Busboy;
+    try {
+      parser = busboy({
+        headers: { "content-type": contentType },
+        limits: {
+          fileSize: GUEST_CHAT_IMAGE_MAX_BYTES,
+          files: 1,
+          fields: 4,
+          fieldSize: 256,
+          parts: 6,
+        },
+      });
+    } catch {
+      reject(invalidMedia("图片上传格式无效"));
+      return;
+    }
+
+    parser.on("field", (name, value, info) => {
+      if (name === "sessionId" && !info.valueTruncated) {
+        const trimmed = value.trim();
+        sessionId = trimmed || null;
+      }
     });
-    form = await request.formData();
-  } catch {
-    throw invalidMedia("图片上传格式无效");
-  }
-  const fileEntry = form.get("file");
-  if (!fileEntry || typeof fileEntry === "string") {
-    throw invalidMedia("请选择要发送的图片");
-  }
-  let buffer: Buffer;
-  try {
-    const file = fileEntry as unknown as { arrayBuffer(): Promise<ArrayBuffer> };
-    buffer = Buffer.from(await file.arrayBuffer());
-  } catch {
-    throw invalidMedia("图片文件无效，请重新选择");
-  }
-  const sessionEntry = form.get("sessionId");
-  const sessionId = typeof sessionEntry === "string" && sessionEntry.trim() ? sessionEntry.trim() : null;
-  return { sessionId, file: validateGuestChatImageBuffer(buffer) };
+
+    parser.on("file", (name, fileStream, info) => {
+      if (name !== "file" || fileSeen) {
+        fileStream.resume();
+        return;
+      }
+      fileSeen = true;
+      // 不信任 info.mimeType；只防明显非图片类型直接拒绝，最终以魔数为准
+      if (info.mimeType && !/^image\/(jpeg|png|webp)$/i.test(info.mimeType)) {
+        fileStream.resume();
+        fail(invalidMedia("仅支持 JPG / PNG / WebP 图片"));
+        return;
+      }
+      fileStream.on("limit", () => {
+        tooLarge = true;
+      });
+      fileStream.on("data", (chunk: Buffer) => {
+        if (tooLarge) return;
+        totalBytes += chunk.length;
+        if (totalBytes > GUEST_CHAT_IMAGE_MAX_BYTES) {
+          tooLarge = true;
+          return;
+        }
+        chunks.push(chunk);
+      });
+      fileStream.on("error", () => fail(invalidMedia("图片文件无效，请重新选择")));
+    });
+
+    parser.on("filesLimit", () => {
+      tooManyFiles = true;
+    });
+    parser.on("fieldsLimit", () => fail(invalidMedia("图片上传参数无效")));
+    parser.on("partsLimit", () => fail(invalidMedia("图片上传格式无效")));
+    parser.on("error", () => fail(invalidMedia("图片上传格式无效")));
+
+    parser.on("close", () => {
+      if (settled) return;
+      if (tooManyFiles) return fail(invalidMedia("一次只能上传一张图片"));
+      if (tooLarge) return fail(invalidMedia("图片不能超过 5MB，请换一张小一点的"));
+      if (!fileSeen) return fail(invalidMedia("请选择要发送的图片"));
+      try {
+        const file = validateGuestChatImageBuffer(Buffer.concat(chunks));
+        settled = true;
+        resolve({ sessionId, file });
+      } catch (err) {
+        fail(err instanceof BusinessError ? err : invalidMedia("图片文件无效，请重新选择"));
+      }
+    });
+
+    stream.on("error", () => fail(invalidMedia("图片上传中断，请重试")));
+    stream.pipe(parser);
+  });
 }
 
-/** 写入当天临时目录，返回相对 objectKey（如 `2026-12-22/<uuid>.jpg`） */
+/** 写入媒体存储，返回 objectKey（`<storeId>/<sessionId>/<uuid>.<ext>`） */
 export async function saveGuestChatMediaFile(
   file: GuestChatUploadedFile,
-  now: Date = new Date(),
-): Promise<{ objectKey: string; filePath: string }> {
-  const dateKey = shanghaiDateKey(now);
-  const dir = path.join(guestChatUploadDir(), dateKey);
-  await mkdir(dir, { recursive: true });
-  const fileName = `${randomUUID()}.${mimeToExt(file.mime)}`;
-  const filePath = path.join(dir, fileName);
-  await writeFile(filePath, file.buffer, { flag: "wx" });
-  return { objectKey: `${dateKey}/${fileName}`, filePath };
+  scope: { storeId: string; sessionId: string },
+): Promise<{ objectKey: string }> {
+  const extension = mimeToExt(file.mime);
+  const objectKey = `${scope.storeId}/${scope.sessionId}/${randomUUID()}.${extension}`;
+  await getGuestChatMediaStorage().putObject(objectKey, file.buffer, file.mime);
+  return { objectKey };
 }
 
-/** 按 objectKey 读取临时文件（只允许读根目录内文件，杜绝路径穿越） */
+/** 按 objectKey 读取（不存在/路径非法统一 404） */
 export async function readGuestChatMediaFile(objectKey: string): Promise<Buffer> {
-  const root = guestChatUploadDir();
-  const resolved = path.resolve(root, objectKey);
-  if (!resolved.startsWith(`${root}${path.sep}`)) {
-    throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片不存在或已过期", 404);
-  }
   try {
-    return await readFile(resolved);
+    return await getGuestChatMediaStorage().getObject(objectKey);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    const name = (err as { name?: string } | undefined)?.name;
+    if (code === "ENOENT" || name === "NoSuchKey" || name === "NotFound") {
       throw new BusinessError(ERROR_CODES.NOT_FOUND, "图片不存在或已过期", 404);
     }
     throw err;
   }
 }
 
-/** 删除指定的临时媒体文件（只允许根目录内，路径穿越直接忽略；幂等） */
+/** 删除指定媒体对象（幂等） */
 export async function deleteGuestChatMediaObjects(objectKeys: readonly string[]): Promise<void> {
-  const root = guestChatUploadDir();
-  await Promise.all(
-    objectKeys.map(async (objectKey) => {
-      const resolved = path.resolve(root, objectKey);
-      if (!resolved.startsWith(`${root}${path.sep}`)) return;
-      try {
-        await rm(resolved, { force: true });
-      } catch {
-        // 文件已不存在或权限异常：交给下次清理
-      }
-    }),
-  );
+  await getGuestChatMediaStorage().deleteObjects(objectKeys);
 }
 
-/** 清空临时图片目录（仅测试/运维手工调用；正常 sweep 按会话删除，不触碰活跃会话） */
+/** 清空本地临时图片目录（仅测试/运维手工调用；正常 sweep 按会话删除，不触碰活跃会话） */
 export async function clearGuestChatMediaFiles(): Promise<void> {
-  await rm(guestChatUploadDir(), { recursive: true, force: true });
+  if (getGuestChatMediaStorage() && guestChatUploadDir()) {
+    await rm(guestChatUploadDir(), { recursive: true, force: true });
+  }
 }

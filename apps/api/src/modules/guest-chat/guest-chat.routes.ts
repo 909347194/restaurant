@@ -2,12 +2,11 @@
  * guest-chat 路由：
  * - 顾客端 `guestChatConsumerRouter` 挂 `/api/v1/consumer/chat`（外层 consumerRouter 已挂 authenticateGuest）；
  * - 员工端 `guestChatStaffRouter` 挂 `/api/v1/chat/guest`（员工鉴权 + 已改初始密码，service 内校验本店在职）。
- * 图片上传走路由级 express.raw（multipart/form-data，上限 5MB + 边界余量），由 service 解析字段。
+ * 图片上传由 service 用 busboy 直接流式解析 multipart（不再经 express.raw 整包缓冲）。
  */
 import { createHash } from "node:crypto";
 import { Router, type Request } from "express";
 import rateLimit from "express-rate-limit";
-import express from "express";
 import { ERROR_CODES } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { getContext } from "../../core/context/als.js";
@@ -27,7 +26,6 @@ import {
   uploadGuestChatMediaHandler,
   uploadGuestChatStaffMediaHandler,
 } from "./guest-chat.controller.js";
-import { GUEST_CHAT_UPLOAD_LIMIT_BYTES } from "./guest-chat.media.js";
 
 function guestRateLimitKey(prefix: string, req: Request): string {
   const ctx = getContext();
@@ -71,11 +69,6 @@ const guestChatStaffSendRateLimiter = createGuestChatRateLimiter("guest-chat-sta
 /** 员工发图限流：每员工每分钟 20 张 */
 const guestChatStaffMediaRateLimiter = createGuestChatRateLimiter("guest-chat-staff-media", 20);
 
-const rawGuestChatMediaBody = express.raw({
-  type: "multipart/form-data",
-  limit: GUEST_CHAT_UPLOAD_LIMIT_BYTES,
-});
-
 export const guestChatConsumerRouter: Router = Router();
 guestChatConsumerRouter.get("/", getGuestChatStateHandler);
 guestChatConsumerRouter.get("/messages", listGuestChatMessagesHandler);
@@ -83,7 +76,6 @@ guestChatConsumerRouter.post("/messages", guestChatSendRateLimiter, sendGuestCha
 guestChatConsumerRouter.post(
   "/media",
   guestChatMediaRateLimiter,
-  rawGuestChatMediaBody,
   uploadGuestChatMediaHandler,
 );
 guestChatConsumerRouter.get("/media/:id", readGuestChatMediaHandler);
@@ -97,7 +89,6 @@ guestChatStaffRouter.post("/read", markGuestChatReadHandler);
 guestChatStaffRouter.post(
   "/media",
   guestChatStaffMediaRateLimiter,
-  rawGuestChatMediaBody,
   uploadGuestChatStaffMediaHandler,
 );
 guestChatStaffRouter.get("/media/:id", readGuestChatStaffMediaHandler);

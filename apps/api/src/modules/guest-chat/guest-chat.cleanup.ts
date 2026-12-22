@@ -34,6 +34,12 @@ export interface GuestChatSweepResult {
   resetAt: string;
 }
 
+export interface GuestChatPendingReclaimResult {
+  reclaimedCount: number;
+  reclaimedBytes: number;
+  staleIndexCount: number;
+}
+
 /** 解析每日 sweep 时间（默认 04:00）；非法配置回退默认并记录告警 */
 export function parseGuestChatResetSchedule(
   cron: string = env.GUEST_CHAT_SWEEP_CRON,
@@ -183,7 +189,49 @@ export async function runGuestChatSweep(now: Date = new Date()): Promise<GuestCh
 /** 向后兼容旧导出名：行为已改为活跃桌台豁免的 sweep */
 export const runGuestChatDailyReset = runGuestChatSweep;
 
+/**
+ * PENDING 媒体回收：上传后超过 30 分钟仍未绑定到消息的图片从 Redis 与对象存储删除。
+ * 索引中已无元数据（TTL 过期/已绑定）的旧条目一并清掉，避免 ZSET 无限增长。
+ */
+export async function runGuestChatPendingMediaReclaim(
+  now: Date = new Date(),
+): Promise<GuestChatPendingReclaimResult> {
+  const cutoffMs = now.getTime() - env.GUEST_CHAT_MEDIA_PENDING_TTL_MS;
+  const [pending, indexIds] = await Promise.all([
+    guestChatStore.listPendingMediaBefore(cutoffMs),
+    guestChatStore.listPendingMediaIndexIdsBefore(cutoffMs),
+  ]);
+  const foundIds = new Set(pending.map((media) => media.id));
+  const staleIndexIds = indexIds.filter((id) => !foundIds.has(id));
+  if (staleIndexIds.length > 0) {
+    await guestChatStore.removePendingMediaIndex(staleIndexIds);
+  }
+  let reclaimedBytes = 0;
+  for (const media of pending) {
+    await guestChatStore.deleteMedia(media.id);
+    await deleteGuestChatMediaObjects([media.objectKey]);
+    reclaimedBytes += media.size ?? 0;
+  }
+  if (pending.length > 0) {
+    pinoLogger.info(
+      {
+        event: "guest_chat_pending_media_reclaim",
+        reclaimedCount: pending.length,
+        reclaimedBytes,
+        staleIndexCount: staleIndexIds.length,
+      },
+      "guest chat pending media reclaimed",
+    );
+  }
+  return {
+    reclaimedCount: pending.length,
+    reclaimedBytes,
+    staleIndexCount: staleIndexIds.length,
+  };
+}
+
 let timer: NodeJS.Timeout | null = null;
+let pendingTimer: NodeJS.Timeout | null = null;
 let started = false;
 
 function scheduleNextReset(): void {
@@ -202,7 +250,7 @@ function scheduleNextReset(): void {
   timer.unref();
 }
 
-/** 启动每日 sweep 定时器（服务启动时调用一次；不再启动时清空媒体，避免误伤活跃桌台） */
+/** 启动 sweep 定时器 + PENDING 媒体回收定时器（服务启动时调用一次；不清空媒体，避免误伤活跃桌台） */
 export async function startGuestChatCleanup(): Promise<void> {
   if (started) return;
   started = true;
@@ -212,11 +260,26 @@ export async function startGuestChatCleanup(): Promise<void> {
     "guest chat sweep scheduled",
   );
   scheduleNextReset();
+
+  // 启动时先回收一轮（上次进程退出遗留的过期 PENDING 文件），之后按间隔扫描
+  try {
+    await runGuestChatPendingMediaReclaim(new Date());
+  } catch (err) {
+    pinoLogger.warn({ err }, "guest chat pending media reclaim on startup failed");
+  }
+  pendingTimer = setInterval(() => {
+    void runGuestChatPendingMediaReclaim(new Date()).catch((err) => {
+      pinoLogger.error({ err }, "guest chat pending media reclaim failed");
+    });
+  }, env.GUEST_CHAT_MEDIA_RECLAIM_INTERVAL_MS);
+  pendingTimer.unref();
 }
 
-/** 停止每日 sweep 定时器（优雅退出时调用） */
+/** 停止每日 sweep / PENDING 回收定时器（优雅退出时调用） */
 export function stopGuestChatCleanup(): void {
   started = false;
   if (timer) clearTimeout(timer);
   timer = null;
+  if (pendingTimer) clearInterval(pendingTimer);
+  pendingTimer = null;
 }

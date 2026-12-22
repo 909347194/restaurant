@@ -109,7 +109,19 @@ const PREFIX = "gc:";
 const TTL_SECONDS = GUEST_CHAT_REDIS_TTL_SECONDS;
 const EPOCH_KEY = `${PREFIX}meta:epoch`;
 const STORES_KEY = `${PREFIX}meta:stores`;
+const PENDING_MEDIA_KEY = `${PREFIX}meta:pending-media`;
 const SWEEP_LOCK_KEY = `${PREFIX}lock:sweep`;
+
+export interface GuestChatMediaQuotaLimits {
+  sessionCount: number;
+  sessionBytes: number;
+  storeCount: number;
+  storeBytes: number;
+}
+
+export type ReserveMediaQuotaResult =
+  | { status: "OK" }
+  | { status: "SESSION_COUNT" | "SESSION_BYTES" | "STORE_COUNT" | "STORE_BYTES" };
 
 function metaKey(sessionId: string): string {
   return `${PREFIX}session:${sessionId}:meta`;
@@ -270,6 +282,52 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
 end
 return 0
+`;
+
+/** 原子预占媒体配额：会话日张数/字节 + 门店日张数/字节；超限不写入任何计数 */
+const RESERVE_MEDIA_QUOTA_SCRIPT = `
+local sc = tonumber(redis.call('HGET', KEYS[1], 'mediaCount') or '0')
+local sb = tonumber(redis.call('HGET', KEYS[1], 'mediaBytes') or '0')
+local oc = tonumber(redis.call('HGET', KEYS[2], 'mediaCount') or '0')
+local ob = tonumber(redis.call('HGET', KEYS[2], 'mediaBytes') or '0')
+local size = tonumber(ARGV[1])
+local sessionLimit = tonumber(ARGV[2])
+local sessionBytes = tonumber(ARGV[3])
+local storeLimit = tonumber(ARGV[4])
+local storeBytes = tonumber(ARGV[5])
+if sessionLimit > 0 and sc + 1 > sessionLimit then return {'SESSION_COUNT'} end
+if sessionBytes > 0 and sb + size > sessionBytes then return {'SESSION_BYTES'} end
+if storeLimit > 0 and oc + 1 > storeLimit then return {'STORE_COUNT'} end
+if storeBytes > 0 and ob + size > storeBytes then return {'STORE_BYTES'} end
+redis.call('HINCRBY', KEYS[1], 'mediaCount', 1)
+redis.call('HINCRBY', KEYS[1], 'mediaBytes', size)
+redis.call('EXPIRE', KEYS[1], ARGV[6])
+redis.call('HINCRBY', KEYS[2], 'mediaCount', 1)
+redis.call('HINCRBY', KEYS[2], 'mediaBytes', size)
+redis.call('EXPIRE', KEYS[2], ARGV[6])
+return {'OK'}
+`;
+
+/** 上传/保存失败时回滚预占配额（不低于 0） */
+const RELEASE_MEDIA_QUOTA_SCRIPT = `
+local size = tonumber(ARGV[1])
+local sc = tonumber(redis.call('HGET', KEYS[1], 'mediaCount') or '0')
+if sc > 0 then redis.call('HINCRBY', KEYS[1], 'mediaCount', -1) end
+local sb = tonumber(redis.call('HGET', KEYS[1], 'mediaBytes') or '0')
+if sb > 0 then
+  local nextBytes = sb - size
+  if nextBytes < 0 then nextBytes = 0 end
+  redis.call('HSET', KEYS[1], 'mediaBytes', nextBytes)
+end
+local oc = tonumber(redis.call('HGET', KEYS[2], 'mediaCount') or '0')
+if oc > 0 then redis.call('HINCRBY', KEYS[2], 'mediaCount', -1) end
+local ob = tonumber(redis.call('HGET', KEYS[2], 'mediaBytes') or '0')
+if ob > 0 then
+  local nextBytes = ob - size
+  if nextBytes < 0 then nextBytes = 0 end
+  redis.call('HSET', KEYS[2], 'mediaBytes', nextBytes)
+end
+return 1
 `;
 
 async function fetchMessagesByIds(redis: Redis, ids: string[]): Promise<StoredGuestChatMessage[]> {
@@ -554,9 +612,59 @@ export const guestChatStore = {
     });
   },
 
+  async reserveMediaQuota(
+    sessionId: string,
+    storeId: string,
+    dayKey: string,
+    size: number,
+    limits: GuestChatMediaQuotaLimits,
+  ): Promise<ReserveMediaQuotaResult> {
+    return withRedis(async (redis) => {
+      const result = (await redis.eval(
+        RESERVE_MEDIA_QUOTA_SCRIPT,
+        2,
+        sessionQuotaKey(sessionId, dayKey),
+        storeQuotaKey(storeId, dayKey),
+        String(size),
+        String(limits.sessionCount),
+        String(limits.sessionBytes),
+        String(limits.storeCount),
+        String(limits.storeBytes),
+        String(TTL_SECONDS),
+      )) as unknown[];
+      const status = String(result?.[0] ?? "");
+      if (status === "OK") return { status: "OK" };
+      if (status === "SESSION_COUNT" || status === "SESSION_BYTES" || status === "STORE_COUNT" || status === "STORE_BYTES") {
+        return { status };
+      }
+      throw unavailableError();
+    });
+  },
+
+  async releaseMediaQuota(
+    sessionId: string,
+    storeId: string,
+    dayKey: string,
+    size: number,
+  ): Promise<void> {
+    await withRedis(async (redis) => {
+      await redis.eval(
+        RELEASE_MEDIA_QUOTA_SCRIPT,
+        2,
+        sessionQuotaKey(sessionId, dayKey),
+        storeQuotaKey(storeId, dayKey),
+        String(size),
+      );
+    });
+  },
+
   async saveMedia(media: StoredGuestChatMedia, ttlSeconds: number = TTL_SECONDS): Promise<void> {
     return withRedis(async (redis) => {
       await redis.set(mediaKey(media.id), JSON.stringify(media), "EX", ttlSeconds);
+      if ((media.status ?? "PENDING") === "PENDING") {
+        const createdAtMs = Date.parse(media.createdAt) || Date.now();
+        await redis.zadd(PENDING_MEDIA_KEY, createdAtMs, media.id);
+      }
     });
   },
 
@@ -575,6 +683,8 @@ export const guestChatStore = {
       }
       await redis.sadd(mediaSetKey(sessionId), mediaId);
       await redis.expire(mediaSetKey(sessionId), TTL_SECONDS);
+      // 绑定成功即从 PENDING 回收索引移除，避免 30 分钟后被误回收
+      await redis.zrem(PENDING_MEDIA_KEY, mediaId);
       // 发送成功后清除该会话待发送消息的 pending 关联（由 messageId 记录，便于 sweep 区分）
       await redis.hset(metaKey(sessionId), "lastMessageId", messageId);
       await redis.expire(metaKey(sessionId), TTL_SECONDS);
@@ -601,6 +711,7 @@ export const guestChatStore = {
     return withRedis(async (redis) => {
       const raw = await redis.get(mediaKey(mediaId));
       await redis.del(mediaKey(mediaId));
+      await redis.zrem(PENDING_MEDIA_KEY, mediaId);
       if (raw) {
         try {
           const media = JSON.parse(raw) as StoredGuestChatMedia;
@@ -609,6 +720,37 @@ export const guestChatStore = {
           // 元数据损坏时忽略集合清理
         }
       }
+    });
+  },
+
+  /** PENDING 回收索引：返回 createdAtMs ≤ cutoffMs 的媒体元数据（丢失/已绑定的由上层清索引） */
+  async listPendingMediaBefore(cutoffMs: number): Promise<StoredGuestChatMedia[]> {
+    return withRedis(async (redis) => {
+      const ids = await redis.zrangebyscore(PENDING_MEDIA_KEY, "-inf", cutoffMs);
+      if (ids.length === 0) return [];
+      const raws = await redis.mget(ids.map((id) => mediaKey(id)));
+      const result: StoredGuestChatMedia[] = [];
+      for (const raw of raws) {
+        if (!raw) continue;
+        try {
+          const media = JSON.parse(raw) as StoredGuestChatMedia;
+          if (media?.id && media.objectKey && media.status === "PENDING") result.push(media);
+        } catch {
+          // 损坏元数据跳过
+        }
+      }
+      return result;
+    });
+  },
+
+  async listPendingMediaIndexIdsBefore(cutoffMs: number): Promise<string[]> {
+    return withRedis(async (redis) => redis.zrangebyscore(PENDING_MEDIA_KEY, "-inf", cutoffMs));
+  },
+
+  async removePendingMediaIndex(mediaIds: readonly string[]): Promise<void> {
+    if (mediaIds.length === 0) return;
+    await withRedis(async (redis) => {
+      await redis.zrem(PENDING_MEDIA_KEY, ...mediaIds);
     });
   },
 

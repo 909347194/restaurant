@@ -49,11 +49,7 @@ export async function sendGuestChatMessageHandler(req: Request, res: Response): 
 }
 
 export async function uploadGuestChatMediaHandler(req: Request, res: Response): Promise<void> {
-  success(
-    res,
-    await uploadGuestChatMedia(req.body, req.headers["content-type"]),
-    201,
-  );
+  success(res, await uploadGuestChatMedia(req, req.headers["content-type"]), 201);
 }
 
 export async function readGuestChatMediaHandler(req: Request, res: Response): Promise<void> {
@@ -92,11 +88,7 @@ export async function uploadGuestChatStaffMediaHandler(
   req: Request,
   res: Response,
 ): Promise<void> {
-  success(
-    res,
-    await uploadGuestChatStaffMedia(req.body, req.headers["content-type"]),
-    201,
-  );
+  success(res, await uploadGuestChatStaffMedia(req, req.headers["content-type"]), 201);
 }
 
 export async function readGuestChatStaffMediaHandler(
