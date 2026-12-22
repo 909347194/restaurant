@@ -16,7 +16,7 @@ import {
   type ConsumerSubmitOrderResult,
   type CreateOrderItemInput,
 } from "@restaurant/shared";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import {
@@ -25,6 +25,7 @@ import {
   pushPendingToStore,
 } from "../../infra/socket/socket.gateway.js";
 import { createOrderInTx } from "../order/order.index.js";
+import { categories, goods, storeGoods } from "../store/store.table.js";
 import { orderRepo } from "../order/order.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
 import { tableSessions } from "../session/table-session.table.js";
@@ -148,6 +149,28 @@ export async function submitConsumerOrder(
         .orderBy(asc(sessionCartItems.createdAt), asc(sessionCartItems.id));
       if (cartRows.length === 0) {
         throw new BusinessError(ERROR_CODES.CART_EMPTY, "购物车是空的，请先选择菜品", 409);
+      }
+
+      // 顾客端菜单只展示启用分类下的菜品：分类被停用后，购物车残行既不能显示为可点，也不能通过直接提交绕过
+      const disabledCategoryRow = await tx
+        .select({ id: storeGoods.id })
+        .from(storeGoods)
+        .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+        .innerJoin(categories, eq(categories.id, goods.categoryId))
+        .where(
+          and(
+            eq(storeGoods.storeId, guest.storeId),
+            inArray(storeGoods.id, [...new Set(cartRows.map((row) => row.storeGoodsId))]),
+            ne(categories.status, "ACTIVE"),
+          ),
+        )
+        .limit(1);
+      if (disabledCategoryRow.length > 0) {
+        throw new BusinessError(
+          ERROR_CODES.CART_ITEM_UNAVAILABLE,
+          "购物车中有商品已下架，请移除后重试",
+          409,
+        );
       }
 
       const items: CreateOrderItemInput[] = cartRows.map((row) => ({

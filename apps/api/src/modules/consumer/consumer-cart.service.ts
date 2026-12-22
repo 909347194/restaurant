@@ -23,7 +23,7 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { emitToConsumerSession } from "../../infra/socket/socket.gateway.js";
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
-import { goods, storeGoods } from "../store/store.table.js";
+import { categories, goods, storeGoods } from "../store/store.table.js";
 import { requireGuestContext } from "./consumer.auth.js";
 import { money } from "./consumer.service.js";
 import {
@@ -142,12 +142,18 @@ async function assertSelectionAddableTx(
   input: ConsumerCartAddInput,
 ): Promise<void> {
   const [found] = await tx
-    .select({ sg: storeGoods, g: goods })
+    .select({ sg: storeGoods, g: goods, categoryStatus: categories.status })
     .from(storeGoods)
     .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+    .leftJoin(categories, eq(categories.id, goods.categoryId))
     .where(and(eq(storeGoods.id, input.storeGoodsId), eq(storeGoods.storeId, storeId)))
     .limit(1);
-  if (!found || found.g.status === "DISABLED" || found.sg.status === "OFF_SALE") {
+  if (
+    !found ||
+    found.g.status === "DISABLED" ||
+    found.sg.status === "OFF_SALE" ||
+    (found.g.categoryId && found.categoryStatus !== "ACTIVE")
+  ) {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "该商品已下架，暂不可加购", 400);
   }
   if (found.sg.status === "SOLD_OUT") {
@@ -268,9 +274,10 @@ export async function priceCartRows(
   if (rows.length === 0) return [];
   const storeGoodsIds = [...new Set(rows.map((r) => r.storeGoodsId))];
   const sgRows = await db
-    .select({ sg: storeGoods, g: goods })
+    .select({ sg: storeGoods, g: goods, categoryStatus: categories.status })
     .from(storeGoods)
     .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+    .leftJoin(categories, eq(categories.id, goods.categoryId))
     .where(and(eq(storeGoods.storeId, storeId), inArray(storeGoods.id, storeGoodsIds)));
   const sgById = new Map(sgRows.map((r) => [r.sg.id, r]));
 
@@ -290,7 +297,13 @@ export async function priceCartRows(
           .select({ opt: options, grp: optionGroups })
           .from(options)
           .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
-          .where(and(inArray(optionGroups.goodsId, goodsIds), eq(options.status, "ENABLED"))),
+          .where(
+            and(
+              inArray(optionGroups.goodsId, goodsIds),
+              eq(optionGroups.status, "ENABLED"),
+              eq(options.status, "ENABLED"),
+            ),
+          ),
       ])
     : [[], [], []];
 
@@ -330,7 +343,12 @@ export async function priceCartRows(
       // 内部读取未提供 viewerGuestId 时返回 null，不能误判为「同桌添加」
       addedBySelf: viewerGuestId && row.createdByGuest ? row.createdByGuest === viewerGuestId : null,
     };
-    if (!found || found.g.status === "DISABLED" || found.sg.status === "OFF_SALE") {
+    if (
+      !found ||
+      found.g.status === "DISABLED" ||
+      found.sg.status === "OFF_SALE" ||
+      (found.g.categoryId && found.categoryStatus !== "ACTIVE")
+    ) {
       return { ...base, unavailableReason: "商品已下架，请移除" };
     }
     if (found.sg.status === "SOLD_OUT") {

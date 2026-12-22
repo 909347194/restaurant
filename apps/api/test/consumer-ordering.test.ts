@@ -25,6 +25,8 @@ let soldOutSgId = "";
 let skuId = "";
 let requiredOptionId = "";
 let extraOptionId = "";
+let extraGroupId = "";
+let fixedCategoryId = "";
 let signature = "";
 let seq = 0;
 
@@ -63,11 +65,27 @@ async function activeEmployee(name: string, role: string, storeId?: string): Pro
   return login(eNo, "Active@123456");
 }
 
-async function newGoods(code: string, name: string, pricingType: string, unit: string, price: number) {
+async function newGoods(
+  code: string,
+  name: string,
+  pricingType: string,
+  unit: string,
+  price: number,
+  categoryId?: string,
+) {
   const res = await request(app)
     .post("/api/v1/store/goods")
     .set(auth(superToken))
-    .send({ code, name, pricingType, unit, guidePrice: price, minPrice: price - 5, maxPrice: price + 5 });
+    .send({
+      code,
+      name,
+      pricingType,
+      unit,
+      guidePrice: price,
+      minPrice: price - 5,
+      maxPrice: price + 5,
+      ...(categoryId ? { categoryId } : {}),
+    });
   expect(res.status).toBe(201);
   return res.body.data.id as string;
 }
@@ -116,7 +134,13 @@ beforeAll(async () => {
   managerToken = await activeEmployee("扫码店长", ROLE_CODES.STORE_MANAGER, storeAId);
   staffToken = await activeEmployee("扫码员工", ROLE_CODES.STAFF, storeAId);
 
-  const fixedGoodsId = await newGoods("CON_FIXED", "招牌小炒", "FIXED", "份", 28);
+  const category = await request(app)
+    .post("/api/v1/store/categories")
+    .set(auth(superToken))
+    .send({ code: "CON_CAT", name: "热菜", sortOrder: 1 });
+  expect(category.status).toBe(201);
+  fixedCategoryId = category.body.data.id as string;
+  const fixedGoodsId = await newGoods("CON_FIXED", "招牌小炒", "FIXED", "份", 28, fixedCategoryId);
   const weightedGoodsId = await newGoods("CON_WEIGHTED", "白灼虾", "WEIGHTED", "斤", 88);
   const soldOutGoodsId = await newGoods("CON_SOLDOUT", "售罄凉菜", "FIXED", "份", 12);
 
@@ -169,6 +193,7 @@ beforeAll(async () => {
     .set(auth(superToken))
     .send({ name: "加蛋", priceAdjust: 2 });
   extraOptionId = opt2.body.data.id as string;
+  extraGroupId = extraGroup.body.data.id as string;
 
   const qr = await request(app)
     .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableId}`)
@@ -515,6 +540,101 @@ describe("菜单、共享购物车与下单", () => {
       .set(auth(guestToken));
     expect(removed.status).toBe(200);
     expect(removed.body.data.items).toHaveLength(0);
+
+    // 已选选项组被门店停用：读购物车即标记不可用并拦截提交（与加购/下单核心校验同口径），不能显示成可点
+    const withExtra = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({
+        opId: "op-add-000010",
+        storeGoodsId: fixedSgId,
+        skuId,
+        optionIds: [requiredOptionId, extraOptionId],
+        quantity: 1,
+      });
+    expect(withExtra.status).toBe(200);
+    expect(withExtra.body.data.totalAmount).toBe(37);
+    const disabledGroup = await request(app)
+      .patch(`/api/v1/store/option-groups/${extraGroupId}`)
+      .set(auth(superToken))
+      .send({ status: "DISABLED" });
+    expect(disabledGroup.status).toBe(200);
+    const staleCart = await request(app).get("/api/v1/consumer/cart").set(auth(guestToken));
+    expect(staleCart.status).toBe(200);
+    expect(staleCart.body.data.hasUnavailable).toBe(true);
+    expect(staleCart.body.data.totalAmount).toBe(0);
+    expect(staleCart.body.data.items[0]).toMatchObject({
+      available: false,
+      unavailableReason: "选项已变更，请移除后重新选择",
+    });
+    const blockedByOption = await request(app)
+      .post("/api/v1/consumer/orders")
+      .set(auth(guestToken))
+      .send({ opId: "op-submit-opt-disabled" });
+    expect(blockedByOption.status).toBe(409);
+    expect(blockedByOption.body.code).toBe(ERROR_CODES.CART_ITEM_UNAVAILABLE);
+    await request(app)
+      .patch(`/api/v1/store/option-groups/${extraGroupId}`)
+      .set(auth(superToken))
+      .send({ status: "ENABLED" });
+    const restoredCart = await request(app).get("/api/v1/consumer/cart").set(auth(guestToken));
+    expect(restoredCart.body.data.items[0]).toMatchObject({ available: true });
+    const cleanup = await request(app)
+      .delete(`/api/v1/consumer/cart/items/${withExtra.body.data.items[0].id as string}?opId=op-del-000002`)
+      .set(auth(guestToken));
+    expect(cleanup.status).toBe(200);
+    expect(cleanup.body.data.items).toHaveLength(0);
+
+    // 分类被停用后菜单不再展示该分类下菜品：购物车同样标不可用、拒绝继续加购与提交，避免「菜单看不见但还能点」
+    const inCategory = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({
+        opId: "op-add-000011",
+        storeGoodsId: fixedSgId,
+        skuId,
+        optionIds: [requiredOptionId],
+        quantity: 1,
+      });
+    expect(inCategory.status).toBe(200);
+    const disabledCategory = await request(app)
+      .patch(`/api/v1/store/categories/${fixedCategoryId}`)
+      .set(auth(superToken))
+      .send({ status: "DISABLED" });
+    expect(disabledCategory.status).toBe(200);
+    const hiddenCart = await request(app).get("/api/v1/consumer/cart").set(auth(guestToken));
+    expect(hiddenCart.body.data.hasUnavailable).toBe(true);
+    expect(hiddenCart.body.data.totalAmount).toBe(0);
+    expect(hiddenCart.body.data.items[0]).toMatchObject({
+      available: false,
+      unavailableReason: "商品已下架，请移除",
+    });
+    const addHidden = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({
+        opId: "op-add-000012",
+        storeGoodsId: fixedSgId,
+        skuId,
+        optionIds: [requiredOptionId],
+        quantity: 1,
+      });
+    expect(addHidden.status).toBe(400);
+    const submitHidden = await request(app)
+      .post("/api/v1/consumer/orders")
+      .set(auth(guestToken))
+      .send({ opId: "op-submit-cat-disabled" });
+    expect(submitHidden.status).toBe(409);
+    expect(submitHidden.body.code).toBe(ERROR_CODES.CART_ITEM_UNAVAILABLE);
+    await request(app)
+      .patch(`/api/v1/store/categories/${fixedCategoryId}`)
+      .set(auth(superToken))
+      .send({ status: "ACTIVE" });
+    const cleanupHidden = await request(app)
+      .delete(`/api/v1/consumer/cart/items/${inCategory.body.data.items[0].id as string}?opId=op-del-000003`)
+      .set(auth(guestToken));
+    expect(cleanupHidden.status).toBe(200);
+    expect(cleanupHidden.body.data.items).toHaveLength(0);
   });
 
   it("购物车行商品售罄后标记不可用并拦截提交；恢复后可正常下单且幂等", async () => {
