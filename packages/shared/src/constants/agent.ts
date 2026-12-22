@@ -46,12 +46,12 @@ export const AGENT_UI_ACTIONS = [
 ] as const;
 export type AgentUiActionType = (typeof AGENT_UI_ACTIONS)[number];
 
-/** 上下文窗口默认值（消息条数） */
+/** 上下文窗口默认值（消息条数）：控制输入 token，预算优先取小 */
 export const AGENT_CONTEXT_DEFAULTS = {
   /** 发给模型的最近消息条数 */
-  WINDOW_SIZE: 50,
+  WINDOW_SIZE: 20,
   /** 内存保留条数（内部人员），须 >= WINDOW_SIZE */
-  MEMORY_SIZE: 50,
+  MEMORY_SIZE: 20,
   /** 内存会话最大数量（LRU 淘汰） */
   MAX_SESSIONS: 100,
 } as const;

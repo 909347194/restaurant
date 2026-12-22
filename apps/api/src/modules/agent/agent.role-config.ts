@@ -46,19 +46,19 @@ const policy = (persist: boolean, size = AGENT_CONTEXT_DEFAULTS.WINDOW_SIZE): Ag
 export const AGENT_ROLE_CONFIGS: Record<AgentRole, AgentRoleConfig> = {
   customer: {
     toolsFactory: createToolsForRole,
-    contextPolicy: policy(true, 50),
+    contextPolicy: policy(true),
   },
   staff: {
     toolsFactory: createToolsForRole,
-    contextPolicy: policy(false, 50),
+    contextPolicy: policy(false),
   },
   finance: {
     toolsFactory: createToolsForRole,
-    contextPolicy: policy(false, 50),
+    contextPolicy: policy(false),
   },
   super_admin: {
     toolsFactory: createToolsForRole,
-    contextPolicy: policy(false, 50),
+    contextPolicy: policy(false),
   },
 };
 
