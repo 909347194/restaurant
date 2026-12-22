@@ -29,6 +29,14 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_SERVICE_REQUESTED: "consumer:service:requested",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
+  /** 顾客端：本桌聊天新消息（本桌顾客新消息同步给同桌其他设备；员工回复本桌）→ consumer-session:{sessionId} */
+  CONSUMER_CHAT_MESSAGE: "consumer:chat:message",
+  /** 顾客端：本桌聊天会话已关闭（清台 CLOSED / 超时 ABANDONED）→ consumer-session:{sessionId} */
+  CONSUMER_CHAT_CLOSED: "consumer:chat:closed",
+  /** 门店员工端：顾客桌台聊天有新消息（顾客新消息 / 员工回复）→ store:{storeId} */
+  STORE_GUEST_CHAT_MESSAGE: "store:guest-chat:message",
+  /** 门店员工端：顾客桌台会话关闭（线程从活跃列表移除）→ store:{storeId} */
+  STORE_GUEST_CHAT_CLOSED: "store:guest-chat:closed",
 } as const);
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
 
@@ -145,4 +153,33 @@ export interface ConsumerOrderCreatedEventPayload {
   itemCount: number;
   totalAmount: number;
   source: "STAFF" | "CUSTOMER_QR" | "CUSTOMER_MINI";
+}
+
+/** 顾客端：本桌聊天新消息载荷（与本桌状态同构；客户端按 id + clientMsgId 去重） */
+export interface ConsumerChatMessageEventPayload {
+  storeId: string;
+  sessionId: string;
+  message: GuestChatEventMessage;
+}
+
+/** 事件里的消息摘要：与 guestChatMessageSchema 同构（此处用结构化类型避免 constants → schemas 循环依赖） */
+export interface GuestChatEventMessage {
+  id: string;
+  senderType: "GUEST" | "STAFF" | "SYSTEM";
+  senderName: string | null;
+  senderRoles: string[];
+  kind: "TEXT" | "IMAGE";
+  content: string | null;
+  media: { id: string; mime: string; width: number | null; height: number | null } | null;
+  replyTo: { id: string; kind: "TEXT" | "IMAGE"; content: string | null; mediaId: string | null } | null;
+  clientMsgId: string;
+  createdAt: string;
+}
+
+/** 顾客端：本桌聊天会话关闭载荷 */
+export interface ConsumerChatClosedEventPayload {
+  storeId: string;
+  sessionId: string;
+  status: "CLOSED" | "ABANDONED";
+  closedAt: string;
 }
