@@ -14,6 +14,7 @@ pnpm install
 cd apps/mobile-app
 cp .env.example .env.local     # 按需改 EXPO_PUBLIC_API_URL / EXPO_PUBLIC_SOCKET_URL / EXPO_PUBLIC_CONSUMER_APP_URL
 pnpm start                     # Expo dev server（扫码进 Expo Go 或 dev client）
+pnpm start:lan                 # 真机局域网：自动识别当前 WLAN IP，写入 .env.local 并启动
 
 pnpm ios / pnpm android        # 本机模拟器（需 macOS + Xcode / Android Studio）
 pnpm typecheck                 # tsc --noEmit，必须 0 error
