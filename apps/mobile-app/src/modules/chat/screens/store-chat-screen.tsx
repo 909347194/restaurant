@@ -135,6 +135,8 @@ export function StoreChatScreen({
   const { mutate: markChatRead } = useMarkChatRead();
   const focusedRef = useRef(true);
   const markReadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 群消息轻触感节流：不在群里时连发多条只在 3 秒窗口内振一次（对讲机式连发不麻手）
+  const lastMessageHapticAt = useRef(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -197,8 +199,13 @@ export function StoreChatScreen({
             markChatRead(storeId);
           }, 800);
         } else {
-          // 停在别的 Tab：给一个轻触感提示，不打断手上操作（新消息已进消息流与未读角标）
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          // 停在别的 Tab / 别的页面：只给一次轻触感（不出声——群消息高频，声音留给系统推送的业务通知），
+          // 3 秒内连发多条合并为一次；新消息已进消息流与未读角标
+          const nowMs = Date.now();
+          if (nowMs - lastMessageHapticAt.current >= 3_000) {
+            lastMessageHapticAt.current = nowMs;
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          }
         }
       },
     });

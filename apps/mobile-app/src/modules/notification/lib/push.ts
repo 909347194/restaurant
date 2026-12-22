@@ -15,6 +15,7 @@ import { Platform } from "react-native";
 
 import { logger } from "@/src/core/config/env";
 import { queryClient } from "@/src/core/query/client";
+import { announcementKeys } from "@/src/modules/announcement/api";
 import { notificationApi, notificationKeys } from "../api";
 import { resolveNotificationRoute } from "./notification-view";
 
@@ -24,13 +25,28 @@ let registeredToken: string | null = null;
 let handlerConfigured = false;
 let navigationBound = false;
 
+/** 与后端 `ANDROID_NOTIFICATION_CHANNEL_ID` 同一契约：Android「业务通知」渠道 id */
+export const ANDROID_CHANNEL_ID = "work";
+
+/** 最近一次收到系统通知（前台横幅/点击）的时刻：用于让 App 内轻触感不重复振 */
+let lastSystemAlertAt = 0;
+
+/** 5 秒内刚有过系统通知提示（系统已响铃/震动/横幅），App 内不再叠加轻触感 */
+export function hasRecentSystemAlert(windowMs = 5_000): boolean {
+  return Date.now() - lastSystemAlertAt < windowMs;
+}
+
 function resolveProjectId(): string | null {
   const extra = Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined;
   const id = extra?.eas?.projectId ?? Constants.easConfig?.projectId ?? null;
   return typeof id === "string" && id.trim() ? id.trim() : null;
 }
 
-/** 前台收到推送时也展示横幅并进通知中心列表（声音/角标关闭：站内未读角标由自己维护，避免双计数） */
+/**
+ * 前台收到推送：按系统通知样式展示横幅 + 默认提示音（与后台/锁屏一致，不静默丢提示）。
+ * 不设桌面角标：未读数由 App 内铃铛角标 + 通知中心统一维护，避免双口径；
+ * 声音是否真的响由系统静音开关 / 勿扰模式决定，App 不绕过、不自定义音频。
+ */
 export function configureNotificationHandler(): void {
   if (handlerConfigured || Platform.OS === "web") return;
   handlerConfigured = true;
@@ -38,7 +54,7 @@ export function configureNotificationHandler(): void {
     handleNotification: async () => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: false,
+      shouldPlaySound: true,
       shouldSetBadge: false,
     }),
   });
@@ -60,9 +76,16 @@ export async function syncPushToken(userId: string): Promise<void> {
   }
   try {
     if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("default", {
-        name: "通知",
+      // 渠道 id 建过即不可再改配置，所以用独立 id「work」；重复调用幂等（同名同配置无副作用）。
+      // DEFAULT：通知栏显示 + 默认提示音 + 标准震动，但不 heads-up 弹窗打断（业务通知不是来电级事件）。
+      await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
+        name: "业务通知",
         importance: Notifications.AndroidImportance.DEFAULT,
+        sound: "default",
+        vibrationPattern: [0, 180],
+        enableVibrate: true,
+        enableLights: false,
+        showBadge: false,
       });
     }
     const current = await Notifications.getPermissionsAsync();
@@ -120,15 +143,21 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
 
   const handleResponse = (response: Notifications.NotificationResponse | null): void => {
     if (!response) return;
+    lastSystemAlertAt = Date.now();
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
     const data = response.notification.request.content.data as Record<string, unknown> | undefined;
     const route = resolveNotificationRoute(data);
     if (route) navigate(route);
   };
 
   Notifications.addNotificationResponseReceivedListener(handleResponse);
-  Notifications.addNotificationReceivedListener(() => {
+  Notifications.addNotificationReceivedListener((notification) => {
+    lastSystemAlertAt = Date.now();
     void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    void queryClient.invalidateQueries({ queryKey: announcementKeys.all });
+    // 群聊消息不走远程推送（v1）：若未来 v2 接入，在这里按 data.route 刷新对应会话即可
+    void notification;
   });
   void Notifications.getLastNotificationResponseAsync()
     .then(handleResponse)

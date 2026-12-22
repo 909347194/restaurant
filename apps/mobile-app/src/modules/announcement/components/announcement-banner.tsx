@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { Pressable, View } from "react-native";
+import * as Haptics from "expo-haptics";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Megaphone } from "lucide-react-native";
 import type { Announcement } from "@restaurant/shared";
@@ -8,7 +10,17 @@ import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { cn } from "@/lib/utils";
 import { announcementApi, announcementKeys } from "../api";
-import { remainingHint } from "../lib/view";
+import { hasRecentSystemAlert } from "@/src/modules/notification/lib/push";
+import { pickNewAnnouncementIds, remainingHint } from "../lib/view";
+
+/**
+ * 会话级的「已见公告」集合（模块级，跨挂载保留）：
+ * - 首次拿到生效列表只登记不提示（打开 App 不被旧公告震）；
+ * - 之后轮询里出现没见过的公告 id → 轻触感一次（同一公告只提示一次，切页面/重挂载不重复震）；
+ * - 若 5 秒内刚有系统远端推送提示（横幅 + 声音/震动），不再叠加 App 内轻触感。
+ */
+const seenAnnouncementIds = new Set<string>();
+let announcementSeenInitialized = false;
 
 export interface AnnouncementBannerProps {
   /** 点击悬浮条：把当前全部生效公告交给页面打开详情浮层 */
@@ -35,6 +47,24 @@ export function AnnouncementBanner({ onOpen, className }: AnnouncementBannerProp
   });
 
   const items = query.data?.items ?? [];
+
+  useEffect(() => {
+    if (!query.data) return;
+    const list = query.data.items;
+    if (!announcementSeenInitialized) {
+      for (const item of list) seenAnnouncementIds.add(item.id);
+      announcementSeenInitialized = true;
+      return;
+    }
+    const fresh = pickNewAnnouncementIds(seenAnnouncementIds, list);
+    if (fresh.length === 0) return;
+    for (const id of fresh) seenAnnouncementIds.add(id);
+    // 新公告生效：一次轻触感（不发声；公告本身有顶部悬浮条 + 未读红点 + 铃铛角标三重可见提示）
+    if (!hasRecentSystemAlert()) {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+  }, [query.data]);
+
   const first = items[0];
   if (!first) return null;
 

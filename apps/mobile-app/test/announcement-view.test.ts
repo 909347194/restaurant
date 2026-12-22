@@ -4,6 +4,7 @@ import {
   canRevokeAnnouncement,
   formatMoment,
   formatWindow,
+  pickNewAnnouncementIds,
   resolvePublishWindow,
   scopeText,
   signatureText,
@@ -68,5 +69,16 @@ describe("公告时间与可撤回判定", () => {
     const start = new Date(2026, 11, 21, 9, 30).toISOString();
     const end = new Date(2026, 11, 21, 13, 30).toISOString();
     expect(formatWindow(start, end)).toBe("12月21日 09:30–13:30");
+  });
+});
+
+describe("新公告提示判定", () => {
+  it("pickNewAnnouncementIds：只返回没见过 id（保序），空列表返回空，已见全部命中时返回空", () => {
+    const seen = new Set(["a", "c"]);
+    const items = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+    expect(pickNewAnnouncementIds(seen, items)).toEqual(["b", "d"]);
+    expect(pickNewAnnouncementIds(new Set(), items)).toEqual(["a", "b", "c", "d"]);
+    expect(pickNewAnnouncementIds(new Set(["a", "b", "c", "d"]), items)).toEqual([]);
+    expect(pickNewAnnouncementIds(seen, [])).toEqual([]);
   });
 });

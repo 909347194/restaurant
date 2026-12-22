@@ -103,3 +103,18 @@ export function resolvePublishWindow(
     endAt: new Date(start + option.hours * 3_600_000).toISOString(),
   };
 }
+
+/**
+ * 找出「本次新出现」的生效公告 id（保持原顺序）——悬浮条用它决定是否给一次轻触感。
+ * 调用方维护已见集合：首次拉取只登记不提示（打开 App 不该被已有公告震一下），之后新增才提示。
+ */
+export function pickNewAnnouncementIds(
+  seen: ReadonlySet<string>,
+  items: readonly Pick<Announcement, "id">[],
+): string[] {
+  const fresh: string[] = [];
+  for (const item of items) {
+    if (!seen.has(item.id)) fresh.push(item.id);
+  }
+  return fresh;
+}
