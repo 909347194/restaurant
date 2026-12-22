@@ -658,6 +658,9 @@ importers:
       '@types/react':
         specifier: ^19.2.0
         version: 19.3.4
+      qrcode:
+        specifier: 1.5.4
+        version: 1.5.4
       tailwindcss:
         specifier: ^3.4.17
         version: 3.4.19(tsx@4.23.16)(yaml@2.9.1)
