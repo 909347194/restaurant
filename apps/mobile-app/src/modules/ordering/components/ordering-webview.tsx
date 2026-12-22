@@ -1,4 +1,12 @@
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { ActivityIndicator, Linking, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { RefreshCw, RotateCcw, TriangleAlert } from "lucide-react-native";
@@ -6,7 +14,7 @@ import { RefreshCw, RotateCcw, TriangleAlert } from "lucide-react-native";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { env } from "@/src/core/config/env";
+import { env, logger } from "@/src/core/config/env";
 import {
   isAllowedOrderingUrl,
   isOutsideSessionPath,
@@ -36,6 +44,16 @@ const BOOTSTRAP_HEADERS = orderingBootstrapHeaders(env.consumerAppUrl);
 const ORDERING_ORIGIN = orderingOrigin(env.consumerAppUrl);
 /** 注入脚本：兜底自动过警告页；隧道域名再加放行 Cookie 续期 */
 const INJECTED_JS = PINGGY_AUTO_ENTER_JS + (BOOTSTRAP_HEADERS ? PINGGY_KEEPALIVE_JS : "");
+
+/**
+ * 两段加载的时限（防「一直转圈」）：
+ * - prime 只是取放行 Cookie 的打点，正常应毫秒级返回空体；若隧道挂起 / 响应迟迟不结束，
+ *   不能一直等——超时直接进入 page 阶段（页面自带的自动放行脚本会兜底过警告页）；
+ * - page 是真实点单页：超过时限既没有 onLoadEnd 也没有 onError/onHttpError（常见于被阻塞的导航、
+ *   隧道半开连接），落回原生错误页，给用户「重试 / 返回」明确出口。
+ */
+const PRIME_FALLBACK_MS = 3_500;
+const PAGE_LOAD_TIMEOUT_MS = 25_000;
 
 /** 换票重试结果：由父级（App）重新向服务端换一张票；失败时带可展示原因 */
 export type RenewEntryResult = { ok: true } | { ok: false; message: string };
@@ -112,6 +130,28 @@ export function OrderingWebView({
   const [phase, setPhase] = useState<"prime" | "page">(() =>
     BOOTSTRAP_HEADERS ? "prime" : "page",
   );
+
+  /**
+   * 加载看门狗：loading 期间按阶段计时。
+   * - prime 超时 → 直接切 page（不把用户卡在打点上）；
+   * - page 超时 → 停 loading 并给出可重试的错误页。
+   * 任一 onLoadEnd / onError / onHttpError 把 loading 置 false 后计时器自动清掉。
+   */
+  useEffect(() => {
+    if (!loading || loadError) return undefined;
+    const timer = setTimeout(() => {
+      if (phase === "prime") {
+        logger.debug("点单页放行打点超时，直接进入正式加载");
+        setPhase("page");
+        return;
+      }
+      logger.warn("点单页加载超时", sourceUri);
+      setLoading(false);
+      setLoadError("点单页加载超时，请检查网络后重试。");
+    }, phase === "prime" ? PRIME_FALLBACK_MS : PAGE_LOAD_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+    // sourceUri 只用于超时日志，不参与计时重建
+  }, [loading, loadError, phase, reloadKey]);
 
   useImperativeHandle(
     ref,
@@ -192,22 +232,26 @@ export function OrderingWebView({
           }
         }}
         injectedJavaScript={INJECTED_JS}
-        onLoadStart={() => {
+        onLoadStart={(event) => {
+          logger.debug("点单页开始加载", phase, event.nativeEvent.url);
           setLoading(true);
           setLoadError(null);
           failedRef.current = false;
         }}
-        onError={() => {
+        onError={(event) => {
+          logger.warn("点单页加载失败", phase, event.nativeEvent.url, event.nativeEvent.description);
           failedRef.current = true;
           setLoading(false);
           setLoadError("点单页加载失败，请检查网络后重试。");
         }}
         onHttpError={(event) => {
+          logger.warn("点单页 HTTP 错误", phase, event.nativeEvent.statusCode, event.nativeEvent.url);
           failedRef.current = true;
           setLoading(false);
           setLoadError(`点单页加载失败（HTTP ${event.nativeEvent.statusCode}），请稍后重试。`);
         }}
         onLoadEnd={() => {
+          logger.debug("点单页加载结束", phase, failedRef.current ? "failed" : "ok");
           if (phase === "prime" && !failedRef.current) {
             // 打点响应是 200 空体 + Set-Cookie：立刻换页重载真实点单页（继续显示「正在打开点单页…」）
             setPhase("page");
