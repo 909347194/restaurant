@@ -38,6 +38,8 @@ export const storeChatMessages = pgTable(
     imageHeight: integer("image_height"),
     /** 原图相对 URL（用于长按保存到相册原图；未后台上传完成前为 null，保存回退到压缩图） */
     originalUrl: varchar("original_url", { length: 500 }),
+    /** 原图状态：NONE | PENDING | READY（迁移 0056；客户端据此展示明确的原图状态） */
+    originalStatus: varchar("original_status", { length: 16 }).notNull().default("NONE"),
     clientMsgId: varchar("client_msg_id", { length: 64 }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

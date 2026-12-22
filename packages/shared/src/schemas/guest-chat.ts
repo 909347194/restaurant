@@ -52,6 +52,8 @@ export const guestChatMessageSchema = z.object({
   media: guestChatMediaSchema.nullable(),
   replyTo: guestChatReplyPreviewSchema.nullable(),
   clientMsgId: z.string().min(1).max(GUEST_CHAT_CLIENT_MSG_ID_MAX),
+  /** 会话内单调序号（分页游标 beforeSeq 与已读水位口径） */
+  seq: z.number().int().nonnegative().optional(),
   createdAt: z.string(),
 });
 export type GuestChatMessage = z.infer<typeof guestChatMessageSchema>;
@@ -66,6 +68,9 @@ export const guestChatStateSchema = z.object({
   status: z.enum(TABLE_SESSION_STATUSES),
   canSend: z.boolean(),
   closedAt: z.string().nullable(),
+  /** 服务端业务日（Asia/Shanghai 04:00 切分）与清空纪元；客户端据此管理缓存 */
+  dayKey: z.string(),
+  resetEpoch: z.number().int().nonnegative(),
 });
 export type GuestChatState = z.infer<typeof guestChatStateSchema>;
 
@@ -73,12 +78,15 @@ export type GuestChatState = z.infer<typeof guestChatStateSchema>;
 export const guestChatMessagesPageSchema = z.object({
   messages: z.array(guestChatMessageSchema),
   hasMore: z.boolean(),
+  dayKey: z.string(),
+  resetEpoch: z.number().int().nonnegative(),
 });
 export type GuestChatMessagesPage = z.infer<typeof guestChatMessagesPageSchema>;
 
-/** 历史分页查询参数：`before` = 上一页最早一条的 createdAt 游标 */
+/** 历史分页查询参数：优先 `beforeSeq`（上一页最早一条的 seq），兼容旧 `before`（createdAt） */
 export const guestChatMessagesQuerySchema = z.object({
   before: z.string().min(1).optional(),
+  beforeSeq: z.coerce.number().int().positive().optional(),
   limit: z.coerce
     .number()
     .int()
@@ -136,6 +144,7 @@ export type GuestChatStaffSendInput = z.infer<typeof guestChatStaffSendInputSche
 export const guestChatStaffMessagesQuerySchema = z.object({
   sessionId: z.string().uuid("桌台会话 ID 须为 UUID"),
   before: z.string().min(1).optional(),
+  beforeSeq: z.coerce.number().int().positive().optional(),
   limit: z.coerce
     .number()
     .int()

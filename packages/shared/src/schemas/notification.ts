@@ -15,6 +15,7 @@ export const NOTIFICATION_TYPES = [
   "ATTENDANCE_PATCHED",
   "ATTENDANCE_REVIEWED",
   "ANNOUNCEMENT_PUBLISHED",
+  "GUEST_CHAT_WAITING",
 ] as const;
 
 export const notificationTypeSchema = z.enum(NOTIFICATION_TYPES);
@@ -26,6 +27,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   ATTENDANCE_PATCHED: "补卡完成",
   ATTENDANCE_REVIEWED: "考勤复核",
   ANNOUNCEMENT_PUBLISHED: "公告",
+  GUEST_CHAT_WAITING: "顾客接待",
 };
 
 export const notificationSchema = z.object({

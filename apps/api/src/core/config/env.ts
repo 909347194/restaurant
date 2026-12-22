@@ -55,10 +55,43 @@ const envSchema = z.object({
   STORE_CHAT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   /** 门店群图片本地上传目录；缺省为 API 进程工作目录下 uploads/chat */
   CHAT_UPLOAD_DIR: z.string().optional(),
-  /** 顾客接待聊天图片临时目录；缺省为 API 进程工作目录下 uploads/guest-chat（每日 02:00 清空） */
+  /** 顾客接待聊天图片目录；缺省为 API 进程工作目录下 uploads/guest-chat */
   GUEST_CHAT_UPLOAD_DIR: z.string().optional(),
-  /** 顾客接待聊天域每日清空定时（Asia/Shanghai；默认每天 02:00，当前支持 `分 时 * * *`） */
-  GUEST_CHAT_DAILY_RESET_CRON: z.string().default("0 2 * * *"),
+  /**
+   * 顾客接待聊天域每日 sweep 定时（Asia/Shanghai；默认每天 04:00）。
+   * 只清理 CLOSED/ABANDONED 或 DB 中已不存在的会话，OPEN/SETTLED 活跃桌台豁免。
+   * 当前支持 `分 时 * * *`。
+   */
+  GUEST_CHAT_SWEEP_CRON: z.string().default("0 4 * * *"),
+  /** 顾客聊天限流总开关（独立于 NODE_ENV；测试/压测可显式关闭） */
+  GUEST_CHAT_RATE_LIMIT_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** 单会话每日文本/图片消息条数上限（含顾客与员工；默认 1000） */
+  GUEST_CHAT_SESSION_MSG_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(1000),
+  /** 单会话每日图片张数上限（顾客+员工共享；默认 50） */
+  GUEST_CHAT_SESSION_MEDIA_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(50),
+  /** 单会话每日图片总字节上限（默认 100MB） */
+  GUEST_CHAT_SESSION_MEDIA_DAILY_BYTES: z.coerce.number().int().nonnegative().default(100 * 1024 * 1024),
+  /** 单店每日图片张数上限（默认 5000） */
+  GUEST_CHAT_STORE_MEDIA_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(5000),
+  /** 单店每日图片总字节上限（默认 500MB） */
+  GUEST_CHAT_STORE_MEDIA_DAILY_BYTES: z.coerce.number().int().nonnegative().default(500 * 1024 * 1024),
+  /** 媒体盘可用空间熔断比例（剩余空间低于 15% 拒绝新图片上传） */
+  GUEST_CHAT_DISK_MIN_FREE_RATIO: z.coerce.number().min(0).max(1).default(0.15),
+  /** 未绑定消息的 PENDING 媒体回收时长（毫秒，默认 30 分钟） */
+  GUEST_CHAT_MEDIA_PENDING_TTL_MS: z.coerce.number().int().positive().default(30 * 60 * 1000),
+  /** 顾客消息等待回复延迟推送（毫秒，默认 10 秒） */
+  GUEST_CHAT_PUSH_DELAY_MS: z.coerce.number().int().positive().default(10_000),
+  /** 等待升级提醒时长（毫秒，默认 2 分钟） */
+  GUEST_CHAT_PUSH_ESCALATE_MS: z.coerce.number().int().positive().default(120_000),
+  /** 同会话两次推送最小间隔（毫秒，默认 15 秒） */
+  GUEST_CHAT_PUSH_THROTTLE_MS: z.coerce.number().int().positive().default(15_000),
+  /** 群聊媒体签名 URL 有效期（秒，默认 10 分钟） */
+  STORE_CHAT_MEDIA_SIGN_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+  /** 群聊媒体签名密钥；生产必须覆盖默认开发值 */
+  STORE_CHAT_MEDIA_SIGN_SECRET: z.string().min(16).default("dev-only-chat-media-sign-secret"),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -89,6 +122,13 @@ if (
 }
 if (parsed.data.NODE_ENV === "production" && parsed.data.FIELD_ENCRYPTION_KEY === DEV_FIELD_KEY) {
   console.error("生产环境必须显式配置 FIELD_ENCRYPTION_KEY，禁止使用默认开发密钥");
+  process.exit(1);
+}
+if (
+  parsed.data.NODE_ENV === "production" &&
+  parsed.data.STORE_CHAT_MEDIA_SIGN_SECRET === "dev-only-chat-media-sign-secret"
+) {
+  console.error("生产环境必须显式配置 STORE_CHAT_MEDIA_SIGN_SECRET，禁止使用默认开发密钥");
   process.exit(1);
 }
 

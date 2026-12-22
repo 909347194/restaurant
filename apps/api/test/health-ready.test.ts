@@ -18,17 +18,18 @@ describe("/health/ready 就绪探针", () => {
     const startedAt = Date.now();
     const result = await checkReadiness(
       () => new Promise((resolve) => setTimeout(resolve, 200)),
+      undefined,
       20,
     );
     expect(result.ready).toBe(false);
     expect(Date.now() - startedAt).toBeLessThan(150);
   });
 
-  it("路由：测试库可用时返回 200 { code: 0, data: { ready: true } }，且不经鉴权", async () => {
+  it("路由：测试库与 Redis 可用时返回 200 { code: 0, data: { ready: true } }，且不经鉴权", async () => {
     const app = createApp();
     const res = await request(app).get("/health/ready");
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
-    expect(res.body.data).toEqual({ ready: true, checks: { db: "up" } });
+    expect(res.body.data).toEqual({ ready: true, checks: { db: "up", redis: "up" } });
   });
 });

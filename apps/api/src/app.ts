@@ -12,6 +12,7 @@ import { corsOrigins, env } from "./core/config/env.js";
 import { errorHandler } from "./core/errors/error.middleware.js";
 import { checkReadiness } from "./core/health/readiness.js";
 import { pool } from "./infra/db/client.js";
+import { getGuestChatRedis } from "./infra/cache/redis.client.js";
 import { requestContext } from "./core/middleware/request-context.js";
 import { notFound } from "./core/response/index.js";
 import { authRouter } from "./modules/auth/auth.index.js";
@@ -67,13 +68,19 @@ export function createApp(): Express {
     res.status(200).json({ code: 0, data: { alive: true }, message: "" }),
   );
   app.get("/health/ready", async (_req, res) => {
-    // readiness 必须反映依赖可用性：PostgreSQL SELECT 1 成功才 ready，失败/超时返回 503（Redis 未启用可缺省）
-    const result = await checkReadiness(() => pool.query("SELECT 1"));
+    // readiness 必须反映依赖可用性：PostgreSQL SELECT 1 + Redis PING 均成功才 ready，失败/超时返回 503
+    const result = await checkReadiness(
+      () => pool.query("SELECT 1"),
+      async () => {
+        const redis = await getGuestChatRedis(1_000);
+        await redis.ping();
+      },
+    );
     if (result.ready) {
       res.status(200).json({ code: 0, data: result, message: "" });
       return;
     }
-    res.status(503).json({ code: 503, data: result, message: "数据库暂不可用" });
+    res.status(503).json({ code: 503, data: result, message: "依赖服务暂不可用" });
   });
 
   // 4. 请求上下文、Cookie 解析、请求体解析、业务路由（API 版本在 URL 上：/api/v1/...）

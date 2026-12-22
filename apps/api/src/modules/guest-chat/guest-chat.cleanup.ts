@@ -21,7 +21,7 @@ export interface GuestChatResetSchedule {
 
 /** 解析每日清空时间（默认 02:00）；非法配置回退默认并记录告警 */
 export function parseGuestChatResetSchedule(
-  cron: string = env.GUEST_CHAT_DAILY_RESET_CRON,
+  cron: string = env.GUEST_CHAT_SWEEP_CRON,
 ): GuestChatResetSchedule {
   const match = /^\s*(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*\s*$/.exec(cron ?? "");
   if (match) {
@@ -33,9 +33,9 @@ export function parseGuestChatResetSchedule(
   }
   pinoLogger.warn(
     { cron },
-    "invalid GUEST_CHAT_DAILY_RESET_CRON, fallback to daily 02:00 Asia/Shanghai",
+    "invalid GUEST_CHAT_SWEEP_CRON, fallback to daily 04:00 Asia/Shanghai",
   );
-  return { hour: 2, minute: 0 };
+  return { hour: 4, minute: 0 };
 }
 
 /** 距离下一次 Asia/Shanghai 定点清空的毫秒数（严格大于 0，不含当前时刻） */

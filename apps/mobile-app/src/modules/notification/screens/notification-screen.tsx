@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Megaphone,
+  MessageSquare,
   type LucideIcon,
 } from "lucide-react-native";
 import type { NotificationItem, NotificationList } from "@restaurant/shared";
@@ -40,6 +41,7 @@ const ICON_BY_KEY: Record<NotificationIconKey, LucideIcon> = {
   attendance: ClipboardList,
   review: ClipboardCheck,
   announcement: Megaphone,
+  chat: MessageSquare,
 };
 
 /**

@@ -1,16 +1,16 @@
 /**
  * 就绪探针（readiness）判定：liveness 只证明进程活着，readiness 必须证明依赖可用。
  *
- * 当前部署为单实例 + PostgreSQL 唯一强依赖（Redis 未启用，按设计取舍可缺省），
- * 因此只探 PostgreSQL：SELECT 1 成功即 ready，失败或超时即 not ready（503）。
- * 探活带超时上限：数据库连接池打满/网络黑洞时，探针本身不能挂住编排器的健康检查。
+ * 当前部署 PostgreSQL + Redis 均为强依赖（顾客聊天必须 Redis，其他模块缓存可降级）。
+ * 因此探 PostgreSQL SELECT 1 + Redis PING：任一失败或超时即 not ready（503）。
+ * 探活带超时上限：连接池打满/网络黑洞时，探针本身不能挂住编排器的健康检查。
  */
 export const READY_DB_PROBE_TIMEOUT_MS = 2_000;
 
 export interface ReadinessResult {
   ready: boolean;
-  /** 供探针日志与排障读取的依赖摘要（当前只有 db） */
-  checks: { db: "up" | "down" };
+  /** 供探针日志与排障读取的依赖摘要 */
+  checks: { db: "up" | "down"; redis?: "up" | "down" };
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -29,12 +29,19 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
  */
 export async function checkReadiness(
   probeDb: () => Promise<unknown>,
+  probeRedis?: () => Promise<unknown>,
   timeoutMs: number = READY_DB_PROBE_TIMEOUT_MS,
 ): Promise<ReadinessResult> {
-  try {
-    await withTimeout(probeDb(), timeoutMs);
-    return { ready: true, checks: { db: "up" } };
-  } catch {
-    return { ready: false, checks: { db: "down" } };
-  }
+  const dbPromise = withTimeout(probeDb(), timeoutMs)
+    .then(() => true)
+    .catch(() => false);
+  const redisPromise = probeRedis
+    ? withTimeout(probeRedis(), timeoutMs)
+        .then(() => true)
+        .catch(() => false)
+    : Promise.resolve(undefined);
+  const [dbOk, redisOk] = await Promise.all([dbPromise, redisPromise]);
+  const checks: ReadinessResult["checks"] = { db: dbOk ? "up" : "down" };
+  if (probeRedis) checks.redis = redisOk ? "up" : "down";
+  return { ready: dbOk && (redisOk === undefined || redisOk), checks };
 }

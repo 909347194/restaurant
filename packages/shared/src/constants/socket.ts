@@ -39,8 +39,12 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_CHAT_CLOSED: "consumer:chat:closed",
   /** 门店员工端：顾客桌台聊天有新消息（顾客新消息 / 员工回复）→ store:{storeId} */
   STORE_GUEST_CHAT_MESSAGE: "store:guest-chat:message",
-  /** 门店员工端：顾客桌台会话关闭（线程从活跃列表移除）→ store:{storeId} */
+  /** 门店员工端：顾客桌台会话关闭（线程从活跃列表移入已结束）→ store:{storeId} */
   STORE_GUEST_CHAT_CLOSED: "store:guest-chat:closed",
+  /** 门店员工端：04:00 sweep 清空了本店部分已结束会话 → store:{storeId} */
+  STORE_GUEST_CHAT_RESET: "store:guest-chat:reset",
+  /** 顾客端：04:00 sweep 清空了本桌旧会话缓存 → consumer-session:{sessionId} */
+  CONSUMER_CHAT_RESET: "consumer:chat:reset",
 } as const);
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
 
@@ -194,6 +198,7 @@ export interface GuestChatEventMessage {
   media: { id: string; mime: string; width: number | null; height: number | null } | null;
   replyTo: { id: string; kind: "TEXT" | "IMAGE"; content: string | null; mediaId: string | null } | null;
   clientMsgId: string;
+  seq?: number;
   createdAt: string;
 }
 
@@ -203,4 +208,21 @@ export interface ConsumerChatClosedEventPayload {
   sessionId: string;
   status: "CLOSED" | "ABANDONED";
   closedAt: string;
+}
+
+/** 员工端：04:00 sweep 后清空缓存事件载荷 */
+export interface StoreGuestChatResetEventPayload {
+  storeId: string;
+  dayKey: string;
+  resetEpoch: number;
+  removedSessionIds: string[];
+  removedClosedAt: string;
+}
+
+/** 顾客端：会话被 sweep 清理后通知客户端丢弃缓存 */
+export interface ConsumerChatResetEventPayload {
+  storeId: string;
+  sessionId: string;
+  dayKey: string;
+  resetEpoch: number;
 }

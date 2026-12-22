@@ -7,7 +7,7 @@
  * 为什么不是 fail-fast：架构 7.3 的 RBAC 缓存是性能优化，不是正确性依赖。
  * Redis 挂了应当"慢但正确"（查库），而不是全站 403 或起不来。
  */
-import { Redis } from "ioredis";
+import { Redis, type RedisOptions } from "ioredis";
 import { env } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 
@@ -16,6 +16,10 @@ let warned = false;
 
 /** 获取客户端（懒连接）；连接异常返回 null，调用方走降级。 */
 export function getRedis(): Redis | null {
+  if (client && client.status === "end") {
+    client = null;
+    warned = false;
+  }
   if (client) return client;
   try {
     client = new Redis(env.REDIS_URL, {
@@ -84,14 +88,53 @@ export async function cacheIncr(key: string): Promise<number | null> {
   return null;
 }
 
+/**
+ * 新建一个独立 Redis 连接（Socket.IO Redis Adapter / BullMQ Worker 等需要独占连接的场景）。
+ * 调用方负责在退出时 quit/disconnect。
+ */
+export function createRedisConnection(options: RedisOptions = {}): Redis {
+  return new Redis(env.REDIS_URL, options);
+}
+
+/**
+ * 顾客聊天强依赖 Redis：等待连接 ready（最多 2 秒）后返回客户端；不可用直接抛错。
+ * 不静默退回内存，避免多实例/重启后脑裂。
+ */
+export async function getGuestChatRedis(timeoutMs = 2_000): Promise<Redis> {
+  const redis = getRedis();
+  if (!redis) throw new Error("redis client unavailable");
+  const deadline = Date.now() + timeoutMs;
+  let triedReconnect = false;
+  while (redis.status !== "ready") {
+    if (redis.status === "end" && !triedReconnect) {
+      triedReconnect = true;
+      void redis.connect().catch(() => {});
+    }
+    if (Date.now() >= deadline) throw new Error("redis not ready");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  try {
+    await redis.ping();
+    return redis;
+  } catch {
+    throw new Error("redis ping failed");
+  }
+}
+
 /** 进程退出时断开连接。 */
 export async function closeRedis(): Promise<void> {
   if (client) {
-    try {
-      await client.quit();
-    } catch {
-      // 忽略退出时的连接错误
-    }
+    const current = client;
     client = null;
+    try {
+      if (current.status === "end") current.disconnect();
+      else await current.quit();
+    } catch {
+      try {
+        current.disconnect();
+      } catch {
+        // 忽略退出时的连接错误
+      }
+    }
   }
 }

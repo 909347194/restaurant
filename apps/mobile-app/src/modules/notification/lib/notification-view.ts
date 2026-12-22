@@ -8,13 +8,14 @@
 import type { NotificationItem, NotificationList, NotificationType } from "@restaurant/shared";
 
 /** 通知类型 → 图标语义键（页面把它映射到具体 Lucide 组件） */
-export type NotificationIconKey = "schedule" | "attendance" | "review" | "announcement";
+export type NotificationIconKey = "schedule" | "attendance" | "review" | "announcement" | "chat";
 
 export const NOTIFICATION_ICON_KEY: Record<NotificationType, NotificationIconKey> = {
   SCHEDULE_CHANGED: "schedule",
   ATTENDANCE_PATCHED: "attendance",
   ATTENDANCE_REVIEWED: "review",
   ANNOUNCEMENT_PUBLISHED: "announcement",
+  GUEST_CHAT_WAITING: "chat",
 };
 
 /** App 内可跳转的白名单路由（与 app/(app) 下真实存在的页面一一对应） */

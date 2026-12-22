@@ -43,6 +43,7 @@ import {
   type StoredGuestChatMessage,
   type StoredGuestChatReply,
 } from "./guest-chat.store.js";
+import { guestChatDayKey } from "./guest-chat.time.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -367,6 +368,8 @@ export async function getGuestChatState(): Promise<GuestChatState> {
     status: row.session.status as GuestChatState["status"],
     canSend: active,
     closedAt: row.session.closedAt?.toISOString() ?? null,
+    dayKey: guestChatDayKey(),
+    resetEpoch: 0,
   };
 }
 
@@ -381,7 +384,12 @@ export async function listGuestChatMessages(
   }
   const messages = guestChatStore.listMessages(guest.sessionId);
   const { page, hasMore } = paginateMessages(messages, query.before, query.limit);
-  return { messages: page.map(toConsumerMessageDto), hasMore };
+  return {
+    messages: page.map(toConsumerMessageDto),
+    hasMore,
+    dayKey: guestChatDayKey(),
+    resetEpoch: 0,
+  };
 }
 
 /** `POST /consumer/chat/messages`：顾客发消息（仅本桌、幂等、内存追加 + 双端广播） */

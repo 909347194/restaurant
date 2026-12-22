@@ -37,6 +37,8 @@ export const storeChatMessageSchema = z.object({
    * 与 imageUrl 共用同一保留期清理。
    */
   originalUrl: z.string().nullable().default(null),
+  /** 原图状态：NONE（无原图）/ PENDING（上传中）/ READY（可保存原图） */
+  originalStatus: z.enum(["NONE", "PENDING", "READY"]).optional(),
   clientMsgId: z.string(),
   createdAt: z.string(),
 });
