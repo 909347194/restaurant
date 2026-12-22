@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
     "test": "vitest run",
     "clean": "rm -rf dist .turbo",
     "db:migrate": "tsx src/infra/db/migrate.ts",

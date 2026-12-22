@@ -42,7 +42,7 @@ export function chatLastSeenKey(sessionId: string): string {
  */
 export function createGuestClientMsgId(role: "GUEST" | "STAFF" = "GUEST"): string {
   const prefix = role === "GUEST" ? "c:" : "s:";
-  let rand = "";
+  let rand: string;
   const cryptoLike = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } })
     .crypto;
   if (cryptoLike?.getRandomValues) {

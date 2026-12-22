@@ -34,7 +34,7 @@ export async function runMigrations(): Promise<string[]> {
         ran.push(file);
       } catch (err) {
         await client.query("ROLLBACK");
-        throw new Error(`迁移失败 ${file}: ${String(err)}`);
+        throw new Error(`迁移失败 ${file}: ${String(err)}`, { cause: err });
       }
     }
     return ran;

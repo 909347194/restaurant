@@ -112,7 +112,7 @@ export async function createTableSession(input: CreateTableSessionInput): Promis
   requireWritable(scope);
   const operator = await currentOperator();
 
-  let sessionId = "";
+  let sessionId: string;
   try {
     sessionId = await db.transaction(async (tx) => {
       const table = await sessionRepo.lockTableInTx(tx, input.tableId);
