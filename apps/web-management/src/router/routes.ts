@@ -41,17 +41,20 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
-    // 考勤查询（管理端只读，2026-12-22）：管理端不写入、不介入考勤——本页只有看板与工时汇总，没有补卡 / 复核；
-    // 写（attendance:manage）归门店（店长 / 经理 / 厨师长，副厨师长继承），总部职能域持 attendance:read 只读查看。
-    // 两个权限码任一即可进（门店管理层在 web 同样只读）；范围由后端 resolveStoreScope 收口。
+    // 考勤查询（管理端只读，2026-12-22）：考勤由门店管理；管理端按职能负责，当前总部尚无考勤职能角色（未来「总部-人事」）。
+    // 准入 = attendance:read ∧ 总部职能域（roleDomain: HQ，与公告管理同写法）：
+    // - 不写 meta.roles / 不进 PAGE_VISIBILITY——没有「默认角色快照」，纯粹按考勤职能授予的权限码进门；
+    // - 门店管理层虽持 attendance:read（App 工作台「考勤管理」用），但属门店域，不进管理端这页；
+    // - 当前现有总部角色（超管 / 财务）不持 attendance:read，所以页面暂无人可见；未来考勤职能落地并授予该码后自动出现。
+    // 本页只有看板与工时汇总，没有任何补卡 / 复核入口（写 attendance:manage 只归门店）；范围由后端 resolveStoreScope 收口。
     path: "attendance/records",
     name: "attendance-records",
     component: () => import("@/modules/attendance/views/AttendanceQueryView.vue"),
     meta: {
       title: "考勤查询",
       group: "组织与人员",
-      roles: [...PAGE_VISIBILITY.attendance],
-      permissions: [PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_READ],
+      permissions: PERMISSIONS.ATTENDANCE_READ,
+      roleDomain: ROLE_DOMAINS.HQ,
       requireStore: true,
     },
   },

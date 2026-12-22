@@ -120,7 +120,7 @@ describe("工作台入口可见性（roles × entries）", () => {
     };
     expect(visibleWorkbenchKeys(legacy)).toEqual(["announcement", "salesReport"]);
   });
-  it("考勤：写（attendance:manage）只归门店店长 / 经理 / 厨师长（副厨师长继承）；总部职能域只有只读 attendance:read", () => {
+  it("考勤由门店管理：读（attendance:read）+ 写（attendance:manage）都只授店长 / 经理 / 厨师长（副厨师长继承）；总部当前不持考勤权限", () => {
     for (const role of [
       ROLE_CODES.STORE_MANAGER,
       ROLE_CODES.MANAGER,
@@ -128,14 +128,16 @@ describe("工作台入口可见性（roles × entries）", () => {
       ROLE_CODES.DEPUTY_HEAD_CHEF,
     ] as const) {
       const user = userOf(role);
+      // 读 / 写两码正交、都持有；工作台考勤管理入口可见
+      expect(user.permissions).toContain("attendance:read");
       expect(user.permissions).toContain("attendance:manage");
-      expect(user.permissions).not.toContain("attendance:read");
+      expect(visibleWorkbenchKeys(user)).toContain("attendanceManage");
     }
     for (const role of [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE] as const) {
       const user = userOf(role);
-      expect(user.permissions).toContain("attendance:read");
+      // 管理端按职能负责考勤，当前总部尚无该职能角色（未来「总部-人事」）：现有总部角色不持读 / 写
+      expect(user.permissions).not.toContain("attendance:read");
       expect(user.permissions).not.toContain("attendance:manage");
-      // 只读查看也进不了 App 的考勤管理（工作台入口按写权限 + 门店账号判定）
       expect(visibleWorkbenchKeys(user)).not.toContain("attendanceManage");
     }
     const staff = userOf(ROLE_CODES.STAFF);

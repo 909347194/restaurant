@@ -286,7 +286,6 @@ const visibilityLabels: Record<keyof typeof PAGE_VISIBILITY, { label: string; no
   stockInventories: { label: "库存台账", note: "按数据范围看本店或全店" },
   diningTables: { label: "桌台管理", note: "店外配置桌台，店内收银台只读消费" },
   kds: { label: "后厨大屏", note: "后厨职能线接单大屏" },
-  attendance: { label: "考勤查询", note: "管理端只读看板与工时汇总；补卡 / 复核归门店" },
   permissions: { label: "权限配置", note: "本页，仅超管" },
   operationLogs: { label: "操作日志", note: "关键动作审计留痕，按数据范围查看" },
 };

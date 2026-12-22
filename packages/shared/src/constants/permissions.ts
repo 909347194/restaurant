@@ -17,13 +17,7 @@
  * 前端 routes.ts 的 meta.roles 与后端各路由的 requireRoles 均引用本矩阵，
  * 新增职能角色时改一处即可，杜绝两端白名单漂移。
  */
-import {
-  ALL_ROLE_CODES,
-  HQ_ROLE_CODES,
-  ROLE_CODES,
-  STORE_MANAGEMENT_ROLES,
-  type RoleCode,
-} from "./roles.js";
+import { ALL_ROLE_CODES, ROLE_CODES, STORE_MANAGEMENT_ROLES, type RoleCode } from "./roles.js";
 
 export const PAGE_ACCESS = {
   /** 员工管理：仅超管 */
@@ -122,6 +116,10 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
  *
  * 单独成表不是为了多一份清单，而是为了让「谁能看到哪个页面」只有一处可改：
  * routes.ts 的 meta.roles 与工作台快捷入口都引用这里，不再各写一份角色数组。
+ *
+ * 注意：考勤查询（管理端只读）不在本矩阵——它按「权限码 PERMISSIONS.ATTENDANCE_READ ∧ 总部职能域（roleDomain: HQ）」准入：
+ * 考勤由门店管理，管理端按职能负责，当前总部尚无负责考勤的职能角色（未来「总部-人事」）；该职能落地并被授予
+ * attendance:read 后管理端页面自动出现。门店管理层虽持 attendance:read，但属门店职能域，不进管理端考勤查询页。
  */
 export const PAGE_VISIBILITY = {
   /** 组织与门店：总部配置，仅超管 */
@@ -162,11 +160,6 @@ export const PAGE_VISIBILITY = {
   operationLogs: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
   ),
-  /**
-   * 考勤查询（管理端只读）：总部职能域（超管 / 财务 / 未来总部角色）跨店只读 + 门店管理层本店；
-   * 数据范围由后端 resolveStoreScope 控制。写（补卡 / 复核）只在员工 App，归店长 / 经理 / 厨师长（attendance:manage）。
-   */
-  attendance: Object.freeze([...HQ_ROLE_CODES, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[]),
 } as const;
 
 export type PageVisibilityKey = keyof typeof PAGE_VISIBILITY;

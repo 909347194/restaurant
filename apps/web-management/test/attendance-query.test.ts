@@ -1,26 +1,37 @@
 /**
- * 管理端「考勤查询」页静态回归：只读查询页的口径锁定（2026-12-22）。
+ * 管理端「考勤查询」页静态回归：考勤按职能授权 + 只读查询（2026-12-22）。
  *
- * 口径：管理端不写入、不介入考勤——页面只封装 board / summary 两个 GET，没有任何补卡、复核入口；
- * 写（attendance:manage）归门店（店长 / 经理 / 厨师长，副厨师长继承），
- * 总部职能域（超管 / 财务 / 未来总部角色）持 attendance:read 只读查看。
+ * 口径：考勤由门店管理（attendance:read 看板 / 工时汇总 + attendance:manage 补卡 / 复核，两枚码都只授门店管理层）；
+ * 管理端按职能负责考勤，当前总部尚无负责考勤的职能角色（未来「总部-人事」）：
+ * - 管理端页面准入 = attendance:read ∧ 总部职能域（roleDomain: HQ），不写 meta.roles、不进 PAGE_VISIBILITY；
+ * - 现有总部角色（超管 / 财务）不持 attendance:read → 暂不可见；该职能落地并授予后自动出现；
+ * - 门店管理层虽持 attendance:read，但属门店域，不进管理端这页；
+ * - 页面只封装 board / summary 两个 GET，没有任何补卡 / 复核入口（管理端不写入、不介入）。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ROLE_CODES, effectivePermissionsOf, PAGE_VISIBILITY, PERMISSIONS } from "@restaurant/shared";
-import { canAccessRoute, hasAnyPermission, type AccessIdentity } from "@/router/access";
+import { ROLE_CODES, ROLE_DOMAINS, effectivePermissionsOf, PERMISSIONS } from "@restaurant/shared";
+import {
+  canAccessRoute,
+  hasAnyPermission,
+  hasAnyRole,
+  type AccessIdentity,
+} from "@/router/access";
 import { adminChildrenRoutes } from "@/router/routes";
 
 function src(rel: string): string {
   return readFileSync(fileURLToPath(new URL(`../src/${rel}`, import.meta.url)), "utf8");
 }
 
-function identityOf(role: string): AccessIdentity {
-  const permissions = [...effectivePermissionsOf(role as never)];
+/** 与 auth.store 同形状的身份：owned 为「角色基线 ∪ 授予 − 收回」后的有效权限 */
+function identity(roles: string[], extraPermissions: string[] = []): AccessIdentity {
+  const permissions = [
+    ...new Set([...effectivePermissionsOf(roles[0] as never), ...extraPermissions]),
+  ];
   return {
     hasPermission: (p) => hasAnyPermission(permissions, p),
-    hasAnyRole: (r) => role === r,
+    hasAnyRole: (r) => hasAnyRole(roles, r),
   };
 }
 
@@ -34,27 +45,34 @@ describe("路由：考勤查询（attendance/records）", () => {
     expect(route?.meta?.requireStore).toBe(true);
   });
 
-  it("meta 声明两个权限码任一命中（manage 门店写 / read 总部只读），roles 与 PAGE_VISIBILITY.attendance 一致", () => {
-    expect(route?.meta?.permissions).toEqual([
-      PERMISSIONS.ATTENDANCE_MANAGE,
-      PERMISSIONS.ATTENDANCE_READ,
-    ]);
-    expect(route?.meta?.roles).toEqual([...PAGE_VISIBILITY.attendance]);
+  it("准入按职能：permissions 只写 attendance:read，roleDomain 锁总部职能域，不写 roles 静态角色快照", () => {
+    expect(route?.meta?.permissions).toEqual(PERMISSIONS.ATTENDANCE_READ);
+    expect(route?.meta?.roleDomain).toBe(ROLE_DOMAINS.HQ);
+    expect(route?.meta?.roles).toBeUndefined();
   });
 
-  it("准入矩阵：总部职能域（超管 / 财务）与门店管理层可进，普通员工不可进", () => {
+  it("总部按职能授权：现有总部角色不可进；总部域被授予 attendance:read 后可进；门店管理层持读码也不进管理端页", () => {
     const meta = route!.meta!;
+    // 现有总部角色不持 attendance:read（考勤按职能归未来「总部-人事」）
+    expect(canAccessRoute(meta, identity([ROLE_CODES.SUPER_ADMIN]))).toBe(false);
+    expect(canAccessRoute(meta, identity([ROLE_CODES.FINANCE]))).toBe(false);
+    // 模拟未来总部职能（总部域账号被授予 attendance:read）→ 可见
+    expect(
+      canAccessRoute(meta, identity([ROLE_CODES.SUPER_ADMIN], [PERMISSIONS.ATTENDANCE_READ])),
+    ).toBe(true);
+    // 门店管理层持有 attendance:read（App 用），但属门店域 → 不进管理端这页
     for (const role of [
-      ROLE_CODES.SUPER_ADMIN,
-      ROLE_CODES.FINANCE,
       ROLE_CODES.STORE_MANAGER,
       ROLE_CODES.MANAGER,
       ROLE_CODES.HEAD_CHEF,
       ROLE_CODES.DEPUTY_HEAD_CHEF,
     ]) {
-      expect(canAccessRoute(meta, identityOf(role)), `${role} 应可进入`).toBe(true);
+      const id = identity([role]);
+      expect(id.hasPermission(PERMISSIONS.ATTENDANCE_READ), `${role} 应持 read`).toBe(true);
+      expect(canAccessRoute(meta, id), `${role} 不应进管理端考勤查询`).toBe(false);
     }
-    expect(canAccessRoute(meta, identityOf(ROLE_CODES.STAFF))).toBe(false);
+    // 普通员工不可进
+    expect(canAccessRoute(meta, identity([ROLE_CODES.STAFF]))).toBe(false);
   });
 });
 
@@ -77,7 +95,7 @@ describe("只读约束（静态回归）：没有任何写入口", () => {
   });
 
   it("页面有只读说明，写明补卡与复核在员工 App 完成", () => {
-    expect(view).toContain("只读");
+    expect(view).toContain("总部考勤查询（只读）");
     expect(view).toContain("员工 App");
   });
 });

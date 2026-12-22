@@ -1,14 +1,16 @@
 /**
- * 考勤管理端：看板、工时汇总、补卡、复核。
- * - 读（看板 / 工时汇总）：attendance:manage（门店：店长 / 经理 / 厨师长，副厨师长继承）或 attendance:read（总部职能域跨店只读）；
- * - 写（补卡 / 复核）：只认 attendance:manage —— 管理端不写入、不介入（2026-12-22 口径）。
+ * 考勤管理视角（/manage/*，相对 /me/* 本人视角）：看板、工时汇总、补卡、复核。
+ * - 读（看板 / 工时汇总）：只认 attendance:read；写（补卡 / 复核）：只认 attendance:manage ——
+ *   两枚码都归门店管理层（店长 / 经理 / 厨师长，副厨师长继承），读 / 写正交（与 stock:purchase:read/write 同口径）；
+ * - 2026-12-22 口径：考勤由门店管理；管理端按职能负责考勤，当前总部尚无该职能角色（未来「总部-人事」），
+ *   落地后授予 attendance:read 即可只读查询（管理端不写入、不介入）。
  *
  * 为什么单开一个文件而不是塞进 attendance.service.ts：
  * 打卡（本人视角）与考勤管理（管理者视角）的权限、数据范围、写入审计完全不同；
  * 共用的是「怎么判定迟到/早退/缺卡」那套纯规则（从 attendance.service 导出复用，口径不会分叉）。
  *
  * 口径（标准版）：
- * - 权限：路由层 requirePermission 声明，service 内再 assertPermission 兜底（读：manage 或 read；写：仅 manage）；
+ * - 权限：路由层 requirePermission 声明，service 内再 assertPermission 兜底（读：read；写：manage）；
  * - 数据范围：看板/汇总按 storeId 校验门店在范围内；补卡按员工归属门店；复核按记录归属门店；
  * - 补卡：有权限的门店管理层直接补（无审批流），原因必填，来源记 MANUAL，清空旧复核标记，同事务写 ATTENDANCE_CHANGE 操作日志；
  * - 复核：对异常记录（未排班 / 休息日 / 缺卡 / 未做距离校验）点「已核对」，幂等，写复核人快照；
@@ -83,10 +85,9 @@ async function currentOperator(): Promise<Operator> {
   return { id: state.authUser.id, name: state.authUser.name };
 }
 
-/** 看板 / 汇总共用（只读）：校验查看权限（门店 manage 或 总部只读 read）+ 门店在数据范围内 + 门店存在 */
-async function resolveManageStore(storeId: string): Promise<StoreRow> {
-  // 先判功能权限（失败即 403「无考勤查看权限」，不白跑 scope 查询），再判门店在不在数据范围内
-  assertPermission(READ_PERMISSION_MESSAGE, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_READ);
+/** 看板 / 汇总共用（只读）：先判 attendance:read（失败即 403「无考勤查看权限」，不白跑 scope 查询），再判门店在数据范围内且存在 */
+async function resolveReadableStore(storeId: string): Promise<StoreRow> {
+  assertPermission(READ_PERMISSION_MESSAGE, PERMISSIONS.ATTENDANCE_READ);
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, storeId);
   const store = await storeRepo.findById(storeId);
@@ -178,7 +179,7 @@ function shiftEnded(workDate: string, endTime: string | null, now: Date): boolea
 export async function getAttendanceBoard(
   query: AttendanceManageQuery,
 ): Promise<AttendanceBoardResponse> {
-  const store = await resolveManageStore(query.storeId);
+  const store = await resolveReadableStore(query.storeId);
   const data = await loadManageData(store, query);
   const now = new Date();
 
@@ -230,7 +231,7 @@ export async function getAttendanceBoard(
 export async function getAttendanceSummary(
   query: AttendanceManageQuery,
 ): Promise<AttendanceSummaryResponse> {
-  const store = await resolveManageStore(query.storeId);
+  const store = await resolveReadableStore(query.storeId);
   const data = await loadManageData(store, query);
   const now = new Date();
   const today = storeDateKey(now);

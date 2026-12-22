@@ -74,8 +74,8 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     href: "/attendance-manage",
     feature: "attendanceManage",
     group: "today",
-    // 与后端 attendance:manage（写）同口径：店长 / 经理 / 厨师长（副厨师长继承）；
-    // 总部职能域只持 attendance:read（管理端只读查询），App 的考勤管理页是门店写视角，入口对总部隐藏
+    // 考勤由门店管理：店长 / 经理 / 厨师长（副厨师长继承）持 attendance:read + attendance:manage；
+    // 总部当前不持考勤权限（管理端按职能负责，待未来总部人事职能落地），入口对总部隐藏
     visible: WORKBENCH_VISIBILITY.attendanceManage,
   },
   {

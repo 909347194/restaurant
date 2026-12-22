@@ -53,9 +53,10 @@ export const PERMISSIONS = {
   // 排班管理（店长 / 厨师长）：设置本店员工每天的班次与休息（副厨师长经继承获得）
   SCHEDULE_MANAGE: "schedule:manage",
   // 考勤管理·写（店长 / 经理 / 厨师长；副厨师长继承厨师长）：复核异常打卡（未排班/休息日/未做距离校验）+ 给漏打卡员工补卡。
-  // 2026-12-22 收口：超管不再持有（管理端不写入、不介入考勤）
+  // 2026-12-22 口径：考勤由门店管理——总部不持写权限（管理端不写入、不介入考勤）
   ATTENDANCE_MANAGE: "attendance:manage",
-  // 考勤查看·只读（总部职能域：超管 / 财务 / 未来总部角色）：管理端可查看、查询（看板 / 工时汇总），不补卡、不复核
+  // 考勤查看·只读（看板 / 工时汇总）：与 attendance:manage 同归门店管理层（读 / 写两码正交，可单独收回 manage 实现「只看不写」）。
+  // 管理端按职能负责考勤：当前总部尚无负责考勤的职能角色（未来「总部-人事」），落地时显式授予该职能；超管 / 财务不默认持有
   ATTENDANCE_READ: "attendance:read",
   // 公告发布（店长 + 总部职能域；Web / App 均可发布，范围由数据范围收口：门店只能发本店）
   ANNOUNCEMENT_PUBLISH: "announcement:publish",
@@ -153,15 +154,15 @@ function buildDirectPermissions(): Record<RoleCode, readonly PermissionCode[]> {
     grant(role, PERMISSIONS.SCHEDULE_MANAGE);
   }
 
-  // 考勤管理·写（补卡 / 复核）：只归门店——店长 / 经理 / 厨师长管本店
-  // （副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）。
-  // 2026-12-22 用户口径：管理端不写入、不介入考勤（超管不再持有 attendance:manage），但可以查看、查询
+  // 考勤（读 + 写）只归门店——店长 / 经理 / 厨师长管本店（副厨师长经 ROLE_INHERITS 继承厨师长获得，不直接授予）。
+  // 2026-12-22 口径：
+  // - 考勤由门店管理：读（attendance:read，看板 / 工时汇总）与写（attendance:manage，补卡 / 复核）两枚码都授门店管理层，
+  //   读接口只认 read、写接口只认 manage——与 stock:purchase:read/write、settlement:read/lock 同口径（权限语义正交，
+  //   账号级例外可单独收回 manage 得到「只看不写」）；
+  // - 管理端按职能负责考勤：当前总部尚无负责考勤的职能角色（未来「总部-人事」），因此不授予任何总部角色；
+  //   该职能角色落地时在这里显式授予它 ATTENDANCE_READ（不要用 HQ_ROLE_CODES 全量派生——超管 / 财务不承担考勤职能）。
   for (const role of [ROLE_CODES.STORE_MANAGER, ROLE_CODES.MANAGER, ROLE_CODES.HEAD_CHEF] as RoleCode[]) {
     grant(role, PERMISSIONS.ATTENDANCE_MANAGE);
-  }
-
-  // 考勤查看·只读（看板 / 工时汇总）：总部职能域（超管 / 财务 / 未来总部角色，按 HQ_ROLE_CODES 派生自动跟随）
-  for (const role of HQ_ROLE_CODES) {
     grant(role, PERMISSIONS.ATTENDANCE_READ);
   }
 

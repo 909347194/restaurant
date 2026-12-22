@@ -216,13 +216,8 @@ describe("权限对齐：矩阵内容", () => {
       ROLE_CODES.FINANCE,
       ...STORE_MANAGEMENT_ROLES,
     ]);
-    // 考勤查询（管理端只读）：总部职能域跨店只读 + 门店管理层本店
-    // 顺序与 shared 的 HQ_ROLE_CODES（FINANCE, SUPER_ADMIN）一致
-    expect([...PAGE_VISIBILITY.attendance]).toEqual([
-      ROLE_CODES.FINANCE,
-      ROLE_CODES.SUPER_ADMIN,
-      ...STORE_MANAGEMENT_ROLES,
-    ]);
+    // 考勤查询（管理端只读）不在 PAGE_VISIBILITY：准入 = attendance:read ∧ 总部职能域（见 web-management routes.ts / access.ts），
+    // 当前总部尚无考勤职能角色（未来「总部-人事」）；门店管理层持 read 但属门店域，不进管理端考勤查询页。
 
     for (const [key, roles] of Object.entries(PAGE_VISIBILITY)) {
       expect(roles.length, `${key} 不能为空`).toBeGreaterThan(0);

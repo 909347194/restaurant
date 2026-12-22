@@ -1,11 +1,11 @@
 /**
- * 集成测试：考勤管理端 —— 看板、工时汇总（门店管理层 + 总部职能域只读）、补卡、复核（仅门店管理层）。
+ * 集成测试：考勤管理视角接口 —— 看板、工时汇总（attendance:read）、补卡、复核（attendance:manage）。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
  *
- * 覆盖口径：
- * - 权限（2026-12-22 拆分）：写 attendance:manage 只归门店（店长 / 经理 / 厨师长，副厨师长继承），店员 / 财务 / 超管 403；
- *   读 attendance:read 归总部职能域（超管 / 财务跨店只读）——管理端不写入、不介入，但可以查看、查询；
- *   店长只能管自己店（跨店 403）；
+ * 覆盖口径（2026-12-22）：考勤由门店管理，管理端按职能负责但总部当前尚无该职能角色（未来「总部-人事」）——
+ * - 读 attendance:read、写 attendance:manage 两枚码都只授门店管理层（店长 / 经理 / 厨师长，副厨师长继承），
+ *   读接口只认 read、写接口只认 manage（与 stock:purchase:read/write 同口径，正交：单独收回 manage 即「只看不写」）；
+ * - 店员 / 超管 / 财务（无考勤权限）读 / 写均 403；店长只能管自己店（跨店 403）；
  * - 补卡：整天没记录补上班卡（可同补下班卡）/ 已有上班卡只能补下班卡 / 已有完整卡 409 /
  *         原因必填 / 时间必须落在当天 / 不能晚于当前 / 不能补未来日期 / 下班卡须晚于上班卡；
  *         补卡后按排班快照重算迟到早退（LATE_EARLY_LEAVE）、来源 MANUAL、留痕（补卡人/原因）、清旧复核；
@@ -17,7 +17,7 @@
  */
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ROLE_CODES } from "@restaurant/shared";
+import { PERMISSIONS, ROLE_CODES } from "@restaurant/shared";
 import { createApp } from "../src/app.js";
 import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
@@ -79,7 +79,6 @@ async function activeEmployee(
   name: string,
   role: string,
   storeId: string | null,
-  scopeStoreIds?: string[],
 ): Promise<{ token: string; id: string }> {
   const phone = `136${String(Date.now()).slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
   const created = await request(app)
@@ -90,7 +89,6 @@ async function activeEmployee(
       phone,
       roles: [role],
       ...(storeId ? { storeId } : {}),
-      ...(scopeStoreIds ? { scopeStoreIds } : {}),
       hireDate: "2026-01-01",
       monthlySalary: 8000,
       initialPassword: "Init@123456",
@@ -236,18 +234,14 @@ describe("考勤管理端：权限与数据范围", () => {
     expect(asStaffPatch.status).toBe(403);
   });
 
-  it("管理端只读：超管 / 财务可查看看板与工时汇总（跨店），但不能补卡、复核（403）", async () => {
+  it("考勤按职能归门店：总部职能域（超管 / 财务）当前无考勤职能，读 / 写都 403", async () => {
     for (const token of [superToken, financeToken]) {
-      const board = await request(app)
-        .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`)
-        .set(auth(token));
-      expect(board.status).toBe(200);
-      const summary = await request(app)
-        .get(`/api/v1/attendance/manage/summary?storeId=${storeBId}&from=${d3}&to=${today}`)
-        .set(auth(token));
-      expect(summary.status).toBe(200);
-    }
-    for (const token of [superToken, financeToken]) {
+      for (const url of ["board", "summary"]) {
+        const read = await request(app)
+          .get(`/api/v1/attendance/manage/${url}?storeId=${storeAId}&from=${d3}&to=${today}`)
+          .set(auth(token));
+        expect(read.status).toBe(403);
+      }
       const patch = await request(app)
         .post("/api/v1/attendance/manage/patch")
         .set(auth(token))
@@ -255,7 +249,7 @@ describe("考勤管理端：权限与数据范围", () => {
           employeeId: staffAId,
           workDate: d1,
           clockInAt: at(d1, "09:30"),
-          reason: "管理端越权补卡",
+          reason: "总部无考勤职能越权补卡",
         });
       expect(patch.status).toBe(403);
       const review = await request(app)
@@ -266,26 +260,7 @@ describe("考勤管理端：权限与数据范围", () => {
     }
   });
 
-  it("财务白名单只读：白名单内门店可查，白名单外门店 403（写仍 403）", async () => {
-    const scopedFinance = await activeEmployee("考勤财务A店", ROLE_CODES.FINANCE, null, [storeAId]);
-    const own = await request(app)
-      .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`)
-      .set(auth(scopedFinance.token));
-    expect(own.status).toBe(200);
-    for (const url of ["board", "summary"]) {
-      const cross = await request(app)
-        .get(`/api/v1/attendance/manage/${url}?storeId=${storeBId}&from=${d3}&to=${today}`)
-        .set(auth(scopedFinance.token));
-      expect(cross.status).toBe(403);
-    }
-    const patch = await request(app)
-      .post("/api/v1/attendance/manage/patch")
-      .set(auth(scopedFinance.token))
-      .send({ employeeId: staffAId, workDate: d1, clockInAt: at(d1, "09:30"), reason: "白名单财务越权补卡" });
-    expect(patch.status).toBe(403);
-  });
-
-  it("店长只能看自己店：A 店店长查 B 店 403；超管可跨店", async () => {
+  it("店长只能看自己店：A 店店长查 B 店 403", async () => {
     const cross = await request(app)
       .get(`/api/v1/attendance/manage/board?storeId=${storeBId}&from=${d3}&to=${today}`)
       .set(auth(managerAToken));
@@ -295,11 +270,35 @@ describe("考勤管理端：权限与数据范围", () => {
       .get(`/api/v1/attendance/manage/summary?storeId=${storeBId}&from=${d3}&to=${today}`)
       .set(auth(managerAToken));
     expect(crossSummary.status).toBe(403);
+  });
 
-    const asSuper = await request(app)
-      .get(`/api/v1/attendance/manage/summary?storeId=${storeBId}&from=${d3}&to=${today}`)
-      .set(auth(superToken));
-    expect(asSuper.status).toBe(200);
+  it("读 / 写两码正交：收回经理的 attendance:manage 后仍可读看板 / 汇总，但补卡 / 复核 403（只看不写）", async () => {
+    const readOnlyManager = await activeEmployee("考勤只看经理", ROLE_CODES.MANAGER, storeAId);
+    const revoked = await request(app)
+      .put(`/api/v1/employees/${readOnlyManager.id}/permissions`)
+      .set(auth(superToken))
+      .send({ grants: [], revokes: [PERMISSIONS.ATTENDANCE_MANAGE] });
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+
+    const board = await request(app)
+      .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${d3}&to=${today}`)
+      .set(auth(readOnlyManager.token));
+    expect(board.status).toBe(200);
+    const summary = await request(app)
+      .get(`/api/v1/attendance/manage/summary?storeId=${storeAId}&from=${d3}&to=${today}`)
+      .set(auth(readOnlyManager.token));
+    expect(summary.status).toBe(200);
+
+    const patch = await request(app)
+      .post("/api/v1/attendance/manage/patch")
+      .set(auth(readOnlyManager.token))
+      .send({ employeeId: staffAId, workDate: d1, clockInAt: at(d1, "09:30"), reason: "只看不写补卡" });
+    expect(patch.status).toBe(403);
+    const review = await request(app)
+      .post("/api/v1/attendance/manage/review")
+      .set(auth(readOnlyManager.token))
+      .send({ recordId: "00000000-0000-4000-8000-000000000000" });
+    expect(review.status).toBe(403);
   });
 
   it("经理 / 厨师长 / 副厨师长可管本店考勤（跨店 403）", async () => {
@@ -321,17 +320,17 @@ describe("考勤管理端：权限与数据范围", () => {
   it("入参校验：缺 storeId / 区间超 62 天 / from 晚于 to → 400", async () => {
     const noStore = await request(app)
       .get(`/api/v1/attendance/manage/board?from=${d3}&to=${today}`)
-      .set(auth(superToken));
+      .set(auth(managerAToken));
     expect(noStore.status).toBe(400);
 
     const tooLong = await request(app)
       .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${dayOffset(-70)}&to=${today}`)
-      .set(auth(superToken));
+      .set(auth(managerAToken));
     expect(tooLong.status).toBe(400);
 
     const reversed = await request(app)
       .get(`/api/v1/attendance/manage/board?storeId=${storeAId}&from=${today}&to=${d3}`)
-      .set(auth(superToken));
+      .set(auth(managerAToken));
     expect(reversed.status).toBe(400);
   });
 
@@ -340,7 +339,7 @@ describe("考勤管理端：权限与数据范围", () => {
       .get(
         `/api/v1/attendance/manage/board?storeId=00000000-0000-4000-8000-000000000000&from=${d3}&to=${today}`,
       )
-      .set(auth(superToken));
+      .set(auth(managerAToken));
     expect(res.status).toBe(403);
   });
 });

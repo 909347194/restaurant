@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
- * 考勤查询（管理端 · 只读）：选门店 + 日期区间，查「工时汇总」与「每日看板」。
+ * 考勤查询（管理端 · 总部职能页，只读）：选门店 + 日期区间，查「工时汇总」与「每日看板」。
  *
  * 口径（2026-12-22）：
- * - 管理端不写入、不介入考勤——本页没有补卡、复核入口；补卡与复核由店长 / 经理 / 厨师长在员工 App「考勤管理」完成；
- * - 总部职能域（超管 / 财务 / 未来总部角色）持 attendance:read 只读查看（财务白名单外的门店选不到也查不到）；
- *   门店管理层持 attendance:manage 也可进入，同样只读；
- * - 数据范围由后端 resolveStoreScope 收口；
+ * - 考勤由门店管理：补卡 / 复核（attendance:manage）与看板 / 工时汇总（attendance:read）都只授门店管理层，作业在员工 App「考勤管理」；
+ * - 管理端按职能负责考勤：本页准入 = attendance:read ∧ 总部职能域（roleDomain: HQ）。当前总部尚无负责考勤的职能角色
+ *   （未来「总部-人事」），现有总部角色（超管 / 财务）不持该码，因此页面暂无人可见；该职能落地并被授予后自动出现；
+ * - 管理端不写入、不介入：本页没有补卡、复核入口；
+ * - 数据范围由后端 resolveStoreScope 收口（财务等总部职能若持码，按白名单：白名单外的门店选不到也查不到）；
  * - 单店型页面：门店取顶栏「当前门店」上下文（requireStore），在顶栏或本页切店，其他运营页一并跟随。
  */
 import { computed, ref, watch } from "vue";
@@ -191,7 +192,7 @@ function countText(count: number, minutes = 0): string {
     <div>
       <h2 class="text-lg font-semibold">考勤查询</h2>
       <p class="mt-1 max-w-3xl text-xs text-muted-foreground">
-        只读查询：门店的工时汇总与每日看板；补卡、复核由店长 / 经理 / 厨师长在员工 App「考勤管理」完成。
+        总部考勤查询（只读）：工时汇总与每日看板；补卡、复核由门店在员工 App「考勤管理」完成。
       </p>
     </div>
 
