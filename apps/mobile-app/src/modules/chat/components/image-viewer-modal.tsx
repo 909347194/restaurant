@@ -9,7 +9,7 @@ import {
   type ImageSourcePropType,
 } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
-import Animated, {
+import {
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -17,6 +17,7 @@ import Animated, {
 import { X } from "lucide-react-native";
 
 import { Icon } from "@/components/ui/icon";
+import { AnimatedView } from "@/src/core/ui/animated-view";
 import { Text } from "@/components/ui/text";
 import { Toast } from "@/src/core/ui/toast";
 
@@ -141,9 +142,11 @@ function ZoomableImage({ source }: { source: ImageSourcePropType }) {
 
   return (
     <GestureDetector gesture={composed}>
-      <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
+      <AnimatedView
+        style={[StyleSheet.absoluteFill, animatedStyle] as import("react-native").ViewProps["style"]}
+      >
         <Image source={source} resizeMode="contain" style={styles.zoomImage} />
-      </Animated.View>
+      </AnimatedView>
     </GestureDetector>
   );
 }

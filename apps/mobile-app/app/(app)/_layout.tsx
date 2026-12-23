@@ -6,6 +6,7 @@ import { bootstrapSession } from "@/src/core/auth/session.actions";
 import { mustChangePassword } from "@/src/core/permissions/access";
 import { BootView, UnavailableView } from "@/src/core/ui/session-gate-views";
 import { GuestChatRealtimeBridge } from "@/src/modules/guest-chat/components/guest-chat-realtime-bridge";
+import { EdgeSwipeBack } from "@/src/core/navigation/edge-swipe-back";
 import { consumePendingNotificationRoute } from "@/src/modules/notification/lib/push";
 
 /**
@@ -37,7 +38,17 @@ export default function AppLayout() {
 
   return (
     <>
-      <Stack screenOptions={{ headerShown: false }} />
+      {/* 业务栈统一动画与侧滑口径：iOS 原生边缘侧滑（带上一页视差），Android 由 EdgeSwipeBack 补左边缘侧滑 */}
+      <EdgeSwipeBack>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            gestureEnabled: true,
+            fullScreenGestureEnabled: false,
+            animation: "slide_from_right",
+          }}
+        />
+      </EdgeSwipeBack>
       {/* 全局顾客聊天实时桥：处理 store:guest-chat:message / closed，不渲染 UI */}
       <GuestChatRealtimeBridge />
     </>

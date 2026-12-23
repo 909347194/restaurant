@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { View } from "react-native";
-import Animated, {
+import { View, type ViewProps } from "react-native";
+import {
   cancelAnimation,
   Easing,
   useAnimatedStyle,
@@ -13,6 +13,7 @@ import { Mic, Trash2 } from "lucide-react-native";
 import { STORE_CHAT_VOICE_MAX_MS } from "@restaurant/shared";
 
 import { Icon } from "@/components/ui/icon";
+import { AnimatedView } from "@/src/core/ui/animated-view";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { formatRecordingClock } from "../lib/chat-media";
@@ -75,11 +76,13 @@ function WaveBar({
   }));
 
   return (
-    <Animated.View
-      style={[
-        { width: 3.5, height, borderRadius: 2, backgroundColor: color },
-        animatedStyle,
-      ]}
+    <AnimatedView
+      style={
+        [
+          { width: 3.5, height, borderRadius: 2, backgroundColor: color },
+          animatedStyle,
+        ] as ViewProps["style"]
+      }
     />
   );
 }
@@ -109,17 +112,19 @@ function MicBadge({ recording, cancel }: { recording: boolean; cancel: boolean }
 
   return (
     <View className="h-10 w-10 items-center justify-center">
-      <Animated.View
-        style={[
-          {
-            position: "absolute",
-            width: 34,
-            height: 34,
-            borderRadius: 17,
-            backgroundColor: cancel ? "#DC2626" : "#EF4444",
-          },
-          haloStyle,
-        ]}
+      <AnimatedView
+        style={
+          [
+            {
+              position: "absolute",
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: cancel ? "#DC2626" : "#EF4444",
+            },
+            haloStyle,
+          ] as ViewProps["style"]
+        }
       />
       <View
         className={cn(
