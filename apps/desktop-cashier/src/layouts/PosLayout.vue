@@ -70,6 +70,15 @@ watch(
 );
 const currentStore = computed(() => storeList.value.find((s) => s.id === posStore.storeId));
 
+// 打印桥跟随当前收银门店：超管/多店账号切店后重新注册到新店，避免给旧店出票或新店任务没人拉取
+watch(
+  [() => authStore.user?.id ?? null, () => posStore.storeId],
+  ([userId, storeId]) => {
+    void desktop.bridge.setStore(userId && storeId ? storeId : null).catch(() => undefined);
+  },
+  { immediate: true },
+);
+
 // ---------- 切店确认 + 留痕（多店账号才出现 select；本地不立即切，先确认并让服务端审计两端门店） ----------
 const switchOpen = ref(false);
 const pendingStoreId = ref("");

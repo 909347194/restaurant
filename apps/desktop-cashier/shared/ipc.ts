@@ -34,6 +34,8 @@ export const IPC_CHANNELS = {
   bridgeRefreshStatus: "bridge:refresh-status",
   bridgeReconnect: "bridge:reconnect",
   bridgeClearHistory: "bridge:history:clear",
+  /** 渲染层同步收银台当前活动门店给打印桥（超管/多店账号切店后重新注册到新店） */
+  bridgeSetStore: "bridge:store:set",
   bridgeStatusChanged: "bridge:status-changed",
   updaterCheck: "updater:check",
   updaterInstall: "updater:install",
@@ -192,6 +194,8 @@ export interface DesktopApi {
     refreshStatus: () => Promise<BridgeStatus>;
     reconnect: () => Promise<BridgeStatus>;
     clearHistory: () => Promise<BridgeStatus>;
+    /** 同步当前收银门店（null = 未选门店/已登出），打印桥按此门店注册与拉取 PENDING */
+    setStore: (storeId: string | null) => Promise<BridgeStatus>;
     onStatus: (listener: (status: BridgeStatus) => void) => () => void;
   };
   app: {

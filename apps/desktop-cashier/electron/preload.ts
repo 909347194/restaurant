@@ -49,6 +49,8 @@ const api: DesktopApi = {
     refreshStatus: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeRefreshStatus) as Promise<BridgeStatus>,
     reconnect: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeReconnect) as Promise<BridgeStatus>,
     clearHistory: () => ipcRenderer.invoke(IPC_CHANNELS.bridgeClearHistory) as Promise<BridgeStatus>,
+    setStore: (storeId: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.bridgeSetStore, storeId) as Promise<BridgeStatus>,
     onStatus: (listener) => subscribe<BridgeStatus>(IPC_CHANNELS.bridgeStatusChanged, listener),
   },
   app: {

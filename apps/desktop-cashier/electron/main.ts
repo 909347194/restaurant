@@ -674,6 +674,9 @@ function registerIpcHandlers(): void {
   handle(IPC_CHANNELS.bridgeRefreshStatus, () => requireBridge().refreshStatus());
   handle(IPC_CHANNELS.bridgeReconnect, () => requireBridge().reconnect());
   handle(IPC_CHANNELS.bridgeClearHistory, () => requireBridge().clearHistory());
+  handle(IPC_CHANNELS.bridgeSetStore, (_e, storeId) =>
+    requireBridge().setStore(typeof storeId === "string" && storeId.trim() ? storeId.trim() : null),
+  );
 
   handle(IPC_CHANNELS.updaterCheck, () => checkForUpdatesNow());
   handle(IPC_CHANNELS.updaterInstall, () => installUpdateNow());

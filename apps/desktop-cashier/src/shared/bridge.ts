@@ -53,6 +53,7 @@ const browserFallback: DesktopApi = {
     refreshStatus: async () => offlineStatus,
     reconnect: async () => offlineStatus,
     clearHistory: async () => offlineStatus,
+    setStore: async () => offlineStatus,
     onStatus: () => () => undefined,
   },
   app: {

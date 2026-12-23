@@ -20,6 +20,8 @@ export interface BridgeSocketOptions {
   getToken: () => Promise<string | null>;
   onReady: () => void;
   onDispatch: (payload: PrintDispatchPayload) => void;
+  /** 云端有待打任务提示：用重新注册（register）幂等拉取 PENDING */
+  onHint?: () => void;
   onStateChange: (state: BridgeSocketState) => void;
   onError: (message: string) => void;
   onAuthLost: () => void;
@@ -82,10 +84,16 @@ export class BridgeSocket {
       this.options.onStateChange("RECONNECTING");
     });
 
+    socket.on(BRIDGE_SOCKET_EVENTS.PRINT_TASK_HINT, () => {
+      this.options.onHint?.();
+    });
+
     socket.on(BRIDGE_SOCKET_EVENTS.PRINT_TASK_DISPATCH, (raw: unknown) => {
       const parsed = printDispatchPayloadSchema.safeParse(raw);
       if (!parsed.success) {
-        this.options.onError(`收到格式不合法的打印任务：${parsed.error.issues[0]?.message ?? "未知错误"}`);
+        this.options.onError(
+          `收到格式不合法的打印任务：${parsed.error.issues[0]?.message ?? "未知错误"}`,
+        );
         return;
       }
       this.options.onDispatch(parsed.data);
@@ -108,14 +116,16 @@ export class BridgeSocket {
         resolve({ ok: false, dispatched: 0 });
         return;
       }
-      socket.timeout(8_000).emit(
-        BRIDGE_SOCKET_EVENTS.REGISTER_PRINT_CLIENT,
-        input,
-        (err: Error | null, result?: RegisterPrintClientResult) => {
-          if (err || !result) resolve({ ok: false, dispatched: 0 });
-          else resolve(result);
-        },
-      );
+      socket
+        .timeout(8_000)
+        .emit(
+          BRIDGE_SOCKET_EVENTS.REGISTER_PRINT_CLIENT,
+          input,
+          (err: Error | null, result?: RegisterPrintClientResult) => {
+            if (err || !result) resolve({ ok: false, dispatched: 0 });
+            else resolve(result);
+          },
+        );
     });
   }
 
@@ -127,13 +137,15 @@ export class BridgeSocket {
         resolve(false);
         return;
       }
-      socket.timeout(5_000).emit(
-        BRIDGE_SOCKET_EVENTS.PRINT_TASK_ACK,
-        payload,
-        (err: Error | null, result?: { ok: boolean }) => {
-          resolve(!err && Boolean(result?.ok));
-        },
-      );
+      socket
+        .timeout(5_000)
+        .emit(
+          BRIDGE_SOCKET_EVENTS.PRINT_TASK_ACK,
+          payload,
+          (err: Error | null, result?: { ok: boolean }) => {
+            resolve(!err && Boolean(result?.ok));
+          },
+        );
     });
   }
 

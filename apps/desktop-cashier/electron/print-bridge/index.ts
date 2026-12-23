@@ -93,18 +93,25 @@ export class PrintBridge {
   private generation = 0;
   private registering = false;
   private probing = false;
+  /** 收银台当前活动门店（渲染层切换门店时同步）；为空时回退账号绑定门店 */
+  private activeStoreId: string | null = null;
+  /** 注册进行中收到待打提示：本轮结束后再补一次 register，不漏掉提示 */
+  private hintRegisterScheduled = false;
 
   constructor(options: PrintBridgeOptions) {
     this.store = options.store;
     this.auth = options.auth;
     this.logger = options.logger ?? silentLogger;
-    this.driverFactory = options.driverFactory ?? ((binding) => createDriver({
-      transport: binding.transport,
-      address: binding.address,
-      paperWidth: binding.paperWidth,
-      profileId: binding.profileId,
-      encoding: binding.encoding,
-    }));
+    this.driverFactory =
+      options.driverFactory ??
+      ((binding) =>
+        createDriver({
+          transport: binding.transport,
+          address: binding.address,
+          paperWidth: binding.paperWidth,
+          profileId: binding.profileId,
+          encoding: binding.encoding,
+        }));
     this.now = options.now ?? Date.now;
     this.statusIntervalMs = options.statusIntervalMs ?? DEFAULT_STATUS_INTERVAL_MS;
     this.reRegisterDelayMs = options.reRegisterDelayMs ?? DEFAULT_RE_REGISTER_DELAY_MS;
@@ -188,6 +195,23 @@ export class PrintBridge {
     };
   }
 
+  /**
+   * 同步收银台当前活动门店（超管/多店账号在顶部切店时由渲染层调用）。
+   * 打印桥始终以当前收银门店注册：否则切店后仍给旧店出票、新店任务无人拉取；
+   * 超管账号本身不绑定门店（/auth/me storeId=null）时也能凭所选门店激活打印桥。
+   */
+  async setStore(storeId: string | null): Promise<BridgeStatus> {
+    const next = storeId && storeId.trim() ? storeId.trim() : null;
+    if (next === this.activeStoreId) return this.getStatus();
+    this.activeStoreId = next;
+    if (this.started && this.auth.isAuthenticated() && this.config.printers.length > 0) {
+      await this.connect();
+    } else {
+      this.emit();
+    }
+    return this.getStatus();
+  }
+
   async saveConfig(input: BridgeConfigInput): Promise<BridgeStatus> {
     const normalized = normalizeBridgeConfig(input, {
       serverUrl: this.config.serverUrl,
@@ -225,7 +249,9 @@ export class PrintBridge {
       return { ok: false, error: "打印机地址未配置或格式不合法" };
     }
     try {
-      await this.driverFor(binding).print(buildTestDocument(binding.paperWidth, binding.name || binding.code));
+      await this.driverFor(binding).print(
+        buildTestDocument(binding.paperWidth, binding.name || binding.code),
+      );
       await this.refreshStatus();
       return { ok: true };
     } catch (err) {
@@ -312,13 +338,20 @@ export class PrintBridge {
 
     const identity = await this.auth.getIdentity();
     if (generation !== this.generation) return;
-    if (!identity?.storeId) {
+    if (!identity) {
       this.socketState = "UNAUTHORIZED";
       this.lastError = "登录会话已失效或账号未绑定门店，请重新登录";
       this.emit();
       return;
     }
-    this.storeId = identity.storeId;
+    const effectiveStoreId = this.activeStoreId ?? identity.storeId;
+    if (!effectiveStoreId) {
+      this.socketState = "UNAUTHORIZED";
+      this.lastError = "当前未选择门店（或账号未绑定门店），请先在顶部选择门店后再启用打印桥";
+      this.emit();
+      return;
+    }
+    this.storeId = effectiveStoreId;
 
     this.consumer = new PrintTaskConsumer({
       resolveDriver: (printerCode) => {
@@ -348,6 +381,9 @@ export class PrintBridge {
       onDispatch: (payload) => {
         if (this.consumer?.enqueue(payload)) void this.consumer.drain();
         this.emit();
+      },
+      onHint: () => {
+        this.onPendingHint();
       },
       onStateChange: (state) => {
         this.socketState = state;
@@ -386,7 +422,21 @@ export class PrintBridge {
       if (result.dispatched > 0) this.emit();
     } finally {
       this.registering = false;
+      if (this.hintRegisterScheduled) {
+        this.hintRegisterScheduled = false;
+        if (this.socket?.connected) void this.registerClient();
+      }
     }
+  }
+
+  /** 云端待打提示：重新注册拉取 PENDING（与重连补发同一入口）；正在注册则合并到本轮之后 */
+  private onPendingHint(): void {
+    if (!this.socket?.connected || !this.storeId) return;
+    if (this.registering) {
+      this.hintRegisterScheduled = true;
+      return;
+    }
+    void this.registerClient();
   }
 
   /**
@@ -430,7 +480,9 @@ export class PrintBridge {
     this.store.saveHistory(this.history);
     this.lastJobAt = event.at;
     if (event.result !== "PRINTED" && event.reason) this.lastError = event.reason;
-    this.logger.info(`[print-bridge] 任务 ${event.taskNo} → ${event.result}${event.reason ? `（${event.reason}）` : ""}`);
+    this.logger.info(
+      `[print-bridge] 任务 ${event.taskNo} → ${event.result}${event.reason ? `（${event.reason}）` : ""}`,
+    );
     this.emit();
   }
 
@@ -441,6 +493,7 @@ export class PrintBridge {
       return;
     }
     this.generation += 1;
+    this.activeStoreId = null;
     this.teardownRuntime();
     this.socketState = "UNAUTHORIZED";
     this.lastError = "登录已退出，打印桥已停止";
@@ -461,6 +514,7 @@ export class PrintBridge {
       clearTimeout(this.reRegisterTimer);
       this.reRegisterTimer = null;
     }
+    this.hintRegisterScheduled = false;
     this.socket?.disconnect();
     this.socket = null;
     this.consumer = null;

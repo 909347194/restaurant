@@ -18,6 +18,8 @@ export const BRIDGE_SOCKET_EVENTS = Object.freeze({
   READY: "socket:ready",
   /** 云端 → 门店：下发打印任务 */
   PRINT_TASK_DISPATCH: "print:task:dispatch",
+  /** 云端 → 本店：有待打任务提示（跨实例/多机），收到后重新注册拉取 PENDING；不携带任务数据 */
+  PRINT_TASK_HINT: "print:task:hint",
   /** 门店 → 云端：注册打印客户端（触发重连补发） */
   REGISTER_PRINT_CLIENT: "print:client:register",
   /** 门店 → 云端：打印结果回执（按 taskNo 幂等） */
