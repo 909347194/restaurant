@@ -744,9 +744,11 @@ img {
   gap: 14px;
 }
 
-/* 平板竖屏（常见 640–899px 宽、足够高）：不锁 480px 手机画幅，也不强行塞右栏，
- * 会话页收成 720px 可读栏；菜单单栏放大到 660px 并允许两列菜品卡；聊天页同步放宽。 */
-@media (min-width: 640px) and (max-width: 899px) and (min-height: 520px) {
+/* 平板竖屏（640px 宽以上、足够高，不限最大宽度）：不锁 480px 手机画幅，也不强行塞右栏，
+ * 会话页收成 720px 可读栏；菜单单栏放大并允许两列菜品卡；聊天页同步放宽。
+ * 注意：iPad Pro 等大平板竖屏宽度也可能 ≥900px，因此不能按宽度上限排除，必须由下方
+ * 横屏宽屏规则用 orientation: landscape 覆盖，避免“底部购物车跑到右侧常驻栏”。 */
+@media (min-width: 640px) and (min-height: 520px) {
   .app-shell--wide {
     max-width: none;
   }
@@ -809,7 +811,7 @@ img {
 /* 窄横屏平板（900–1023px，如 900/960 宽窗口）：收紧右侧购物车与分类栏，避免菜单只剩一列。
  * 必须放在宽屏规则之后，才能正确覆盖宽屏默认的 320px 右栏与 112px 分类栏。 */
 
-@media (min-width: 900px) and (min-height: 460px) {
+@media (min-width: 900px) and (min-height: 460px) and (orientation: landscape) {
   .app-shell--wide {
     max-width: none;
   }
@@ -922,7 +924,7 @@ img {
   }
 }
 
-@media (min-width: 900px) and (max-width: 1023px) and (min-height: 460px) {
+@media (min-width: 900px) and (max-width: 1023px) and (min-height: 460px) and (orientation: landscape) {
   .menu-layout {
     grid-template-columns: minmax(0, 1fr) 272px;
     gap: 18px;
@@ -932,7 +934,7 @@ img {
   }
 }
 
-@media (min-width: 1024px) and (min-height: 460px) {
+@media (min-width: 1024px) and (min-height: 460px) and (orientation: landscape) {
   .orders-rounds {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
