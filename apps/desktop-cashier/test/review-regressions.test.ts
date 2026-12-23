@@ -58,4 +58,25 @@ describe("收银台审查回归守卫", () => {
     expect(settlement).not.toContain('v-if="detailData || detailError"');
     expect(settlement).toContain("detailPending");
   });
+
+  describe("设置页打印机绑定关联云端设备", () => {
+    const settings = readSource("modules/settings/views/SettingsView.vue");
+    const printApi = readSource("modules/print/api/print.api.ts");
+
+    it("云端设备列表按当前门店只读加载，无权限/失败静默降级手填", () => {
+      expect(printApi).toContain("printers: (params");
+      expect(printApi).toContain('"/print/printers"');
+      expect(settings).toContain("PERMISSIONS.PRINT_MANAGE");
+      expect(settings).toContain('cloudPrintersState.value = "unavailable"');
+      expect(settings).toContain('list="cloud-printers-datalist"');
+      expect(settings).toContain("云端设备列表未加载");
+    });
+
+    it("云端列表已加载时保存校验编码存在且启用", () => {
+      expect(settings).toContain("不在本店云端打印设备列表中");
+      expect(settings).toContain("尚未在管理后台配置云端打印设备");
+      expect(settings).toContain("已停用，请到管理后台启用或改绑其他设备");
+      expect(settings).toContain("onCodePicked(printer)");
+    });
+  });
 });

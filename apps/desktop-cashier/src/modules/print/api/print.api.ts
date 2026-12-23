@@ -9,6 +9,7 @@
 import type {
   ListPrintTasksQuery,
   PageData,
+  PrintPrinter,
   PrintTask,
   ReprintTaskInput,
   ResolveTaskInput,
@@ -17,6 +18,9 @@ import { http, type HttpClient } from "@/api/http";
 
 export function createPrintApi(client: HttpClient = http) {
   return {
+    /** 本店云端打印设备（只读参考：设置页绑定编码必须与这里一致才能路由任务） */
+    printers: (params: { storeId?: string; kind?: string; pageSize?: number } = {}) =>
+      client.get<PageData<PrintPrinter>>("/print/printers", { params }),
     tasks: (params: Partial<ListPrintTasksQuery>) =>
       client.get<PageData<PrintTask>>("/print/tasks", { params }),
     task: (id: string) => client.get<PrintTask>(`/print/tasks/${id}`),

@@ -20,6 +20,7 @@ import {
   PERMISSIONS,
   POS_ACCESS_PERMISSION,
   type KitchenPrintTiming,
+  type PrintPrinter,
 } from "@restaurant/shared";
 import {
   DEFAULT_BRIDGE_CONFIG,
@@ -48,6 +49,7 @@ import type { LocalAuditEntry } from "@ipc/ipc";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
+import { printApi } from "@/modules/print/api/print.api";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 
 const PROFILE_OPTIONS = [
@@ -199,7 +201,9 @@ const canEditTiming = computed(() =>
   authStore.hasPermission([POS_ACCESS_PERMISSION.cashier, PERMISSIONS.STORE_CONFIG_WRITE]),
 );
 const storesQuery = useQuery({ queryKey: ["stores"], queryFn: () => storeApi.stores() });
-const currentStore = computed(() => storesQuery.data.value?.find((s) => s.id === posStore.storeId) ?? null);
+const currentStore = computed(
+  () => storesQuery.data.value?.find((s) => s.id === posStore.storeId) ?? null,
+);
 const timingDraft = ref<KitchenPrintTiming>("ON_ORDER");
 watch(
   currentStore,
@@ -213,6 +217,52 @@ const timingDirty = computed(
   () => Boolean(currentStore.value) && timingDraft.value !== currentStore.value!.kitchenPrintTiming,
 );
 
+// ---------- 云端打印设备（只读参考：本机绑定编码须与云端设备编码一致，否则任务无法路由到本机） ----------
+const cloudPrinters = ref<PrintPrinter[]>([]);
+const cloudPrintersState = ref<"idle" | "loading" | "ok" | "unavailable">("idle");
+const cloudPrinterByCode = computed(() => new Map(cloudPrinters.value.map((p) => [p.code, p])));
+const cloudListStoreId = computed(() => posStore.storeId || currentStore.value?.id || null);
+async function loadCloudPrinters(): Promise<void> {
+  const storeId = cloudListStoreId.value;
+  if (!storeId || !authStore.hasPermission(PERMISSIONS.PRINT_MANAGE)) {
+    cloudPrinters.value = [];
+    cloudPrintersState.value = "unavailable";
+    return;
+  }
+  cloudPrintersState.value = "loading";
+  try {
+    const page = await printApi.printers({ storeId, pageSize: 100 });
+    cloudPrinters.value = page.list;
+    cloudPrintersState.value = "ok";
+  } catch {
+    // 无权限/网络异常：静默降级为手填编码，不阻塞本机硬件配置
+    cloudPrinters.value = [];
+    cloudPrintersState.value = "unavailable";
+  }
+}
+watch(
+  () => [authStore.user?.id ?? null, cloudListStoreId.value] as const,
+  () => {
+    void loadCloudPrinters();
+  },
+  { immediate: true },
+);
+function printerStatusLabel(status: PrintPrinter["status"]): string {
+  return status === "ENABLED" ? "启用" : "停用";
+}
+function matchedCloudPrinter(code: string): PrintPrinter | undefined {
+  return cloudPrinterByCode.value.get(code.trim());
+}
+function cloudPrinterSummary(code: string): string {
+  const matched = matchedCloudPrinter(code);
+  if (!matched) return "";
+  return `${kindLabel(matched.kind)} · ${matched.name} · ${printerStatusLabel(matched.status)}`;
+}
+function onCodePicked(printer: { code: string; name: string }): void {
+  const matched = matchedCloudPrinter(printer.code);
+  if (matched && !printer.name.trim()) printer.name = matched.name;
+}
+
 async function saveTiming() {
   const store = currentStore.value;
   if (!store || !canEditTiming.value || timingSaving.value || !timingDirty.value) return;
@@ -224,7 +274,9 @@ async function saveTiming() {
       "修改门店出单时机",
       `${currentStore.value?.name ?? store.id}：${KITCHEN_PRINT_TIMING_LABELS[previous]} → ${KITCHEN_PRINT_TIMING_LABELS[timingDraft.value]}`,
     );
-    toast.success(`出单时机已设为「${KITCHEN_PRINT_TIMING_LABELS[timingDraft.value]}」，全店收银台立即生效`);
+    toast.success(
+      `出单时机已设为「${KITCHEN_PRINT_TIMING_LABELS[timingDraft.value]}」，全店收银台立即生效`,
+    );
     await queryClient.invalidateQueries({ queryKey: ["stores"] });
   } catch {
     // 请求层已提示（无权限 403 等）
@@ -362,13 +414,25 @@ function removePrinter(index: number): void {
 }
 
 function validateForm(): string | null {
-  if (!/^https?:\/\/[^\s]+$/i.test(form.value.serverUrl.trim())) return "云端服务地址须为 http(s) 地址";
+  if (!/^https?:\/\/[^\s]+$/i.test(form.value.serverUrl.trim()))
+    return "云端服务地址须为 http(s) 地址";
   const seen = new Set<string>();
   for (const [index, printer] of form.value.printers.entries()) {
     const code = printer.code.trim();
     if (!code) return `第 ${index + 1} 台打印机缺少设备编码`;
     if (seen.has(code)) return `设备编码重复：${code}`;
     seen.add(code);
+    if (cloudPrintersState.value === "ok") {
+      const matched = matchedCloudPrinter(code);
+      if (!matched) {
+        return cloudPrinters.value.length === 0
+          ? "本店尚未在管理后台配置云端打印设备，请先到 web 管理后台「打印设备」添加后再绑定"
+          : `设备编码 ${code} 不在本店云端打印设备列表中，请从列表选择或到管理后台核对`;
+      }
+      if (matched.status !== "ENABLED") {
+        return `云端设备 ${code}（${kindLabel(matched.kind)}）已停用，请到管理后台启用或改绑其他设备`;
+      }
+    }
     if (printer.transport === "NETWORK" && !printer.address.trim()) {
       return `打印机 ${code} 需填写网口地址（如 192.168.1.50:9100）`;
     }
@@ -403,7 +467,10 @@ async function save() {
     const status = await desktop.bridge.saveConfig(payload);
     bridgeStatus.value = status;
     applyConfigToForm(status.config);
-    logLocal("保存本机打印配置", `绑定 ${payload.printers.length} 台打印机，云端 ${payload.serverUrl}`);
+    logLocal(
+      "保存本机打印配置",
+      `绑定 ${payload.printers.length} 台打印机，云端 ${payload.serverUrl}`,
+    );
     toast.success(status.configured ? "配置已保存，打印桥已重连" : "配置已保存");
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "保存失败");
@@ -417,7 +484,7 @@ async function testPrint(code: string) {
   testingCode.value = code;
   try {
     const result = await desktop.bridge.testPrint(code);
-    logLocal("本机测试打印", `设备 ${code}：${result.ok ? "发送成功" : result.error ?? "失败"}`);
+    logLocal("本机测试打印", `设备 ${code}：${result.ok ? "发送成功" : (result.error ?? "失败")}`);
     if (result.ok) toast.success(`测试页已发送到 ${code}`);
     else toast.error(result.error ?? "测试打印失败");
   } catch (err) {
@@ -531,23 +598,36 @@ function addressPlaceholder(transport: PrinterTransport): string {
     <nav class="flex shrink-0 gap-1 border-b bg-card px-5">
       <button
         class="border-b-2 px-4 py-2.5 text-sm font-medium transition-colors"
-        :class="section === 'store' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'"
+        :class="
+          section === 'store'
+            ? 'border-primary text-primary'
+            : 'border-transparent text-muted-foreground hover:text-foreground'
+        "
         @click="selectSection('store')"
       >
         门店营业设置
       </button>
       <button
         class="border-b-2 px-4 py-2.5 text-sm font-medium transition-colors"
-        :class="section === 'hardware' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'"
+        :class="
+          section === 'hardware'
+            ? 'border-primary text-primary'
+            : 'border-transparent text-muted-foreground hover:text-foreground'
+        "
         @click="selectSection('hardware')"
       >
         本机硬件
-        <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">需确认</span>
+        <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800"
+          >需确认</span
+        >
       </button>
     </nav>
 
     <div class="min-h-0 flex-1 overflow-y-auto p-5">
-      <p v-if="!isDesktop && section === 'hardware'" class="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+      <p
+        v-if="!isDesktop && section === 'hardware'"
+        class="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+      >
         当前在浏览器中调试，打印桥配置需在桌面客户端内使用。
       </p>
 
@@ -556,7 +636,9 @@ function addressPlaceholder(transport: PrinterTransport): string {
         <section class="rounded-xl border bg-card p-5">
           <div class="mb-1 flex items-center justify-between">
             <h2 class="text-base font-semibold">门店出单设置</h2>
-            <span class="text-xs text-muted-foreground">{{ currentStore?.name ?? "未选择门店" }}</span>
+            <span class="text-xs text-muted-foreground">{{
+              currentStore?.name ?? "未选择门店"
+            }}</span>
           </div>
           <p class="mb-3 text-xs text-muted-foreground">
             门店级「出单时机」，全店收银台共用；结账单（小票）不受影响，恒在收款成功时出。
@@ -581,7 +663,9 @@ function addressPlaceholder(transport: PrinterTransport): string {
               />
               <span class="min-w-0">
                 <span class="block font-medium">{{ KITCHEN_PRINT_TIMING_LABELS[timing] }}</span>
-                <span class="mt-0.5 block text-xs text-muted-foreground">{{ KITCHEN_PRINT_TIMING_HINTS[timing] }}</span>
+                <span class="mt-0.5 block text-xs text-muted-foreground">{{
+                  KITCHEN_PRINT_TIMING_HINTS[timing]
+                }}</span>
               </span>
             </label>
           </div>
@@ -629,7 +713,8 @@ function addressPlaceholder(transport: PrinterTransport): string {
             优先投到外接显示器，没有外接屏则在本屏全屏展示；后厨无需登录，复用当前门店工号身份，门店锁定不可跨店。
           </p>
           <div class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-            KDS 只负责把顾客订单讲清楚（菜名、规格、口味、备注、桌号、等待时长）；接单/出餐仍在前台终端操作。
+            KDS
+            只负责把顾客订单讲清楚（菜名、规格、口味、备注、桌号、等待时长）；接单/出餐仍在前台终端操作。
           </div>
           <div class="mt-3 flex items-center gap-3">
             <button
@@ -650,10 +735,14 @@ function addressPlaceholder(transport: PrinterTransport): string {
         <section class="rounded-xl border bg-card p-5 xl:col-span-3">
           <div class="mb-4 flex items-center justify-between">
             <h2 class="text-base font-semibold">本机打印机绑定</h2>
-            <span class="rounded-full px-3 py-1 text-xs font-medium" :class="bridgeTone">{{ bridgeText }}</span>
+            <span class="rounded-full px-3 py-1 text-xs font-medium" :class="bridgeTone">{{
+              bridgeText
+            }}</span>
           </div>
 
-          <p v-if="loading" class="py-10 text-center text-sm text-muted-foreground">读取本机配置…</p>
+          <p v-if="loading" class="py-10 text-center text-sm text-muted-foreground">
+            读取本机配置…
+          </p>
           <div v-else class="space-y-4">
             <div class="grid grid-cols-2 gap-3">
               <label class="col-span-2 flex flex-col gap-1 text-sm">
@@ -668,12 +757,24 @@ function addressPlaceholder(transport: PrinterTransport): string {
                   不带 /api/v1；打印桥靠当前登录会话连接云端，登录后自动注册并补拉待打任务
                 </span>
               </label>
-              <div class="col-span-2 flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-xs">
+              <div
+                class="col-span-2 flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-xs"
+              >
                 <span class="text-muted-foreground">本机客户端标识（用于同店多机精确路由）</span>
-                <span class="font-mono text-foreground">{{ form.clientId || "保存后自动生成" }}</span>
+                <span class="font-mono text-foreground">{{
+                  form.clientId || "保存后自动生成"
+                }}</span>
               </div>
             </div>
 
+            <datalist id="cloud-printers-datalist">
+              <option
+                v-for="item in cloudPrinters"
+                :key="item.id"
+                :value="item.code"
+                :label="`${item.name}（${kindLabel(item.kind)} · ${printerStatusLabel(item.status)}）`"
+              />
+            </datalist>
             <div class="space-y-3">
               <div
                 v-for="(printer, index) in form.printers"
@@ -701,30 +802,85 @@ function addressPlaceholder(transport: PrinterTransport): string {
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                   <label class="flex flex-col gap-1 text-sm">
-                    <span class="font-medium">设备编码（云端）</span>
+                    <span class="flex items-center justify-between font-medium">
+                      <span>设备编码（云端）</span>
+                      <span
+                        v-if="cloudPrintersState === 'ok'"
+                        class="text-xs font-normal text-muted-foreground"
+                      >
+                        本店云端设备 {{ cloudPrinters.length }} 台
+                      </span>
+                    </span>
                     <input
                       v-model="printer.code"
                       type="text"
+                      list="cloud-printers-datalist"
                       placeholder="管理后台「打印设备」里的编码，如 FRONT-01"
+                      class="h-10 rounded-lg border px-3"
+                      @change="onCodePicked(printer)"
+                    />
+                    <span
+                      v-if="
+                        cloudPrintersState === 'ok' &&
+                        printer.code.trim() &&
+                        !matchedCloudPrinter(printer.code)
+                      "
+                      class="text-xs text-red-600"
+                    >
+                      未在本店云端设备中找到该编码，保存前请核对
+                    </span>
+                    <span
+                      v-else-if="cloudPrintersState === 'ok' && matchedCloudPrinter(printer.code)"
+                      class="text-xs text-muted-foreground"
+                    >
+                      {{ cloudPrinterSummary(printer.code) }}
+                    </span>
+                    <span
+                      v-else-if="cloudPrintersState === 'ok' && cloudPrinters.length === 0"
+                      class="text-xs text-amber-600"
+                    >
+                      本店还没有云端打印设备，请先到 web 管理后台「打印设备」添加
+                    </span>
+                    <span
+                      v-else-if="cloudPrintersState === 'unavailable'"
+                      class="text-xs text-muted-foreground"
+                    >
+                      云端设备列表未加载（无权限或网络异常），请与管理后台「打印设备」核对编码
+                    </span>
+                  </label>
+                  <label class="flex flex-col gap-1 text-sm">
+                    <span class="font-medium">本机名称</span>
+                    <input
+                      v-model="printer.name"
+                      type="text"
+                      placeholder="如：前台小票机"
                       class="h-10 rounded-lg border px-3"
                     />
                   </label>
                   <label class="flex flex-col gap-1 text-sm">
-                    <span class="font-medium">本机名称</span>
-                    <input v-model="printer.name" type="text" placeholder="如：前台小票机" class="h-10 rounded-lg border px-3" />
-                  </label>
-                  <label class="flex flex-col gap-1 text-sm">
                     <span class="font-medium">连接方式</span>
-                    <select v-model="printer.transport" class="h-10 rounded-lg border bg-background px-3">
-                      <option v-for="transport in PRINTER_TRANSPORTS" :key="transport" :value="transport">
+                    <select
+                      v-model="printer.transport"
+                      class="h-10 rounded-lg border bg-background px-3"
+                    >
+                      <option
+                        v-for="transport in PRINTER_TRANSPORTS"
+                        :key="transport"
+                        :value="transport"
+                      >
                         {{ transportLabel(transport) }}
                       </option>
                     </select>
                   </label>
                   <label class="flex flex-col gap-1 text-sm">
                     <span class="font-medium">纸宽</span>
-                    <select v-model.number="printer.paperWidth" class="h-10 rounded-lg border bg-background px-3">
-                      <option v-for="width in PRINTER_PAPER_WIDTHS" :key="width" :value="width">{{ width }}mm</option>
+                    <select
+                      v-model.number="printer.paperWidth"
+                      class="h-10 rounded-lg border bg-background px-3"
+                    >
+                      <option v-for="width in PRINTER_PAPER_WIDTHS" :key="width" :value="width">
+                        {{ width }}mm
+                      </option>
                     </select>
                   </label>
                   <label class="col-span-2 flex flex-col gap-1 text-sm">
@@ -738,15 +894,27 @@ function addressPlaceholder(transport: PrinterTransport): string {
                   </label>
                   <label class="flex flex-col gap-1 text-sm">
                     <span class="font-medium">机型 Profile</span>
-                    <select v-model="printer.profileId" class="h-10 rounded-lg border bg-background px-3">
-                      <option v-for="profile in PROFILE_OPTIONS" :key="profile.id" :value="profile.id">
+                    <select
+                      v-model="printer.profileId"
+                      class="h-10 rounded-lg border bg-background px-3"
+                    >
+                      <option
+                        v-for="profile in PROFILE_OPTIONS"
+                        :key="profile.id"
+                        :value="profile.id"
+                      >
                         {{ profile.label }}
                       </option>
                     </select>
                   </label>
                   <label class="flex flex-col gap-1 text-sm">
                     <span class="font-medium">文本编码</span>
-                    <input v-model="printer.encoding" type="text" placeholder="gb18030" class="h-10 rounded-lg border px-3" />
+                    <input
+                      v-model="printer.encoding"
+                      type="text"
+                      placeholder="gb18030"
+                      class="h-10 rounded-lg border px-3"
+                    />
                   </label>
                 </div>
               </div>
@@ -783,39 +951,75 @@ function addressPlaceholder(transport: PrinterTransport): string {
           <section class="rounded-xl border bg-card p-5">
             <div class="mb-1 flex items-center justify-between">
               <h2 class="text-base font-semibold">顾客扫码点单</h2>
-              <span class="text-xs text-muted-foreground">{{ currentStore?.name ?? "未选择门店" }}</span>
+              <span class="text-xs text-muted-foreground">{{
+                currentStore?.name ?? "未选择门店"
+              }}</span>
             </div>
             <p class="mb-3 text-xs text-muted-foreground">
               门店只负责开放/接单/自助开台三个快捷开关；仅影响顾客自助入口，不影响店内员工点单。
               主题风格、布局模板、公告与 Logo/封面/主标题等品牌素材由总部在管理后台统一配置与发布。
             </p>
-            <div v-if="consumerQuery.isPending.value" class="py-4 text-center text-xs text-muted-foreground">加载中…</div>
+            <div
+              v-if="consumerQuery.isPending.value"
+              class="py-4 text-center text-xs text-muted-foreground"
+            >
+              加载中…
+            </div>
             <div v-else class="space-y-2.5 text-sm">
               <label class="flex items-center justify-between gap-3 rounded-lg border p-3">
                 <span class="min-w-0">
                   <span class="block font-medium">开启扫码点单</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后顾客扫码提示暂未开放；开启前请确认菜单价格已配置</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground"
+                    >关闭后顾客扫码提示暂未开放；开启前请确认菜单价格已配置</span
+                  >
                 </span>
-                <input v-model="consumerDraft.orderingEnabled" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
+                <input
+                  v-model="consumerDraft.orderingEnabled"
+                  type="checkbox"
+                  class="size-4 shrink-0"
+                  :disabled="!canEditTiming || !currentStore"
+                />
               </label>
               <label class="flex items-center justify-between gap-3 rounded-lg border p-3">
                 <span class="min-w-0">
                   <span class="block font-medium">正常接单</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">高峰或临时情况可暂停接单，顾客仍可查看已下单内容</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground"
+                    >高峰或临时情况可暂停接单，顾客仍可查看已下单内容</span
+                  >
                 </span>
-                <input v-model="consumerDraft.acceptingOrders" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
+                <input
+                  v-model="consumerDraft.acceptingOrders"
+                  type="checkbox"
+                  class="size-4 shrink-0"
+                  :disabled="!canEditTiming || !currentStore"
+                />
               </label>
               <label class="flex items-center justify-between gap-3 rounded-lg border p-3">
                 <span class="min-w-0">
                   <span class="block font-medium">允许顾客自助开台</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">关闭后需服务员先开台，顾客扫码才能加入本桌点单</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground"
+                    >关闭后需服务员先开台，顾客扫码才能加入本桌点单</span
+                  >
                 </span>
-                <input v-model="consumerDraft.allowSelfOpen" type="checkbox" class="size-4 shrink-0" :disabled="!canEditTiming || !currentStore" />
+                <input
+                  v-model="consumerDraft.allowSelfOpen"
+                  type="checkbox"
+                  class="size-4 shrink-0"
+                  :disabled="!canEditTiming || !currentStore"
+                />
               </label>
               <div class="rounded-lg border border-dashed bg-muted/30 p-3 text-xs">
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span>当前主题：<span class="font-medium text-foreground">{{ consumerThemeLabel }}</span></span>
-                  <span>布局模板：<span class="font-medium text-foreground">{{ consumerTemplateLabel }}</span></span>
+                  <span
+                    >当前主题：<span class="font-medium text-foreground">{{
+                      consumerThemeLabel
+                    }}</span></span
+                  >
+                  <span
+                    >布局模板：<span class="font-medium text-foreground">{{
+                      consumerTemplateLabel
+                    }}</span></span
+                  >
                 </div>
                 <p class="mt-1.5 leading-relaxed text-muted-foreground">
                   主题、布局模板、公告、Logo、封面、主标题与自定义强调色由总部管理后台统一配置并发布，门店端仅只读展示；如需调整请联系总部。
@@ -824,7 +1028,11 @@ function addressPlaceholder(transport: PrinterTransport): string {
             </div>
             <div class="mt-3 flex items-center justify-between gap-2">
               <span class="text-xs text-muted-foreground">
-                {{ canEditTiming ? "仅保存门店运营开关；视觉与品牌配置由总部管理" : "仅店长/经理或超管可修改" }}
+                {{
+                  canEditTiming
+                    ? "仅保存门店运营开关；视觉与品牌配置由总部管理"
+                    : "仅店长/经理或超管可修改"
+                }}
               </span>
               <button
                 class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
@@ -839,7 +1047,10 @@ function addressPlaceholder(transport: PrinterTransport): string {
           <section class="rounded-xl border bg-card p-5">
             <div class="mb-3 flex items-center justify-between">
               <h2 class="text-base font-semibold">运行状态</h2>
-              <button class="flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs hover:bg-muted" @click="refreshStatus">
+              <button
+                class="flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs hover:bg-muted"
+                @click="refreshStatus"
+              >
                 <RefreshCw class="size-3.5" />
                 探测
               </button>
@@ -871,18 +1082,30 @@ function addressPlaceholder(transport: PrinterTransport): string {
                 <dt class="text-muted-foreground">最近打印</dt>
                 <dd class="font-medium">{{ formatDateTime(bridgeStatus?.lastJobAt ?? null) }}</dd>
               </div>
-              <div v-if="bridgeStatus?.lastError" class="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
+              <div
+                v-if="bridgeStatus?.lastError"
+                class="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700"
+              >
                 {{ bridgeStatus.lastError }}
               </div>
             </dl>
 
             <div v-if="bridgeStatus?.printers.length" class="mt-4 space-y-2 border-t pt-3">
-              <div v-for="printer in bridgeStatus.printers" :key="printer.code" class="flex items-center justify-between text-sm">
+              <div
+                v-for="printer in bridgeStatus.printers"
+                :key="printer.code"
+                class="flex items-center justify-between text-sm"
+              >
                 <span class="min-w-0 truncate">
                   {{ printer.name }}
-                  <span class="ml-1 font-mono text-xs text-muted-foreground">{{ printer.code }}</span>
+                  <span class="ml-1 font-mono text-xs text-muted-foreground">{{
+                    printer.code
+                  }}</span>
                 </span>
-                <span class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium" :class="printerTone(printer)">
+                <span
+                  class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium"
+                  :class="printerTone(printer)"
+                >
                   {{ printerText(printer) }}
                 </span>
               </div>
@@ -894,11 +1117,19 @@ function addressPlaceholder(transport: PrinterTransport): string {
             <div class="space-y-3 text-sm">
               <label class="flex items-center justify-between">
                 <span>开机自启并驻留托盘</span>
-                <input type="checkbox" :checked="autoLaunch" class="size-5" @change="toggleAutoLaunch" />
+                <input
+                  type="checkbox"
+                  :checked="autoLaunch"
+                  class="size-5"
+                  @change="toggleAutoLaunch"
+                />
               </label>
               <div class="flex items-center justify-between gap-2">
                 <span>版本 v{{ appVersion || "—" }}</span>
-                <button class="rounded-md border px-3 py-1.5 text-xs hover:bg-muted" @click="checkUpdate">
+                <button
+                  class="rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+                  @click="checkUpdate"
+                >
                   检查更新
                 </button>
               </div>
@@ -930,7 +1161,10 @@ function addressPlaceholder(transport: PrinterTransport): string {
               清空
             </button>
           </div>
-          <p v-if="!bridgeStatus?.history.length" class="py-6 text-center text-sm text-muted-foreground">
+          <p
+            v-if="!bridgeStatus?.history.length"
+            class="py-6 text-center text-sm text-muted-foreground"
+          >
             暂无打印记录
           </p>
           <div v-else class="overflow-x-auto">
@@ -947,18 +1181,28 @@ function addressPlaceholder(transport: PrinterTransport): string {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in bridgeStatus?.history ?? []" :key="item.taskNo + item.at" class="border-b last:border-0">
+                <tr
+                  v-for="item in bridgeStatus?.history ?? []"
+                  :key="item.taskNo + item.at"
+                  class="border-b last:border-0"
+                >
                   <td class="py-2.5 font-mono text-xs">{{ item.taskNo }}</td>
                   <td class="py-2.5">{{ kindLabel(item.kind) }}</td>
                   <td class="py-2.5 text-xs text-muted-foreground">{{ item.templateId }}</td>
                   <td class="py-2.5 font-mono text-xs">{{ item.printerCode }}</td>
                   <td class="py-2.5">
-                    <span class="rounded px-2 py-0.5 text-xs font-medium" :class="historyClass[item.result]">
+                    <span
+                      class="rounded px-2 py-0.5 text-xs font-medium"
+                      :class="historyClass[item.result]"
+                    >
                       {{ PRINT_ACK_RESULT_LABELS[item.result] }}
                     </span>
                   </td>
                   <td class="py-2.5 text-xs">{{ formatDateTime(item.at) }}</td>
-                  <td class="max-w-56 truncate py-2.5 text-xs text-muted-foreground" :title="item.reason ?? ''">
+                  <td
+                    class="max-w-56 truncate py-2.5 text-xs text-muted-foreground"
+                    :title="item.reason ?? ''"
+                  >
                     {{ item.reason ?? "—" }}
                   </td>
                 </tr>
@@ -973,7 +1217,8 @@ function addressPlaceholder(transport: PrinterTransport): string {
             <div>
               <h2 class="text-base font-semibold">本机操作留痕</h2>
               <p class="text-xs text-muted-foreground">
-                仅记录本机硬件配置变更（最多 100 条，清空浏览器数据会丢失资金外的本机记录）；资金操作一律走服务端双人审计。
+                仅记录本机硬件配置变更（最多 100
+                条，清空浏览器数据会丢失资金外的本机记录）；资金操作一律走服务端双人审计。
               </p>
             </div>
             <button
@@ -984,7 +1229,9 @@ function addressPlaceholder(transport: PrinterTransport): string {
               清空
             </button>
           </div>
-          <p v-if="!auditList.length" class="py-6 text-center text-sm text-muted-foreground">暂无本机操作记录</p>
+          <p v-if="!auditList.length" class="py-6 text-center text-sm text-muted-foreground">
+            暂无本机操作记录
+          </p>
           <div v-else class="overflow-x-auto">
             <table class="w-full text-sm">
               <thead>
@@ -996,10 +1243,19 @@ function addressPlaceholder(transport: PrinterTransport): string {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(item, index) in auditList" :key="item.at + index" class="border-b last:border-0">
+                <tr
+                  v-for="(item, index) in auditList"
+                  :key="item.at + index"
+                  class="border-b last:border-0"
+                >
                   <td class="py-2.5 text-xs">{{ formatDateTime(item.at) }}</td>
                   <td class="py-2.5 font-medium">{{ item.action }}</td>
-                  <td class="max-w-80 truncate py-2.5 text-xs text-muted-foreground" :title="item.detail">{{ item.detail }}</td>
+                  <td
+                    class="max-w-80 truncate py-2.5 text-xs text-muted-foreground"
+                    :title="item.detail"
+                  >
+                    {{ item.detail }}
+                  </td>
                   <td class="py-2.5 text-xs">{{ item.operator }}</td>
                 </tr>
               </tbody>
