@@ -340,6 +340,7 @@ export function ChatComposer({
                 placeholderTextColor="#9AA3AF"
                 maxLength={maxLength}
                 multiline
+                maxFontSizeMultiplier={1.3}
                 editable={editable}
                 onFocus={() => {
                   focusedRef.current = true;

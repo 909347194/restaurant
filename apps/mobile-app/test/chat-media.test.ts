@@ -3,6 +3,7 @@ import type { StoreChatMessage, StoreChatVoiceMessage } from "@restaurant/shared
 
 import {
   base64ToBytes,
+  chatImageCacheKey,
   computeChatImageDisplaySize,
   formatRecordingClock,
   formatVoiceSeconds,
@@ -20,6 +21,15 @@ import {
  * 这些函数决定语音播放字节完整性、图片地址拼接与消息时间顺序，算错会直接导致真机播放失败/顺序错乱。
  */
 describe("聊天媒体 URL 解析", () => {
+  it("图片缓存键剥离短时签名 query/hash，同一文件跨签名稳定命中", () => {
+    expect(
+      chatImageCacheKey("https://api.example.com/uploads/chat/abc.jpg?exp=1&sig=xxx"),
+    ).toBe("https://api.example.com/uploads/chat/abc.jpg");
+    expect(
+      chatImageCacheKey("https://api.example.com/uploads/chat/abc.jpg?exp=2&sig=yyy#frag"),
+    ).toBe("https://api.example.com/uploads/chat/abc.jpg");
+  });
+
   it("服务端相对路径按 API 根地址补全", () => {
     expect(resolveChatMediaUrl("/uploads/chat/a.jpg", "http://172.27.177.5:3000/api/v1")).toBe(
       "http://172.27.177.5:3000/uploads/chat/a.jpg",

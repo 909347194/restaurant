@@ -159,6 +159,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     "expo-router",
     "expo-font",
+    "expo-image",
     // SDK 58 起 expo-status-bar 需要显式登记插件（npx expo install --fix 的提示）
     "expo-status-bar",
     [

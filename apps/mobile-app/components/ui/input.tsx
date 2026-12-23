@@ -1,9 +1,11 @@
 import { cn } from '@/lib/utils';
 import { Platform, TextInput } from 'react-native';
+import { DEFAULT_MAX_FONT_SIZE_MULTIPLIER } from '@/components/ui/text';
 
 function Input({ className, ...props }: React.ComponentProps<typeof TextInput> & React.RefAttributes<TextInput>) {
   return (
     <TextInput
+      maxFontSizeMultiplier={DEFAULT_MAX_FONT_SIZE_MULTIPLIER}
       className={cn(
         'dark:bg-input/30 border-input bg-card text-foreground flex h-12 w-full min-w-0 flex-row items-center rounded-2xl border px-4 py-1 text-[15px] leading-5',
         props.editable === false &&

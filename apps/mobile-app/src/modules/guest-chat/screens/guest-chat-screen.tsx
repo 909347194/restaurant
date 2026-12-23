@@ -5,9 +5,9 @@ import {
   useState,
   type ComponentRef,
 } from "react";
+import { Image } from "expo-image";
 import {
   FlatList,
-  Image as RNImage,
   Modal,
   Platform,
   Pressable,
@@ -642,9 +642,10 @@ export function GuestChatScreen() {
             <View className="h-10 w-10" />
           </View>
           {pendingImage ? (
-            <RNImage
+            <Image
               source={{ uri: pendingImage.uri }}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory"
               style={{ width: "100%", flex: 1 }}
             />
           ) : (

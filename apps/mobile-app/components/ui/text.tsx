@@ -64,10 +64,19 @@ const ARIA_LEVEL: Partial<Record<TextVariant, string>> = {
 
 const TextClassContext = React.createContext<string | undefined>(undefined);
 
+/**
+ * 大字号上限（系统字体调到极大时的安全阀）：
+ * 门店 App 有大量固定高度输入栏、单行元信息与聊天气泡，系统放大到 2x 以上会把
+ * 按钮文字/时间/角标裁掉或把输入栏撑破。默认最多放大到 1.3x（仍明显跟随系统），
+ * 调用方需要更大字号时可显式传 maxFontSizeMultiplier 覆盖。
+ */
+export const DEFAULT_MAX_FONT_SIZE_MULTIPLIER = 1.3;
+
 function Text({
   className,
   asChild = false,
   variant = 'default',
+  maxFontSizeMultiplier = DEFAULT_MAX_FONT_SIZE_MULTIPLIER,
   ...props
 }: React.ComponentProps<typeof RNText> &
   React.RefAttributes<typeof RNText> &
@@ -81,6 +90,7 @@ function Text({
       className={cn(textVariants({ variant }), textClass, className)}
       role={variant ? ROLE[variant] : undefined}
       aria-level={variant ? ARIA_LEVEL[variant] : undefined}
+      maxFontSizeMultiplier={maxFontSizeMultiplier}
       {...props}
     />
   );

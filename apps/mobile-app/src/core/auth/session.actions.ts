@@ -7,6 +7,7 @@ import { changePasswordRequest, fetchMe, loginRequest, logoutRequest } from "./a
 import { initialSessionState, useSessionStore, type SessionState } from "./session.store";
 import { clearPushToken, resetPushTokenState, syncPushToken } from "@/src/modules/notification/lib/push";
 import { clearAllChatDrafts } from "@/src/modules/chat/lib/draft-store";
+import { clearChatImageCache } from "@/src/modules/chat/lib/image-cache";
 
 function setState(patch: Partial<SessionState>): void {
   useSessionStore.setState(patch);
@@ -73,6 +74,7 @@ export async function signOut(): Promise<void> {
   }
   await clearAccessToken();
   await clearAllChatDrafts();
+  void clearChatImageCache();
   queryClient.clear();
   useSessionStore.setState({ ...initialSessionState, status: "unauthenticated" });
 }
@@ -107,6 +109,7 @@ export async function handleSessionExpired(reason: "expired" | "invalid" = "expi
   resetPushTokenState();
   await clearAccessToken();
   await clearAllChatDrafts();
+  void clearChatImageCache();
   queryClient.clear();
   useSessionStore.setState({
     ...initialSessionState,

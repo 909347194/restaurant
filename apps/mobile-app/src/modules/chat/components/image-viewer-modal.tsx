@@ -1,12 +1,11 @@
 import { useEffect } from "react";
+import { Image } from "expo-image";
 import {
-  Image,
   Modal,
   Pressable,
   StyleSheet,
   View,
   useWindowDimensions,
-  type ImageSourcePropType,
 } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import {
@@ -20,6 +19,7 @@ import { Icon } from "@/components/ui/icon";
 import { AnimatedView } from "@/src/core/ui/animated-view";
 import { Text } from "@/components/ui/text";
 import { Toast } from "@/src/core/ui/toast";
+import { cachedImageSource } from "../lib/image-cache";
 
 const MAX_SCALE = 4;
 const DOUBLE_TAP_SCALE = 2.5;
@@ -31,9 +31,15 @@ const DOUBLE_TAP_SCALE = 2.5;
  * - 底部「保存到手机相册」直接保存，成功/失败只用 Toast 提示，不弹确认框；
  * - 每次打开/切换图片自动复位缩放（内部按 uri 重新挂载）。
  */
+export interface ChatImageViewerSource {
+  uri: string;
+  headers?: Record<string, string>;
+  cacheKey?: string;
+}
+
 export interface ImageViewerModalProps {
   visible: boolean;
-  source: ImageSourcePropType | null;
+  source: ChatImageViewerSource | null;
   title?: string;
   onClose: () => void;
   /** 提供则显示底部「保存到手机相册」按钮 */
@@ -45,14 +51,12 @@ export interface ImageViewerModalProps {
   insetBottom: number;
 }
 
-function resolveSourceKey(source: ImageSourcePropType | null): string {
+function resolveSourceKey(source: ChatImageViewerSource | null): string {
   if (!source) return "none";
-  if (typeof source === "number") return `asset-${source}`;
-  if ("uri" in source) return typeof source.uri === "string" ? source.uri : JSON.stringify(source);
-  return `sources-${JSON.stringify(source)}`;
+  return source.cacheKey ?? source.uri;
 }
 
-function ZoomableImage({ source }: { source: ImageSourcePropType }) {
+function ZoomableImage({ source }: { source: ChatImageViewerSource }) {
   const { width: winW, height: winH } = useWindowDimensions();
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
@@ -145,7 +149,12 @@ function ZoomableImage({ source }: { source: ImageSourcePropType }) {
       <AnimatedView
         style={[StyleSheet.absoluteFill, animatedStyle] as import("react-native").ViewProps["style"]}
       >
-        <Image source={source} resizeMode="contain" style={styles.zoomImage} />
+        <Image
+          source={cachedImageSource(source)}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          style={styles.zoomImage}
+        />
       </AnimatedView>
     </GestureDetector>
   );

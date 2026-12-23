@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { ActivityIndicator, Image, Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
+import { Image } from "expo-image";
 
 import { Text } from "@/components/ui/text";
 import { env } from "@/src/core/config/env";
@@ -13,6 +14,7 @@ import {
   type GuestChatFeedMessage,
 } from "../lib/format";
 import { resolveGuestChatMediaSource } from "../lib/media";
+import { cachedImageSource } from "@/src/modules/chat/lib/image-cache";
 import type { GuestChatReplyPreview } from "../types";
 
 function quoteSenderName(reply: GuestChatReplyPreview): string {
@@ -44,9 +46,10 @@ function QuoteBlock({
     >
       {quoteImageSource && replyTo.kind === "IMAGE" ? (
         <Image
-          source={quoteImageSource}
+          source={cachedImageSource(quoteImageSource)}
           style={{ width: 28, height: 28, borderRadius: 6, backgroundColor: "#E5E7EB" }}
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="memory-disk"
         />
       ) : null}
       <Text
@@ -151,14 +154,16 @@ export const GuestChatBubble = memo(function GuestChatBubble({
             >
               {imageSource ? (
                 <Image
-                  source={imageSource}
+                  source={cachedImageSource(imageSource)}
                   style={{
                     width: imageSize.width,
                     height: imageSize.height,
                     borderRadius: 16,
                     backgroundColor: "#E5E7EB",
                   }}
-                  resizeMode="cover"
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={120}
                 />
               ) : (
                 <View

@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { Image, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Image } from "expo-image";
 import { Pause, Play } from "lucide-react-native";
 import type { StoreChatMessage, StoreChatVoiceMessage } from "@restaurant/shared";
 
@@ -13,6 +14,7 @@ import {
   resolveChatMediaUrl,
 } from "../lib/chat-media";
 import { formatChatTime, hqRoleBadge } from "../lib/format";
+import { cachedImageSource } from "../lib/image-cache";
 import { NameAvatar } from "./name-avatar";
 
 /** 语音条内的装饰波形（固定高度序列；播放态仅整体提亮，避免为纯视觉引入动画开销） */
@@ -163,14 +165,16 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
               )}
             >
               <Image
-                source={{ uri: imageUri }}
+                source={cachedImageSource({ uri: imageUri })}
                 style={{
                   width: imageSize.width,
                   height: imageSize.height,
                   borderRadius: 16,
                   backgroundColor: "#E5E7EB",
                 }}
-                resizeMode="cover"
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={120}
               />
             </Pressable>
           ) : (

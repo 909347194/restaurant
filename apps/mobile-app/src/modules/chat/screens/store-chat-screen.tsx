@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   FlatList,
-  Image,
   Keyboard,
   Modal,
   Platform,
@@ -10,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Image } from "expo-image";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -1214,7 +1214,8 @@ export function StoreChatScreen({
           {pendingPhoto ? (
             <Image
               source={{ uri: pendingPhoto.uri }}
-              resizeMode="contain"
+              contentFit="contain"
+              cachePolicy="memory"
               style={{ width: "100%", flex: 1 }}
             />
           ) : (

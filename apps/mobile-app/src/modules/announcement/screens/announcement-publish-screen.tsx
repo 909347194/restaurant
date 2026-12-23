@@ -174,6 +174,7 @@ export function AnnouncementPublishScreen() {
           {fieldLabel("标题")}
           <TextInput
             accessibilityLabel="公告标题"
+            maxFontSizeMultiplier={1.3}
             value={title}
             onChangeText={(text) => {
               setTitle(text);
@@ -193,6 +194,7 @@ export function AnnouncementPublishScreen() {
           {fieldLabel("内容")}
           <TextInput
             accessibilityLabel="公告内容"
+            maxFontSizeMultiplier={1.3}
             value={body}
             onChangeText={(text) => {
               setBody(text);

@@ -47,6 +47,15 @@ export function resolveChatMediaUrl(
   return `${origin}${url.startsWith("/") ? "" : "/"}${url}`;
 }
 
+/**
+ * expo-image 稳定缓存键：去掉签名 query/hash（同一文件每次下发的 exp/sig 不同）。
+ * 仅用于展示缓存，不改变实际请求 URL，签名过期/无权限仍由服务端拒绝。
+ */
+export function chatImageCacheKey(uri: string): string {
+  const clean = uri.split(/[?#]/, 1)[0];
+  return clean || uri;
+}
+
 /** 原图可接受的上传 MIME（服务端只收 JPEG/PNG/WebP；HEIC 等由 image-prepare 做原尺寸转码兜底） */
 export type ChatOriginalMime = "image/jpeg" | "image/png" | "image/webp";
 
