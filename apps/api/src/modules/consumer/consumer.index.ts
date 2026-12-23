@@ -10,7 +10,6 @@ export {
   updateStoreConsumerSettings,
 } from "./consumer.config.service.js";
 export {
-  callConsumerStaff,
   trackConsumerEvents,
   updateConsumerPartySize,
 } from "./consumer-experience.service.js";

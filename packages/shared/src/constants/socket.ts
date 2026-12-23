@@ -25,8 +25,6 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_STORE_UPDATED: "consumer:store:updated",
   /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
   CONSUMER_ORDER_CREATED: "consumer:order:created",
-  /** 门店员工端：顾客呼叫服务员（desktop 提醒 + 后续接单确认） */
-  CONSUMER_SERVICE_REQUESTED: "consumer:service:requested",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
 /** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */
@@ -152,18 +150,6 @@ export interface StoreChatMessageEventPayload {
   senderRoles: string[];
   content: string;
   clientMsgId: string;
-  createdAt: string;
-}
-
-/** 门店员工端（desktop）：顾客呼叫服务员载荷 */
-export interface ConsumerServiceRequestedEventPayload {
-  storeId: string;
-  sessionId: string;
-  requestId: string;
-  tableId: string | null;
-  tableName: string | null;
-  requestType: "CALL_STAFF";
-  note: string | null;
   createdAt: string;
 }
 

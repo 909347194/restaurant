@@ -7,8 +7,6 @@ import type {
   ConsumerAnalyticsBatchInput,
   ConsumerAnalyticsBatchResult,
   ConsumerAnalyticsEvent,
-  ConsumerCallStaffInput,
-  ConsumerCallStaffResult,
   ConsumerCart,
   ConsumerCartAddInput,
   ConsumerCartUpdateInput,
@@ -55,8 +53,6 @@ export interface ConsumerApi {
     token: string,
     input: ConsumerSessionPartySizeUpdateInput,
   ): Promise<ConsumerSession>;
-  /** 呼叫服务员：同会话 30 秒内重复调用由服务端去重 */
-  callStaff(token: string, input?: ConsumerCallStaffInput): Promise<ConsumerCallStaffResult>;
   getMenu(token: string): Promise<ConsumerMenu>;
   getCart(token: string): Promise<ConsumerCart>;
   addCartItem(token: string, input: ConsumerCartAddInput): Promise<ConsumerCart>;
@@ -143,10 +139,6 @@ export function createConsumerApi(http: HttpAdapter, options?: ConsumerApiOption
     updatePartySize(token, input) {
       auth(token, "guest");
       return http.patch<ConsumerSession>(`${CONSUMER_API_PREFIX}/session/party-size`, input);
-    },
-    callStaff(token, input) {
-      auth(token, "guest");
-      return http.post<ConsumerCallStaffResult>(`${CONSUMER_API_PREFIX}/call-staff`, input ?? {});
     },
     getMenu(token) {
       auth(token, "guest");

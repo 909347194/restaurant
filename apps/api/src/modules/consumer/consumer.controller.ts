@@ -2,7 +2,6 @@
 import type { Request, Response } from "express";
 import {
   consumerAnalyticsBatchSchema,
-  consumerCallStaffSchema,
   consumerCartAddSchema,
   consumerCartUpdateSchema,
   consumerEntryExchangeInputSchema,
@@ -37,7 +36,6 @@ import {
 import { submitConsumerOrder } from "./consumer-order.service.js";
 import { exchangeConsumerEntryTicket } from "./consumer-entry.service.js";
 import {
-  callConsumerStaff,
   trackConsumerEvents,
   updateConsumerPartySize,
 } from "./consumer-experience.service.js";
@@ -141,12 +139,6 @@ export async function submitConsumerOrderHandler(req: Request, res: Response): P
 /** 同桌修改用餐人数（OPEN 会话；广播给同桌刷新） */
 export async function updateConsumerPartySizeHandler(req: Request, res: Response): Promise<void> {
   success(res, await updateConsumerPartySize(consumerSessionPartySizeUpdateSchema.parse(req.body)));
-}
-
-/** 呼叫服务员（落库 + 门店员工实时提醒，同会话 30 秒去重） */
-export async function callConsumerStaffHandler(req: Request, res: Response): Promise<void> {
-  const result = await callConsumerStaff(consumerCallStaffSchema.parse(req.body ?? {}));
-  success(res, result, result.deduped ? 200 : 201);
 }
 
 /** 最小埋点事件上报（公开限流；携带游客令牌时由服务端关联门店/会话上下文） */

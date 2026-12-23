@@ -116,7 +116,7 @@ function onceEvent<T = Record<string, unknown>>(socket: ClientSocket, event: str
 
 beforeAll(async () => {
   await pool.query(
-    `TRUNCATE TABLE consumer_service_requests, consumer_analytics_events,
+    `TRUNCATE TABLE consumer_analytics_events,
        table_sessions, dining_tables, store_goods, goods_scope, goods, categories,
        stores, org_closure, org_units, refresh_tokens, employees RESTART IDENTITY CASCADE`,
   );
@@ -496,57 +496,6 @@ describe("同一桌多人扫码实时同步", () => {
       .delete("/api/v1/consumer/cart?opId=sync-attribution-clear")
       .set(auth(guest1Token))
       .expect(200);
-  });
-
-  it("呼叫服务员：落库并实时提醒门店员工；同桌 30 秒内重复呼叫去重", async () => {
-    const staffSocket = await connectGuest(managerToken);
-    try {
-      const requestEvent = onceEvent<Record<string, unknown>>(
-        staffSocket,
-        SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED,
-      );
-      const called = await request(app)
-        .post("/api/v1/consumer/call-staff")
-        .set(auth(guest1Token))
-        .send({ note: "需要加餐具" });
-      expect(called.status).toBe(201);
-      expect(called.body.data.deduped).toBe(false);
-      const evt = await requestEvent;
-      expect(evt).toMatchObject({
-        storeId,
-        sessionId,
-        requestId: called.body.data.requestId,
-        tableName: "D08",
-        requestType: "CALL_STAFF",
-        note: "需要加餐具",
-      });
-
-      let duplicateEvents = 0;
-      const countDuplicate = () => {
-        duplicateEvents += 1;
-      };
-      staffSocket.on(SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED, countDuplicate);
-      const repeated = await request(app)
-        .post("/api/v1/consumer/call-staff")
-        .set(auth(guest2Token))
-        .send({});
-      expect(repeated.status).toBe(200);
-      expect(repeated.body.data).toMatchObject({
-        requestId: called.body.data.requestId,
-        deduped: true,
-      });
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      staffSocket.off(SOCKET_EVENTS.CONSUMER_SERVICE_REQUESTED, countDuplicate);
-      expect(duplicateEvents).toBe(0);
-
-      const rows = await pool.query(
-        "SELECT COUNT(*)::int AS count FROM consumer_service_requests WHERE table_session_id = $1",
-        [sessionId],
-      );
-      expect(rows.rows[0].count).toBe(1);
-    } finally {
-      staffSocket.disconnect();
-    }
   });
 
   it("最小埋点：公开扫码失败事件与游客上下文事件均能落库并关联门店/会话", async () => {

@@ -6,7 +6,6 @@ import {
   CONSUMER_CART_REMARK_MAX_LENGTH,
   CONSUMER_CLIENT_PLATFORMS,
   CONSUMER_MEMBER_STATUSES,
-  CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH,
   CONSUMER_HERO_TITLE_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
   CONSUMER_TEMPLATE_KEYS,
@@ -236,22 +235,6 @@ export const consumerSessionPartySizeUpdateSchema = z.object({
 export type ConsumerSessionPartySizeUpdateInput = z.infer<
   typeof consumerSessionPartySizeUpdateSchema
 >;
-
-export const consumerCallStaffSchema = z.object({
-  note: z
-    .string()
-    .trim()
-    .max(CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH, `备注最多 ${CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH} 字`)
-    .optional(),
-});
-export type ConsumerCallStaffInput = z.infer<typeof consumerCallStaffSchema>;
-
-export const consumerCallStaffResultSchema = z.object({
-  requestId: z.string(),
-  deduped: z.boolean(),
-  createdAt: z.string(),
-});
-export type ConsumerCallStaffResult = z.infer<typeof consumerCallStaffResultSchema>;
 
 const consumerAnalyticsPropsSchema = z
   .record(z.unknown())

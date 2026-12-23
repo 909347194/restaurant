@@ -71,10 +71,6 @@ export const CONSUMER_ORDER_REMARK_MAX_LENGTH = 200;
 /** 首次扫码无会话时前端用于无阻塞开台的默认人数（开台后可在菜单页修改） */
 export const CONSUMER_DEFAULT_PARTY_SIZE = 2;
 
-/** 呼叫服务员备注上限与同会话防重复呼叫间隔（秒） */
-export const CONSUMER_CALL_STAFF_NOTE_MAX_LENGTH = 80;
-export const CONSUMER_SERVICE_REQUEST_DEDUPE_SECONDS = 30;
-
 /** 先付款后制作（ON_PAY）门店在顾客端的统一提示文案 */
 export const CONSUMER_PAY_AT_CASHIER_NOTICE =
   "本店为先付款后制作：请到前台/收银台付款，付款后后厨开始制作";

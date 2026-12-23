@@ -12,6 +12,7 @@ import { Router, type Request } from "express";
 import rateLimit from "express-rate-limit";
 import { ERROR_CODES } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
+import { createRedisRateLimitStore } from "../../core/middleware/rate-limit.js";
 import { fail } from "../../core/response/index.js";
 import { authenticateGuest, authenticateMember } from "./consumer.auth.js";
 import { guestChatConsumerRouter } from "../guest-chat/guest-chat.index.js";
@@ -28,7 +29,6 @@ import {
   getConsumerStoreHandler,
   listConsumerStoresHandler,
   removeConsumerCartItemHandler,
-  callConsumerStaffHandler,
   exchangeConsumerEntryTicketHandler,
   resolveConsumerQrHandler,
   submitConsumerOrderHandler,
@@ -55,61 +55,48 @@ function consumerRateLimitKey(prefix: string, req: Request): string {
   return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
 }
 
-/** 公开扫码解析限流：防止刷接口探测桌码/门店；测试环境跳过 */
-const qrResolveRateLimiter = rateLimit({
-  windowMs: 60_000,
-  limit: 30,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  keyGenerator: (req) => `consumer-qr:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
-  handler: (_req, res, _next, options) => {
-    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
-    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
-  },
-  skip: () => env.NODE_ENV === "test",
-});
+/**
+ * 顾客公开接口限流工厂：Redis 共享计数（多实例生效），Redis 故障时放行避免误伤点单；
+ * 开关由 CONSUMER_RATE_LIMIT_ENABLED 控制（不再按 NODE_ENV 硬跳过，测试可显式关闭）。
+ */
+function createConsumerRateLimiter(
+  prefix: string,
+  limit: number,
+  keyOf: (req: Request) => string,
+  message = "操作过于频繁，请稍后再试",
+) {
+  return rateLimit({
+    windowMs: 60_000,
+    limit,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    store: createRedisRateLimitStore(prefix),
+    passOnStoreError: true,
+    keyGenerator: keyOf,
+    handler: (_req, res, _next, options) => {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil(options.windowMs / 1000))));
+      fail(res, ERROR_CODES.RATE_LIMITED, message, 429);
+    },
+    skip: () => !env.CONSUMER_RATE_LIMIT_ENABLED,
+  });
+}
 
-/** 呼叫服务员限流：单个游客令牌每分钟最多 10 次（另有同会话 30 秒去重，无令牌回退 IP）；测试环境跳过 */
-const callStaffRateLimiter = rateLimit({
-  windowMs: 60_000,
-  limit: 10,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  keyGenerator: (req) => consumerRateLimitKey("consumer-call-staff", req),
-  handler: (_req, res, _next, options) => {
-    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
-    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
-  },
-  skip: () => env.NODE_ENV === "test",
-});
+function consumerIpRateLimitKey(prefix: string, req: Request): string {
+  return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+}
 
-/** 埋点事件限流：携带游客令牌按令牌每分钟最多 120 次批量上报，公开无令牌按 IP；测试环境跳过 */
-const analyticsRateLimiter = rateLimit({
-  windowMs: 60_000,
-  limit: 120,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  keyGenerator: (req) => consumerRateLimitKey("consumer-events", req),
-  handler: (_req, res, _next, options) => {
-    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
-    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
-  },
-  skip: () => env.NODE_ENV === "test",
-});
-
-/** 登录接口限流：防刷 code2session / 撞库；测试环境跳过 */
-const loginRateLimiter = rateLimit({
-  windowMs: 60_000,
-  limit: 20,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  keyGenerator: (req) => `consumer-auth:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`,
-  handler: (_req, res, _next, options) => {
-    res.setHeader("Retry-After", String(Math.ceil(options.windowMs / 1000)));
-    fail(res, ERROR_CODES.RATE_LIMITED, "操作过于频繁，请稍后再试", 429);
-  },
-  skip: () => env.NODE_ENV === "test",
-});
+/** 公开扫码解析 / 门店公开信息 / 换票兑换限流：按 IP 每分钟 30 次，防刷接口探测桌码与暴力试票 */
+const qrResolveRateLimiter = createConsumerRateLimiter("consumer-qr", 30, (req) =>
+  consumerIpRateLimitKey("consumer-qr", req),
+);
+/** 埋点事件限流：携带游客令牌按令牌每分钟 120 次批量上报，公开无令牌按 IP */
+const analyticsRateLimiter = createConsumerRateLimiter("consumer-events", 120, (req) =>
+  consumerRateLimitKey("consumer-events", req),
+);
+/** 登录/登出接口限流：按 IP 每分钟 20 次，防刷微信 code / 撞库 */
+const loginRateLimiter = createConsumerRateLimiter("consumer-auth", 20, (req) =>
+  consumerIpRateLimitKey("consumer-auth", req),
+);
 
 consumerRouter.post("/qr/resolve", qrResolveRateLimiter, resolveConsumerQrHandler);
 // 员工换票兑换：公开 + 限流（防暴力试 ticket），必须在 authenticateGuest 之前
@@ -131,7 +118,6 @@ consumerRouter.use("/chat", guestChatConsumerRouter);
 
 consumerRouter.get("/session", getConsumerSessionHandler);
 consumerRouter.patch("/session/party-size", updateConsumerPartySizeHandler);
-consumerRouter.post("/call-staff", callStaffRateLimiter, callConsumerStaffHandler);
 consumerRouter.get("/menu", getConsumerMenuHandler);
 
 consumerRouter.get("/cart", getConsumerCartHandler);

@@ -82,6 +82,11 @@ const envSchema = z.object({
    * 当前支持 `分 时 * * *`。
    */
   GUEST_CHAT_SWEEP_CRON: z.string().default("0 4 * * *"),
+  /** 顾客扫码/登录/埋点公开接口限流开关（独立于 NODE_ENV；测试/压测可显式关闭） */
+  CONSUMER_RATE_LIMIT_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
   /** 顾客聊天限流总开关（独立于 NODE_ENV；测试/压测可显式关闭） */
   GUEST_CHAT_RATE_LIMIT_ENABLED: z
     .enum(["true", "false"])
