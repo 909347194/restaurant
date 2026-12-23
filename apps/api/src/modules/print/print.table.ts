@@ -101,7 +101,32 @@ export const printTaskEvents = pgTable(
   (t) => [index("idx_print_task_events_task").on(t.taskId, t.createdAt)],
 );
 
+/**
+ * 门店打印内容（小票模板）配置：门店级一份，云端保存，入队时快照进任务 payload。
+ * 不改历史任务：已创建/补打任务按创建时的快照出纸，保证可追溯。
+ */
+export const printSettings = pgTable(
+  "print_settings",
+  {
+    storeId: uuid("store_id")
+      .primaryKey()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    headerNote: varchar("header_note", { length: 160 }).notNull().default(""),
+    receiptFooter: varchar("receipt_footer", { length: 160 }).notNull().default("谢谢惠顾，欢迎再次光临"),
+    kitchenFooter: varchar("kitchen_footer", { length: 160 }).notNull().default("请尽快出餐"),
+    receiptCopies: integer("receipt_copies").notNull().default(1),
+    kitchenCopies: integer("kitchen_copies").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: uuid("updated_by").references(() => employees.id),
+  },
+  (t) => [
+    check("chk_print_settings_receipt_copies", sql`${t.receiptCopies} between 1 and 3`),
+    check("chk_print_settings_kitchen_copies", sql`${t.kitchenCopies} between 1 and 3`),
+  ],
+);
+
 export type PrintPrinterRow = typeof printPrinters.$inferSelect;
+export type PrintSettingsRow = typeof printSettings.$inferSelect;
 export type NewPrintPrinterRow = typeof printPrinters.$inferInsert;
 export type PrintTaskRow = typeof printTasks.$inferSelect;
 export type NewPrintTaskRow = typeof printTasks.$inferInsert;

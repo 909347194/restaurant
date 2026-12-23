@@ -16,6 +16,7 @@ import {
   PRINT_ACK_RESULT,
   PRINT_ACK_TIMEOUT_MS,
   PRINT_BIZ_ROUTING,
+  PRINT_CONTENT_DEFAULTS,
   PRINT_RESOLVE_DECISION,
   PRINT_TASK_STATUS,
   WRITE_SOURCE,
@@ -26,12 +27,14 @@ import {
   type ListPrintersQuery,
   type PrintAckPayload,
   type PrintBizType,
+  type PrintContentSettings,
   type PrintDispatchPayload,
   type PrintPrinter,
   type PrintTask,
   type PrintTaskEvent,
   type PrintTaskStatus,
   type ResolveTaskInput,
+  type UpdatePrintContentSettingsInput,
   type UpdatePrinterInput,
   type WriteSource,
 } from "@restaurant/shared";
@@ -45,10 +48,12 @@ import { employeeRepo } from "../employee/employee.repo.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { printTaskRepo, printerRepo } from "./print.repo.js";
 import {
+  printSettings,
   printTaskEvents,
   printTasks,
   printPrinters,
   type PrintPrinterRow,
+  type PrintSettingsRow,
   type PrintTaskEventRow,
   type PrintTaskRow,
 } from "./print.table.js";
@@ -274,6 +279,54 @@ export async function updatePrinter(input: UpdatePrinterInput): Promise<PrintPri
   return toPrinter(row!);
 }
 
+// ---------- 打印内容（小票模板）配置 ----------
+
+function toContentSettings(row: PrintSettingsRow | null | undefined): PrintContentSettings {
+  if (!row) return { ...PRINT_CONTENT_DEFAULTS };
+  return {
+    headerNote: row.headerNote,
+    receiptFooter: row.receiptFooter,
+    kitchenFooter: row.kitchenFooter,
+    receiptCopies: row.receiptCopies,
+    kitchenCopies: row.kitchenCopies,
+  };
+}
+
+/** 查门店打印内容配置：未保存过返回默认值（不落库） */
+export async function getPrintContentSettings(
+  storeId: string,
+): Promise<PrintContentSettings & { storeId: string }> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, storeId);
+  const [row] = await db.select().from(printSettings).where(eq(printSettings.storeId, storeId)).limit(1);
+  return { storeId, ...toContentSettings(row) };
+}
+
+/** 整份覆盖保存门店打印内容配置（upsert），仅影响之后新建的打印任务 */
+export async function updatePrintContentSettings(
+  input: UpdatePrintContentSettingsInput,
+): Promise<PrintContentSettings & { storeId: string }> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, input.storeId);
+  const operator = await currentOperator();
+  const values = {
+    headerNote: input.headerNote.replace(/\r\n/g, "\n"),
+    receiptFooter: input.receiptFooter,
+    kitchenFooter: input.kitchenFooter,
+    receiptCopies: input.receiptCopies,
+    kitchenCopies: input.kitchenCopies,
+  };
+  const [row] = await db
+    .insert(printSettings)
+    .values({ storeId: input.storeId, ...values, updatedBy: operator.id })
+    .onConflictDoUpdate({
+      target: printSettings.storeId,
+      set: { ...values, updatedAt: new Date(), updatedBy: operator.id },
+    })
+    .returning();
+  return { storeId: input.storeId, ...toContentSettings(row) };
+}
+
 // ---------- 打印任务查询 ----------
 
 export async function listTasks(
@@ -392,32 +445,52 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
     .limit(1);
   if (!printer) return null;
 
-  const taskNo = await nextTaskNo(tx);
-  const [created] = await tx
-    .insert(printTasks)
-    .values({
-      taskNo,
-      storeId: input.storeId,
-      printerId: printer.id,
-      bizType: input.bizType,
-      bizNo: input.bizNo,
-      templateId: route.templateId,
-      payload: input.payload,
-      status: PRINT_TASK_STATUS.PENDING,
-      operatorId: input.operatorId ?? null,
-      operatorName: input.operatorName ?? null,
-    })
-    .returning();
-  await tx.insert(printTaskEvents).values({
-    taskId: created!.id,
-    fromStatus: null,
-    toStatus: PRINT_TASK_STATUS.PENDING,
-    reason: "业务事件自动建单",
-    actor: input.operatorName ?? "system",
-    // 员工在 POS 落单/收款触发 = 该端来源；顾客自助等无员工上下文 = system
-    source: currentWriteSource(),
-  });
-  return created!.taskNo;
+  // 打印内容配置在入队时快照进 payload：改配置只影响之后新建的任务，历史/补打任务口径不变
+  const [settingRow] = await tx
+    .select()
+    .from(printSettings)
+    .where(eq(printSettings.storeId, input.storeId))
+    .limit(1);
+  const content = toContentSettings(settingRow);
+  const payload: Record<string, unknown> = { ...input.payload, printSettings: content };
+  // 份数只对自动业务单生效（手工建单/补打由操作人自己决定打几张）
+  const copies =
+    input.bizType === "KITCHEN"
+      ? content.kitchenCopies
+      : input.bizType === "RECEIPT"
+        ? content.receiptCopies
+        : 1;
+
+  let firstTaskNo: string | null = null;
+  for (let copy = 0; copy < copies; copy++) {
+    const taskNo = await nextTaskNo(tx);
+    const [created] = await tx
+      .insert(printTasks)
+      .values({
+        taskNo,
+        storeId: input.storeId,
+        printerId: printer.id,
+        bizType: input.bizType,
+        bizNo: input.bizNo,
+        templateId: route.templateId,
+        payload,
+        status: PRINT_TASK_STATUS.PENDING,
+        operatorId: input.operatorId ?? null,
+        operatorName: input.operatorName ?? null,
+      })
+      .returning();
+    await tx.insert(printTaskEvents).values({
+      taskId: created!.id,
+      fromStatus: null,
+      toStatus: PRINT_TASK_STATUS.PENDING,
+      reason: copies > 1 ? `业务事件自动建单（第 ${copy + 1}/${copies} 份）` : "业务事件自动建单",
+      actor: input.operatorName ?? "system",
+      // 员工在 POS 落单/收款触发 = 该端来源；顾客自助等无员工上下文 = system
+      source: currentWriteSource(),
+    });
+    if (!firstTaskNo) firstTaskNo = created!.taskNo;
+  }
+  return firstTaskNo;
 }
 
 /**

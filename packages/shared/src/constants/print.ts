@@ -146,15 +146,17 @@ export const PRINT_BIZ_ROUTING: Readonly<
 export const KITCHEN_PRINT_TIMINGS = ["ON_ORDER", "ON_PAY"] as const;
 export type KitchenPrintTiming = (typeof KITCHEN_PRINT_TIMINGS)[number];
 
-export const KITCHEN_PRINT_TIMING_LABELS: Readonly<Record<KitchenPrintTiming, string>> = Object.freeze({
-  ON_ORDER: "落单即出后厨单",
-  ON_PAY: "收款后出后厨单",
-});
+export const KITCHEN_PRINT_TIMING_LABELS: Readonly<Record<KitchenPrintTiming, string>> =
+  Object.freeze({
+    ON_ORDER: "落单即出后厨单",
+    ON_PAY: "收款后出后厨单",
+  });
 
-export const KITCHEN_PRINT_TIMING_HINTS: Readonly<Record<KitchenPrintTiming, string>> = Object.freeze({
-  ON_ORDER: "正餐先吃后付：下单后厨立即出单，加菜即出加菜单；收款时只出结账单。",
-  ON_PAY: "快餐/茶饮先付后吃：落单不出纸，收款成功时同时出后厨单与结账单。",
-});
+export const KITCHEN_PRINT_TIMING_HINTS: Readonly<Record<KitchenPrintTiming, string>> =
+  Object.freeze({
+    ON_ORDER: "正餐先吃后付：下单后厨立即出单，加菜即出加菜单；收款时只出结账单。",
+    ON_PAY: "快餐/茶饮先付后吃：落单不出纸，收款成功时同时出后厨单与结账单。",
+  });
 
 /** 新建门店/历史门店的默认出单时机：落单即出后厨单（与迁移 0024 的 DEFAULT 一致） */
 export const DEFAULT_KITCHEN_PRINT_TIMING: KitchenPrintTiming = "ON_ORDER";
@@ -181,12 +183,40 @@ export const PRINT_RESOLVE_DECISION = Object.freeze({
   PRINTED: "PRINTED",
   FAILED: "FAILED",
 } as const);
-export type PrintResolveDecision = (typeof PRINT_RESOLVE_DECISION)[keyof typeof PRINT_RESOLVE_DECISION];
+export type PrintResolveDecision =
+  (typeof PRINT_RESOLVE_DECISION)[keyof typeof PRINT_RESOLVE_DECISION];
 
 /** 管理端口径说明：与门店打印职责边界一次性讲清 */
 export const PRINT_SCOPE_NOTE =
   "打印任务由云端统一生成并下发，门店桌面端执行并回执；管理后台只做设备配置、异常确认与补打审批，不直连门店硬件。" +
   "数据交给打印机之前失败可自动重试，发出后无回执一律标记结果未知、禁止自动重试，须人工确认后补打。";
+
+/**
+ * 打印内容（小票模板）配置：门店级、云端保存、随打印任务载荷下发（`payload.printSettings`）。
+ * 任务入队时快照进 payload：改配置只影响之后新建的任务，已入队/补打任务按原快照出纸，可追溯。
+ * 口径：字段为空字符串 = 不打印该栏；未配置过该门店时用下面的默认值。
+ */
+export const PRINT_COPIES_MIN = 1;
+export const PRINT_COPIES_MAX = 3;
+export const PRINT_CONTENT_DEFAULTS = Object.freeze({
+  /** 抬头附注：显示在门店名下方（地址 / 订餐电话等），可换行，最多 2 行展示 */
+  headerNote: "",
+  /** 结账单页脚（为空则不打印页脚文案） */
+  receiptFooter: "谢谢惠顾，欢迎再次光临",
+  /** 后厨单页脚（为空则不打印页脚文案） */
+  kitchenFooter: "请尽快出餐",
+  /** 结账单打印份数（1-3） */
+  receiptCopies: 1,
+  /** 后厨单打印份数（1-3） */
+  kitchenCopies: 1,
+});
+export interface PrintContentSettings {
+  headerNote: string;
+  receiptFooter: string;
+  kitchenFooter: string;
+  receiptCopies: number;
+  kitchenCopies: number;
+}
 
 /**
  * 任务层 Socket.IO 事件名定义在 constants/socket.ts（SOCKET_EVENTS / SOCKET_CLIENT_EVENTS），

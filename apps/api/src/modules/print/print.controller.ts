@@ -1,8 +1,10 @@
 /** print controller：校验入参、调 service、组织响应；不写 try-catch（全局错误中间件兜底）。 */
 import type { Request, Response } from "express";
+import { z } from "zod";
 import { page, success } from "../../core/response/index.js";
 import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import {
+  updatePrintContentSettingsSchema,
   createPrintTaskSchema,
   createPrinterSchema,
   listPrintTasksQuerySchema,
@@ -14,12 +16,14 @@ import {
 import {
   createPrintTask,
   createPrinter,
+  getPrintContentSettings,
   getTask,
   listPrinters,
   listTasks,
   markStaleSentAsUnknown,
   reprintTask,
   resolveTask,
+  updatePrintContentSettings,
   updatePrinter,
 } from "./print.service.js";
 
@@ -73,4 +77,15 @@ export async function reprintTaskHandler(req: Request, res: Response): Promise<v
 export async function scanTimeoutHandler(_req: Request, res: Response): Promise<void> {
   const changed = await markStaleSentAsUnknown();
   success(res, { changedCount: changed.length, taskNos: changed });
+}
+
+// ---------- 打印内容（小票模板）配置 ----------
+
+export async function getPrintContentSettingsHandler(req: Request, res: Response): Promise<void> {
+  const storeId = z.string().uuid("门店 ID 须为 UUID").parse(req.query.storeId);
+  success(res, await getPrintContentSettings(storeId));
+}
+
+export async function updatePrintContentSettingsHandler(req: Request, res: Response): Promise<void> {
+  success(res, await updatePrintContentSettings(updatePrintContentSettingsSchema.parse(req.body)));
 }

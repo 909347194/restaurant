@@ -9,12 +9,14 @@ import { authenticate, requirePasswordChanged, requirePermission } from "../auth
 import {
   createPrinterHandler,
   createTaskHandler,
+  getPrintContentSettingsHandler,
   getTaskHandler,
   listPrintersHandler,
   listTasksHandler,
   reprintTaskHandler,
   resolveTaskHandler,
   scanTimeoutHandler,
+  updatePrintContentSettingsHandler,
   updatePrinterHandler,
 } from "./print.controller.js";
 
@@ -25,6 +27,10 @@ printRouter.use(authenticate, requirePasswordChanged, requirePermission(PERMISSI
 printRouter.get("/printers", listPrintersHandler);
 printRouter.post("/printers", createPrinterHandler);
 printRouter.patch("/printers/:id", updatePrinterHandler);
+
+// 打印内容（小票模板）配置：门店级抬头/页脚/份数
+printRouter.get("/settings", getPrintContentSettingsHandler);
+printRouter.put("/settings", updatePrintContentSettingsHandler);
 
 // 打印任务
 printRouter.get("/tasks", listTasksHandler);

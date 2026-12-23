@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   PRINT_ACK_RESULT,
   PRINT_BIZ_TYPE,
+  PRINT_COPIES_MAX,
+  PRINT_COPIES_MIN,
   PRINT_DEVICE_ROLES,
   PRINT_DEVICE_STATUSES,
   PRINT_JOB_REF_TYPES,
@@ -25,11 +27,7 @@ export const createPrinterSchema = z.object({
   storeId: z.string().uuid("门店 ID 须为 UUID"),
   code: z.string().trim().min(1, "设备编码不能为空").max(40),
   name: z.string().trim().min(1, "设备名称不能为空").max(64),
-  kind: z.enum([
-    PRINT_PRINTER_KIND.FRONT,
-    PRINT_PRINTER_KIND.KITCHEN,
-    PRINT_PRINTER_KIND.LABEL,
-  ]),
+  kind: z.enum([PRINT_PRINTER_KIND.FRONT, PRINT_PRINTER_KIND.KITCHEN, PRINT_PRINTER_KIND.LABEL]),
   host: z.string().trim().max(128).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   profile: z.string().trim().max(40).optional(),
@@ -37,12 +35,13 @@ export const createPrinterSchema = z.object({
 });
 export type CreatePrinterInput = z.infer<typeof createPrinterSchema>;
 
-export const updatePrinterSchema = createPrinterSchema.omit({ storeId: true }).partial().extend({
-  id: z.string().uuid("设备 ID 须为 UUID"),
-  status: z
-    .enum([PRINT_PRINTER_STATUS.ENABLED, PRINT_PRINTER_STATUS.DISABLED])
-    .optional(),
-});
+export const updatePrinterSchema = createPrinterSchema
+  .omit({ storeId: true })
+  .partial()
+  .extend({
+    id: z.string().uuid("设备 ID 须为 UUID"),
+    status: z.enum([PRINT_PRINTER_STATUS.ENABLED, PRINT_PRINTER_STATUS.DISABLED]).optional(),
+  });
 export type UpdatePrinterInput = z.infer<typeof updatePrinterSchema>;
 
 export const printerSchema = z.object({
@@ -51,11 +50,7 @@ export const printerSchema = z.object({
   storeName: z.string().optional(),
   code: z.string(),
   name: z.string(),
-  kind: z.enum([
-    PRINT_PRINTER_KIND.FRONT,
-    PRINT_PRINTER_KIND.KITCHEN,
-    PRINT_PRINTER_KIND.LABEL,
-  ]),
+  kind: z.enum([PRINT_PRINTER_KIND.FRONT, PRINT_PRINTER_KIND.KITCHEN, PRINT_PRINTER_KIND.LABEL]),
   host: z.string().nullable(),
   port: z.number().nullable(),
   profile: z.string().nullable(),
@@ -69,14 +64,32 @@ export type PrintPrinter = z.infer<typeof printerSchema>;
 export const listPrintersQuerySchema = pageQuerySchema.extend({
   storeId: z.string().uuid("门店 ID 须为 UUID").optional(),
   kind: z
-    .enum([
-      PRINT_PRINTER_KIND.FRONT,
-      PRINT_PRINTER_KIND.KITCHEN,
-      PRINT_PRINTER_KIND.LABEL,
-    ])
+    .enum([PRINT_PRINTER_KIND.FRONT, PRINT_PRINTER_KIND.KITCHEN, PRINT_PRINTER_KIND.LABEL])
     .optional(),
 });
 export type ListPrintersQuery = z.infer<typeof listPrintersQuerySchema>;
+
+// ---------- 打印内容（小票模板）配置 ----------
+
+/** 打印内容配置保存入参：整份覆盖保存（门店级），字段口径见 PRINT_CONTENT_DEFAULTS */
+export const updatePrintContentSettingsSchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  headerNote: z.string().trim().max(120, "抬头附注不超过 120 字"),
+  receiptFooter: z.string().trim().max(120, "结账单页脚不超过 120 字"),
+  kitchenFooter: z.string().trim().max(120, "后厨单页脚不超过 120 字"),
+  receiptCopies: z
+    .number()
+    .int("打印份数须为整数")
+    .min(PRINT_COPIES_MIN, "打印份数至少 1 份")
+    .max(PRINT_COPIES_MAX, "打印份数最多 3 份"),
+  kitchenCopies: z
+    .number()
+    .int("打印份数须为整数")
+    .min(PRINT_COPIES_MIN, "打印份数至少 1 份")
+    .max(PRINT_COPIES_MAX, "打印份数最多 3 份"),
+});
+export type UpdatePrintContentSettingsInput = z.infer<typeof updatePrintContentSettingsSchema>;
+export const printContentSettingsSchema = updatePrintContentSettingsSchema.omit({ storeId: true });
 
 // ---------- 打印任务 ----------
 
@@ -180,11 +193,7 @@ export const printDispatchPayloadSchema = z.object({
   storeId: z.string(),
   printerId: z.string(),
   printerCode: z.string(),
-  kind: z.enum([
-    PRINT_PRINTER_KIND.FRONT,
-    PRINT_PRINTER_KIND.KITCHEN,
-    PRINT_PRINTER_KIND.LABEL,
-  ]),
+  kind: z.enum([PRINT_PRINTER_KIND.FRONT, PRINT_PRINTER_KIND.KITCHEN, PRINT_PRINTER_KIND.LABEL]),
   host: z.string().nullable(),
   port: z.number().nullable(),
   profile: z.string().nullable(),
