@@ -43,9 +43,10 @@ function toApiError(
     ) {
       onUnauthorized?.()
     }
-    return new ConsumerApiError(message, code > 0 ? code : 50000, status || 500)
+    // 网络断开/超时没有 HTTP 响应：保留 status=0，供聊天控制器区分网络失败并自动补发
+    return new ConsumerApiError(message, code > 0 ? code : 50000, status)
   }
-  return new ConsumerApiError('网络异常，请稍后重试', 50000, 500)
+  return new ConsumerApiError('网络异常，请稍后重试', 50000, 0)
 }
 
 async function request<T>(

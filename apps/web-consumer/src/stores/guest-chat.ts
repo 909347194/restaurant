@@ -24,6 +24,27 @@ const EMPTY_SNAPSHOT: GuestChatSnapshot = {
   error: null,
   lastSeenAt: null,
   unreadCount: 0,
+  online: true,
+  queuedCount: 0,
+}
+
+let networkBound = false
+
+/** 全局只注册一次网络监听：上报给所有聊天控制器；恢复联网时自动补发 outbox 并补拉漏掉的回复 */
+function bindNetworkMonitor(list: Map<string, GuestChatController>): void {
+  if (networkBound || typeof window === 'undefined') return
+  networkBound = true
+  const apply = (isOnline: boolean): void => {
+    for (const controller of list.values()) {
+      void controller.setOnline(isOnline).then(() => {
+        if (isOnline && controller.getSnapshot().phase === 'ready' && !controller.getSnapshot().closed) {
+          void controller.refreshState()
+        }
+      })
+    }
+  }
+  window.addEventListener('online', () => apply(true))
+  window.addEventListener('offline', () => apply(false))
 }
 
 export const useGuestChatStore = defineStore('guest-chat', () => {
@@ -50,6 +71,10 @@ export const useGuestChatStore = defineStore('guest-chat', () => {
     controller.subscribe(() => writeSnapshot(sessionId, controller.getSnapshot()))
     writeSnapshot(sessionId, controller.getSnapshot())
     controllers.set(sessionId, controller)
+    bindNetworkMonitor(controllers)
+    if (typeof navigator !== 'undefined') {
+      void controller.setOnline(navigator.onLine !== false)
+    }
     return controller
   }
 

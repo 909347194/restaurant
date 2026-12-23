@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { guestChatPreview, type GuestChatBubble } from '@restaurant/consumer-core'
+import {
+  guestChatDeliveryHint,
+  guestChatPreview,
+  type GuestChatBubble,
+} from '@restaurant/consumer-core'
 import { useGuestChatStore } from '@/stores/guest-chat'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 
@@ -9,6 +13,7 @@ const props = defineProps<{
   sessionId: string
   /** 会话门店名：员工消息缺少 senderStoreName 快照（旧消息）时的兜底 */
   storeName?: string
+  closed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -94,6 +99,11 @@ watch(
 
 const canPreview = computed(() => props.bubble.kind === 'IMAGE' && !!imageSrc.value)
 
+/** 投递状态提示（弱网待发送/发送中/失败原因/不可重试）统一由 consumer-core 给出，两端一致 */
+const deliveryHint = computed(() =>
+  isMine.value ? guestChatDeliveryHint(props.bubble, { closed: props.closed }) : null,
+)
+
 function openPreview(): void {
   if (imageSrc.value) emit('preview', imageSrc.value)
 }
@@ -174,7 +184,17 @@ function retry(): void {
             v-else
             class="flex h-[120px] w-[140px] items-center justify-center rounded-2xl border border-dashed border-[var(--c-border)] bg-[var(--c-surface-2)] text-[12px] text-[var(--c-muted)]"
           >
-            {{ imageFailed ? '图片加载失败' : bubble.uploading ? '上传中…' : '图片加载中…' }}
+            {{
+              imageFailed
+                ? '图片加载失败'
+                : bubble.uploading
+                  ? '上传中…'
+                  : bubble.delivery === 'QUEUED'
+                    ? '等待网络上传'
+                    : bubble.delivery === 'FAILED'
+                      ? '图片未发送'
+                      : '图片加载中…'
+            }}
           </div>
         </template>
 
@@ -190,20 +210,29 @@ function retry(): void {
         >{{ bubble.content }}</div>
       </div>
 
-      <!-- 本人气泡的投递状态 -->
-      <div v-if="isMine && bubble.delivery !== 'SENT'" class="mt-1 flex items-center gap-1 px-1 text-[11px]">
-        <span v-if="bubble.delivery === 'SENDING'" class="text-[var(--c-muted)]">
-          {{ bubble.uploading ? '上传中…' : '发送中…' }}
-        </span>
+      <!-- 本人气泡的投递状态：等待网络 / 发送中 / 失败原因（可重试才可点） -->
+      <div
+        v-if="isMine && deliveryHint"
+        class="mt-1 flex items-center gap-1 px-1 text-[11px]"
+      >
         <button
-          v-else
+          v-if="deliveryHint.canRetry"
           type="button"
-          class="press flex items-center gap-1 text-[var(--c-accent)]"
+          class="press flex items-center gap-1"
+          :class="deliveryHint.tone === 'danger' ? 'text-[var(--c-accent)]' : 'text-[var(--c-muted)]'"
           @click="retry"
         >
-          <AppIcon name="warning" :size="12" />
-          发送失败，点击重试
+          <AppIcon v-if="deliveryHint.tone === 'danger'" name="warning" :size="12" />
+          {{ deliveryHint.text }}
         </button>
+        <span
+          v-else
+          class="flex items-center gap-1"
+          :class="deliveryHint.tone === 'danger' ? 'text-[var(--c-accent)]' : 'text-[var(--c-muted)]'"
+        >
+          <AppIcon v-if="deliveryHint.tone === 'danger'" name="warning" :size="12" />
+          {{ deliveryHint.text }}
+        </span>
       </div>
     </div>
   </div>

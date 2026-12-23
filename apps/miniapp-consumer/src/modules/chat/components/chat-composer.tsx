@@ -12,6 +12,7 @@ import type { MiniProgramChatImageFile } from "@/platform/media";
 export interface ChatComposerProps {
   value: string;
   onChange: (value: string) => void;
+  placeholder?: string;
   disabled?: boolean;
   maxLength?: number;
   onSend: () => void;
@@ -28,6 +29,7 @@ const KEEP_ORIGINAL_UNDER_BYTES = 1.5 * 1024 * 1024;
 export function ChatComposer({
   value,
   onChange,
+  placeholder = "输入消息，服务员看到会回复",
   disabled = false,
   maxLength = GUEST_CHAT_CONTENT_MAX,
   onSend,
@@ -92,7 +94,7 @@ export function ChatComposer({
           maxlength={maxLength}
           autoHeight
           disabled={disabled}
-          placeholder="输入消息，服务员看到会回复"
+          placeholder={placeholder}
           placeholderClass="c-textarea-placeholder"
           className="c-chat-textarea block w-full text-[29rpx] leading-relaxed text-[var(--c-text)]"
         />

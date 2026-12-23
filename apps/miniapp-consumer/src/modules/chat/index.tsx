@@ -63,6 +63,8 @@ export default function ChatPage() {
     snapshot.bubbles.length === 0 && snapshot.enabled !== false && !snapshot.closed;
 
   const [draft, setDraft] = useState("");
+  const draftRef = useRef("");
+  const draftBoundRef = useRef<string | null>(null);
   const [scrollIntoView, setScrollIntoView] = useState("");
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAnchorRef = useRef(false);
@@ -152,6 +154,24 @@ export default function ChatPage() {
     toast("本次用餐已结束，如有需要请重新扫码");
   }, [snapshot.closed]);
 
+  // 进入/切换会话时恢复本机草稿（刷新/退出小程序不丢未发送内容）
+  useEffect(() => {
+    if (!controller || draftBoundRef.current === sessionId) return;
+    draftBoundRef.current = sessionId;
+    const saved = controller.readDraft();
+    draftRef.current = saved;
+    setDraft(saved);
+  }, [controller, sessionId]);
+
+  const updateDraft = useCallback(
+    (value: string) => {
+      draftRef.current = value;
+      setDraft(value);
+      useGuestChatStore.getState().getController(sessionId)?.saveDraft(value);
+    },
+    [sessionId],
+  );
+
   useEffect(() => {
     return () => {
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
@@ -205,6 +225,9 @@ export default function ChatPage() {
     switch (outcome) {
       case "SENT":
         return;
+      case "QUEUED":
+        toast("网络不可用，消息已保存，联网后自动发送");
+        return;
       case "CLOSED":
         toast("本次用餐已结束，消息未发送");
         return;
@@ -226,9 +249,12 @@ export default function ChatPage() {
   }
 
   async function handleSend(): Promise<void> {
-    const text = draft.trim();
+    const text = draftRef.current.trim();
     if (!text || !controller || snapshot.closed || snapshot.enabled === false) return;
+    // 同步清空草稿引用：React state 异步更新期间连点发送也不会重复提交同一条
+    draftRef.current = "";
     setDraft("");
+    controller.clearDraft();
     const outcome = await controller.sendText(text);
     reportOutcome(outcome, "发送");
   }
@@ -341,6 +367,23 @@ export default function ChatPage() {
             </View>
           ) : null}
 
+          {/* 弱网/离线：消息先存本机，恢复联网自动补发 */}
+          {!snapshot.closed && snapshot.enabled !== false && !snapshot.online ? (
+            <View className="c-notice c-notice-warn">
+              <Text className="text-[25rpx] leading-relaxed">
+                当前网络不可用
+                {snapshot.queuedCount > 0 ? `，${snapshot.queuedCount} 条消息已保存` : ""}
+                ，联网后会自动发送。
+              </Text>
+            </View>
+          ) : !snapshot.closed && snapshot.enabled !== false && snapshot.queuedCount > 0 ? (
+            <View className="c-notice">
+              <Text className="text-[25rpx] leading-relaxed">
+                有 {snapshot.queuedCount} 条消息等待发送，正在自动补发…
+              </Text>
+            </View>
+          ) : null}
+
           {/* 首次加载骨架 */}
           {loadingInitial ? (
             <View className="flex flex-col gap-3 py-2">
@@ -398,7 +441,7 @@ export default function ChatPage() {
                       <View
                         key={chip}
                         className="c-press rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5"
-                        onClick={() => setDraft(chip)}
+                        onClick={() => updateDraft(chip)}
                       >
                         <Text className="text-[25rpx] text-[var(--c-text)]">{chip}</Text>
                       </View>
@@ -420,6 +463,7 @@ export default function ChatPage() {
                     bubble={row.bubble}
                     sessionId={sessionId}
                     storeName={storeName}
+                    closed={snapshot.closed}
                     onRetry={(id) => void handleRetry(id)}
                   />
                 ),
@@ -437,7 +481,14 @@ export default function ChatPage() {
         >
           <ChatComposer
             value={draft}
-            onChange={setDraft}
+            onChange={updateDraft}
+            placeholder={
+              !snapshot.online
+                ? "网络恢复后会自动发送…"
+                : snapshot.queuedCount > 0
+                  ? "正在自动补发，可继续输入…"
+                  : "输入消息，服务员看到会回复"
+            }
             disabled={snapshot.enabled === false || snapshot.closed}
             maxLength={GUEST_CHAT_CONTENT_MAX}
             onSend={() => void handleSend()}

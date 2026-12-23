@@ -7,18 +7,30 @@ import { compressGuestChatImage, validateGuestChatImage } from './media'
 
 const props = withDefaults(
   defineProps<{
+    modelValue?: string
+    placeholder?: string
     disabled?: boolean
     maxLength?: number
   }>(),
-  { disabled: false, maxLength: GUEST_CHAT_CONTENT_MAX },
+  {
+    modelValue: '',
+    placeholder: '输入消息，服务员看到会回复',
+    disabled: false,
+    maxLength: GUEST_CHAT_CONTENT_MAX,
+  },
 )
 
 const emit = defineEmits<{
+  'update:modelValue': [value: string]
   send: [text: string]
   sendImage: [payload: { file: Blob; previewUrl: string }]
 }>()
 
-const text = ref('')
+/** 受控输入：草稿由父组件（聊天页 + 控制器本机存储）持有，刷新/离开不丢 */
+const text = computed({
+  get: () => props.modelValue,
+  set: (value: string) => emit('update:modelValue', value),
+})
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const processingImage = ref(false)
@@ -39,7 +51,7 @@ function submit(): void {
   if (!canSend.value) return
   const value = trimmed.value
   emit('send', value)
-  text.value = ''
+  emit('update:modelValue', '')
   void nextTick(autoGrow)
 }
 
@@ -72,7 +84,7 @@ async function onFileChange(event: Event): Promise<void> {
 }
 
 function setText(value: string): void {
-  text.value = value
+  emit('update:modelValue', value)
   void nextTick(() => {
     autoGrow()
     textareaRef.value?.focus()
@@ -107,7 +119,7 @@ defineExpose({ setText, focus })
           rows="1"
           :maxlength="maxLength"
           :disabled="disabled"
-          placeholder="输入消息，服务员看到会回复"
+          :placeholder="placeholder"
           class="block max-h-[96px] w-full resize-none bg-transparent text-[14px] leading-relaxed text-[var(--c-fg)] outline-none placeholder:text-[var(--c-muted)] disabled:opacity-60"
           @input="autoGrow"
         />

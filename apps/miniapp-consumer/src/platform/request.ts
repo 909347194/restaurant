@@ -103,7 +103,8 @@ async function request<T>(
     return payload?.data as T;
   } catch (err) {
     if (err instanceof ConsumerApiError) throw err;
-    throw new ConsumerApiError("网络异常，请检查网络后重试", 50000, 500);
+    // 断网/超时没有 HTTP 响应：保留 status=0，供聊天控制器归类为网络失败并自动补发
+    throw new ConsumerApiError("网络异常，请检查网络后重试", 50000, 0);
   }
 }
 

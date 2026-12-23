@@ -3,23 +3,31 @@ import type { GuestChatMessage } from "@restaurant/shared";
 import { GUEST_CHAT_CONTENT_MAX } from "@restaurant/shared/constants";
 import {
   buildOptimisticGuestBubble,
+  chatDraftKey,
   chatLastSeenKey,
+  classifyGuestChatFailure,
   countUnreadStaffReplies,
   createGuestChatMediaCache,
   createGuestClientMsgId,
+  guestChatDeliveryHint,
   guestChatPreview,
+  isAutoRetryGuestChatFailure,
   isGuestChatActive,
+  isRetryableGuestChatFailure,
   isGuestChatClosed,
   latestStaffReply,
   markGuestBubble,
   mergeGuestChatBubbles,
   normalizeGuestChatText,
   readChatLastSeen,
+  readGuestChatDraft,
   updateGuestBubble,
+  writeGuestChatDraft,
   writeChatLastSeen,
   type GuestChatBubble,
 } from "../src/guest-chat.js";
 import type { StorageAdapter } from "../src/adapters.js";
+import { ConsumerApiError } from "../src/errors.js";
 
 const UUID_A = "0b0d6f1e-9999-4a11-8111-000000000001";
 const UUID_B = "0b0d6f1e-9999-4a11-8111-000000000002";
@@ -236,5 +244,72 @@ describe("顾客聊天纯函数", () => {
     cache.clear();
     expect(cache.size()).toBe(0);
     expect(released.sort()).toEqual(["blob:m1", "blob:m2", "blob:m3"]);
+  });
+
+  it("失败分类与重试策略：网络/服务端可自动重试；限流/媒体/内容非法不自动重试", () => {
+    expect(classifyGuestChatFailure(new Error("x"))).toBe("UNKNOWN");
+    expect(classifyGuestChatFailure(new ConsumerApiError("断网", 50000, 0))).toBe("NETWORK");
+    expect(classifyGuestChatFailure(new ConsumerApiError("频繁", 42901, 429))).toBe("RATE_LIMITED");
+    expect(classifyGuestChatFailure(new ConsumerApiError("媒体", 40003, 400))).toBe("MEDIA");
+    expect(classifyGuestChatFailure(new ConsumerApiError("内容", 40002, 400))).toBe("INVALID");
+    expect(classifyGuestChatFailure(new ConsumerApiError("繁忙", 50000, 503))).toBe("SERVER");
+    expect(classifyGuestChatFailure(new ConsumerApiError("结束", 40909, 409))).toBe("CLOSED");
+    expect(isAutoRetryGuestChatFailure("NETWORK")).toBe(true);
+    expect(isAutoRetryGuestChatFailure("SERVER")).toBe(true);
+    expect(isAutoRetryGuestChatFailure("RATE_LIMITED")).toBe(false);
+    expect(isRetryableGuestChatFailure("RATE_LIMITED")).toBe(true);
+    expect(isRetryableGuestChatFailure("INVALID")).toBe(false);
+    expect(isRetryableGuestChatFailure("CLOSED")).toBe(false);
+  });
+
+  it("投递提示文案：QUEUED/SENDING/各失败原因/关闭态，且只有可重试时 canRetry=true", () => {
+    const base = buildOptimisticGuestBubble({
+      kind: "TEXT",
+      content: "在吗",
+      clientMsgId: "c:hint",
+      createdAt: "2026-12-22T10:00:00.000Z",
+      delivery: "QUEUED",
+    });
+    const queued = guestChatDeliveryHint(base);
+    expect(queued?.text).toContain("等待网络");
+    expect(queued?.canRetry).toBe(false);
+
+    const sending = guestChatDeliveryHint({ ...base, delivery: "SENDING" });
+    expect(sending?.text).toBe("发送中…");
+
+    const rate = guestChatDeliveryHint({
+      ...base,
+      delivery: "FAILED",
+      failureReason: "RATE_LIMITED",
+    });
+    expect(rate?.canRetry).toBe(true);
+    expect(rate?.text).toContain("频繁");
+
+    const invalid = guestChatDeliveryHint({
+      ...base,
+      delivery: "FAILED",
+      failureReason: "INVALID",
+    });
+    expect(invalid?.canRetry).toBe(false);
+    expect(invalid?.tone).toBe("danger");
+
+    const closed = guestChatDeliveryHint(
+      { ...base, delivery: "FAILED", failureReason: "NETWORK" },
+      { closed: true },
+    );
+    expect(closed?.text).toContain("本桌已结束");
+    expect(closed?.canRetry).toBe(false);
+    expect(guestChatDeliveryHint({ ...base, delivery: "SENT" })).toBeNull();
+  });
+
+  it("草稿存取：空串删除键，超长截断到 500", () => {
+    const storage = memoryStorage();
+    writeGuestChatDraft(storage, "会话", "  加一副餐具 ");
+    expect(readGuestChatDraft(storage, "会话")).toBe("  加一副餐具 ");
+    writeGuestChatDraft(storage, "会话", "字".repeat(600));
+    expect(readGuestChatDraft(storage, "会话")).toHaveLength(GUEST_CHAT_CONTENT_MAX);
+    writeGuestChatDraft(storage, "会话", "");
+    expect(storage.getItem(chatDraftKey("会话"))).toBeNull();
+    expect(readGuestChatDraft(storage, "会话")).toBe("");
   });
 });

@@ -4,6 +4,7 @@ import { ERROR_CODES } from "@restaurant/shared/constants";
 import type { ConsumerApi } from "../src/api.js";
 import type { StorageAdapter } from "../src/adapters.js";
 import { ConsumerApiError } from "../src/errors.js";
+import { chatOutboxKey } from "../src/guest-chat.js";
 import { createGuestChatController, type GuestChatSnapshot } from "../src/guest-chat-session.js";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -108,9 +109,12 @@ function makeApi(handlers: ApiHandlers = {}) {
   return api as unknown as ConsumerApi & typeof api;
 }
 
-function makeController(api: ReturnType<typeof makeApi>, over?: { token?: string | null }) {
+function makeController(
+  api: ReturnType<typeof makeApi>,
+  over?: { token?: string | null; storage?: StorageAdapter },
+) {
   let token: string | null = over && "token" in over ? (over.token ?? null) : "guest-token";
-  const storage = memoryStorage();
+  const storage = over?.storage ?? memoryStorage();
   const released: string[] = [];
   const controller = createGuestChatController({
     api,
@@ -519,5 +523,262 @@ describe("顾客聊天会话控制器", () => {
     expect(controller.peekMedia(MEDIA_ID)).toBe(`blob:${MEDIA_ID}`);
     controller.dispose();
     expect(released).toEqual([`blob:${MEDIA_ID}`]);
+  });
+
+  it("弱网失败落 outbox：刷新/重建后恢复为 QUEUED，并用同一 clientMsgId 自动补发成功", async () => {
+    const storage = memoryStorage();
+    const api1 = makeApi({
+      sendGuestChatMessage: async () => {
+        throw new ConsumerApiError("网络异常，请检查网络后重试", 50000, 0);
+      },
+    });
+    const first = makeController(api1, { storage });
+    await first.controller.start();
+    await expect(first.controller.sendText("加一碗米饭")).resolves.toBe("FAILED");
+    const failed = first.controller.getSnapshot().bubbles[0]!;
+    expect(failed.delivery).toBe("FAILED");
+    expect(failed.failureReason).toBe("NETWORK");
+    expect(storage.getItem(chatOutboxKey(SESSION))).toContain("加一碗米饭");
+    first.controller.dispose();
+
+    const api2 = makeApi({
+      sendGuestChatMessage: async (_t, input) => ({
+        id: MSG_3,
+        senderType: "GUEST" as const,
+        senderName: null,
+        senderRoles: [],
+        kind: "TEXT" as const,
+        content: input.content ?? null,
+        media: null,
+        replyTo: null,
+        clientMsgId: input.clientMsgId,
+        createdAt: "2026-12-22T10:00:05.000Z",
+      }),
+    });
+    const second = makeController(api2, { storage });
+    // 构造即从本机 outbox 恢复，进入 start 前就可见“等待网络”的气泡
+    expect(second.controller.getSnapshot().bubbles[0]!.delivery).toBe("QUEUED");
+    await second.controller.start();
+    await vi.waitFor(() => {
+      expect(api2.sendGuestChatMessage).toHaveBeenCalledTimes(1);
+      expect(second.controller.getSnapshot().bubbles[0]!.delivery).toBe("SENT");
+    });
+    expect(api2.sendGuestChatMessage.mock.calls[0]![1].clientMsgId).toBe(failed.clientMsgId);
+    expect(storage.getItem(chatOutboxKey(SESSION))).toBeNull();
+  });
+
+  it("刷新后服务端已有同 clientMsgId 消息：清掉本地 outbox，不重复发送", async () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      chatOutboxKey(SESSION),
+      JSON.stringify([
+        { clientMsgId: "c:already", kind: "TEXT", content: "在吗", createdAt: "2026-12-22T10:00:01.000Z" },
+      ]),
+    );
+    const api = makeApi({
+      listGuestChatMessages: async () => ({
+        messages: [
+          staffMsg(MSG_2, "2026-12-22T10:00:02.000Z", {
+            senderType: "GUEST",
+            senderName: null,
+            senderRoles: [],
+            content: "在吗",
+            clientMsgId: "c:already",
+          }),
+        ],
+        hasMore: false,
+      }),
+    });
+    const { controller } = makeController(api, { storage });
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("QUEUED");
+    await controller.start();
+    expect(api.sendGuestChatMessage).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().bubbles).toHaveLength(1);
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("SENT");
+    expect(storage.getItem(chatOutboxKey(SESSION))).toBeNull();
+  });
+
+  it("离线发送：不发请求、气泡 QUEUED；恢复在线自动补发并按顺序完成", async () => {
+    const api = makeApi();
+    const { controller } = makeController(api);
+    await controller.start();
+    await controller.setOnline(false);
+    await expect(controller.sendText("加一副餐具")).resolves.toBe("QUEUED");
+    expect(api.sendGuestChatMessage).not.toHaveBeenCalled();
+    const snap = controller.getSnapshot();
+    expect(snap.online).toBe(false);
+    expect(snap.queuedCount).toBe(1);
+    expect(snap.bubbles[0]!.delivery).toBe("QUEUED");
+
+    await expect(controller.setOnline(true)).resolves.toBe(1);
+    expect(api.sendGuestChatMessage).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("SENT");
+    expect(controller.getSnapshot().queuedCount).toBe(0);
+  });
+
+  it("网络失败后转为离线：FAILED(NETWORK) → QUEUED；恢复联网自动重试成功", async () => {
+    let attempts = 0;
+    const api = makeApi({
+      sendGuestChatMessage: async (_t, input) => {
+        attempts += 1;
+        if (attempts === 1) throw new ConsumerApiError("网络异常", 50000, 0);
+        return {
+          id: MSG_3,
+          senderType: "GUEST" as const,
+          senderName: null,
+          senderRoles: [],
+          kind: "TEXT" as const,
+          content: input.content ?? null,
+          media: null,
+          replyTo: null,
+          clientMsgId: input.clientMsgId,
+          createdAt: "2026-12-22T10:00:05.000Z",
+        };
+      },
+    });
+    const { controller } = makeController(api);
+    await controller.start();
+    await expect(controller.sendText("有菜还没上")).resolves.toBe("FAILED");
+    expect(controller.getSnapshot().bubbles[0]!.failureReason).toBe("NETWORK");
+
+    await controller.setOnline(false);
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("QUEUED");
+    expect(controller.getSnapshot().queuedCount).toBe(1);
+
+    await expect(controller.setOnline(true)).resolves.toBe(1);
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("SENT");
+    expect(attempts).toBe(2);
+  });
+
+  it("限流不自动重试（保留给用户点击）；离线点击重试转 QUEUED；手动重试成功", async () => {
+    let attempts = 0;
+    const api = makeApi({
+      sendGuestChatMessage: async (_t, input) => {
+        attempts += 1;
+        if (attempts === 1) throw new ConsumerApiError("发送太频繁", 42901, 429);
+        return {
+          id: MSG_3,
+          senderType: "GUEST" as const,
+          senderName: null,
+          senderRoles: [],
+          kind: "TEXT" as const,
+          content: input.content ?? null,
+          media: null,
+          replyTo: null,
+          clientMsgId: input.clientMsgId,
+          createdAt: "2026-12-22T10:00:05.000Z",
+        };
+      },
+    });
+    const { controller } = makeController(api);
+    await controller.start();
+    await expect(controller.sendText("可以结账了吗")).resolves.toBe("FAILED");
+    const bubble = controller.getSnapshot().bubbles[0]!;
+    expect(bubble.delivery).toBe("FAILED");
+    expect(bubble.failureReason).toBe("RATE_LIMITED");
+
+    // 自动补发不会处理限流失败
+    await expect(controller.flushPending()).resolves.toBe(0);
+    expect(attempts).toBe(1);
+
+    await controller.setOnline(false);
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("FAILED");
+    await expect(controller.retry(bubble.clientMsgId!)).resolves.toBe("QUEUED");
+    expect(attempts).toBe(1);
+
+    await expect(controller.setOnline(true)).resolves.toBe(1);
+    expect(controller.getSnapshot().bubbles[0]!.delivery).toBe("SENT");
+    expect(attempts).toBe(2);
+  });
+
+  it("连续发送串行投递：A 未返回前不发 B，保持创建顺序", async () => {
+    const calls: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const api = makeApi({
+      sendGuestChatMessage: (_t, input) =>
+        new Promise((resolve) => {
+          calls.push(input.content ?? "");
+          const id = calls.length === 1 ? MSG_1 : MSG_2;
+          resolvers.push(() =>
+            resolve({
+              id,
+              senderType: "GUEST",
+              senderName: null,
+              senderRoles: [],
+              kind: "TEXT",
+              content: input.content ?? null,
+              media: null,
+              replyTo: null,
+              clientMsgId: input.clientMsgId,
+              createdAt: "2026-12-22T10:00:05.000Z",
+            }),
+          );
+        }),
+    });
+    const { controller } = makeController(api);
+    await controller.start();
+    const pA = controller.sendText("第一条");
+    const pB = controller.sendText("第二条");
+    expect(calls).toEqual(["第一条"]);
+    resolvers[0]!();
+    await expect(pA).resolves.toBe("SENT");
+    await vi.waitFor(() => expect(calls).toEqual(["第一条", "第二条"]));
+    resolvers[1]!();
+    await expect(pB).resolves.toBe("SENT");
+    expect(controller.getSnapshot().bubbles.map((b) => b.content)).toEqual(["第一条", "第二条"]);
+  });
+
+  it("草稿持久化：保存/同一存储新控制器恢复/清空", async () => {
+    const storage = memoryStorage();
+    const api = makeApi();
+    const { controller } = makeController(api, { storage });
+    expect(controller.readDraft()).toBe("");
+    controller.saveDraft("帮忙拿点纸巾，顺便");
+    expect(controller.readDraft()).toBe("帮忙拿点纸巾，顺便");
+
+    const reopened = makeController(api, { storage }).controller;
+    expect(reopened.readDraft()).toBe("帮忙拿点纸巾，顺便");
+    reopened.clearDraft();
+    expect(reopened.readDraft()).toBe("");
+    expect(controller.readDraft()).toBe("");
+  });
+
+  it("会话关闭：等待补发的消息标为 CLOSED 且不再重发", async () => {
+    const api = makeApi();
+    const { controller, storage } = makeController(api);
+    await controller.start();
+    await controller.setOnline(false);
+    await expect(controller.sendText("还在吗")).resolves.toBe("QUEUED");
+    controller.onSocketClosed({
+      storeId: "store",
+      sessionId: SESSION,
+      status: "CLOSED",
+      closedAt: "2026-12-22T10:05:00.000Z",
+    });
+    const bubble = controller.getSnapshot().bubbles[0]!;
+    expect(bubble.delivery).toBe("FAILED");
+    expect(bubble.failureReason).toBe("CLOSED");
+    await expect(controller.setOnline(true)).resolves.toBe(0);
+    expect(api.sendGuestChatMessage).not.toHaveBeenCalled();
+    expect(storage.getItem(chatOutboxKey(SESSION))).toBeNull();
+  });
+
+  it("离线发图：恢复联网后先上传再发送，并保留本地预览", async () => {
+    const api = makeApi();
+    const { controller } = makeController(api);
+    await controller.start();
+    await controller.setOnline(false);
+    await expect(
+      controller.sendImage({ path: "/tmp/a.png" }, { localPreview: "blob:preview" }),
+    ).resolves.toBe("QUEUED");
+    expect(api.uploadGuestChatMedia).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().bubbles[0]!.localPreview).toBe("blob:preview");
+
+    await expect(controller.setOnline(true)).resolves.toBe(1);
+    expect(api.uploadGuestChatMedia).toHaveBeenCalledTimes(1);
+    expect(api.sendGuestChatMessage).toHaveBeenCalledTimes(1);
+    const sent = controller.getSnapshot().bubbles[0]!;
+    expect(sent.delivery).toBe("SENT");
+    expect(sent.localPreview).toBe("blob:preview");
   });
 });

@@ -1,4 +1,5 @@
 import type {
+  GuestChatMedia,
   GuestChatMessage,
   GuestChatSendInput,
   GuestChatState,
@@ -14,18 +15,25 @@ import type { ConsumerApi } from "./api.js";
 import type { StorageAdapter } from "./adapters.js";
 import { ConsumerApiError, consumerErrorMessage } from "./errors.js";
 import {
+  GUEST_CHAT_OUTBOX_MAX_ITEMS,
   buildOptimisticGuestBubble,
+  chatDraftKey,
+  chatOutboxKey,
+  classifyGuestChatFailure,
   countUnreadStaffReplies,
   createGuestChatMediaCache,
   createGuestClientMsgId,
+  isAutoRetryGuestChatFailure,
   isGuestChatActive,
   isGuestChatClosed,
   markGuestBubble,
   mergeGuestChatBubbles,
   normalizeGuestChatText,
   readChatLastSeen,
+  readGuestChatDraft,
   updateGuestBubble,
   writeChatLastSeen,
+  writeGuestChatDraft,
   type GuestChatBubble,
 } from "./guest-chat.js";
 
@@ -45,6 +53,7 @@ export type GuestChatPhase = "idle" | "loading" | "ready" | "error";
 /** 发送结果：供壳层决定 toast/提示，气泡状态已同步体现在快照里 */
 export type GuestChatSendOutcome =
   | "SENT"
+  | "QUEUED"
   | "FAILED"
   | "CLOSED"
   | "INVALID"
@@ -67,6 +76,10 @@ export interface GuestChatSnapshot {
   lastSeenAt: string | null;
   /** 未读员工回复数 = 晚于 lastSeenAt 的 STAFF 消息数 */
   unreadCount: number;
+  /** 壳层上报的当前网络状态；false 时发送先进入本机 outbox，不发起无谓请求 */
+  online: boolean;
+  /** 本机待发（QUEUED）气泡数，用于顶部提示条 */
+  queuedCount: number;
 }
 
 export interface GuestChatControllerDeps {
@@ -94,6 +107,17 @@ export interface GuestChatController {
   sendImage(file: unknown, opts?: { localPreview?: string | null }): Promise<GuestChatSendOutcome>;
   /** 重试失败气泡：复用同一 clientMsgId；已拿到 mediaId 的图片只重发消息不重传 */
   retry(clientMsgId: string): Promise<GuestChatSendOutcome>;
+  /**
+   * 按顺序自动发送本机 outbox 中的待发/可自动重试消息（网络恢复、重连、回前台时调用）。
+   * 返回本次成功发出的条数；重复调用复用同一个在途任务。
+   */
+  flushPending(): Promise<number>;
+  /** 壳层监听网络状态后上报；false→true 时自动 flushPending()，并把网络失败的气泡转回待发送 */
+  setOnline(online: boolean): Promise<number>;
+  /** 输入草稿持久化（刷新/退出页面不丢已输入文字） */
+  readDraft(): string;
+  saveDraft(raw: string): void;
+  clearDraft(): void;
   /** 进入聊天页并加载后调用：lastSeenAt 推进到最新员工消息时间并持久化 */
   markSeen(): void;
   onSocketMessage(payload: ConsumerChatMessageEventPayload): void;
@@ -108,7 +132,17 @@ interface PendingPayload {
   kind: "TEXT" | "IMAGE";
   content?: string;
   mediaId?: string;
+  /** 已上传图片的元数据；刷新恢复后可直接用 mediaId 重发消息 */
+  media?: GuestChatMedia | null;
   localPreview?: string | null;
+}
+
+interface PersistedOutboxItem {
+  clientMsgId: string;
+  kind: "TEXT" | "IMAGE";
+  content?: string;
+  media?: GuestChatMedia | null;
+  createdAt: string;
 }
 
 export function createGuestChatController(deps: GuestChatControllerDeps): GuestChatController {
@@ -133,11 +167,20 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
   let error: string | null = null;
   let lastSeenAt: string | null = readChatLastSeen(storage, sessionId);
   let startPromise: Promise<void> | null = null;
+  let online = true;
+  let flushPromise: Promise<number> | null = null;
+  /** 投递串行队列：同一个人连发的多条消息按创建顺序到达；首条立即起跑，重试不会插队 */
+  let deliveryBusy = false;
+  const deliveryQueue: Array<{
+    clientMsgId: string;
+    resolve: (outcome: GuestChatSendOutcome) => void;
+  }> = [];
 
   /** 未落库消息的原文/文件：重试必须复用同一个 clientMsgId 与同一份 payload */
   const pending = new Map<string, PendingPayload>();
   const retryFiles = new Map<string, unknown>();
 
+  restoreOutbox();
   let snapshot: GuestChatSnapshot = buildSnapshot();
 
   function buildSnapshot(): GuestChatSnapshot {
@@ -152,6 +195,8 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       error,
       lastSeenAt,
       unreadCount: countUnreadStaffReplies(bubbles, lastSeenAt),
+      online,
+      queuedCount: bubbles.filter((b) => b.delivery === "QUEUED").length,
     };
   }
 
@@ -174,16 +219,121 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     );
   }
 
-  /** 切关闭态：锁定发送，把还在途的乐观气泡标失败（重试会被 closed 拦下） */
+  /** 切关闭态：锁定发送，把还在途/待发的乐观气泡标失败并清空 outbox（重试会被 closed 拦下） */
   function markClosed(status: TableSessionStatus, closedAt: string): void {
     closed = true;
     if (enabled === null) enabled = true;
     if (state) {
       state = { ...state, status, canSend: false, closedAt: state.closedAt ?? closedAt };
     }
-    bubbles = bubbles.map((b) =>
-      b.delivery === "SENDING" ? { ...b, delivery: "FAILED", uploading: false } : b,
-    );
+    bubbles = bubbles.map((b) => {
+      if (b.delivery === "SENT") return b;
+      if (b.delivery === "FAILED" && b.failureReason && b.failureReason !== "CLOSED") return b;
+      return { ...b, delivery: "FAILED", failureReason: "CLOSED", uploading: false };
+    });
+    pending.clear();
+    retryFiles.clear();
+    persistOutbox();
+  }
+
+  // ---------- 本机 outbox / 草稿持久化（刷新、弱网、切后台恢复） ----------
+
+  function persistOutbox(): void {
+    const key = chatOutboxKey(sessionId);
+    const items: PersistedOutboxItem[] = [];
+    for (const bubble of bubbles) {
+      if (bubble.delivery === "SENT") continue;
+      const payload = pending.get(bubble.clientMsgId);
+      if (!payload) continue;
+      // 未上传成功的图片只有本地临时文件，无法跨刷新恢复：仅保留文本与已拿到 mediaId 的图片
+      if (payload.kind === "IMAGE" && !payload.mediaId) continue;
+      items.push({
+        clientMsgId: bubble.clientMsgId,
+        kind: payload.kind,
+        content: payload.content,
+        media:
+          payload.kind === "IMAGE"
+            ? (payload.media ?? bubble.media ?? { id: payload.mediaId!, mime: "image/png", width: null, height: null })
+            : null,
+        createdAt: bubble.createdAt,
+      });
+    }
+    if (items.length === 0) {
+      storage.removeItem(key);
+      return;
+    }
+    try {
+      storage.setItem(key, JSON.stringify(items.slice(-GUEST_CHAT_OUTBOX_MAX_ITEMS)));
+    } catch {
+      // 存储不可用/配额满：降级为仅本页内存 outbox，不阻断聊天
+    }
+  }
+
+  /** 启动时恢复上次未发出的消息（按原 clientMsgId 排队，等服务可用后自动发送） */
+  function restoreOutbox(): void {
+    const raw = storage.getItem(chatOutboxKey(sessionId));
+    if (!raw) return;
+    let list: unknown;
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      storage.removeItem(chatOutboxKey(sessionId));
+      return;
+    }
+    if (!Array.isArray(list)) return;
+    for (const item of list.slice(-GUEST_CHAT_OUTBOX_MAX_ITEMS)) {
+      if (!item || typeof item !== "object") continue;
+      const rawItem = item as Partial<PersistedOutboxItem>;
+      const clientMsgId = typeof rawItem.clientMsgId === "string" ? rawItem.clientMsgId : "";
+      if (!clientMsgId || pending.has(clientMsgId)) continue;
+      const createdAt =
+        typeof rawItem.createdAt === "string" && !Number.isNaN(Date.parse(rawItem.createdAt))
+          ? rawItem.createdAt
+          : nowIso();
+      if (rawItem.kind === "TEXT") {
+        const content = normalizeGuestChatText(String(rawItem.content ?? ""));
+        if (!content) continue;
+        pending.set(clientMsgId, { kind: "TEXT", content });
+        bubbles = mergeGuestChatBubbles(bubbles, [
+          buildOptimisticGuestBubble({
+            kind: "TEXT",
+            content,
+            clientMsgId,
+            createdAt,
+            delivery: "QUEUED",
+          }),
+        ]);
+      } else if (rawItem.kind === "IMAGE") {
+        const media = rawItem.media;
+        if (!media || typeof media.id !== "string" || !media.id) continue;
+        pending.set(clientMsgId, { kind: "IMAGE", mediaId: media.id, media });
+        bubbles = mergeGuestChatBubbles(bubbles, [
+          buildOptimisticGuestBubble({
+            kind: "IMAGE",
+            media,
+            clientMsgId,
+            createdAt,
+            delivery: "QUEUED",
+          }),
+        ]);
+      }
+    }
+  }
+
+  /** 服务端历史里已存在同 clientMsgId 的消息时，清掉 outbox 中同 key（避免重复重发/残留） */
+  function pruneOutbox(): void {
+    let changed = false;
+    for (const clientMsgId of [...pending.keys()]) {
+      const hasServerCopy = bubbles.some(
+        (b) => b.clientMsgId === clientMsgId && b.delivery === "SENT",
+      );
+      if (hasServerCopy) {
+        pending.delete(clientMsgId);
+        retryFiles.delete(clientMsgId);
+        changed = true;
+      }
+    }
+    if (changed) persistOutbox();
   }
 
   async function reloadLatest(token: string): Promise<void> {
@@ -192,6 +342,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     });
     bubbles = mergeGuestChatBubbles(bubbles, page.messages);
     hasMore = page.hasMore || hasMore;
+    pruneOutbox();
   }
 
   async function start(): Promise<void> {
@@ -220,6 +371,10 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         }
         error = null;
         phase = "ready";
+        if (st.enabled && !closed && pending.size > 0) {
+          // 不阻塞首屏：先进入 ready，已恢复的 outbox 在后台按顺序自动发送
+          void flushPending();
+        }
       } catch (err) {
         if (isClosedError(err)) {
           closed = true;
@@ -265,6 +420,9 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         error = null;
         phase = "ready";
         await reloadLatest(token);
+        emit();
+        if (pending.size > 0) void flushPending();
+        return;
       }
       emit();
     } catch (err) {
@@ -306,42 +464,124 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     }
   }
 
-  /** 图片乐观项上传（成功回填 media；失败标 FAILED，重试会再次调用） */
+  /** 图片乐观项上传（成功回填 media 并写 outbox；失败按原因标 FAILED，重试时再次调用） */
   async function uploadForPending(clientMsgId: string): Promise<boolean> {
     const payload = pending.get(clientMsgId);
     const file = retryFiles.get(clientMsgId);
     const token = getToken();
     if (!payload || payload.kind !== "IMAGE" || !file || !token) {
-      bubbles = updateGuestBubble(bubbles, clientMsgId, { uploading: false, delivery: "FAILED" });
+      bubbles = updateGuestBubble(bubbles, clientMsgId, {
+        uploading: false,
+        delivery: "FAILED",
+        failureReason: "MEDIA",
+      });
       emit();
       return false;
     }
     try {
       const up = await api.uploadGuestChatMedia(token, file);
-      pending.set(clientMsgId, { ...payload, mediaId: up.mediaId });
+      // 上传期间会话被关闭/清空：不要复活 pending，也不要覆盖已清掉的 outbox
+      if (closed || !pending.has(clientMsgId)) return false;
+      const media: GuestChatMedia = {
+        id: up.mediaId,
+        mime: up.mime,
+        width: up.width,
+        height: up.height,
+      };
+      pending.set(clientMsgId, { ...payload, mediaId: up.mediaId, media });
       bubbles = updateGuestBubble(bubbles, clientMsgId, {
-        media: { id: up.mediaId, mime: up.mime, width: up.width, height: up.height },
+        media,
         uploading: false,
+        failureReason: null,
       });
+      // 图片已上传成功：即便下一条文本消息发送失败，刷新后也能凭 mediaId 恢复并补发
+      persistOutbox();
       emit();
       return true;
-    } catch {
-      bubbles = updateGuestBubble(bubbles, clientMsgId, { uploading: false, delivery: "FAILED" });
+    } catch (err) {
+      if (isClosedError(err)) {
+        markClosed(state && !isGuestChatActive(state.status) ? state.status : "CLOSED", nowIso());
+        emit();
+        return false;
+      }
+      const reason = classifyGuestChatFailure(err);
+      bubbles = updateGuestBubble(bubbles, clientMsgId, {
+        uploading: false,
+        delivery: online ? "FAILED" : "QUEUED",
+        failureReason: online ? reason : null,
+      });
+      persistOutbox();
       emit();
       return false;
     }
   }
 
+  /** 把气泡标回 QUEUED 并持久化（离线发送 / 离线重试时走这里，不发网络请求） */
+  function markQueued(clientMsgId: string): void {
+    bubbles = markGuestBubble(bubbles, clientMsgId, "QUEUED");
+    persistOutbox();
+    emit();
+  }
+
+  /** 投递串行：首条同步起跑（保持乐观气泡立刻进入发送中）；后续排队，避免乱序与并发重复 */
+  function enqueueDelivery(clientMsgId: string): Promise<GuestChatSendOutcome> {
+    return new Promise((resolve) => {
+      deliveryQueue.push({ clientMsgId, resolve });
+      void pumpDelivery();
+    });
+  }
+
+  async function pumpDelivery(): Promise<void> {
+    if (deliveryBusy) return;
+    deliveryBusy = true;
+    try {
+      while (deliveryQueue.length > 0) {
+        const item = deliveryQueue.shift()!;
+        let outcome: GuestChatSendOutcome = "FAILED";
+        try {
+          outcome = await deliverPending(item.clientMsgId);
+        } catch {
+          outcome = "FAILED";
+        }
+        item.resolve(outcome);
+      }
+    } finally {
+      deliveryBusy = false;
+      if (deliveryQueue.length > 0) void pumpDelivery();
+    }
+  }
+
   async function deliverPending(clientMsgId: string): Promise<GuestChatSendOutcome> {
     if (closed) return "CLOSED";
+    if (!online) {
+      markQueued(clientMsgId);
+      return "QUEUED";
+    }
     let payload = pending.get(clientMsgId);
-    if (!payload) return "FAILED";
+    if (!payload) {
+      const existing = bubbles.find((b) => b.clientMsgId === clientMsgId && b.delivery === "SENT");
+      return existing ? "SENT" : "FAILED";
+    }
     const token = getToken();
-    if (!token) return "NO_TOKEN";
+    if (!token) {
+      bubbles = markGuestBubble(bubbles, clientMsgId, "FAILED", "UNKNOWN");
+      persistOutbox();
+      emit();
+      return "NO_TOKEN";
+    }
 
     if (payload.kind === "IMAGE" && !payload.mediaId) {
+      bubbles = updateGuestBubble(bubbles, clientMsgId, {
+        delivery: "SENDING",
+        uploading: true,
+        failureReason: null,
+      });
+      emit();
       const uploaded = await uploadForPending(clientMsgId);
-      if (!uploaded) return closed ? "CLOSED" : "FAILED";
+      if (!uploaded) {
+        if (closed) return "CLOSED";
+        return online ? "FAILED" : "QUEUED";
+      }
       if (closed) return "CLOSED";
       payload = pending.get(clientMsgId);
       if (!payload?.mediaId) return "FAILED";
@@ -357,18 +597,26 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       const res: GuestChatMessage = await api.sendGuestChatMessage(token, input);
       pending.delete(clientMsgId);
       retryFiles.delete(clientMsgId);
+      persistOutbox();
       bubbles = mergeGuestChatBubbles(bubbles, [res]);
       emit();
       return "SENT";
     } catch (err) {
-      bubbles = markGuestBubble(bubbles, clientMsgId, "FAILED");
       if (isClosedError(err)) {
         markClosed(state && !isGuestChatActive(state.status) ? state.status : "CLOSED", nowIso());
         emit();
         return "CLOSED";
       }
+      const reason = classifyGuestChatFailure(err);
+      bubbles = markGuestBubble(
+        bubbles,
+        clientMsgId,
+        online ? "FAILED" : "QUEUED",
+        online ? reason : null,
+      );
+      persistOutbox();
       emit();
-      return "FAILED";
+      return online ? "FAILED" : "QUEUED";
     }
   }
 
@@ -381,10 +629,19 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     const clientMsgId = createGuestClientMsgId("GUEST");
     pending.set(clientMsgId, { kind: "TEXT", content: text });
     bubbles = mergeGuestChatBubbles(bubbles, [
-      buildOptimisticGuestBubble({ kind: "TEXT", content: text, clientMsgId, createdAt: nowIso() }),
+      buildOptimisticGuestBubble({
+        kind: "TEXT",
+        content: text,
+        clientMsgId,
+        createdAt: nowIso(),
+        delivery: online ? "SENDING" : "QUEUED",
+      }),
     ]);
+    // 文本很小：立即落本机 outbox，请求在途时刷新也不会丢
+    persistOutbox();
     emit();
-    return deliverPending(clientMsgId);
+    if (!online) return "QUEUED";
+    return enqueueDelivery(clientMsgId);
   }
 
   async function sendImage(
@@ -404,22 +661,103 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         clientMsgId,
         createdAt: nowIso(),
         localPreview,
-        uploading: true,
+        uploading: online,
+        delivery: online ? "SENDING" : "QUEUED",
       }),
     ]);
     emit();
-    return deliverPending(clientMsgId);
+    if (!online) return "QUEUED";
+    return enqueueDelivery(clientMsgId);
   }
 
   async function retry(clientMsgId: string): Promise<GuestChatSendOutcome> {
     if (closed) return "CLOSED";
-    const payload = pending.get(clientMsgId);
-    if (!payload) return "FAILED";
-    if (payload.kind === "IMAGE" && !payload.mediaId) {
-      bubbles = updateGuestBubble(bubbles, clientMsgId, { delivery: "SENDING", uploading: true });
-      emit();
+    if (!pending.has(clientMsgId)) {
+      const existing = bubbles.find((b) => b.clientMsgId === clientMsgId);
+      return existing?.delivery === "SENT" ? "SENT" : "FAILED";
     }
-    return deliverPending(clientMsgId);
+    if (!online) {
+      markQueued(clientMsgId);
+      return "QUEUED";
+    }
+    return enqueueDelivery(clientMsgId);
+  }
+
+  /**
+   * 按顺序补发本机 outbox：只处理 QUEUED 或可自动重试的临时失败（网络/服务端/未知）。
+   * 限流、媒体格式、内容非法、已关闭不自动重发，保留给用户处理。
+   */
+  function flushPending(): Promise<number> {
+    if (disposed || closed || !online) return Promise.resolve(0);
+    if (flushPromise) return flushPromise;
+    let task: Promise<number>;
+    task = (async () => {
+      let sent = 0;
+      const ids: string[] = [];
+      for (const b of bubbles) {
+        if (b.senderType !== "GUEST" || !b.clientMsgId || !pending.has(b.clientMsgId)) continue;
+        if (b.delivery === "QUEUED") ids.push(b.clientMsgId);
+        else if (
+          b.delivery === "FAILED" &&
+          b.failureReason &&
+          isAutoRetryGuestChatFailure(b.failureReason)
+        ) {
+          ids.push(b.clientMsgId);
+        }
+      }
+      for (const id of [...new Set(ids)]) {
+        if (closed || !online) break;
+        const current = bubbles.find((b) => b.clientMsgId === id);
+        if (!current || current.delivery === "SENT" || current.delivery === "SENDING") continue;
+        if (
+          current.delivery === "FAILED" &&
+          !(current.failureReason && isAutoRetryGuestChatFailure(current.failureReason))
+        ) {
+          continue;
+        }
+        const outcome = await enqueueDelivery(id);
+        if (outcome === "SENT") sent += 1;
+        else break; // 失败/离线/已关闭：停止本轮，避免对同一断网继续打后续消息
+      }
+      return sent;
+    })().finally(() => {
+      if (flushPromise === task) flushPromise = null;
+    });
+    flushPromise = task;
+    return task;
+  }
+
+  function setOnline(next: boolean): Promise<number> {
+    if (disposed) return Promise.resolve(0);
+    const changed = online !== next;
+    online = next;
+    if (changed && !online) {
+      // 已经因网络失败的消息转为待发送；网络恢复后自动补发
+      bubbles = bubbles.map((b) =>
+        b.senderType === "GUEST" && b.delivery === "FAILED" && b.failureReason === "NETWORK"
+          ? { ...b, delivery: "QUEUED", failureReason: null, uploading: false }
+          : b,
+      );
+      persistOutbox();
+      emit();
+      return Promise.resolve(0);
+    }
+    if (changed) emit();
+    // 只有已知会话状态且处于 ready 才补发：首启由 start 拉完状态后负责触发，避免对已关闭桌台误发
+    if (!online || closed || enabled === false || phase !== "ready") return Promise.resolve(0);
+    return flushPending();
+  }
+
+  function readDraft(): string {
+    return readGuestChatDraft(storage, sessionId);
+  }
+
+  function saveDraft(raw: string): void {
+    writeGuestChatDraft(storage, sessionId, raw);
+  }
+
+  function clearDraft(): void {
+    storage.removeItem(chatDraftKey(sessionId));
   }
 
   function markSeen(): void {
@@ -438,6 +776,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     bubbles = mergeGuestChatBubbles(bubbles, [
       payload.message as unknown as GuestChatMessage,
     ]);
+    pruneOutbox();
     emit();
   }
 
@@ -473,6 +812,11 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     sendText,
     sendImage,
     retry,
+    flushPending,
+    setOnline,
+    readDraft,
+    saveDraft,
+    clearDraft,
     markSeen,
     onSocketMessage,
     onSocketClosed,

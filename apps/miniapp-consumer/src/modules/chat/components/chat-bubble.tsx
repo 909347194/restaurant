@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Image, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 
-import type { GuestChatBubble } from "@restaurant/consumer-core";
+import { guestChatDeliveryHint, type GuestChatBubble } from "@restaurant/consumer-core";
 
 import { GlyphIcon } from "@/shared/ui/glyph-icon";
 import { useGuestChatStore } from "@/shared/stores/guest-chat";
@@ -15,6 +15,7 @@ export interface ChatBubbleProps {
   sessionId: string;
   /** 会话门店名：员工消息缺少 senderStoreName 快照（旧消息）时的兜底 */
   storeName?: string;
+  closed?: boolean;
   onRetry: (clientMsgId: string) => void;
 }
 
@@ -64,9 +65,17 @@ function useMediaSrc(
   return { src, failed };
 }
 
-export function ChatBubble({ bubble, sessionId, storeName = "", onRetry }: ChatBubbleProps) {
+export function ChatBubble({
+  bubble,
+  sessionId,
+  storeName = "",
+  closed = false,
+  onRetry,
+}: ChatBubbleProps) {
   const isMine = bubble.senderType === "GUEST";
   const isSystem = bubble.senderType === "SYSTEM";
+  // 投递状态提示统一由 consumer-core 给出，与 H5 保持同一套弱网/失败文案
+  const deliveryHint = isMine ? guestChatDeliveryHint(bubble, { closed }) : null;
 
   const mediaId = bubble.kind === "IMAGE" ? (bubble.media?.id ?? null) : null;
   const { src: imageSrc, failed: imageFailed } = useMediaSrc(
@@ -160,7 +169,15 @@ export function ChatBubble({ bubble, sessionId, storeName = "", onRetry }: ChatB
                 className="flex h-[220rpx] w-[280rpx] items-center justify-center rounded-[28rpx] border border-dashed border-[var(--c-border)] bg-[var(--c-surface-2)]"
               >
                 <Text className="text-[24rpx] text-[var(--c-muted)]">
-                  {imageFailed ? "图片加载失败" : bubble.uploading ? "上传中…" : "图片加载中…"}
+                  {imageFailed
+                    ? "图片加载失败"
+                    : bubble.uploading
+                      ? "上传中…"
+                      : bubble.delivery === "QUEUED"
+                        ? "等待网络上传"
+                        : bubble.delivery === "FAILED"
+                          ? "图片未发送"
+                          : "图片加载中…"}
                 </Text>
               </View>
             )
@@ -183,20 +200,41 @@ export function ChatBubble({ bubble, sessionId, storeName = "", onRetry }: ChatB
           )}
         </View>
 
-        {/* 本人气泡投递状态 */}
-        {isMine && bubble.delivery !== "SENT" ? (
-          <View className="mt-1 flex items-center gap-1 px-1">
-            {bubble.delivery === "SENDING" ? (
-              <Text className="text-[22rpx] text-[var(--c-muted)]">
-                {bubble.uploading ? "上传中…" : "发送中…"}
+        {/* 本人气泡投递状态：等待网络 / 发送中 / 失败原因（可重试才可点） */}
+        {isMine && deliveryHint ? (
+          deliveryHint.canRetry ? (
+            <View className="c-press mt-1 flex items-center gap-1 px-1" onClick={retry}>
+              <GlyphIcon
+                name="refresh"
+                className={`text-[22rpx] ${
+                  deliveryHint.tone === "danger"
+                    ? "text-[var(--c-accent)]"
+                    : "text-[var(--c-muted)]"
+                }`}
+              />
+              <Text
+                className={`text-[22rpx] ${
+                  deliveryHint.tone === "danger"
+                    ? "text-[var(--c-accent)]"
+                    : "text-[var(--c-muted)]"
+                }`}
+              >
+                {deliveryHint.text}
               </Text>
-            ) : (
-              <View className="c-press flex items-center gap-1" onClick={retry}>
-                <GlyphIcon name="refresh" className="text-[22rpx] text-[var(--c-accent)]" />
-                <Text className="text-[22rpx] text-[var(--c-accent)]">发送失败，点击重试</Text>
-              </View>
-            )}
-          </View>
+            </View>
+          ) : (
+            <View className="mt-1 flex items-center gap-1 px-1">
+              <Text
+                className={`text-[22rpx] ${
+                  deliveryHint.tone === "danger"
+                    ? "text-[var(--c-accent)]"
+                    : "text-[var(--c-muted)]"
+                }`}
+              >
+                {deliveryHint.text}
+              </Text>
+            </View>
+          )
         ) : null}
       </View>
     </View>

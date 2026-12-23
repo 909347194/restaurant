@@ -109,7 +109,7 @@ export function createH5GuestChatMediaAdapter(): GuestChatMediaAdapter {
             ? '网络异常，请检查网络后重试'
             : consumerErrorMessage(code, body?.message),
           code,
-          status || 500,
+          status,
         )
       }
     },

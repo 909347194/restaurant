@@ -35,6 +35,8 @@ const controller = computed(() => chatStore.getController(sessionId.value))
 const listRef = ref<HTMLElement | null>(null)
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const previewSrc = ref<string | null>(null)
+const draft = ref('')
+let draftBoundSession: string | null = null
 
 const quickChips = ['麻烦加壶水', '帮忙拿点纸巾', '可以结账了吗', '有菜还没上']
 
@@ -154,6 +156,9 @@ function reportOutcome(outcome: GuestChatSendOutcome, what: string): void {
   switch (outcome) {
     case 'SENT':
       return
+    case 'QUEUED':
+      toast('网络不可用，消息已保存，联网后自动发送')
+      return
     case 'CLOSED':
       toast('本次用餐已结束，消息未发送', 'error')
       return
@@ -175,6 +180,9 @@ function reportOutcome(outcome: GuestChatSendOutcome, what: string): void {
 async function onSend(text: string): Promise<void> {
   const c = controller.value
   if (!c) return
+  // 发送即清空草稿（内容已进入气泡与 outbox，刷新也不会丢）
+  draft.value = ''
+  c.clearDraft()
   const outcome = await c.sendText(text)
   reportOutcome(outcome, '发送')
   await scrollToBottom()
@@ -197,12 +205,40 @@ async function onRetry(clientMsgId: string): Promise<void> {
 }
 
 function pickQuick(chip: string): void {
+  draft.value = chip
   composerRef.value?.setText(chip)
 }
 
 function goBack(): void {
   backToMenu(router, sessionId.value)
 }
+
+// 控制器就绪后绑定本桌草稿；刷新/离开后原样恢复（发送成功即清）
+watch(
+  controller,
+  (c) => {
+    if (!c || draftBoundSession === sessionId.value) return
+    draftBoundSession = sessionId.value
+    draft.value = c.readDraft()
+    void enter()
+  },
+  { immediate: true },
+)
+
+watch(draft, (value) => {
+  if (draftBoundSession !== sessionId.value) return
+  const c = controller.value
+  if (c) c.saveDraft(value)
+})
+
+watch(sessionId, () => {
+  draftBoundSession = null
+  const c = controller.value
+  if (c) {
+    draftBoundSession = sessionId.value
+    draft.value = c.readDraft()
+  }
+})
 
 // 新消息（含员工回复、乐观气泡、重发成功）到达即回到底部并推进已读水位
 watch(
@@ -270,6 +306,24 @@ onMounted(() => {
           >
             门店信息
           </button>
+        </div>
+
+        <!-- 弱网/离线：消息先存本机，恢复联网自动补发 -->
+        <div
+          v-if="!snapshot.closed && snapshot.enabled !== false && !snapshot.online"
+          class="notice notice-warn"
+        >
+          <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
+          <span class="flex-1">
+            当前网络不可用{{ snapshot.queuedCount > 0 ? `，${snapshot.queuedCount} 条消息已保存` : '' }}，联网后会自动发送。
+          </span>
+        </div>
+        <div
+          v-else-if="!snapshot.closed && snapshot.enabled !== false && snapshot.queuedCount > 0"
+          class="notice notice-info"
+        >
+          <AppIcon name="info" :size="15" class="mt-0.5 shrink-0" />
+          <span class="flex-1">有 {{ snapshot.queuedCount }} 条消息等待发送，正在自动补发…</span>
         </div>
 
         <!-- 首次加载骨架 -->
@@ -345,6 +399,7 @@ onMounted(() => {
               :bubble="row.bubble"
               :session-id="sessionId"
               :store-name="storeName"
+              :closed="snapshot.closed"
               @retry="onRetry"
               @preview="previewSrc = $event"
             />
@@ -364,7 +419,15 @@ onMounted(() => {
       <div class="mx-auto w-full max-w-[720px]">
         <ChatComposer
           ref="composerRef"
+          v-model="draft"
           :max-length="GUEST_CHAT_CONTENT_MAX"
+          :placeholder="
+            !snapshot.online
+              ? '网络恢复后会自动发送…'
+              : snapshot.queuedCount > 0
+                ? '正在自动补发，可继续输入…'
+                : '输入消息，服务员看到会回复'
+          "
           :disabled="snapshot.enabled === false || snapshot.closed"
           @send="onSend"
           @send-image="onSendImage"

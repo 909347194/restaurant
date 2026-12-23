@@ -1,3 +1,4 @@
+import Taro from "@tarojs/taro";
 import { create } from "zustand";
 
 import {
@@ -29,7 +30,32 @@ const EMPTY_SNAPSHOT: GuestChatSnapshot = {
   error: null,
   lastSeenAt: null,
   unreadCount: 0,
+  online: true,
+  queuedCount: 0,
 };
+
+let networkBound = false;
+
+/** 小程序网络监听（全局只注册一次）：上报控制器；恢复联网时自动补发 outbox 并补拉最新 */
+function bindNetworkMonitor(): void {
+  if (networkBound) return;
+  networkBound = true;
+  const apply = (isOnline: boolean): void => {
+    for (const controller of controllers.values()) {
+      void controller.setOnline(isOnline).then(() => {
+        const snap = controller.getSnapshot();
+        if (isOnline && snap.phase === "ready" && !snap.closed) {
+          void controller.refreshState();
+        }
+      });
+    }
+  };
+  Taro.getNetworkType({
+    success: (res) => apply(res.networkType !== "none"),
+    fail: () => undefined,
+  });
+  Taro.onNetworkStatusChange((res) => apply(res.isConnected));
+}
 
 const controllers = new Map<string, GuestChatController>();
 
@@ -60,6 +86,7 @@ export const useGuestChatStore = create<GuestChatStoreState>((set) => ({
     });
     controllers.set(sessionId, controller);
     set((state) => ({ snapshots: { ...state.snapshots, [sessionId]: controller.getSnapshot() } }));
+    bindNetworkMonitor();
     return controller;
   },
 

@@ -5,8 +5,9 @@ import type {
   GuestChatState,
   TableSessionStatus,
 } from "@restaurant/shared";
-import { GUEST_CHAT_CONTENT_MAX } from "@restaurant/shared/constants";
+import { ERROR_CODES, GUEST_CHAT_CONTENT_MAX } from "@restaurant/shared/constants";
 import type { GuestChatMediaAdapter, StorageAdapter } from "./adapters.js";
+import { ConsumerApiError } from "./errors.js";
 
 /**
  * 顾客桌台聊天的纯函数层（H5 / 小程序共用，无平台依赖）。
@@ -14,12 +15,30 @@ import type { GuestChatMediaAdapter, StorageAdapter } from "./adapters.js";
  * 会话状态机见 guest-chat-session.ts。
  */
 
-/** 本地发送状态：SENDING=发送中（或图片上传中） / SENT=服务端已落库 / FAILED=失败可重试 */
-export type GuestChatDelivery = "SENDING" | "SENT" | "FAILED";
+/**
+ * 本地发送状态：
+ * - QUEUED：已保存在本机 outbox，等待网络恢复后自动发送（不阻塞继续输入）
+ * - SENDING：请求在途（或图片上传中）
+ * - SENT：服务端已落库
+ * - FAILED：发送失败；失败原因见 failureReason，可点击重试
+ */
+export type GuestChatDelivery = "QUEUED" | "SENDING" | "SENT" | "FAILED";
+
+/** 失败原因：用于区分网络/限流/媒体/服务端错误，决定文案与是否自动重发 */
+export type GuestChatFailureReason =
+  | "NETWORK"
+  | "RATE_LIMITED"
+  | "MEDIA"
+  | "INVALID"
+  | "SERVER"
+  | "CLOSED"
+  | "UNKNOWN";
 
 /** 界面消费的气泡：服务端消息 + 本地投递状态（只存在于客户端，不进契约） */
 export interface GuestChatBubble extends GuestChatMessage {
   delivery: GuestChatDelivery;
+  /** 失败原因（仅 FAILED 有值；本地状态，不进契约） */
+  failureReason?: GuestChatFailureReason | null;
   /** 图片乐观项的本地预览 src（H5=objectURL / 小程序=tempFilePath）；服务端消息为 null */
   localPreview?: string | null;
   /** 图片乐观项仍在上传（尚无 mediaId），展示「上传中…」 */
@@ -27,6 +46,10 @@ export interface GuestChatBubble extends GuestChatMessage {
 }
 
 const LAST_SEEN_KEY_PREFIX = "consumer_chat_last_seen:";
+const OUTBOX_KEY_PREFIX = "consumer_chat_outbox:";
+const DRAFT_KEY_PREFIX = "consumer_chat_draft:";
+/** 本机待发队列上限：避免异常情况下无限堆积占满 localStorage / 小程序存储 */
+export const GUEST_CHAT_OUTBOX_MAX_ITEMS = 30;
 const DEFAULT_MEDIA_CACHE_MAX = 60;
 const PREVIEW_MAX_LEN = 40;
 const PENDING_ID_PREFIX = "pending:";
@@ -34,6 +57,37 @@ const PENDING_ID_PREFIX = "pending:";
 /** 本桌聊天 lastSeenAt 存储键（按 sessionId 隔离） */
 export function chatLastSeenKey(sessionId: string): string {
   return `${LAST_SEEN_KEY_PREFIX}${sessionId}`;
+}
+
+/** 本桌待发送 outbox 存储键（按 sessionId 隔离，只存文本与已上传 mediaId 的图片） */
+export function chatOutboxKey(sessionId: string): string {
+  return `${OUTBOX_KEY_PREFIX}${sessionId}`;
+}
+
+/** 本桌输入草稿存储键（按 sessionId 隔离，刷新/离开页面不丢已输入文字） */
+export function chatDraftKey(sessionId: string): string {
+  return `${DRAFT_KEY_PREFIX}${sessionId}`;
+}
+
+/** 读取输入草稿（无则空串；超长截断到 500 字） */
+export function readGuestChatDraft(storage: StorageAdapter, sessionId: string): string {
+  const raw = storage.getItem(chatDraftKey(sessionId));
+  if (!raw) return "";
+  return raw.slice(0, GUEST_CHAT_CONTENT_MAX);
+}
+
+/** 写入输入草稿；空串时删除键，避免残留 */
+export function writeGuestChatDraft(
+  storage: StorageAdapter,
+  sessionId: string,
+  value: string,
+): void {
+  const key = chatDraftKey(sessionId);
+  if (!value) {
+    storage.removeItem(key);
+    return;
+  }
+  storage.setItem(key, value.slice(0, GUEST_CHAT_CONTENT_MAX));
 }
 
 /**
@@ -76,6 +130,8 @@ export function buildOptimisticGuestBubble(input: {
   createdAt: string;
   localPreview?: string | null;
   uploading?: boolean;
+  delivery?: GuestChatDelivery;
+  failureReason?: GuestChatFailureReason | null;
 }): GuestChatBubble {
   return {
     id: `${PENDING_ID_PREFIX}${input.clientMsgId}`,
@@ -88,7 +144,8 @@ export function buildOptimisticGuestBubble(input: {
     replyTo: null,
     clientMsgId: input.clientMsgId,
     createdAt: input.createdAt,
-    delivery: "SENDING",
+    delivery: input.delivery ?? "SENDING",
+    failureReason: input.failureReason ?? null,
     localPreview: input.localPreview ?? null,
     uploading: input.uploading ?? false,
   };
@@ -136,6 +193,7 @@ export function mergeGuestChatBubbles(
     result.set(server.id, {
       ...server,
       delivery: "SENT",
+      failureReason: null,
       localPreview: carriedPreview,
       uploading: false,
     });
@@ -149,19 +207,27 @@ export function markGuestBubble(
   bubbles: GuestChatBubble[],
   clientMsgId: string,
   delivery: GuestChatDelivery,
+  failureReason?: GuestChatFailureReason | null,
 ): GuestChatBubble[] {
-  return bubbles.map((b) =>
-    b.clientMsgId === clientMsgId && b.delivery !== "SENT"
-      ? { ...b, delivery, uploading: delivery === "SENDING" ? b.uploading : false }
-      : b,
-  );
+  return bubbles.map((b) => {
+    if (b.clientMsgId !== clientMsgId || b.delivery === "SENT") return b;
+    return {
+      ...b,
+      delivery,
+      failureReason:
+        delivery === "FAILED" ? (failureReason ?? b.failureReason ?? "UNKNOWN") : null,
+      uploading: delivery === "SENDING" ? b.uploading : false,
+    };
+  });
 }
 
 /** 按 clientMsgId 局部修补一条本地气泡（如图片上传完成回填 media） */
 export function updateGuestBubble(
   bubbles: GuestChatBubble[],
   clientMsgId: string,
-  patch: Partial<Pick<GuestChatBubble, "media" | "uploading" | "delivery" | "localPreview">>,
+  patch: Partial<
+    Pick<GuestChatBubble, "media" | "uploading" | "delivery" | "localPreview" | "failureReason">
+  >,
 ): GuestChatBubble[] {
   return bubbles.map((b) =>
     b.clientMsgId === clientMsgId && b.delivery !== "SENT" ? { ...b, ...patch } : b,
@@ -234,6 +300,79 @@ export function writeChatLastSeen(
 export function isGuestChatClosed(state: Pick<GuestChatState, "status" | "canSend"> | null): boolean {
   if (!state) return false;
   return !isGuestChatActive(state.status) || !state.canSend;
+}
+
+/** 把发送/上传异常归类为界面可读的失败原因 */
+export function classifyGuestChatFailure(err: unknown): GuestChatFailureReason {
+  const code = err instanceof ConsumerApiError ? err.code : undefined;
+  const status = err instanceof ConsumerApiError ? err.status : undefined;
+  if (code === ERROR_CODES.GUEST_CHAT_SESSION_CLOSED) return "CLOSED";
+  if (status === 0) return "NETWORK";
+  if (code === ERROR_CODES.GUEST_CHAT_QUOTA_EXCEEDED || code === ERROR_CODES.RATE_LIMITED) {
+    return "RATE_LIMITED";
+  }
+  if (code === ERROR_CODES.GUEST_CHAT_MEDIA_INVALID) return "MEDIA";
+  if (code === ERROR_CODES.GUEST_CHAT_INVALID_REPLY || code === ERROR_CODES.VALIDATION_FAILED) {
+    return "INVALID";
+  }
+  if (status !== undefined && status >= 500) return "SERVER";
+  return "UNKNOWN";
+}
+
+/** 是否允许手动重试（关闭/内容非法不提供无效重试按钮） */
+export function isRetryableGuestChatFailure(reason: GuestChatFailureReason): boolean {
+  return reason !== "CLOSED" && reason !== "INVALID";
+}
+
+/** 是否允许自动重发（网络/服务端临时故障；限流、媒体格式、内容非法交给用户处理） */
+export function isAutoRetryGuestChatFailure(reason: GuestChatFailureReason): boolean {
+  return reason === "NETWORK" || reason === "SERVER" || reason === "UNKNOWN";
+}
+
+export interface GuestChatDeliveryHint {
+  text: string;
+  /** false 时展示为静态状态（发送中/等待网络/已关闭），不渲染可点击重试 */
+  canRetry: boolean;
+  tone: "muted" | "danger";
+}
+
+/**
+ * 本人气泡的投递提示（H5 与小程序共用同一套文案）：
+ * QUEUED=已保存在本机待发；SENDING=发送中/上传中；FAILED=展示具体失败原因并允许重试。
+ */
+export function guestChatDeliveryHint(
+  bubble: GuestChatBubble,
+  opts?: { closed?: boolean },
+): GuestChatDeliveryHint | null {
+  if (bubble.senderType !== "GUEST" || bubble.delivery === "SENT") return null;
+  if (bubble.delivery === "SENDING") {
+    return { text: bubble.uploading ? "上传中…" : "发送中…", canRetry: false, tone: "muted" };
+  }
+  if (bubble.delivery === "QUEUED") {
+    const text =
+      bubble.kind === "IMAGE" && !bubble.media?.id
+        ? "等待网络，联网后自动上传"
+        : "等待网络，联网后自动发送";
+    return { text, canRetry: false, tone: "muted" };
+  }
+  const reason = bubble.failureReason ?? "UNKNOWN";
+  if (opts?.closed || reason === "CLOSED") {
+    return { text: "本桌已结束，消息未发送", canRetry: false, tone: "danger" };
+  }
+  const map: Record<GuestChatFailureReason, string> = {
+    NETWORK: "网络异常，点击重试",
+    RATE_LIMITED: "发送太频繁，稍后点击重试",
+    MEDIA: "图片发送失败，点击重试",
+    INVALID: "内容不符合要求，未发送",
+    SERVER: "服务繁忙，点击重试",
+    UNKNOWN: "发送失败，点击重试",
+    CLOSED: "本桌已结束，消息未发送",
+  };
+  return {
+    text: map[reason],
+    canRetry: isRetryableGuestChatFailure(reason),
+    tone: "danger",
+  };
 }
 
 // ---------- 媒体（图片）可展示 src 缓存 ----------

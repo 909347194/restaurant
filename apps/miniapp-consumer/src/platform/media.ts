@@ -52,7 +52,7 @@ export const guestChatMediaAdapter: GuestChatMediaAdapter = {
         header: { Authorization: `Bearer ${token}` },
       });
     } catch {
-      throw new ConsumerApiError("网络异常，请检查网络后重试", 50000, 500);
+      throw new ConsumerApiError("网络异常，请检查网络后重试", 50000, 0);
     }
     const status = res.statusCode;
     let payload: Partial<ApiResponse<GuestChatMediaUploadResult>> | null;
@@ -94,7 +94,7 @@ export const guestChatMediaAdapter: GuestChatMediaAdapter = {
           );
         },
         fail() {
-          reject(new ConsumerApiError("图片加载失败，请检查网络", 50000, 500));
+          reject(new ConsumerApiError("图片加载失败，请检查网络", 50000, 0));
         },
       });
     });
