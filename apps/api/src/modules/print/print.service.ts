@@ -58,9 +58,11 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** 终态判定（用显式比较，避免 Array.includes 的 TS 收窄问题） */
 function isTerminal(status: PrintTaskStatus): boolean {
-  return status === PRINT_TASK_STATUS.PRINTED
-    || status === PRINT_TASK_STATUS.UNKNOWN
-    || status === PRINT_TASK_STATUS.FAILED;
+  return (
+    status === PRINT_TASK_STATUS.PRINTED ||
+    status === PRINT_TASK_STATUS.UNKNOWN ||
+    status === PRINT_TASK_STATUS.FAILED
+  );
 }
 
 // ---------- 通用工具 ----------
@@ -82,7 +84,9 @@ async function currentOperator(): Promise<{ id: string; name: string }> {
 async function nextTaskNo(exec: Pick<typeof db, "execute"> = db): Promise<string> {
   const d = new Date(Date.now() + 8 * 3_600_000);
   const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
-  const result = await exec.execute<{ seq: number }>(sql`select nextval('print_task_no_seq')::int as seq`);
+  const result = await exec.execute<{ seq: number }>(
+    sql`select nextval('print_task_no_seq')::int as seq`,
+  );
   const seq = (result as unknown as { rows: Array<{ seq: number }> }).rows[0]!.seq;
   return `PT-${ymd}-${String(seq).padStart(6, "0")}`;
 }
@@ -151,19 +155,25 @@ function toPrinter(row: PrintPrinterRow, storeName?: string): PrintPrinter {
   };
 }
 
-/** 事务内推进状态 + 写审计；非法流转抛 409。 */
-async function transitionTx(
+interface TransitionOpts {
+  reason?: string;
+  actor?: string;
+  /** 来源端：缺省按当前请求上下文推导（HTTP 人工操作 = 对应端；无员工上下文 = system） */
+  source?: WriteSource;
+  patch?: Partial<typeof printTasks.$inferInsert>;
+}
+
+/**
+ * 条件推进（CAS）：只有库里仍是读到的旧状态才更新并写审计，返回 null 表示已被并发路径推进。
+ * 打印状态机的并发点：重复下发（补发 vs 实时推送）、重复回执、回执与超时扫描赛跑。
+ * 不带状态条件就会双发同一张票，或把已 PRINTED 的任务覆写成 UNKNOWN。
+ */
+async function casTransitionTx(
   tx: DbTx,
   task: PrintTaskRow,
   to: PrintTaskStatus,
-  opts: {
-    reason?: string;
-    actor?: string;
-    /** 来源端：缺省按当前请求上下文推导（HTTP 人工操作 = 对应端；无员工上下文 = system） */
-    source?: WriteSource;
-    patch?: Partial<typeof printTasks.$inferInsert>;
-  } = {},
-): Promise<PrintTaskRow> {
+  opts: TransitionOpts = {},
+): Promise<PrintTaskRow | null> {
   if (!canTransitionPrintTask(task.status as PrintTaskStatus, to)) {
     throw new BusinessError(
       ERROR_CODES.CONFLICT,
@@ -174,8 +184,9 @@ async function transitionTx(
   const [updated] = await tx
     .update(printTasks)
     .set({ status: to, updatedAt: new Date(), ...opts.patch })
-    .where(eq(printTasks.id, task.id))
+    .where(and(eq(printTasks.id, task.id), eq(printTasks.status, task.status)))
     .returning();
+  if (!updated) return null;
   await tx.insert(printTaskEvents).values({
     taskId: task.id,
     fromStatus: task.status,
@@ -184,12 +195,32 @@ async function transitionTx(
     actor: opts.actor ?? null,
     source: opts.source ?? currentWriteSource(),
   });
-  return updated!;
+  return updated;
+}
+
+/** 事务内推进状态 + 写审计；非法流转或并发状态已变一律抛 409（调用方需容忍并发时用 casTransitionTx）。 */
+async function transitionTx(
+  tx: DbTx,
+  task: PrintTaskRow,
+  to: PrintTaskStatus,
+  opts: TransitionOpts = {},
+): Promise<PrintTaskRow> {
+  const updated = await casTransitionTx(tx, task, to, opts);
+  if (!updated) {
+    throw new BusinessError(
+      ERROR_CODES.CONFLICT,
+      `打印任务状态已变化（原状态 ${task.status}），请刷新后重试`,
+      409,
+    );
+  }
+  return updated;
 }
 
 // ---------- 打印设备 ----------
 
-export async function listPrinters(query: ListPrintersQuery): Promise<{ list: PrintPrinter[]; total: number }> {
+export async function listPrinters(
+  query: ListPrintersQuery,
+): Promise<{ list: PrintPrinter[]; total: number }> {
   const scope = await resolveStoreScope();
   if (query.storeId) assertStoreInScope(scope, query.storeId);
   if (scope.storeIds.length === 0) return { list: [], total: 0 };
@@ -245,7 +276,9 @@ export async function updatePrinter(input: UpdatePrinterInput): Promise<PrintPri
 
 // ---------- 打印任务查询 ----------
 
-export async function listTasks(query: ListPrintTasksQuery): Promise<{ list: PrintTask[]; total: number }> {
+export async function listTasks(
+  query: ListPrintTasksQuery,
+): Promise<{ list: PrintTask[]; total: number }> {
   const scope = await resolveStoreScope();
   if (query.storeId) assertStoreInScope(scope, query.storeId);
   if (scope.storeIds.length === 0) return { list: [], total: 0 };
@@ -289,9 +322,8 @@ export async function createPrintTask(
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "打印设备已停用", 400);
   }
 
-  let operator = opts.operatorId && opts.operatorName
-    ? { id: opts.operatorId, name: opts.operatorName }
-    : null;
+  let operator =
+    opts.operatorId && opts.operatorName ? { id: opts.operatorId, name: opts.operatorName } : null;
   if (!operator) operator = await currentOperator();
 
   const taskNo = await nextTaskNo();
@@ -411,7 +443,10 @@ export async function hasBizTaskInTx(
 }
 
 /** 业务事件钩子安全版：savepoint 包裹，建单失败只告警，绝不让业务事务回滚。 */
-export async function safeEnqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Promise<string | null> {
+export async function safeEnqueueBizTaskTx(
+  tx: DbTx,
+  input: BizPrintTaskInput,
+): Promise<string | null> {
   try {
     return await tx.transaction(async (sp) => enqueueBizTaskTx(sp as unknown as DbTx, input));
   } catch (err) {
@@ -453,12 +488,14 @@ export async function dispatchPending(
         .limit(1);
       if (!printer[0] || printer[0].status !== "ENABLED") continue;
       if (printerCodes !== undefined && !printerCodes.includes(printer[0].code)) continue;
-      await transitionTx(tx, task, PRINT_TASK_STATUS.SENT, {
+      // CAS：与另一实例/并发补发抢同一 PENDING 时只有一个赢家，输家不拿到 payload（绝不双发同一张票）
+      const moved = await casTransitionTx(tx, task, PRINT_TASK_STATUS.SENT, {
         reason: "下发门店",
         actor: "socket-gateway",
         source: WRITE_SOURCE.SYSTEM,
         patch: { dispatchedAt: new Date() },
       });
+      if (!moved) continue;
       payloads.push({
         taskNo: task.taskNo,
         storeId: task.storeId,
@@ -505,38 +542,48 @@ export async function handlePrintAck(payload: PrintAckPayload): Promise<PrintTas
   const result = payload.result;
   const updated = await db.transaction(async (tx) => {
     if (result === PRINT_ACK_RESULT.PRINTED) {
-      return transitionTx(tx, task, PRINT_TASK_STATUS.PRINTED, {
+      return casTransitionTx(tx, task, PRINT_TASK_STATUS.PRINTED, {
         reason: payload.reason ?? "门店回执：已打印",
         actor: "desktop-ack",
-          source: WRITE_SOURCE.SYSTEM,
+        source: WRITE_SOURCE.SYSTEM,
         patch: { ackAt: new Date(), printedAt: new Date(), lastError: null },
       });
     }
     if (result === PRINT_ACK_RESULT.FAILED_BEFORE_PRINT) {
       // L2 之前失败：未超上限回 PENDING 自动重试；达上限转 FAILED 交人工
       if (task.retryCount < task.maxRetry) {
-        return transitionTx(tx, task, PRINT_TASK_STATUS.PENDING, {
+        return casTransitionTx(tx, task, PRINT_TASK_STATUS.PENDING, {
           reason: payload.reason ?? "发出前失败，自动重试",
           actor: "desktop-ack",
           source: WRITE_SOURCE.SYSTEM,
-          patch: { retryCount: task.retryCount + 1, lastError: payload.reason ?? null, dispatchedAt: null },
+          patch: {
+            retryCount: task.retryCount + 1,
+            lastError: payload.reason ?? null,
+            dispatchedAt: null,
+          },
         });
       }
-      return transitionTx(tx, task, PRINT_TASK_STATUS.FAILED, {
+      return casTransitionTx(tx, task, PRINT_TASK_STATUS.FAILED, {
         reason: payload.reason ?? "重试次数耗尽",
         actor: "desktop-ack",
-          source: WRITE_SOURCE.SYSTEM,
+        source: WRITE_SOURCE.SYSTEM,
         patch: { ackAt: new Date(), lastError: payload.reason ?? "重试次数耗尽" },
       });
     }
     // UNKNOWN_AFTER_SEND：数据已发出，无回执，禁止自动重试
-    return transitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
+    return casTransitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
       reason: payload.reason ?? "数据已发出但无出纸回执，转人工确认",
       actor: "desktop-ack",
-          source: WRITE_SOURCE.SYSTEM,
+      source: WRITE_SOURCE.SYSTEM,
       patch: { ackAt: new Date(), lastError: payload.reason ?? null },
     });
   });
+  // null = 并发回执 / 超时扫描已先推进状态：以库里最新状态为准返回（终态幂等）
+  if (!updated) {
+    const latest = await printTaskRepo.findByTaskNo(payload.taskNo);
+    if (latest) return toTask(latest);
+    return toTask(task);
+  }
   return toTask(updated);
 }
 
@@ -552,12 +599,14 @@ export async function markStaleSentAsUnknown(): Promise<string[]> {
   const changed: string[] = [];
   await db.transaction(async (tx) => {
     for (const task of stale) {
-      await transitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
+      // CAS：若回执恰好在扫描窗口内到达并已推进为 PRINTED/PENDING，则跳过，绝不覆写
+      const moved = await casTransitionTx(tx, task, PRINT_TASK_STATUS.UNKNOWN, {
         reason: "下发后超时无回执，转人工确认（禁止自动重试）",
         actor: "timeout-scanner",
         source: WRITE_SOURCE.SYSTEM,
         patch: { lastError: "下发后超时无回执" },
       });
+      if (!moved) continue;
       changed.push(task.taskNo);
     }
   });
@@ -580,9 +629,10 @@ export async function resolveTask(id: string, input: ResolveTaskInput): Promise<
     throw new BusinessError(ERROR_CODES.CONFLICT, "仅结果未知的任务可人工确认", 409);
   }
 
-  const to = input.decision === PRINT_RESOLVE_DECISION.PRINTED
-    ? PRINT_TASK_STATUS.PRINTED
-    : PRINT_TASK_STATUS.FAILED;
+  const to =
+    input.decision === PRINT_RESOLVE_DECISION.PRINTED
+      ? PRINT_TASK_STATUS.PRINTED
+      : PRINT_TASK_STATUS.FAILED;
   const updated = await db.transaction(async (tx) => {
     return transitionTx(tx, task, to, {
       reason: `人工确认：${input.note}`,
@@ -606,9 +656,8 @@ export async function reprintTask(
   opts: { operatorId?: string; operatorName?: string } = {},
 ): Promise<PrintTask> {
   const scope = await resolveStoreScope();
-  let operator = opts.operatorId && opts.operatorName
-    ? { id: opts.operatorId, name: opts.operatorName }
-    : null;
+  let operator =
+    opts.operatorId && opts.operatorName ? { id: opts.operatorId, name: opts.operatorName } : null;
   if (!operator) operator = await currentOperator();
 
   const source = await printTaskRepo.findById(id);

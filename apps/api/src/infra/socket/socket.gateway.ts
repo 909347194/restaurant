@@ -73,7 +73,8 @@ let adapterClients: { pub: Redis; sub: Redis } | null = null;
 export function attachRedisAdapter(server: SocketServer): { pub: Redis; sub: Redis } {
   const pub = createRedisConnection({ maxRetriesPerRequest: null, enableReadyCheck: false });
   const sub = pub.duplicate();
-  const onError = (err: Error) => pinoLogger.warn({ err }, "socket.io redis adapter connection error");
+  const onError = (err: Error) =>
+    pinoLogger.warn({ err }, "socket.io redis adapter connection error");
   pub.on("error", onError);
   sub.on("error", onError);
   server.adapter(createAdapter(pub, sub));
@@ -492,15 +493,23 @@ export function emitConsumerStoreUpdated(storeId: string): void {
 export async function pushPendingToStore(storeId: string): Promise<number> {
   if (!io) return 0;
   try {
+    let pushed = 0;
     const codes = onlinePrinterCodes(storeId);
-    if (codes.length === 0) return 0;
-    const payloads = await dispatchPending(storeId, codes);
-    for (const p of payloads) {
-      const clientId = clientForPrinter(storeId, p.printerCode);
-      if (!clientId) continue;
-      io.to(printClientRoom(clientId)).emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
+    if (codes.length > 0) {
+      const payloads = await dispatchPending(storeId, codes);
+      for (const p of payloads) {
+        const clientId = clientForPrinter(storeId, p.printerCode);
+        if (!clientId) continue;
+        io.to(printClientRoom(clientId)).emit(SOCKET_EVENTS.PRINT_TASK_DISPATCH, p);
+        pushed += 1;
+      }
     }
-    return payloads.length;
+    // 多实例 / 同店多机：本进程的在线打印客户端注册表看不到其他实例上的打印桥（或只覆盖部分打印机），
+    // 因此无论本地是否推过都向本店 Room 广播一条「有待打任务」提示（经 Redis Adapter 跨实例到达）。
+    // 打印桥收到提示后重新 register 拉取，由持有其连接的实例在本地完成 PENDING→SENT 与精确投递。
+    // 提示本身不改任务状态：没有打印桥声明能打时任务仍留在 PENDING，绝不会被误置 SENT。
+    io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.PRINT_TASK_HINT, { storeId });
+    return pushed;
   } catch (err) {
     // 下发是 Best-Effort：推送失败不回滚已提交的业务，任务留在 PENDING 等重连补发
     pinoLogger.warn({ err, storeId }, "print dispatch push failed; business kept");

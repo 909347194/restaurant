@@ -13,6 +13,11 @@ export const SOCKET_EVENTS = Object.freeze({
   READY: "socket:ready",
   /** 下发打印任务（云端 → 门店 Electron，按门店 Room 广播，客户端按 printerId/clientId 过滤） */
   PRINT_TASK_DISPATCH: "print:task:dispatch",
+  /**
+   * 待打任务提示（云端 → 本店 Room，经 Redis Adapter 跨实例到达）：
+   * 业务侧落了 PENDING 打印任务后广播，打印桥收到后重新 register 拉取；提示不改任务状态。
+   */
+  PRINT_TASK_HINT: "print:task:hint",
   /** 顾客端：共享购物车变更（同桌全员） */
   CONSUMER_CART_UPDATED: "consumer:cart:updated",
   /** 顾客端：桌会话状态/汇总变更（开台/结账/清台/reopen/售后） */
@@ -27,7 +32,7 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_ORDER_CREATED: "consumer:order:created",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
-/** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */
+  /** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */
   STORE_CHAT_VOICE: "store:chat:voice",
   /** 门店员工端：图片原图后台上传完成（只通知客户端补 originalUrl，不算新消息/不触发未读） */
   STORE_CHAT_IMAGE_ORIGINAL: "store:chat:image-original",
@@ -182,7 +187,12 @@ export interface GuestChatEventMessage {
   kind: "TEXT" | "IMAGE";
   content: string | null;
   media: { id: string; mime: string; width: number | null; height: number | null } | null;
-  replyTo: { id: string; kind: "TEXT" | "IMAGE"; content: string | null; mediaId: string | null } | null;
+  replyTo: {
+    id: string;
+    kind: "TEXT" | "IMAGE";
+    content: string | null;
+    mediaId: string | null;
+  } | null;
   clientMsgId: string;
   seq?: number;
   createdAt: string;
