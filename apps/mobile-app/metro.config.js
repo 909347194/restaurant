@@ -14,7 +14,9 @@ const config = getDefaultConfig(projectRoot);
  * 3. 自定义 resolveRequest：packages/* 内部按 NodeNext 风格写 `./x.js` 说明符，
  *    而磁盘上是 `x.ts`。Metro 不做 .js → .ts 的映射，这里补上，否则共享包一引入就红。
  */
-config.watchFolders = [workspaceRoot];
+// 只监听移动端的 workspace 依赖（packages/shared），不要把整个单仓根目录（含 .git、docs、其他端）
+// 交给 Windows 下的 Metro 文件监听器；否则 watch 模式启动会长时间卡在文件扫描阶段。
+config.watchFolders = [path.resolve(workspaceRoot, "packages/shared")];
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, "node_modules"),
   path.resolve(workspaceRoot, "node_modules"),
