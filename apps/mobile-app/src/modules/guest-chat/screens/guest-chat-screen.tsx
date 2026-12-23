@@ -12,7 +12,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   TextInput,
   View,
 } from "react-native";
@@ -20,11 +19,8 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowDown,
-  Camera,
   ChevronLeft,
-  Image as ImageIcon,
   Quote,
-  Send,
   X,
 } from "lucide-react-native";
 
@@ -37,9 +33,12 @@ import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { Screen } from "@/src/core/ui/screen";
+import { Toast, useToast } from "@/src/core/ui/toast";
 import { cn } from "@/lib/utils";
 import { newMessageTap } from "@/src/modules/notification/lib/feedback";
 import { needsTimeDivider } from "@/src/modules/chat/lib/format";
+import { ChatComposer } from "@/src/modules/chat/components/chat-composer";
+import { ImageViewerModal } from "@/src/modules/chat/components/image-viewer-modal";
 import { GuestChatBubble } from "../components/guest-chat-bubble";
 import {
   useGuestChatScope,
@@ -71,7 +70,8 @@ const CONNECTION_META: Record<string, { label: string; dot: string }> = {
  * 单桌顾客对话页（`/guest-chat/[sessionId]`）。
  *
  * 回复目标由当前 sessionId 绑定，无全店广播入口；进入页面调用 /chat/guest/read 标已读。
- * 支持文本、图片（拍照/相册）、引用回复、快捷短语、乐观发送/失败重试、长按保存图片。
+ * 支持文本、图片（微信式「＋」面板里的照片/拍摄）、引用回复、快捷短语、乐观发送/失败重试；
+ * 点击图片全屏放大（可捏合/双击缩放），保存到相册只用 Toast 提示。
  */
 export function GuestChatScreen() {
   const insets = useSafeAreaInsets();
@@ -106,10 +106,10 @@ export function GuestChatScreen() {
     width: number;
     height: number;
   } | null>(null);
-  const [imageSourceOpen, setImageSourceOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [newBelowCount, setNewBelowCount] = useState(0);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const { message: toastMessage, show: showToast, hide: hideToast } = useToast();
 
   const listRef = useRef<FlatList<GuestChatFeedMessage>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -129,9 +129,9 @@ export function GuestChatScreen() {
     setMenuMessage(null);
     setPreviewImage(null);
     setPendingImage(null);
-    setImageSourceOpen(false);
+    hideToast();
     lastMessageKeyRef.current = null;
-  }, [sessionId]);
+  }, [sessionId, hideToast]);
 
   const scheduleMarkRead = useCallback(() => {
     if (!scope.enabled || !sessionId || thread.closed) return;
@@ -244,19 +244,28 @@ export function GuestChatScreen() {
     void performSendText(phrase, false);
   };
 
+  /** ＋ 面板「拍摄」：申请相机权限 → 系统相机；返回后进入发送前预览 */
   const handlePickCamera = async () => {
-    setImageSourceOpen(false);
     clearErrors();
     const photo = await takePhoto();
     if (photo) setPendingImage(photo);
   };
 
+  /** ＋ 面板「照片」：申请相册权限 → 系统相册；返回后进入发送前预览 */
   const handlePickLibrary = async () => {
-    setImageSourceOpen(false);
     clearErrors();
     const photo = await pickFromLibrary();
     if (photo) setPendingImage(photo);
   };
+
+  /** 保存图片到相册：成功/失败都用 Toast 轻提示，不再弹确认框 */
+  const handleSaveImage = useCallback(
+    async (message: GuestChatMessage) => {
+      const outcome = await saveImageToAlbum(message);
+      if (outcome) showToast(outcome.message);
+    },
+    [saveImageToAlbum, showToast],
+  );
 
   const handleSendPickedImage = async () => {
     const photo = pendingImage;
@@ -541,158 +550,53 @@ export function GuestChatScreen() {
               </Text>
             </View>
           ) : (
-            <View
-              style={{ paddingBottom: Math.max(insets.bottom, 10) + 4 }}
-              className="border-border/70 bg-card border-t px-3 pt-2.5"
-            >
-              {errorText ? (
-                <Text className="text-destructive px-1 pb-1.5 text-[12px] leading-4">
-                  {errorText}
-                </Text>
-              ) : null}
-
-              {replyTarget ? (
-                <View className="bg-muted/80 mb-2 flex-row items-center gap-2 rounded-xl px-3 py-1.5">
-                  <Icon as={Quote} size={13} className="text-primary" />
-                  <Text
-                    className="text-muted-foreground flex-1 text-[11.5px] leading-4"
-                    numberOfLines={1}
-                  >
-                    回复 {guestChatSenderName(replyTarget)}：
-                    {guestChatMessagePreview(replyTarget)}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="取消引用"
-                    hitSlop={8}
-                    onPress={() => setReplyTarget(null)}
-                  >
-                    <Icon as={X} size={14} className="text-muted-foreground" />
-                  </Pressable>
-                </View>
-              ) : null}
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ gap: 8, paddingBottom: 8, paddingHorizontal: 2 }}
-              >
-                {QUICK_PHRASES.map((phrase) => (
-                  <Pressable
-                    key={phrase}
-                    accessibilityRole="button"
-                    accessibilityLabel={`快捷回复：${phrase}`}
-                    disabled={!sessionId || thread.closed}
-                    onPress={() => handleQuickPhrase(phrase)}
-                    className="bg-accent rounded-full px-3.5 py-1.5 active:opacity-70"
-                  >
-                    <Text className="text-primary text-[12px] font-medium">{phrase}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-
-              <View className="flex-row items-end gap-2">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="发送图片"
-                  accessibilityHint="可选择拍照或从相册选择一张图片"
-                  disabled={thread.closed}
-                  onPress={() => setImageSourceOpen(true)}
-                  className="bg-accent h-11 w-11 items-center justify-center rounded-full active:opacity-80"
-                >
-                  <Icon as={ImageIcon} size={19} className="text-primary" />
-                </Pressable>
-                <TextInput
-                  ref={inputRef}
-                  accessibilityLabel="回复顾客输入框"
-                  value={draft}
-                  onChangeText={(text) => {
-                    setDraft(text);
-                    if (errorText) clearErrors();
-                  }}
-                  placeholder="回复本桌顾客…"
-                  placeholderTextColor="#9AA3AF"
-                  maxLength={GUEST_CHAT_CONTENT_MAX}
-                  multiline
-                  editable={!thread.closed}
-                  className="border-border bg-background text-foreground max-h-[110px] min-h-[44px] flex-1 rounded-2xl border px-4 py-2.5 text-[15px]"
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="发送回复"
-                  disabled={!trimmedDraft || thread.closed}
-                  onPress={handleSendDraft}
-                  className={cn(
-                    "h-11 w-11 items-center justify-center rounded-full",
-                    trimmedDraft && !thread.closed ? "bg-primary active:opacity-85" : "bg-muted",
-                  )}
-                >
-                  <Icon
-                    as={Send}
-                    size={19}
-                    className={
-                      trimmedDraft && !thread.closed
-                        ? "text-primary-foreground"
-                        : "text-muted-foreground"
-                    }
-                  />
-                </Pressable>
-              </View>
-            </View>
+            <ChatComposer
+              inputRef={inputRef}
+              value={draft}
+              onChangeText={(text) => {
+                setDraft(text);
+                if (errorText) clearErrors();
+              }}
+              onSend={handleSendDraft}
+              canSend={Boolean(trimmedDraft) && !thread.closed}
+              editable={!thread.closed}
+              placeholder="回复本桌顾客…"
+              maxLength={GUEST_CHAT_CONTENT_MAX}
+              inputAccessibilityLabel="回复顾客输入框"
+              paddingBottom={Math.max(insets.bottom, 10) + 4}
+              errorText={errorText}
+              quickPhrases={QUICK_PHRASES}
+              quickPhraseA11yPrefix="快捷回复"
+              quickPhrasesDisabled={!sessionId || thread.closed}
+              onQuickPhrase={handleQuickPhrase}
+              onPickLibrary={() => void handlePickLibrary()}
+              onTakePhoto={() => void handlePickCamera()}
+              topSlot={
+                replyTarget ? (
+                  <View className="bg-muted/80 mb-2 flex-row items-center gap-2 rounded-xl px-3 py-1.5">
+                    <Icon as={Quote} size={13} className="text-primary" />
+                    <Text
+                      className="text-muted-foreground flex-1 text-[11.5px] leading-4"
+                      numberOfLines={1}
+                    >
+                      回复 {guestChatSenderName(replyTarget)}：
+                      {guestChatMessagePreview(replyTarget)}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="取消引用"
+                      hitSlop={8}
+                      onPress={() => setReplyTarget(null)}
+                    >
+                      <Icon as={X} size={14} className="text-muted-foreground" />
+                    </Pressable>
+                  </View>
+                ) : undefined
+              }
+            />
           )}
         </KeyboardAvoidingView>
       </View>
-
-      {/* 图片选择来源 */}
-      <Modal
-        visible={imageSourceOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setImageSourceOpen(false)}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="关闭图片选择"
-          onPress={() => setImageSourceOpen(false)}
-          className="flex-1 justify-end bg-black/45"
-        >
-          <Pressable
-            onPress={(event) => event.stopPropagation()}
-            style={{ paddingBottom: Math.max(insets.bottom, 12) + 8 }}
-            className="bg-card rounded-t-3xl px-4 pt-3"
-          >
-            <View className="bg-border mb-3 h-1 w-10 self-center rounded-full" />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="拍照"
-              onPress={() => void handlePickCamera()}
-              className="bg-accent flex-row items-center justify-center gap-2 rounded-2xl py-3.5 active:opacity-80"
-            >
-              <Icon as={Camera} size={18} className="text-primary" />
-              <Text className="text-primary text-[15px] font-semibold">拍照</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="从相册选择"
-              onPress={() => void handlePickLibrary()}
-              className="bg-accent mt-2 flex-row items-center justify-center gap-2 rounded-2xl py-3.5 active:opacity-80"
-            >
-              <Icon as={ImageIcon} size={18} className="text-primary" />
-              <Text className="text-primary text-[15px] font-semibold">从相册选择</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="取消"
-              onPress={() => setImageSourceOpen(false)}
-              className="mt-2 items-center rounded-2xl py-3.5 active:opacity-70"
-            >
-              <Text className="text-foreground text-[15px]">取消</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
 
       {/* 发送前预览（拍照/选图后确认才上传） */}
       <Modal
@@ -790,7 +694,7 @@ export function GuestChatScreen() {
                 onPress={() => {
                   const target = menuMessage;
                   setMenuMessage(null);
-                  if (target) void saveImageToAlbum(target);
+                  if (target) void handleSaveImage(target);
                 }}
                 className={cn(
                   "bg-accent items-center rounded-2xl py-3.5 active:opacity-80",
@@ -814,67 +718,26 @@ export function GuestChatScreen() {
         </Pressable>
       </Modal>
 
-      {/* 图片全屏预览 */}
-      <Modal
+      {/* 图片全屏预览（点击聊天图片放大；可捏合/双击缩放；保存只用 Toast 提示） */}
+      <ImageViewerModal
         visible={Boolean(previewImage)}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setPreviewImage(null)}
-      >
-        <View className="flex-1 bg-black">
-          <View
-            style={{ paddingTop: Math.max(insets.top, 12) + 8 }}
-            className="flex-row items-center justify-between px-4 pb-3"
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭图片预览"
-              onPress={() => setPreviewImage(null)}
-              className="h-10 w-10 items-center justify-center rounded-full bg-white/10 active:opacity-75"
-            >
-              <Icon as={X} size={22} className="text-white" />
-            </Pressable>
-            <Text className="text-[15px] font-semibold text-white">图片</Text>
-            <View className="h-10 w-10" />
-          </View>
-          {previewSource ? (
-            <RNImage
-              source={previewSource}
-              resizeMode="contain"
-              style={{ width: "100%", flex: 1 }}
-            />
-          ) : (
-            <View className="flex-1 items-center justify-center">
-              <Text className="text-[13px] text-white/70">图片不可用</Text>
-            </View>
-          )}
-          {previewImage && previewImage.kind === "IMAGE" ? (
-            <View
-              style={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
-              className="items-center px-5 pt-4"
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="保存到手机相册"
-                disabled={Boolean(savingId)}
-                onPress={() => {
-                  const target = previewImage;
-                  setPreviewImage(null);
-                  if (target) void saveImageToAlbum(target);
-                }}
-                className="rounded-full border border-white/25 px-6 py-2.5 active:opacity-75"
-              >
-                <Text className="text-[14px] font-semibold text-white">
-                  {savingId ? "正在保存…" : "保存到手机相册"}
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} />
-          )}
-        </View>
-      </Modal>
+        source={previewSource}
+        onClose={() => setPreviewImage(null)}
+        onSave={
+          previewImage && previewImage.kind === "IMAGE"
+            ? () => {
+                if (previewImage) void handleSaveImage(previewImage);
+              }
+            : undefined
+        }
+        saving={Boolean(savingId && previewImage && savingId === previewImage.id)}
+        toastMessage={toastMessage}
+        insetTop={insets.top}
+        insetBottom={insets.bottom}
+      />
+
+      {/* 页面级轻提示（长按菜单保存图片成功/失败等） */}
+      <Toast message={toastMessage} bottom={Math.max(insets.bottom, 10) + 104} />
     </Screen>
   );
 }

@@ -68,6 +68,11 @@ const VOICE_RECORDING_OPTIONS: RecordingOptions = {
   },
 };
 
+export interface VoicePressInOptions {
+  /** 进入录音前等待时长：0 = 按下即开始（专属「按住 说话」按钮）；默认 320ms（输入框长按防误触） */
+  holdDelayMs?: number;
+}
+
 interface UseVoiceRecorderOptions {
   /** 当前是否有发言权限；无权限时长按不会启动录音 */
   enabled: boolean;
@@ -81,8 +86,12 @@ export interface VoiceRecorderController {
   phase: VoiceRecorderPhase;
   /** 当前录音时长（毫秒），用于悬浮录音条计时 */
   durationMs: number;
-  /** 绑定到输入框 onPressIn / onPressOut（TextInput 无 onLongPress，用按下一段时间触发） */
-  handlePressIn: (event?: GestureResponderEvent) => void;
+  /**
+   * 绑定到输入框遮罩 / 「按住 说话」按钮的 onPressIn：
+   * - 输入框长按：不传 options，等待 320ms 再录，短按按普通点击处理（聚焦输入法，不录音）；
+   * - 语音模式按钮：传 { holdDelayMs: 0 }，按下即录。
+   */
+  handlePressIn: (event?: GestureResponderEvent, options?: VoicePressInOptions) => void;
   handlePressOut: (event?: GestureResponderEvent) => void;
   /** 切店/离开页面时强制取消并释放录音会话 */
   cancel: () => void;
@@ -270,16 +279,22 @@ export function useVoiceRecorder({
   }, [finishRecording, recorder, resetAudioMode, setPhaseBoth]);
 
   const handlePressIn = useCallback(
-    (event?: GestureResponderEvent) => {
+    (event?: GestureResponderEvent, options?: VoicePressInOptions) => {
       if (!callbacksRef.current.enabled || phaseRef.current !== "idle") return;
       activePressRef.current = true;
       pressStartYRef.current = event?.nativeEvent.pageY ?? 0;
       setPhaseBoth("holding");
       clearTimers();
+      const delay = Math.max(0, options?.holdDelayMs ?? HOLD_DELAY_MS);
+      if (delay === 0) {
+        // 语音模式专属「按住 说话」按钮：按下即录，不必再等防误触延迟
+        void beginRecording();
+        return;
+      }
       holdTimerRef.current = setTimeout(() => {
         holdTimerRef.current = null;
         void beginRecording();
-      }, HOLD_DELAY_MS);
+      }, delay);
     },
     [beginRecording, clearTimers, setPhaseBoth],
   );

@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from "react";
-import { Alert } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as MediaLibrary from "expo-media-library";
 import { Directory, File, Paths } from "expo-file-system";
@@ -11,6 +10,12 @@ export interface CapturedPhoto {
   uri: string;
   width: number;
   height: number;
+}
+
+/** 保存结果（页面用 Toast 轻提示，不弹确认框） */
+export interface ImageSaveOutcome {
+  ok: boolean;
+  message: string;
 }
 
 /**
@@ -47,6 +52,47 @@ export function useChatCamera(onError: (message: string) => void): () => Promise
       };
     } catch {
       onError("打开相机失败，请重试");
+      return null;
+    }
+  }, [onError]);
+}
+
+/**
+ * 相册读取权限 → 系统相册选图（与顾客接待一致；仅选一张，选完进入预览再发送）：
+ * - 选图结果与拍照结果同结构，后续同样走客户端压缩上传 + 原图后台补传；
+ * - 用户取消返回 null；拒绝授权给出可读提示。
+ */
+export function useChatLibrary(
+  onError: (message: string) => void,
+): () => Promise<CapturedPhoto | null> {
+  return useCallback(async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        onError(
+          permission.canAskAgain
+            ? "需要相册权限才能选择图片"
+            : "相册权限已关闭，请在系统设置中开启后重试",
+        );
+        return null;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        allowsMultipleSelection: false,
+        quality: 1,
+        exif: false,
+      });
+      if (result.canceled) return null;
+      const asset = result.assets?.[0];
+      if (!asset?.uri) return null;
+      return {
+        uri: asset.uri,
+        width: asset.width || 0,
+        height: asset.height || 0,
+      };
+    } catch {
+      onError("打开相册失败，请重试");
       return null;
     }
   }, [onError]);
@@ -111,33 +157,42 @@ async function saveMessageImageToAlbum(
 export interface ChatImageActions {
   /** 拍照（含权限申请）；取消/拒绝返回 null */
   takePhoto: () => Promise<CapturedPhoto | null>;
-  /** 长按图片菜单里「保存到手机相册」：申请相册写入权限 → 下载（如需）→ 写入相册 → 弹窗反馈 */
-  saveImageToAlbum: (message: StoreChatMessage) => Promise<void>;
+  /** 从相册选一张（含权限申请）；取消/拒绝返回 null */
+  pickFromLibrary: () => Promise<CapturedPhoto | null>;
+  /** 保存到手机相册：申请写入权限 → 下载（如需）→ 写入相册；返回提示结果（并发重复点击返回 null） */
+  saveImageToAlbum: (message: StoreChatMessage) => Promise<ImageSaveOutcome | null>;
   savingImageId: string | null;
 }
 
 export function useChatImageActions(onError: (message: string) => void): ChatImageActions {
   const takePhoto = useChatCamera(onError);
+  const pickFromLibrary = useChatLibrary(onError);
   const [savingImageId, setSavingImageId] = useState<string | null>(null);
   const savingRef = useRef(false);
 
-  const saveImageToAlbum = useCallback(async (message: StoreChatMessage) => {
-    if (savingRef.current) return;
-    savingRef.current = true;
-    setSavingImageId(message.id);
-    try {
-      const saved = await saveMessageImageToAlbum(message);
-      Alert.alert(
-        "已保存",
-        saved === "original" ? "原图已保存到手机相册" : "图片已保存到手机相册",
-      );
-    } catch (err) {
-      Alert.alert("保存失败", err instanceof Error ? err.message : "保存失败，请稍后重试");
-    } finally {
-      savingRef.current = false;
-      setSavingImageId(null);
-    }
-  }, []);
+  const saveImageToAlbum = useCallback(
+    async (message: StoreChatMessage): Promise<ImageSaveOutcome | null> => {
+      if (savingRef.current) return null;
+      savingRef.current = true;
+      setSavingImageId(message.id);
+      try {
+        const saved = await saveMessageImageToAlbum(message);
+        return {
+          ok: true,
+          message: saved === "original" ? "原图已保存到手机相册" : "图片已保存到手机相册",
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : "保存失败，请稍后重试",
+        };
+      } finally {
+        savingRef.current = false;
+        setSavingImageId(null);
+      }
+    },
+    [],
+  );
 
-  return { takePhoto, saveImageToAlbum, savingImageId };
+  return { takePhoto, pickFromLibrary, saveImageToAlbum, savingImageId };
 }

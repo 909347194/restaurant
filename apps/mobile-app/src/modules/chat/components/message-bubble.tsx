@@ -32,6 +32,8 @@ export interface ChatMessageBubbleProps {
   /** 语音是否正在播放 */
   playingVoice?: boolean;
   onPressVoice?: () => void;
+  /** 点击图片放大预览（全屏查看） */
+  onPressImage?: () => void;
   /** 长按图片（由页面弹出保存菜单） */
   onLongPressImage?: () => void;
   /** 发送端原图补传状态（仅自己的图片消息展示）：uploading / failed / ready */
@@ -47,6 +49,7 @@ export function ChatMessageBubble({
   pending = false,
   playingVoice = false,
   onPressVoice,
+  onPressImage,
   onLongPressImage,
   originalUploadState = null,
   onRetryOriginalUpload,
@@ -137,7 +140,8 @@ export function ChatMessageBubble({
           ) : imageUri && imageSize ? (
             <Pressable
               accessibilityRole="imagebutton"
-              accessibilityLabel="聊天图片，长按保存到手机相册"
+              accessibilityLabel="聊天图片，点击放大，长按保存到手机相册"
+              onPress={onPressImage}
               onLongPress={onLongPressImage}
               delayLongPress={320}
               disabled={pending}

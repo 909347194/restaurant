@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import {
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,12 +14,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
-  Camera,
   ChevronLeft,
   LayoutGrid,
   Radio,
   RefreshCw,
-  Send,
   Store,
   X,
 } from "lucide-react-native";
@@ -42,24 +41,33 @@ import type { QueryClient } from "@tanstack/react-query";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
+import { env } from "@/src/core/config/env";
 import { readableMessage } from "@/src/core/http/errors";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
 import { appRefreshControl } from "@/src/core/ui/refresh-control";
+import { Toast, useToast } from "@/src/core/ui/toast";
 import {
   connectStaffSocket,
   emitStaffSocketWithAck,
   type RealtimeStatus,
 } from "@/src/core/realtime/socket";
-import { cn } from "@/lib/utils";
 import { chatApi, chatKeys } from "../api";
 import { useMarkChatRead } from "../hooks";
 import { AnnouncementBanner } from "@/src/modules/announcement/components/announcement-banner";
 import { AnnouncementDetailSheet } from "@/src/modules/announcement/components/announcement-detail-sheet";
+import { ChatComposer } from "../components/chat-composer";
 import { ChatMessageBubble } from "../components/message-bubble";
+import { ImageViewerModal } from "../components/image-viewer-modal";
 import { NameAvatar } from "../components/name-avatar";
-import { isImageMessage, mergeChatFeed, upsertVoiceMessage, type ChatFeedItem } from "../lib/chat-media";
+import {
+  isImageMessage,
+  mergeChatFeed,
+  resolveChatMediaUrl,
+  upsertVoiceMessage,
+  type ChatFeedItem,
+} from "../lib/chat-media";
 import { needsTimeDivider, newClientMsgId } from "../lib/format";
 import { prepareChatImageFileForUpload } from "../lib/image-prepare";
 import {
@@ -91,8 +99,11 @@ import {
  *
  * 媒体消息（参考微信）：
  * - 文字/图片落库，默认保留 90 天（定时任务清理消息与图片文件）；
- * - 输入框长按发语音：只经 Socket 瞬时广播、不落库，刷新/重进群聊即消失；
- * - 点相机图标拍照 → 预览 → 发送（客户端压缩 JPEG 后上传）；长按聊天图片 → 保存到手机相册。
+ * - 输入栏为微信式设计：左侧麦克风/键盘切换语音，语音模式「按住 说话」松开发送、上滑取消；
+ *   文字模式长按输入框同样发语音（只经 Socket 瞬时广播、不落库，刷新/重进群聊即消失）；
+ *   语音仅由页面遮罩/按钮触发，不会聚焦输入框，因此发送/取消语音都不会唤起键盘；
+ * - 右侧「＋」展开照片/拍摄面板：选图或拍照 → 预览 → 发送（客户端压缩 JPEG 后上传）；
+ * - 点击图片全屏放大（捏合/双击缩放），长按或预览页底部保存到手机相册，结果只用 Toast 提示。
  *
  * 两种进入方式共用本页：
  * - 门店员工：底部首页 Tab 直进（embedded，不传 storeId，取账号所属门店）；
@@ -186,10 +197,13 @@ export function StoreChatScreen({
   const [loadingOlder, setLoadingOlder] = useState(false);
   /** 语音对讲仅存内存（不落库）：按当前群会话保留，切店/离开页面即消失 */
   const [voiceMessages, setVoiceMessages] = useState<StoreChatVoiceMessage[]>([]);
-  /** 拍照后的预览图（确认发送前不压缩、不上传） */
+  /** 拍照/选图后的预览图（确认发送前不压缩、不上传） */
   const [pendingPhoto, setPendingPhoto] = useState<CapturedPhoto | null>(null);
   /** 长按图片弹出的操作菜单目标 */
   const [imageMenu, setImageMenu] = useState<StoreChatMessage | null>(null);
+  /** 点击图片放大预览的目标 */
+  const [previewImage, setPreviewImage] = useState<StoreChatMessage | null>(null);
+  const { message: toastMessage, show: showToast, hide: hideToast } = useToast();
 
   const listRef = useRef<FlatList<ChatFeedItem>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -295,6 +309,7 @@ export function StoreChatScreen({
   const handleBeforeVoiceStart = useCallback(() => {
     stopVoice();
     inputRef.current?.blur();
+    Keyboard.dismiss();
   }, [stopVoice]);
 
   const {
@@ -312,12 +327,22 @@ export function StoreChatScreen({
     onBeforeStart: handleBeforeVoiceStart,
   });
 
-  /** 相机拍照 + 长按图片保存相册（权限申请均在各自动作触发时进行，不提前打扰用户） */
+  /** 拍照 / 相册选图 + 保存相册（权限申请均在各自动作触发时进行，不提前打扰用户） */
   const {
     takePhoto,
+    pickFromLibrary,
     saveImageToAlbum,
     savingImageId,
   } = useChatImageActions((message) => setSendError(message));
+
+  /** 保存图片到相册：成功/失败都用 Toast 轻提示，不再弹确认框 */
+  const handleSaveImage = useCallback(
+    async (message: StoreChatMessage) => {
+      const outcome = await saveImageToAlbum(message);
+      if (outcome) showToast(outcome.message);
+    },
+    [saveImageToAlbum, showToast],
+  );
 
   // 切换账号/门店时清掉上一家店的旧消息分页、语音内存消息、预览/菜单与错误残留
   useEffect(() => {
@@ -330,8 +355,10 @@ export function StoreChatScreen({
     setVoiceMessages([]);
     setPendingPhoto(null);
     setImageMenu(null);
+    setPreviewImage(null);
+    hideToast();
     stickToBottom.current = true;
-  }, [storeId, stopVoice, cancelVoice]);
+  }, [storeId, stopVoice, cancelVoice, hideToast]);
 
   const scrollToLatest = useCallback((animated = true) => {
     stickToBottom.current = true;
@@ -364,6 +391,11 @@ export function StoreChatScreen({
         ),
       );
       setImageMenu((prev) =>
+        prev && prev.id === messageId
+          ? { ...prev, originalUrl, originalStatus: "READY" as const }
+          : prev,
+      );
+      setPreviewImage((prev) =>
         prev && prev.id === messageId
           ? { ...prev, originalUrl, originalStatus: "READY" as const }
           : prev,
@@ -613,6 +645,14 @@ export function StoreChatScreen({
     if (photo) setPendingPhoto(photo);
   };
 
+  /** ＋ 面板「照片」：先停掉正在播放的语音，再申请相册权限并选一张图；返回后进入预览 */
+  const handlePickLibrary = async () => {
+    if (!canSend) return;
+    stopVoice();
+    const photo = await pickFromLibrary();
+    if (photo) setPendingPhoto(photo);
+  };
+
   /** 预览页点「重拍」：先关掉旧预览，再打开相机；取消拍照则保持关闭 */
   const retakePhoto = async () => {
     setPendingPhoto(null);
@@ -703,6 +743,11 @@ export function StoreChatScreen({
         playingVoice={item.feedKind === "voice" && playingId === item.id}
         onPressVoice={
           item.feedKind === "voice" && !pending ? () => void toggleVoice(item.message) : undefined
+        }
+        onPressImage={
+          item.feedKind === "text" && isImageMessage(item.message)
+            ? () => setPreviewImage(item.message)
+            : undefined
         }
         onLongPressImage={
           item.feedKind === "text" && isImageMessage(item.message)
@@ -996,89 +1041,36 @@ export function StoreChatScreen({
                   </Text>
                 </View>
               ) : (
-                <View
-                  style={{
-                    paddingBottom: embedded ? tabBarReserve + 6 : Math.max(insets.bottom, 10) + 6,
+                <ChatComposer
+                  inputRef={inputRef}
+                  value={draft}
+                  onChangeText={(text) => {
+                    setDraft(text);
+                    if (sendError) setSendError(null);
                   }}
-                  className="border-border/70 bg-card border-t px-3 pt-2.5"
-                >
-                  {sendError ? (
-                    <Text className="text-destructive px-1 pb-1.5 text-[12px] leading-4">
-                      {sendError}
-                    </Text>
-                  ) : null}
-
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={{ gap: 8, paddingBottom: 8, paddingHorizontal: 2 }}
-                  >
-                    {QUICK_PHRASES.map((phrase) => (
-                      <Pressable
-                        key={phrase}
-                        accessibilityRole="button"
-                        accessibilityLabel={`快捷发送：${phrase}`}
-                        disabled={!canSend}
-                        onPress={() => broadcast(phrase)}
-                        className="bg-accent rounded-full px-3.5 py-1.5 active:opacity-70"
-                      >
-                        <Text className="text-primary text-[12px] font-medium">{phrase}</Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-
-                  <View className="flex-row items-end gap-2">
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="拍照发送图片"
-                      accessibilityHint="打开相机拍照，确认后发送到门店群"
-                      disabled={!canSend}
-                      onPress={() => void handleTakePhoto()}
-                      className="bg-accent h-11 w-11 items-center justify-center rounded-full active:opacity-80"
-                    >
-                      <Icon as={Camera} size={19} className="text-primary" />
-                    </Pressable>
-                    <TextInput
-                      ref={inputRef}
-                      accessibilityLabel="门店群消息输入框"
-                      accessibilityHint="点按输入文字；长按开始录语音，松开发送，上滑取消"
-                      value={draft}
-                      onChangeText={(text) => {
-                        setDraft(text);
-                        if (sendError) setSendError(null);
-                      }}
-                      onPressIn={handleVoicePressIn}
-                      onPressOut={handleVoicePressOut}
-                      placeholder="点按输入文字 · 长按发语音"
-                      placeholderTextColor="#9AA3AF"
-                      maxLength={500}
-                      multiline
-                      editable={canSend}
-                      className="border-border bg-background text-foreground max-h-[110px] min-h-[44px] flex-1 rounded-2xl border px-4 py-2.5 text-[15px]"
-                    />
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="发送"
-                      disabled={!trimmedDraft || !canSend}
-                      onPress={() => broadcast(draft)}
-                      className={cn(
-                        "h-11 w-11 items-center justify-center rounded-full",
-                        trimmedDraft && canSend ? "bg-primary active:opacity-85" : "bg-muted",
-                      )}
-                    >
-                      <Icon
-                        as={Send}
-                        size={19}
-                        className={
-                          trimmedDraft && canSend
-                            ? "text-primary-foreground"
-                            : "text-muted-foreground"
-                        }
-                      />
-                    </Pressable>
-                  </View>
-                </View>
+                  onSend={() => broadcast(draft)}
+                  canSend={Boolean(trimmedDraft) && canSend}
+                  editable={canSend}
+                  placeholder="发送消息"
+                  maxLength={500}
+                  inputAccessibilityLabel="门店群消息输入框"
+                  inputAccessibilityHint="点按输入文字；长按开始录语音，松开发送，上滑取消"
+                  paddingBottom={
+                    embedded ? tabBarReserve + 6 : Math.max(insets.bottom, 10) + 6
+                  }
+                  errorText={sendError}
+                  quickPhrases={QUICK_PHRASES}
+                  quickPhraseA11yPrefix="快捷发送"
+                  quickPhrasesDisabled={!canSend}
+                  onQuickPhrase={(phrase) => broadcast(phrase)}
+                  onPickLibrary={() => void handlePickLibrary()}
+                  onTakePhoto={() => void handleTakePhoto()}
+                  voice={{
+                    phase: voicePhase,
+                    onPressIn: handleVoicePressIn,
+                    onPressOut: handleVoicePressOut,
+                  }}
+                />
               )}
             </>
           )}
@@ -1171,7 +1163,7 @@ export function StoreChatScreen({
               onPress={() => {
                 const target = imageMenu;
                 setImageMenu(null);
-                if (target) void saveImageToAlbum(target);
+                if (target) void handleSaveImage(target);
               }}
               className="bg-accent items-center rounded-2xl py-3.5 active:opacity-80"
             >
@@ -1191,9 +1183,40 @@ export function StoreChatScreen({
         </Pressable>
       </Modal>
 
+      {/* 点击图片放大预览（全屏，可捏合/双击缩放；保存只用 Toast 提示） */}
+      <ImageViewerModal
+        visible={Boolean(previewImage)}
+        source={(() => {
+          if (!previewImage) return null;
+          const uri = resolveChatMediaUrl(
+            previewImage.originalUrl ?? previewImage.imageUrl,
+            env.apiBaseUrl,
+          );
+          return uri ? { uri } : null;
+        })()}
+        onClose={() => setPreviewImage(null)}
+        onSave={
+          previewImage
+            ? () => {
+                void handleSaveImage(previewImage);
+              }
+            : undefined
+        }
+        saving={Boolean(previewImage && savingImageId === previewImage.id)}
+        toastMessage={toastMessage}
+        insetTop={insets.top}
+        insetBottom={insets.bottom}
+      />
+
       <AnnouncementDetailSheet
         items={openedAnnouncements}
         onClose={() => setOpenedAnnouncements([])}
+      />
+
+      {/* 页面级轻提示（长按菜单保存图片成功/失败等） */}
+      <Toast
+        message={toastMessage}
+        bottom={(embedded ? tabBarReserve : Math.max(insets.bottom, 10)) + 96}
       />
     </Screen>
   );
