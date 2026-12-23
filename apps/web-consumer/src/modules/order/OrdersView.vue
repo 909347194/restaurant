@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
-import { useQueryClient } from '@tanstack/vue-query'
 import {
-  consumerQueryKeys,
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
   formatMoney,
@@ -21,7 +19,6 @@ import { useConsumerQueries } from '@/modules/session/useSession'
 
 const route = useRoute()
 const router = useRouter()
-const queryClient = useQueryClient()
 const guest = useGuestStore()
 /** 代客点单（App 选桌换票进入）：不显示「呼叫服务员」，结账文案改成门店口径 */
 const staffMode = computed(() => guest.staff)
@@ -41,7 +38,10 @@ const payNotice = computed(() =>
 )
 
 const isSubmitted = computed(() => route.query.submitted === '1')
-const refreshing = ref(false)
+/** 是否可以继续加菜：仅进行中且门店未暂停接单 */
+const canAddMore = computed(
+  () => session.value?.status === 'OPEN' && session.value.settings.acceptingOrders,
+)
 
 const statusStyle: Record<string, string> = {
   CREATED: 'status-created',
@@ -73,17 +73,6 @@ function goInfo(): void {
   void router.push(`/s/${sessionId}/info`)
 }
 
-async function refresh(): Promise<void> {
-  if (refreshing.value) return
-  refreshing.value = true
-  try {
-    await queryClient.invalidateQueries({ queryKey: consumerQueryKeys.all(sessionId) })
-    await sessionQuery.refetch()
-  } finally {
-    refreshing.value = false
-  }
-}
-
 onMounted(() => {
   if (!isSubmitted.value) return
   void (async () => {
@@ -106,24 +95,23 @@ onMounted(() => {
           <h1 class="type-serif mt-1 text-[18px] leading-none">本桌订单</h1>
         </div>
       </div>
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1.5">
         <SessionServiceButton
           :session-id="sessionId"
           :store-name="session?.store.name"
           :table-name="session?.tableName"
           :party-size="session?.partySize"
           :visible="serviceVisible"
+          pill
         />
         <button
-          class="press hit-area icon-btn h-9 w-9"
-          aria-label="刷新订单"
-          :disabled="refreshing"
-          @click="refresh"
+          class="press hit-area icon-btn h-8 gap-1 whitespace-nowrap px-2.5"
+          style="width: auto"
+          aria-label="门店信息"
+          @click="goInfo"
         >
-          <AppIcon name="refresh" :size="16" :class="{ 'animate-spin': refreshing }" />
-        </button>
-        <button class="press hit-area icon-btn h-9 w-9" aria-label="门店信息" @click="goInfo">
-          <AppIcon name="info" :size="16" />
+          <AppIcon name="info" :size="15" />
+          <span class="text-[12px] font-medium">门店</span>
         </button>
       </div>
     </header>
@@ -307,29 +295,12 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- 底部操作 -->
-    <div
-      v-if="session"
-      class="bottom-bar consumer-bottom-bar"
-    >
-      <!-- 呼叫服务员统一收到顶栏「服务」入口，底栏只保留主操作，不再重复占用宽度 -->
+    <!-- 底部操作：仅可继续加菜时展示；状态交给顶部状态徽标与实时刷新，不设手动刷新 -->
+    <div v-if="session && canAddMore" class="bottom-bar consumer-bottom-bar">
       <div class="grid grid-cols-1">
-        <button
-          v-if="session.status === 'OPEN' && session.settings.acceptingOrders"
-          class="press btn-primary"
-          @click="goMenu"
-        >
+        <button class="press btn-primary" @click="goMenu">
           <AppIcon name="plus" :size="17" />
           继续加菜
-        </button>
-        <button
-          v-else
-          class="press btn-secondary h-[50px] min-h-[50px] bg-[var(--c-surface-2)] text-[13px] text-[var(--c-muted)] disabled:opacity-60"
-          :disabled="refreshing"
-          @click="refresh"
-        >
-          <AppIcon name="refresh" :size="16" :class="{ 'animate-spin': refreshing }" />
-          {{ session.status === 'SETTLED' ? '已结账待清台' : session.status === 'OPEN' ? '暂停接单中' : '本次用餐已结束' }}
         </button>
       </div>
     </div>
