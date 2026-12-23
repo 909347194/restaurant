@@ -744,6 +744,71 @@ img {
   gap: 14px;
 }
 
+/* 平板竖屏（常见 640–899px 宽、足够高）：不锁 480px 手机画幅，也不强行塞右栏，
+ * 会话页收成 720px 可读栏；菜单单栏放大到 660px 并允许两列菜品卡；聊天页同步放宽。 */
+@media (min-width: 640px) and (max-width: 899px) and (min-height: 520px) {
+  .app-shell--wide {
+    max-width: none;
+  }
+  .session-header,
+  .session-subheader {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .session-notices {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .page-frame {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .consumer-bottom-bar {
+    max-width: 720px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  /* 竖屏仍走单栏 + 底部悬浮购物车，保留页面底部 pb-32 安全留白，避免最后一道菜被悬浮条遮住 */
+  .menu-hero {
+    width: calc(100% - 48px);
+    max-width: 720px;
+    margin: 12px auto 0;
+  }
+  .menu-layout {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .menu-pad-x {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .dish-grid--tile {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 14px;
+  }
+  .dish-grid--row {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+  }
+  .menu-floating-cart {
+    max-width: 720px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+}
+
+/* 窄横屏平板（900–1023px，如 900/960 宽窗口）：收紧右侧购物车与分类栏，避免菜单只剩一列。
+ * 必须放在宽屏规则之后，才能正确覆盖宽屏默认的 320px 右栏与 112px 分类栏。 */
+
 @media (min-width: 900px) and (min-height: 460px) {
   .app-shell--wide {
     max-width: none;
@@ -854,6 +919,16 @@ img {
     flex-direction: column;
     align-items: center;
     justify-content: center;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1023px) and (min-height: 460px) {
+  .menu-layout {
+    grid-template-columns: minmax(0, 1fr) 272px;
+    gap: 18px;
+  }
+  .menu-cat-rail {
+    width: 96px;
   }
 }
 

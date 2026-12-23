@@ -179,7 +179,7 @@ function onDragCancel(): void {
 }
 
 /* 平板横屏 / 宽屏：底部弹层收敛为居中对话框，内容区内部滚动，不横向拉满 */
-@media (min-width: 900px) and (min-height: 460px) {
+@media (min-width: 640px) and (min-height: 500px) {
   .sheet-root {
     align-items: center;
     justify-content: center;
