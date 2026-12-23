@@ -43,7 +43,10 @@ const VOICE_BUTTON_HOLD_DELAY_MS = 120;
 
 export interface ChatComposerVoice {
   phase: VoiceRecorderPhase;
+  /** 录音中手指是否已上滑越过取消阈值（决定悬浮浮层与按钮的「松开取消」红色态） */
+  willCancel?: boolean;
   onPressIn: (event?: GestureResponderEvent, options?: { holdDelayMs?: number }) => void;
+  onPressMove?: (event?: GestureResponderEvent) => void;
   onPressOut: (event?: GestureResponderEvent) => void;
 }
 
@@ -134,6 +137,7 @@ export function ChatComposer({
   const voicePhase = voice?.phase ?? "idle";
   const voiceActive = voicePhase === "starting" || voicePhase === "recording" || voicePhase === "finishing";
   const voicePressed = voicePhase === "holding" || voiceActive;
+  const voiceWillCancel = Boolean(voice?.willCancel);
   /** 输入框是否真正处于聚焦态（用于语音→文字切换后聚焦失败时重试） */
   const focusedRef = useRef(false);
   /** 输入框遮罩按下的起点 / 位移 / 是否已进入长按录音 */
@@ -207,8 +211,11 @@ export function ChatComposer({
   };
 
   const handleOverlayPressMove = (event: GestureResponderEvent) => {
-    // 已进入录音后手指上滑是「取消录音」手势，交给 voice hook 在松手时按位移判定
-    if (overlayHoldTriggeredRef.current) return;
+    // 已进入录音后手指上滑是「取消录音」手势：交给 voice hook 实时判定是否会取消
+    if (overlayHoldTriggeredRef.current) {
+      voice?.onPressMove?.(event);
+      return;
+    }
     const dx = (event.nativeEvent.pageX ?? 0) - overlayStartRef.current.x;
     const dy = (event.nativeEvent.pageY ?? 0) - overlayStartRef.current.y;
     if (dx * dx + dy * dy > HOLD_MOVE_TOLERANCE_PX * HOLD_MOVE_TOLERANCE_PX) {
@@ -295,12 +302,17 @@ export function ChatComposer({
                 voiceActive ? "正在录音，松开发送，上滑取消" : "按住说话，松开发送"
               }
               onPressIn={(event) => voice.onPressIn(event, { holdDelayMs: VOICE_BUTTON_HOLD_DELAY_MS })}
+              onPressMove={(event) => voice.onPressMove?.(event)}
               onPressOut={(event) => voice.onPressOut(event)}
               // 允许手指上滑超过取消阈值仍保持按住状态，松手时按 pageY 判定「上滑取消」
               pressRetentionOffset={240}
               className={cn(
                 "h-11 items-center justify-center rounded-2xl border active:opacity-90",
-                voicePressed ? "border-primary bg-primary" : "border-border bg-background",
+                voiceWillCancel
+                  ? "border-[#DC2626] bg-[#DC2626]"
+                  : voicePressed
+                    ? "border-primary bg-primary"
+                    : "border-border bg-background",
               )}
             >
               <Text
@@ -309,7 +321,11 @@ export function ChatComposer({
                   voicePressed ? "text-primary-foreground" : "text-foreground",
                 )}
               >
-                {voicePhase === "recording" ? "松开 发送" : "按住 说话"}
+                {voiceWillCancel
+                  ? "松开 取消"
+                  : voicePhase === "recording"
+                    ? "松开 发送"
+                    : "按住 说话"}
               </Text>
             </Pressable>
           ) : (

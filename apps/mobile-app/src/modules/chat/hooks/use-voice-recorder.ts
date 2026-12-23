@@ -16,7 +16,7 @@ import {
   STORE_CHAT_VOICE_MIN_MS,
   type StoreChatVoiceMessage,
 } from "@restaurant/shared";
-import { voiceRecordStart } from "@/src/modules/notification/lib/feedback";
+import { lightTap, voiceRecordStart } from "@/src/modules/notification/lib/feedback";
 import { formatRecordingClock } from "../lib/chat-media";
 
 export type VoiceRecorderPhase = "idle" | "holding" | "starting" | "recording" | "finishing";
@@ -89,12 +89,16 @@ export interface VoiceRecorderController {
   phase: VoiceRecorderPhase;
   /** 当前录音时长（毫秒），用于悬浮录音条计时 */
   durationMs: number;
+  /** 录音中手指是否已上滑到取消阈值（松手即取消），用于浮层切换为红色「松开取消」态 */
+  willCancel: boolean;
   /**
    * 绑定到输入框遮罩长按 / 「按住 说话」按钮的 onPressIn：
    * - 输入框长按：Pressable 长按判定后调用并传 { holdDelayMs: 0 }，按下点作为上滑取消的起点；
    * - 语音模式按钮：传短防抖延迟，按下后短暂停顿再录，避免误触时立刻收音。
    */
   handlePressIn: (event?: GestureResponderEvent, options?: VoicePressInOptions) => void;
+  /** 绑定 onPressMove：实时跟踪手指位置，上滑越过取消阈值时提示「松开取消」 */
+  handlePressMove: (event?: GestureResponderEvent) => void;
   handlePressOut: (event?: GestureResponderEvent) => void;
   /** 切店/离开页面时强制取消并释放录音会话 */
   cancel: () => void;
@@ -127,12 +131,14 @@ export function useVoiceRecorder({
   const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(recorder, 100);
   const [phase, setPhase] = useState<VoiceRecorderPhase>("idle");
+  const [willCancel, setWillCancel] = useState(false);
 
   const callbacksRef = useRef({ onRecorded, onError, onBeforeStart, enabled });
   callbacksRef.current = { onRecorded, onError, onBeforeStart, enabled };
 
   const mountedRef = useRef(true);
   const phaseRef = useRef<VoiceRecorderPhase>("idle");
+  const willCancelRef = useRef(false);
   const activePressRef = useRef(false);
   const pressStartYRef = useRef(0);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,6 +147,12 @@ export function useVoiceRecorder({
   const setPhaseBoth = useCallback((next: VoiceRecorderPhase) => {
     phaseRef.current = next;
     if (mountedRef.current) setPhase(next);
+  }, []);
+
+  const setWillCancelBoth = useCallback((next: boolean) => {
+    if (willCancelRef.current === next) return;
+    willCancelRef.current = next;
+    if (mountedRef.current) setWillCancel(next);
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -164,6 +176,7 @@ export function useVoiceRecorder({
     async (cancelled: boolean) => {
       if (phaseRef.current !== "recording") return;
       setPhaseBoth("finishing");
+      setWillCancelBoth(false);
       activePressRef.current = false;
       clearTimers();
 
@@ -217,7 +230,7 @@ export function useVoiceRecorder({
       if (recorded) callbacksRef.current.onRecorded(recorded);
       else if (errorMessage) callbacksRef.current.onError(errorMessage);
     },
-    [clearTimers, recorder, resetAudioMode, setPhaseBoth],
+    [clearTimers, recorder, resetAudioMode, setPhaseBoth, setWillCancelBoth],
   );
 
   const beginRecording = useCallback(async () => {
@@ -286,6 +299,7 @@ export function useVoiceRecorder({
       if (!callbacksRef.current.enabled || phaseRef.current !== "idle") return;
       activePressRef.current = true;
       pressStartYRef.current = event?.nativeEvent.pageY ?? 0;
+      setWillCancelBoth(false);
       setPhaseBoth("holding");
       clearTimers();
       const delay = Math.max(0, options?.holdDelayMs ?? HOLD_DELAY_MS);
@@ -299,7 +313,22 @@ export function useVoiceRecorder({
         void beginRecording();
       }, delay);
     },
-    [beginRecording, clearTimers, setPhaseBoth],
+    [beginRecording, clearTimers, setPhaseBoth, setWillCancelBoth],
+  );
+
+  const handlePressMove = useCallback(
+    (event?: GestureResponderEvent) => {
+      if (phaseRef.current !== "recording" || !event) return;
+      const pageY = event.nativeEvent.pageY;
+      if (typeof pageY !== "number") return;
+      const next = pressStartYRef.current - pageY >= CANCEL_DRAG_PX;
+      if (next !== willCancelRef.current) {
+        setWillCancelBoth(next);
+        // 越过取消阈值时给一次轻触感，提示「现在松手是取消」
+        if (next) lightTap();
+      }
+    },
+    [setWillCancelBoth],
   );
 
   const handlePressOut = useCallback(
@@ -312,6 +341,7 @@ export function useVoiceRecorder({
       }
       if (current === "holding") {
         activePressRef.current = false;
+        setWillCancelBoth(false);
         setPhaseBoth("idle");
         return;
       }
@@ -324,15 +354,17 @@ export function useVoiceRecorder({
         activePressRef.current = false;
         const releaseY = event?.nativeEvent.pageY ?? pressStartYRef.current;
         const cancelled = pressStartYRef.current - releaseY >= CANCEL_DRAG_PX;
+        setWillCancelBoth(false);
         void finishRecording(cancelled);
       }
     },
-    [finishRecording, setPhaseBoth],
+    [finishRecording, setPhaseBoth, setWillCancelBoth],
   );
 
   const cancel = useCallback(() => {
     clearTimers();
     activePressRef.current = false;
+    setWillCancelBoth(false);
     const current = phaseRef.current;
     if (current === "holding") {
       setPhaseBoth("idle");
@@ -342,7 +374,7 @@ export function useVoiceRecorder({
       // beginRecording 的 await 返回后会看到 activePressRef=false 并自动清理
       setPhaseBoth("idle");
     }
-  }, [clearTimers, finishRecording, setPhaseBoth]);
+  }, [clearTimers, finishRecording, setPhaseBoth, setWillCancelBoth]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -361,13 +393,16 @@ export function useVoiceRecorder({
         );
       }
       phaseRef.current = "idle";
+      willCancelRef.current = false;
     };
   }, [clearTimers, recorder]);
 
   return {
     phase,
     durationMs: phase === "recording" || phase === "finishing" ? recorderState.durationMillis : 0,
+    willCancel,
     handlePressIn,
+    handlePressMove,
     handlePressOut,
     cancel,
   };

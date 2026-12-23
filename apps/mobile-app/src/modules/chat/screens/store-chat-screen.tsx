@@ -61,6 +61,7 @@ import { ChatComposer } from "../components/chat-composer";
 import { ChatMessageBubble } from "../components/message-bubble";
 import { ImageViewerModal } from "../components/image-viewer-modal";
 import { NameAvatar } from "../components/name-avatar";
+import { VoiceRecordingOverlay } from "../components/voice-recording-overlay";
 import {
   isImageMessage,
   mergeChatFeed,
@@ -80,7 +81,6 @@ import {
 import { useChatImageActions, type CapturedPhoto } from "../hooks/use-chat-image";
 import { useVoicePlayback } from "../hooks/use-voice-playback";
 import {
-  formatRecordingClock,
   useVoiceRecorder,
   type RecordedVoicePayload,
 } from "../hooks/use-voice-recorder";
@@ -315,7 +315,9 @@ export function StoreChatScreen({
   const {
     phase: voicePhase,
     durationMs: voiceDurationMs,
+    willCancel: voiceWillCancel,
     handlePressIn: handleVoicePressIn,
+    handlePressMove: handleVoicePressMove,
     handlePressOut: handleVoicePressOut,
     cancel: cancelVoice,
   } = useVoiceRecorder({
@@ -323,7 +325,10 @@ export function StoreChatScreen({
     onRecorded: (payload) => {
       void sendVoice(payload);
     },
-    onError: (message) => setSendError(message),
+    // 录音提示走 Toast 轻提示（不再占用输入框上方的红色错误文案），语气更柔和、不打断输入
+    onError: (message) => {
+      showToast(message === "说话时间太短" ? "说话时间太短，按住多说一会儿再松开" : message);
+    },
     onBeforeStart: handleBeforeVoiceStart,
   });
 
@@ -964,7 +969,7 @@ export function StoreChatScreen({
                       position: "absolute",
                       left: 0,
                       right: 0,
-                      bottom: showVoiceOverlay ? 68 : 12,
+                      bottom: showVoiceOverlay ? 132 : 12,
                     }}
                     className="items-center"
                   >
@@ -991,41 +996,13 @@ export function StoreChatScreen({
                   </View>
                 ) : null}
 
-                {/* 长按录音浮层：pointerEvents=none，不打断输入框上的按压手势 */}
+                {/* 语音录制浮层：麦克风呼吸光环 + 声波条 + 计时进度；上滑越界整体变红提示松开取消 */}
                 {showVoiceOverlay ? (
-                  <View
-                    pointerEvents="none"
-                    style={{ position: "absolute", left: 0, right: 0, bottom: 14 }}
-                    className="items-center"
-                  >
-                    <View
-                      style={Platform.select({
-                        ios: {
-                          shadowColor: "#0F172A",
-                          shadowOpacity: 0.22,
-                          shadowRadius: 12,
-                          shadowOffset: { width: 0, height: 4 },
-                        },
-                        android: { elevation: 8 },
-                      })}
-                      className="flex-row items-center gap-2.5 rounded-2xl bg-[#0F172A] px-4 py-2.5"
-                    >
-                      <View
-                        style={{ backgroundColor: "#EF4444" }}
-                        className="h-2.5 w-2.5 rounded-full"
-                      />
-                      <Text className="text-[13px] font-semibold tabular-nums text-white">
-                        {voicePhase === "starting"
-                          ? "正在准备麦克风…"
-                          : voicePhase === "finishing"
-                            ? "处理中…"
-                            : `正在录音 ${formatRecordingClock(voiceDurationMs)}`}
-                      </Text>
-                      {voicePhase === "recording" ? (
-                        <Text className="text-[11px] text-white/70">松开发送 · 上滑取消</Text>
-                      ) : null}
-                    </View>
-                  </View>
+                  <VoiceRecordingOverlay
+                    phase={voicePhase}
+                    durationMs={voiceDurationMs}
+                    willCancel={voiceWillCancel}
+                  />
                 ) : null}
               </View>
 
@@ -1051,7 +1028,7 @@ export function StoreChatScreen({
                   onSend={() => broadcast(draft)}
                   canSend={Boolean(trimmedDraft) && canSend}
                   editable={canSend}
-                  placeholder="发送消息"
+                  placeholder="发送消息或长按发送语音"
                   maxLength={500}
                   inputAccessibilityLabel="门店群消息输入框"
                   inputAccessibilityHint="点按输入文字；长按开始录语音，松开发送，上滑取消"
@@ -1067,7 +1044,9 @@ export function StoreChatScreen({
                   onTakePhoto={() => void handleTakePhoto()}
                   voice={{
                     phase: voicePhase,
+                    willCancel: voiceWillCancel,
                     onPressIn: handleVoicePressIn,
+                    onPressMove: handleVoicePressMove,
                     onPressOut: handleVoicePressOut,
                   }}
                 />
