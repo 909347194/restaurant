@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { LogIn } from "lucide-react-native";
 import { loginSchema } from "@restaurant/shared";
@@ -51,7 +51,7 @@ export function LoginScreen() {
     <Screen edges={["top", "bottom", "left", "right"]} className="bg-background">
       <KeyboardAvoidingView
         className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior="padding"
       >
         <ScrollView
           className="bg-background flex-1"

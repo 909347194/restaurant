@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { RefreshControl, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { cn } from "@/lib/utils";
 
@@ -36,15 +36,18 @@ export interface ScreenScrollProps {
 export function ScreenScroll({ children, className, bottomInset = 24, refreshControl }: ScreenScrollProps) {
   return (
     <Screen className={className}>
-      <ScrollView
-        className="flex-1"
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomInset }}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        refreshControl={refreshControl}
-      >
-        {children}
-      </ScrollView>
+      {/* Android 全面屏（edge-to-edge）下系统不再因软键盘压缩窗口，统一用 KAV padding 让滚动区缩小、可滚到输入项 */}
+      <KeyboardAvoidingView className="flex-1" behavior="padding">
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomInset }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          refreshControl={refreshControl}
+        >
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

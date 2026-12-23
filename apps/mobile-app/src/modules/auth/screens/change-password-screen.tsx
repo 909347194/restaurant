@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView, ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { KeyRound } from "lucide-react-native";
 import { changePasswordSchema } from "@restaurant/shared";
@@ -63,7 +63,7 @@ export function ChangePasswordScreen() {
         description={forced ? "设置新密码后才能使用其他功能" : "直接设置新密码，当前设备无需重新登录"}
         showBack={!forced}
       />
-      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <KeyboardAvoidingView className="flex-1" behavior="padding">
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
           <View className="gap-4">
             <Field

@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { TAB_SPECS, visibleTabs, type TabIconKey } from "@/src/core/navigation/tabs";
 import { isTabBarHidden, useTabBarVisibility } from "@/src/core/navigation/tab-bar-visibility";
+import { useKeyboardVisible } from "@/src/core/ui/use-keyboard-visible";
 import { unreadBadgeText } from "@/src/modules/chat/lib/format";
 import { useChatUnread } from "@/src/modules/chat/hooks";
 import { useGuestChatUnread } from "@/src/modules/guest-chat/hooks/use-guest-chat";
@@ -66,9 +67,11 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
   const guestBadge = guestChatThreadUnreadBadge(guestUnread);
   // 子流程（点单选桌 / 外带快单 / 扫码 / 顾客点单）与贴底弹层要把底栏让出来，否则动作行被浮层压住
   const tabBarHidden = useTabBarVisibility(isTabBarHidden);
+  // 键盘弹出时底栏让位：不随窗口 resize 被顶到输入栏上方，也不盖住键盘
+  const keyboardVisible = useKeyboardVisible();
   const activeRoute = state.routes[state.index]?.name;
 
-  if (tabBarHidden) return null;
+  if (tabBarHidden || keyboardVisible) return null;
 
   return (
     <View

@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useKeyboardVisible } from "@/src/core/ui/use-keyboard-visible";
 import {
   ArrowDown,
   ChevronLeft,
@@ -77,6 +78,7 @@ const CONNECTION_META: Record<string, { label: string; dot: string }> = {
  */
 export function GuestChatScreen() {
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardVisible();
   const params = useLocalSearchParams<{
     sessionId?: string | string[];
     tableName?: string;
@@ -211,6 +213,15 @@ export function GuestChatScreen() {
     setNewBelowCount(0);
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
   }, []);
+
+  // 键盘弹出压缩会话区后，若原本贴底看最新回复，保持在底部
+  useEffect(() => {
+    if (!keyboardVisible) return undefined;
+    const timer = setTimeout(() => {
+      if (stickToBottom.current) listRef.current?.scrollToEnd({ animated: false });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [keyboardVisible]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -435,10 +446,7 @@ export function GuestChatScreen() {
           </View>
         ) : null}
 
-        <KeyboardAvoidingView
-          className="flex-1"
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
+        <KeyboardAvoidingView className="flex-1" behavior="padding">
           <View className="flex-1">
             <FlatList
               ref={listRef}
@@ -552,7 +560,7 @@ export function GuestChatScreen() {
 
           {thread.closed ? (
             <View
-              style={{ paddingBottom: Math.max(insets.bottom, 10) + 8 }}
+              style={{ paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 10) + 8 }}
               className="border-border/70 bg-card border-t px-5 pt-3"
             >
               <Text className="text-muted-foreground text-center text-[12px] leading-5">
@@ -573,7 +581,7 @@ export function GuestChatScreen() {
               placeholder="回复本桌顾客…"
               maxLength={GUEST_CHAT_CONTENT_MAX}
               inputAccessibilityLabel="回复顾客输入框"
-              paddingBottom={Math.max(insets.bottom, 10) + 4}
+              paddingBottom={keyboardVisible ? 8 : Math.max(insets.bottom, 10) + 4}
               errorText={errorText}
               quickPhrases={QUICK_PHRASES}
               quickPhraseA11yPrefix="快捷回复"

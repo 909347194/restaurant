@@ -25,6 +25,7 @@ import { NotificationBell } from "@/src/modules/notification/components/notifica
 import { newMessageTap } from "@/src/modules/notification/lib/feedback";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useKeyboardVisible } from "@/src/core/ui/use-keyboard-visible";
 import {
   SOCKET_CLIENT_EVENTS,
   SOCKET_EVENTS,
@@ -180,6 +181,7 @@ export function StoreChatScreen({
   embedded?: boolean;
 } = {}) {
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardVisible();
   const queryClient = useQueryClient();
   const user = useSessionStore((state) => state.user);
   const sessionStatus = useSessionStore((state) => state.status);
@@ -370,6 +372,15 @@ export function StoreChatScreen({
     setNewBelowCount(0);
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
   }, []);
+
+  // 键盘弹出压缩消息区后，若原本就在看最新消息，保持在底部，不让最后几条被输入栏挡住
+  useEffect(() => {
+    if (!keyboardVisible) return undefined;
+    const timer = setTimeout(() => {
+      if (stickToBottom.current) listRef.current?.scrollToEnd({ animated: false });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [keyboardVisible]);
 
   /** 更新缓存中某条图片消息的 originalUrl（原图后台上传完成 / 收到静默就绪事件） */
   const patchMessageOriginal = useCallback(
@@ -856,10 +867,7 @@ export function StoreChatScreen({
         {/* 群聊顶部悬浮公告条（管理后台发布，带时效；没有生效公告时不占位） */}
         <AnnouncementBanner onOpen={setOpenedAnnouncements} />
 
-        <KeyboardAvoidingView
-          className="flex-1"
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
+        <KeyboardAvoidingView className="flex-1" behavior="padding">
           {groupQuery.isLoading && !group ? (
             <LoadingState label="正在进入门店群…" />
           ) : groupQuery.isError && !group ? (
@@ -1009,7 +1017,12 @@ export function StoreChatScreen({
               {group && !canSend ? (
                 <View
                   style={{
-                    paddingBottom: embedded ? tabBarReserve + 8 : Math.max(insets.bottom, 10) + 8,
+                    // 键盘弹出时安全区/Tab 栏都被键盘盖住，只留 8pt 呼吸位，避免输入区与键盘之间出现空隙
+                    paddingBottom: keyboardVisible
+                      ? 8
+                      : embedded
+                        ? tabBarReserve + 8
+                        : Math.max(insets.bottom, 10) + 8,
                   }}
                   className="border-border/70 bg-card border-t px-5 pt-3"
                 >
@@ -1033,7 +1046,11 @@ export function StoreChatScreen({
                   inputAccessibilityLabel="门店群消息输入框"
                   inputAccessibilityHint="点按输入文字；长按开始录语音，松开发送，上滑取消"
                   paddingBottom={
-                    embedded ? tabBarReserve + 6 : Math.max(insets.bottom, 10) + 6
+                    keyboardVisible
+                      ? 8
+                      : embedded
+                        ? tabBarReserve + 6
+                        : Math.max(insets.bottom, 10) + 6
                   }
                   errorText={sendError}
                   quickPhrases={QUICK_PHRASES}
