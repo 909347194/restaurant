@@ -280,7 +280,10 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       storage.removeItem(chatOutboxKey(sessionId));
       return;
     }
-    if (!Array.isArray(list)) return;
+    if (!Array.isArray(list)) {
+      storage.removeItem(chatOutboxKey(sessionId));
+      return;
+    }
     for (const item of list.slice(-GUEST_CHAT_OUTBOX_MAX_ITEMS)) {
       if (!item || typeof item !== "object") continue;
       const rawItem = item as Partial<PersistedOutboxItem>;
@@ -346,6 +349,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
   }
 
   async function start(): Promise<void> {
+    if (disposed) return;
     if (startPromise) return startPromise;
     const task = (async () => {
       const token = getToken();
@@ -363,11 +367,13 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       }
       try {
         const st = await api.getGuestChat(token);
+        if (disposed) return;
         state = st;
         enabled = st.enabled;
         closed = st.enabled && isGuestChatClosed(st);
         if (st.enabled && !closed) {
           await reloadLatest(token);
+          if (disposed) return;
         }
         error = null;
         phase = "ready";
@@ -408,6 +414,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     if (!token) return;
     try {
       const st = await api.getGuestChat(token);
+      if (disposed) return;
       state = st;
       enabled = st.enabled;
       if (st.enabled && isGuestChatClosed(st)) {
@@ -420,6 +427,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         error = null;
         phase = "ready";
         await reloadLatest(token);
+        if (disposed) return;
         emit();
         if (pending.size > 0) void flushPending();
         return;

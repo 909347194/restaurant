@@ -42,12 +42,14 @@ function bindNetworkMonitor(): void {
   networkBound = true;
   const apply = (isOnline: boolean): void => {
     for (const controller of controllers.values()) {
-      void controller.setOnline(isOnline).then(() => {
+      void controller.setOnline(isOnline);
+      // 补发与补拉互不阻塞：即使补发请求卡在超时，也要尽快拉回断网期间漏掉的回复
+      if (isOnline) {
         const snap = controller.getSnapshot();
-        if (isOnline && snap.phase === "ready" && !snap.closed) {
+        if (snap.phase === "ready" && !snap.closed) {
           void controller.refreshState();
         }
-      });
+      }
     }
   };
   Taro.getNetworkType({

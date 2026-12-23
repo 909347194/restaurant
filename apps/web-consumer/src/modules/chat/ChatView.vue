@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type {
   GuestChatBubble,
@@ -30,7 +30,11 @@ const { session } = useConsumerQueries(sessionId)
 
 const staffMode = computed(() => guest.staff)
 const snapshot = computed<GuestChatSnapshot>(() => chatStore.snapshot(sessionId.value))
-const controller = computed(() => chatStore.getController(sessionId.value))
+const controller = computed(() => {
+  // 读取 snapshot 以建立响应式依赖：控制器由父布局 onMounted 创建，创建后这里要能重新取到
+  void snapshot.value
+  return chatStore.getController(sessionId.value)
+})
 
 const listRef = ref<HTMLElement | null>(null)
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
@@ -259,9 +263,6 @@ watch(
   },
 )
 
-onMounted(() => {
-  void enter()
-})
 </script>
 
 <template>

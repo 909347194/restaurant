@@ -36,11 +36,12 @@ function bindNetworkMonitor(list: Map<string, GuestChatController>): void {
   networkBound = true
   const apply = (isOnline: boolean): void => {
     for (const controller of list.values()) {
-      void controller.setOnline(isOnline).then(() => {
-        if (isOnline && controller.getSnapshot().phase === 'ready' && !controller.getSnapshot().closed) {
-          void controller.refreshState()
-        }
-      })
+      void controller.setOnline(isOnline)
+      // 不等补发完成：补发可能正在等网络超时，但漏掉的员工回复要尽快补拉
+      if (isOnline) {
+        const snap = controller.getSnapshot()
+        if (snap.phase === 'ready' && !snap.closed) void controller.refreshState()
+      }
     }
   }
   window.addEventListener('online', () => apply(true))
@@ -69,8 +70,8 @@ export const useGuestChatStore = defineStore('guest-chat', () => {
       },
     })
     controller.subscribe(() => writeSnapshot(sessionId, controller.getSnapshot()))
-    writeSnapshot(sessionId, controller.getSnapshot())
     controllers.set(sessionId, controller)
+    writeSnapshot(sessionId, controller.getSnapshot())
     bindNetworkMonitor(controllers)
     if (typeof navigator !== 'undefined') {
       void controller.setOnline(navigator.onLine !== false)
