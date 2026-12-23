@@ -42,6 +42,30 @@ const { data, isPending, isError, error, isFetching, refetch } = useQuery({
 const rows = computed<PrintPrinter[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)
 
+// ---------- 单店出单路由覆盖（只读体检）：打印任务按类型确定性路由，缺一类设备这类单据就不出纸 ----------
+const { data: storeAllData } = useQuery({
+  queryKey: computed(() => ['print-printer-route-health', storeId.value]),
+  queryFn: () => printApi.printers({ storeId: storeId.value, pageSize: 100 }),
+  enabled: computed(() => Boolean(storeId.value)),
+})
+const routeHealth = computed(() => {
+  if (!storeId.value || !storeAllData.value) return null
+  const enabled = storeAllData.value.list.filter((p) => p.status === 'ENABLED')
+  const front = enabled.filter((p) => p.kind === 'FRONT').length
+  const kitchen = enabled.filter((p) => p.kind === 'KITCHEN').length
+  return { front, kitchen }
+})
+const routeHealthWarnings = computed<string[]>(() => {
+  const h = routeHealth.value
+  if (!h) return []
+  const out: string[] = []
+  if (h.kitchen === 0) out.push('缺少启用的「后厨厨单」设备：后厨单不会出票（不影响下单收款）')
+  if (h.front === 0) out.push('缺少启用的「前台小票机」设备：结账单 / 退款单 / 交班单不会出票')
+  if (h.front > 1) out.push(`启用了 ${h.front} 台前台小票机：自动建单固定路由到最早创建的一台，其余作备机（主设备停用后自动接替）`)
+  if (h.kitchen > 1) out.push(`启用了 ${h.kitchen} 台后厨厨单设备：自动建单固定路由到最早创建的一台，其余作备机（分厨出单属二期）`)
+  return out
+})
+
 const kindOptions = Object.entries(PRINT_PRINTER_KIND_LABELS).map(([value, label]) => ({ value, label }))
 
 // ---------- 新增 / 编辑 ----------
@@ -144,6 +168,20 @@ async function toggleStatus(row: PrintPrinter): Promise<void> {
         </select>
       </label>
       <span v-if="isFetching" class="text-xs text-muted-foreground">刷新中…</span>
+    </div>
+
+    <div
+      v-if="routeHealth"
+      class="rounded-lg border p-3 text-xs"
+      :class="routeHealthWarnings.length ? 'border-amber-500/40 bg-amber-500/10 text-amber-800' : 'border-green-500/40 bg-green-500/10 text-green-800'"
+    >
+      <div v-if="!routeHealthWarnings.length" class="font-medium">
+        出单路由正常：后厨单 → 后厨厨单机；结账单 / 退款单 / 交班单 → 前台小票机
+      </div>
+      <div v-else class="space-y-1">
+        <div class="font-medium">出单路由提示（本店启用：前台小票机 {{ routeHealth.front }} 台 · 后厨厨单 {{ routeHealth.kitchen }} 台）</div>
+        <div v-for="(msg, i) in routeHealthWarnings" :key="i">· {{ msg }}</div>
+      </div>
     </div>
 
     <div class="overflow-x-auto rounded-lg border bg-card">
