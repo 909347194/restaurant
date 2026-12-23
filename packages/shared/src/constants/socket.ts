@@ -30,6 +30,11 @@ export const SOCKET_EVENTS = Object.freeze({
   CONSUMER_STORE_UPDATED: "consumer:store:updated",
   /** 门店员工端：顾客自助新下单（desktop 提醒 + 刷新） */
   CONSUMER_ORDER_CREATED: "consumer:order:created",
+  /**
+   * 门店员工端：本店桌会话状态变更（开台/换桌/结账/清台/并台/闲置释放）→ store:{storeId}。
+   * 员工端现场大盘据此失效桌态与桌会话查询，替代固定轮询；仅本店员工 Room，无跨店泄露。
+   */
+  STORE_SESSION_UPDATED: "store:session:updated",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
   /** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SOCKET_EVENTS } from "@restaurant/shared";
 import { Armchair, ChevronLeft, Users } from "lucide-react-native";
 import { router } from "expo-router";
 
@@ -11,6 +12,8 @@ import { LoadingState } from "@/src/core/ui/loading";
 import { Screen } from "@/src/core/ui/screen";
 import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
+import { useStaffSocketEvents } from "@/src/core/realtime/use-staff-socket-events";
+import { useRealtimeStatus } from "@/src/core/realtime/use-realtime-status";
 import { gridTileWidth } from "@/src/core/ui/responsive";
 import { PendingFeature } from "@/src/core/ui/pending-feature";
 import { useSessionStore } from "@/src/core/auth/session.store";
@@ -19,6 +22,12 @@ import { useStoreName } from "@/src/modules/profile/api";
 import { posApi, posKeys } from "../api";
 import { TableDetailSheet, type SelectedTable } from "../components/table-detail-sheet";
 import { formatDuration } from "../lib/format";
+
+/** 现场大盘关心的门店事件：桌会话状态变更 + 顾客自助新下单（都会改变桌态或该桌已点菜单） */
+const STORE_LIVE_EVENTS = [
+  SOCKET_EVENTS.STORE_SESSION_UPDATED,
+  SOCKET_EVENTS.CONSUMER_ORDER_CREATED,
+] as const;
 
 type Occupancy = "IDLE" | "OCCUPIED" | "TO_CLEAR";
 
@@ -81,6 +90,12 @@ export function StoreOverviewScreen({
   const [now, setNow] = useState(() => Date.now());
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
 
+  /**
+   * 实时优先、轮询兜底：实时通道在线时桌态由推送驱动，轮询退成 60s 兜底；
+   * 断线/重连中恢复 15s，通道故障时数据不会变得更旧。
+   */
+  const realtimeStatus = useRealtimeStatus();
+
   const tablesQuery = useQuery({
     queryKey: posKeys.tables(storeId ?? "none"),
     queryFn: () => posApi.tables(storeId as string),
@@ -93,8 +108,8 @@ export function StoreOverviewScreen({
     queryFn: () => posApi.sessions({ storeId: storeId as string }),
     enabled: allowed,
     staleTime: 10_000,
-    // 桌态是现场共享数据：停留时后台静默轮询（不闪 loading），App 回到前台由 query focus 自动重拉
-    refetchInterval: 15_000,
+    // 桌态是现场共享数据：实时通道在线时 60s 兜底轮询，断线时回到 15s（不闪 loading）
+    refetchInterval: realtimeStatus === "connected" ? 60_000 : 15_000,
   });
 
   /**
@@ -109,6 +124,33 @@ export function StoreOverviewScreen({
   }, [refetchSessions, refetchTables]);
   // 回到门店页（切回 Tab / 从点单或桌台浮层返回）立即静默同步；首次挂载交给查询自己拉
   useRefreshOnFocus(syncTableState, allowed);
+
+  const liveSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryClient = useQueryClient();
+  /** 服务端在本店 Room 广播「会话变更 / 顾客自助下单」→ 合并成一次静默刷新（一桌连下几单只拉一次） */
+  const scheduleLiveSync = useCallback(() => {
+    if (liveSyncTimer.current) return;
+    liveSyncTimer.current = setTimeout(() => {
+      liveSyncTimer.current = null;
+      void syncTableState();
+      // 正开着的桌台详情浮层（账单汇总 + 已点菜单）一并失效，避免浮层停在旧菜单上
+      void queryClient.invalidateQueries({ queryKey: posKeys.sessionDetail(selectedTableId ?? "none") });
+    }, 400);
+  }, [queryClient, selectedTableId, syncTableState]);
+
+  useEffect(
+    () => () => {
+      if (liveSyncTimer.current) clearTimeout(liveSyncTimer.current);
+      liveSyncTimer.current = null;
+    },
+    [],
+  );
+
+  useStaffSocketEvents(
+    STORE_LIVE_EVENTS,
+    scheduleLiveSync,
+    allowed,
+  );
 
   // 开台时长要自己走：接口不会每秒推，页面停留时按 30s 重算，避免显示"坐了 0 分钟"直到手动刷新
   useEffect(() => {

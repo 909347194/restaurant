@@ -19,7 +19,7 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
-import { emitToConsumerSession } from "../../infra/socket/socket.gateway.js";
+import { emitToConsumerSession, emitToStore } from "../../infra/socket/socket.gateway.js";
 import { SOCKET_EVENTS } from "@restaurant/shared";
 import { getAuthState } from "../employee/employee.index.js";
 import { notifyGuestChatSessionClosed } from "../guest-chat/guest-chat.index.js";
@@ -53,7 +53,11 @@ async function currentOperator(): Promise<{ id: string; name: string }> {
   return { id: state.authUser.id, name: state.authUser.name };
 }
 
-/** 顾客端会话状态变更推送（Best-Effort：结账/清台/reopen/并台后刷新顾客页面） */
+/**
+ * 会话状态变更推送（Best-Effort）：同时通知
+ * - 本桌顾客 Room（顾客页面刷新桌态/账单/菜单可见性）；
+ * - 本店员工 Room（App 现场大盘失效桌态，避免只能靠轮询发现开台/结账/清台）。
+ */
 function notifyConsumerSession(sessionId: string, storeId: string, status: TableSessionStatus): void {
   try {
     emitToConsumerSession(sessionId, SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, {
@@ -61,6 +65,7 @@ function notifyConsumerSession(sessionId: string, storeId: string, status: Table
       sessionId,
       status,
     });
+    emitToStore(storeId, SOCKET_EVENTS.STORE_SESSION_UPDATED, { storeId, sessionId, status });
   } catch {
     // 推送失败不影响已提交的业务；前端有兜底轮询
   }
@@ -147,7 +152,9 @@ export async function createTableSession(input: CreateTableSessionInput): Promis
     }
     throw err;
   }
-  return buildDetail(sessionId);
+  const detail = await buildDetail(sessionId);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  return detail;
 }
 
 /**
@@ -406,6 +413,7 @@ export async function abandonIdleTableSessions(now: Date = new Date()): Promise<
   const abandoned = await db.transaction((tx) => sessionRepo.abandonByIdsInTx(tx, idle, now));
   for (const row of abandoned) {
     await notifyGuestChatSessionClosed(row.id, row.storeId, "ABANDONED", now);
+    notifyConsumerSession(row.id, row.storeId, "ABANDONED");
   }
   if (abandoned.length > 0) {
     pinoLogger.info({ abandoned: abandoned.length }, "idle table sessions abandoned");

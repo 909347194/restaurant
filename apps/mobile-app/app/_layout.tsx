@@ -15,6 +15,13 @@ import { NAV_THEME } from "@/lib/theme";
 import { initializeApp } from "@/src/core/bootstrap";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { queryClient } from "@/src/core/query/client";
+import { RouteErrorBoundary } from "@/src/core/ui/route-error-boundary";
+
+/**
+ * 任何一屏渲染出错都留在这个兜底页，不出现白屏（路由级 ErrorBoundary，由 Expo Router 渲染）。
+ * 边界挂在根路由：覆盖 (auth)、(app) 与全部二级页面。
+ */
+export { RouteErrorBoundary as ErrorBoundary };
 
 // 启动图常驻，直到确认完登录态（否则会先闪一下登录页再跳工作台）
 void SplashScreen.preventAutoHideAsync();

@@ -32,12 +32,29 @@ let socket: Socket | null = null;
  */
 const subscribers = new Set<StaffSocketHandlers>();
 let connectionStatus: RealtimeStatus = "disconnected";
+/** 连接状态的全局只读订阅（页面据此决定是否保留轮询兜底），与业务订阅分开 */
+const statusListeners = new Set<(status: RealtimeStatus) => void>();
+
+/** 当前连接状态快照（供 useSyncExternalStore 同步读取，不触发 IO） */
+export function peekRealtimeStatus(): RealtimeStatus {
+  return connectionStatus;
+}
+
+/** 订阅连接状态变化；返回退订函数 */
+export function subscribeRealtimeStatus(listener: (status: RealtimeStatus) => void): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
 
 function broadcastStatus(next: RealtimeStatus): void {
+  if (connectionStatus === next) return;
   connectionStatus = next;
   for (const handlers of [...subscribers]) {
     handlers.onStatus?.(next);
   }
+  for (const listener of [...statusListeners]) listener(next);
 }
 
 function broadcastEvent(event: string, payload: unknown): void {
@@ -85,7 +102,7 @@ function teardownSocket(): void {
   socket?.removeAllListeners();
   socket?.disconnect();
   socket = null;
-  connectionStatus = "disconnected";
+  broadcastStatus("disconnected");
 }
 
 export function connectStaffSocket(handlers: StaffSocketHandlers = {}): () => void {
