@@ -88,9 +88,8 @@ export const guestChatMessagesPageSchema = z.object({
 });
 export type GuestChatMessagesPage = z.infer<typeof guestChatMessagesPageSchema>;
 
-/** 历史分页查询参数：优先 `beforeSeq`（上一页最早一条的 seq），兼容旧 `before`（createdAt） */
+/** 历史分页查询参数：`beforeSeq` = 上一页最早一条消息的 seq 游标 */
 export const guestChatMessagesQuerySchema = z.object({
-  before: z.string().min(1).optional(),
   beforeSeq: z.coerce.number().int().positive().optional(),
   limit: z.coerce
     .number()
@@ -147,10 +146,9 @@ export const guestChatStaffSendInputSchema = guestChatSendBaseSchema
   .superRefine(refineGuestChatSend);
 export type GuestChatStaffSendInput = z.infer<typeof guestChatStaffSendInputSchema>;
 
-/** 员工端单桌历史查询：sessionId 必填；before = 上一页最早一条 createdAt；limit 默认 30 最大 50 */
+/** 员工端单桌历史查询：sessionId 必填；beforeSeq = 上一页最早一条 seq 游标；limit 默认 30 最大 50 */
 export const guestChatStaffMessagesQuerySchema = z.object({
   sessionId: z.string().uuid("桌台会话 ID 须为 UUID"),
-  before: z.string().min(1).optional(),
   beforeSeq: z.coerce.number().int().positive().optional(),
   limit: z.coerce
     .number()

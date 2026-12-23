@@ -390,14 +390,16 @@ export function useGuestChatThread(
     if (!sessionId || loadingOlder || !hasMore) return;
     const oldest = allServerMessages[0];
     if (!oldest) return;
+    if (typeof oldest.seq !== "number" || oldest.seq <= 0) {
+      setOlderHasMore(false);
+      return;
+    }
     setLoadingOlder(true);
     try {
       const page = normalizeGuestChatMessagesPage(
         await guestChatApi.messages({
           sessionId,
-          ...(typeof oldest.seq === "number" && oldest.seq > 0
-            ? { beforeSeq: oldest.seq }
-            : { before: oldest.createdAt }),
+          beforeSeq: oldest.seq,
           limit: GUEST_CHAT_PAGE_SIZE,
         }),
       );

@@ -83,10 +83,10 @@ export interface ConsumerApi {
 
   /** 本桌聊天状态：关闭态也返回 200（canSend=false），会话失效才 401 */
   getGuestChat(token: string): Promise<GuestChatState>;
-  /** 本桌历史（正序）；before = 上一页最早一条 createdAt；关闭后返回 GUEST_CHAT_SESSION_CLOSED */
+  /** 本桌历史（正序）；beforeSeq = 上一页最早一条 seq 游标；关闭后返回 GUEST_CHAT_SESSION_CLOSED */
   listGuestChatMessages(
     token: string,
-    query?: { before?: string; limit?: number },
+    query?: { beforeSeq?: number; limit?: number },
   ): Promise<GuestChatMessagesPage>;
   /** 发文字/图片消息；clientMsgId 幂等键，重试必须复用同一个 */
   sendGuestChatMessage(token: string, input: GuestChatSendInput): Promise<GuestChatMessage>;
@@ -211,7 +211,7 @@ export function createConsumerApi(http: HttpAdapter, options?: ConsumerApiOption
     listGuestChatMessages(token, query) {
       auth(token, "guest");
       const params = new URLSearchParams();
-      if (query?.before) params.set("before", query.before);
+      if (query?.beforeSeq !== undefined) params.set("beforeSeq", String(query.beforeSeq));
       if (query?.limit !== undefined) params.set("limit", String(query.limit));
       const qs = params.toString();
       return http.get<GuestChatMessagesPage>(

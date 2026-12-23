@@ -23,7 +23,7 @@ import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
 import { closeRedis } from "../src/infra/cache/redis.client.js";
 import { runChatRetentionOnce } from "../src/core/jobs/chat-retention.js";
-import { decodeChatImageBase64, deleteChatImageByUrl } from "../src/modules/chat/chat.media.js";
+import { deleteChatImageByUrl } from "../src/modules/chat/chat.media.js";
 
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
@@ -91,12 +91,6 @@ async function newStore(code: string, name: string): Promise<string> {
   return store.body.data.id as string;
 }
 
-/** 构造最小合法 JPEG（FF D8 FF 开头，>128 字节），仅用于校验魔数与落盘链路 */
-function fakeJpegBase64(): string {
-  const buffer = fakeJpegBuffer();
-  return buffer.toString("base64");
-}
-
 function fakeJpegBuffer(fill = 0x41, size = 180): Buffer {
   return Buffer.concat([
     Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
@@ -112,6 +106,19 @@ function fakePngBuffer(size = 512): Buffer {
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     Buffer.alloc(size, 0x51),
   ]);
+}
+
+async function sendChatImage(
+  token: string,
+  query: { storeId: string; clientMsgId: string; width: number; height: number },
+  buffer: Buffer = fakeJpegBuffer(),
+) {
+  return request(app)
+    .post("/api/v1/chat/images/binary")
+    .query(query)
+    .set(auth(token))
+    .set("Content-Type", "image/jpeg")
+    .send(buffer);
 }
 
 function connect(token: string): Promise<ClientSocket> {
@@ -193,14 +200,9 @@ afterAll(async () => {
 
 describe("门店群：拍照图片消息", () => {
   it("员工上传 JPEG：写本地文件、落库为 IMAGE 消息并可通过 URL 访问", async () => {
-    const base64 = fakeJpegBase64();
-    const res = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffA1Token))
-      .send({
+    const res = await sendChatImage(staffA1Token, {
         storeId: storeAId,
         clientMsgId: "image-msg-0001",
-        imageBase64: base64,
         width: 1280,
         height: 960,
       });
@@ -244,28 +246,15 @@ describe("门店群：拍照图片消息", () => {
     const groups = await request(app).get("/api/v1/chat/groups").set(auth(staffA2Token));
     expect(groups.status).toBe(200);
     expect(groups.body.data.items[0].lastMessage.content).toBe("[图片]");
-    expect(decodeChatImageBase64(base64).length).toBeGreaterThan(128);
   });
 
   it("同 clientMsgId 重试幂等：返回同一条、不重复写文件与落库", async () => {
-    const payload = {
-      storeId: storeAId,
-      clientMsgId: "image-msg-0002",
-      imageBase64: fakeJpegBase64(),
-      width: 800,
-      height: 600,
-    };
-    const first = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(managerAToken))
-      .send(payload);
+    const payload = { storeId: storeAId, clientMsgId: "image-msg-0002", width: 800, height: 600 };
+    const first = await sendChatImage(managerAToken, payload);
     expect(first.status).toBe(201);
     createdImageUrls.push(first.body.data.imageUrl as string);
 
-    const retry = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(managerAToken))
-      .send(payload);
+    const retry = await sendChatImage(managerAToken, payload);
     expect(retry.status).toBe(201);
     expect(retry.body.data.id).toBe(first.body.data.id);
     expect((retry.body.data.imageUrl as string).split("?")[0]).toBe(
@@ -282,29 +271,17 @@ describe("门店群：拍照图片消息", () => {
   });
 
   it("非 JPEG 数据被拒、跨店账号不能往本店发图", async () => {
-    const pngLike = Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      Buffer.alloc(180, 0x42),
-    ]).toString("base64");
-    const invalid = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffA1Token))
-      .send({
+    const invalid = await sendChatImage(staffA1Token, {
         storeId: storeAId,
         clientMsgId: "image-msg-bad-01",
-        imageBase64: pngLike,
         width: 800,
         height: 600,
-      });
+      }, fakePngBuffer());
     expect(invalid.status).toBe(400);
 
-    const forbidden = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffBToken))
-      .send({
+    const forbidden = await sendChatImage(staffBToken, {
         storeId: storeAId,
         clientMsgId: "image-msg-bad-02",
-        imageBase64: fakeJpegBase64(),
         width: 800,
         height: 600,
       });
@@ -312,13 +289,9 @@ describe("门店群：拍照图片消息", () => {
   });
 
   it("保留期 90 天：过期消息不再返回，清理任务同时删 DB 行与图片文件", async () => {
-    const oldUpload = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffA1Token))
-      .send({
+    const oldUpload = await sendChatImage(staffA1Token, {
         storeId: storeAId,
         clientMsgId: "image-msg-old-01",
-        imageBase64: fakeJpegBase64(),
         width: 640,
         height: 480,
       });
@@ -334,13 +307,9 @@ describe("门店群：拍照图片消息", () => {
     const oldOriginalUrl = oldOriginal.body.data.originalUrl as string;
     createdImageUrls.push(oldOriginalUrl);
 
-    const freshUpload = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffA1Token))
-      .send({
+    const freshUpload = await sendChatImage(staffA1Token, {
         storeId: storeAId,
         clientMsgId: "image-msg-fresh-01",
-        imageBase64: fakeJpegBase64(),
         width: 640,
         height: 480,
       });
@@ -392,13 +361,9 @@ describe("门店群：拍照图片消息", () => {
 
 describe("门店群：图片原图补传（上传压缩图，保存相册用原图）", () => {
   it("发送人补传原图：消息带 originalUrl、原图字节可访问、同店成员收到静默就绪事件", async () => {
-    const sent = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffA1Token))
-      .send({
+    const sent = await sendChatImage(staffA1Token, {
         storeId: storeAId,
         clientMsgId: "image-orig-0001",
-        imageBase64: fakeJpegBase64(),
         width: 1280,
         height: 960,
       });
@@ -478,13 +443,9 @@ describe("门店群：图片原图补传（上传压缩图，保存相册用原�
   });
 
   it("原图支持 PNG；非发送人、非法内容被拒", async () => {
-    const sent = await request(app)
-      .post("/api/v1/chat/images")
-      .set(auth(staffA1Token))
-      .send({
+    const sent = await sendChatImage(staffA1Token, {
         storeId: storeAId,
         clientMsgId: "image-orig-png-01",
-        imageBase64: fakeJpegBase64(),
         width: 800,
         height: 600,
       });

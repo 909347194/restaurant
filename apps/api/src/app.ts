@@ -101,11 +101,10 @@ export function createApp(): Express {
   });
 
   // 4. 请求上下文、Cookie 解析、请求体解析、业务路由（API 版本在 URL 上：/api/v1/...）
-  // 门店群图片先压缩成 JPEG 再以 Base64 上传（上限约 1.5MB），JSON 解析上限相应放宽到 4MB；
-  // 语音对讲走 Socket 不经过这里。
+  // 常规业务 JSON 请求体上限 256KB；聊天图片/原图/语音均走二进制流或 Socket，不再需要大 JSON 包。
   app.use(requestContext);
   app.use(cookieParser());
-  app.use(express.json({ limit: "4mb" }));
+  app.use(express.json({ limit: "256kb" }));
   // 门店群图片私有访问：不再挂公开静态目录，只接受服务端签发的短时签名 URL（exp+sig），
   // 禁止目录列举/嗅探；签名缺失、过期、篡改均 403。
   app.get("/uploads/chat/:fileName", serveChatMediaHandler);

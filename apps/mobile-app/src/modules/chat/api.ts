@@ -1,6 +1,5 @@
 import type {
   ListStoreChatMessagesQuery,
-  SendStoreChatImageInput,
   SendStoreChatMessageInput,
   StoreChatGroup,
   StoreChatGroups,
@@ -34,10 +33,6 @@ export const chatApi = {
 
   /** 发消息：clientMsgId 幂等，弱网重试不会重复落库 */
   send: (input: SendStoreChatMessageInput) => http.post<StoreChatMessage>("/chat/messages", input),
-
-  /** 发图片：客户端已压缩 JPEG 后以 Base64 提交，服务端写本地目录并返回图片消息；超时放宽到 30s */
-  sendImage: (input: SendStoreChatImageInput) =>
-    http.post<StoreChatMessage>("/chat/images", input, { timeoutMs: 30_000 }),
 
   /**
    * 发图片（流式二进制）：客户端压缩成 JPEG 文件后直接以 image/jpeg 原始请求体上传，

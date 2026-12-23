@@ -299,35 +299,12 @@ async function resolveMediaForSend(
   };
 }
 
-function legacyPaginate<T extends { createdAt: string }>(
-  messages: T[],
-  before: string,
-  limit: number,
-): { page: T[]; hasMore: boolean } {
-  let scoped = messages;
-  const beforeMs = Date.parse(before);
-  if (!Number.isNaN(beforeMs)) {
-    scoped = scoped.filter((message) => Date.parse(message.createdAt) < beforeMs);
-  }
-  const hasMore = scoped.length > limit;
-  const page = hasMore ? scoped.slice(scoped.length - limit) : scoped;
-  return { page, hasMore };
-}
-
-/** 分页：优先 beforeSeq 游标；兼容旧 before(createdAt) 客户端 */
+/** 按 seq 游标向前分页（旧→新返回当前页） */
 async function pageMessages(
   sessionId: string,
-  query: { before?: string; beforeSeq?: number; limit: number },
+  query: { beforeSeq?: number; limit: number },
 ): Promise<{ messages: StoredGuestChatMessage[]; hasMore: boolean }> {
-  if (query.beforeSeq !== undefined) {
-    return guestChatStore.listMessagesPage(sessionId, query.beforeSeq, query.limit);
-  }
-  if (query.before) {
-    const all = await guestChatStore.listMessages(sessionId);
-    const { page, hasMore } = legacyPaginate(all, query.before, query.limit);
-    return { messages: page, hasMore };
-  }
-  return guestChatStore.listMessagesPage(sessionId, undefined, query.limit);
+  return guestChatStore.listMessagesPage(sessionId, query.beforeSeq, query.limit);
 }
 
 async function timelineMeta(): Promise<{ dayKey: string; resetEpoch: number }> {

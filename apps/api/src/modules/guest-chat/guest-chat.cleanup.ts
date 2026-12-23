@@ -186,9 +186,6 @@ export async function runGuestChatSweep(now: Date = new Date()): Promise<GuestCh
   }
 }
 
-/** 向后兼容旧导出名：行为已改为活跃桌台豁免的 sweep */
-export const runGuestChatDailyReset = runGuestChatSweep;
-
 /**
  * PENDING 媒体回收：上传后超过 30 分钟仍未绑定到消息的图片从 Redis 与对象存储删除。
  * 索引中已无元数据（TTL 过期/已绑定）的旧条目一并清掉，避免 ZSET 无限增长。

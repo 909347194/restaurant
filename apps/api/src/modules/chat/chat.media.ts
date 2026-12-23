@@ -1,7 +1,6 @@
 /**
  * 门店群图片本地存储与访问签名：
  * - 上传：图片以流式写入 uploads/chat（压缩图 JPEG ≤1.5MB；原图 ≤20MB JPEG/PNG/WebP），不再整包 express.raw；
- *   旧 Base64 压缩图接口保留过渡；
  * - 访问：/uploads/chat 不再公开静态目录；所有 URL 由服务端用 HMAC-SHA256 签名（exp + sig，默认 10 分钟），
  *   客户端拿到的 imageUrl / originalUrl 均为短时签名地址，过期/篡改返回 403；
  * - 保留期：文字/图片消息默认保留 90 天，由 `chat-retention` 定时任务删除过期 DB 行与对应文件；
@@ -41,26 +40,6 @@ export function chatUploadDir(): string {
   return env.CHAT_UPLOAD_DIR
     ? path.resolve(env.CHAT_UPLOAD_DIR)
     : path.resolve(process.cwd(), "uploads/chat");
-}
-
-/** 校验并解码客户端提交的 JPEG Base64（只接受 JPEG，防止 SVG/HTML 伪装成图片上传） */
-export function decodeChatImageBase64(base64: string): Buffer {
-  let buffer: Buffer;
-  try {
-    buffer = Buffer.from(base64, "base64");
-  } catch {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "图片数据无效", 400);
-  }
-  if (
-    buffer.length < MIN_IMAGE_BYTES ||
-    buffer.length > MAX_IMAGE_BYTES ||
-    buffer[0] !== 0xff ||
-    buffer[1] !== 0xd8 ||
-    buffer[2] !== 0xff
-  ) {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "仅支持 JPEG 图片，请重新拍照后发送", 400);
-  }
-  return buffer;
 }
 
 /** 根据文件头识别原图格式（只接受 JPEG/PNG/WebP，拒绝 SVG/HTML 等伪装文件） */
@@ -109,16 +88,6 @@ export function decodeChatOriginalImage(raw: unknown): DecodedOriginalImage {
   }
   const contentType = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
   return { buffer: raw, ext, contentType };
-}
-
-/** 写盘并返回相对 URL；调用方在 DB 写入失败/幂等冲突时负责删除文件 */
-export async function saveChatImageBuffer(buffer: Buffer): Promise<SavedChatImage> {
-  const dir = chatUploadDir();
-  await mkdir(dir, { recursive: true });
-  const fileName = `${randomUUID()}.jpg`;
-  const filePath = path.join(dir, fileName);
-  await writeFile(filePath, buffer, { flag: "wx" });
-  return { url: `${CHAT_IMAGE_URL_PREFIX}${fileName}`, fileName, filePath };
 }
 
 /** 写盘原图（文件名 `<uuid>-orig.<ext>`） */

@@ -101,7 +101,7 @@ export interface GuestChatController {
   start(): Promise<void>;
   /** 重连 / 回前台：重拉状态；仍活跃则合并最新一页，已关闭则切关闭态 */
   refreshState(): Promise<void>;
-  /** 向上加载更早历史（before = 当前最早一条服务端消息的 createdAt） */
+  /** 向上加载更早历史（beforeSeq = 当前最早一条服务端消息的 seq） */
   loadOlder(): Promise<void>;
   sendText(raw: string): Promise<GuestChatSendOutcome>;
   sendImage(file: unknown, opts?: { localPreview?: string | null }): Promise<GuestChatSendOutcome>;
@@ -452,11 +452,17 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       emit();
       return;
     }
+    const oldestSeq = oldestServer.seq;
+    if (typeof oldestSeq !== "number" || oldestSeq <= 0) {
+      hasMore = false;
+      emit();
+      return;
+    }
     loadingOlder = true;
     emit();
     try {
       const page = await api.listGuestChatMessages(token, {
-        before: oldestServer.createdAt,
+        beforeSeq: oldestSeq,
         limit: GUEST_CHAT_PAGE_SIZE_DEFAULT,
       });
       bubbles = mergeGuestChatBubbles(bubbles, page.messages);

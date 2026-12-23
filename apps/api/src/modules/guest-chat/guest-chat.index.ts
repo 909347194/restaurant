@@ -4,7 +4,6 @@ export { notifyGuestChatSessionClosed } from "./guest-chat.service.js";
 export {
   msUntilNextShanghaiReset,
   parseGuestChatResetSchedule,
-  runGuestChatDailyReset,
   runGuestChatPendingMediaReclaim,
   runGuestChatSweep,
   startGuestChatCleanup,

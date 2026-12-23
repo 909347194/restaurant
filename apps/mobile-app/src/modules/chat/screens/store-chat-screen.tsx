@@ -98,7 +98,7 @@ import {
  * - 中间：消息流（文字头像 + 姓名 + 角色角标 + 气泡），新消息经 Socket 毫秒级到达；
  * - 底部：快捷短语一点即广播 + 输入框 + 大发送键，人人都会用。
  *
- * 数据全部来自真接口（GET /chat/store、GET /chat/messages、POST /chat/messages、POST /chat/images），
+ * 数据全部来自真接口（GET /chat/store、GET /chat/messages、POST /chat/messages、POST /chat/images/binary），
  * 不做本地假消息；总部账号未绑定门店且未指定门店时如实展示「暂无门店群」。
  *
  * 媒体消息（参考微信）：

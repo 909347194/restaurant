@@ -19,7 +19,6 @@ import {
   listStoreChatMessagesHandler,
   markStoreChatReadHandler,
   sendStoreChatImageBinaryHandler,
-  sendStoreChatImageHandler,
   sendStoreChatMessageHandler,
   uploadStoreChatImageOriginalHandler,
 } from "./chat.controller.js";
@@ -94,9 +93,7 @@ chatRouter.get("/store", getStoreGroupHandler);
 chatRouter.get("/groups", listStoreChatGroupsHandler);
 chatRouter.get("/messages", listStoreChatMessagesHandler);
 chatRouter.post("/messages", textBurstLimiter, textMinuteLimiter, sendStoreChatMessageHandler);
-// 拍照发图片：聊天展示用压缩图，服务端校验 JPEG 后写本地目录，DB 只存相对 URL（随 90 天保留期清理）
-chatRouter.post("/images", imageBurstLimiter, imageMinuteLimiter, sendStoreChatImageHandler);
-// 压缩图二进制流式上传（Content-Type: image/jpeg，元数据在 query）——旧 Base64 接口保留过渡
+// 拍照发图片：压缩图二进制流式上传（Content-Type: image/jpeg，元数据在 query），服务端校验 JPEG 后写本地目录
 chatRouter.post(
   "/images/binary",
   imageBurstLimiter,

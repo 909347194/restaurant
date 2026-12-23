@@ -14,7 +14,6 @@ import {
   SOCKET_EVENTS,
   type ListStoreChatMessagesQuery,
   type MarkStoreChatReadInput,
-  type SendStoreChatImageInput,
   type SendStoreChatMessageInput,
   type StoreChatGroup,
   type StoreChatGroupQuery,
@@ -38,9 +37,7 @@ import {
   resolveStoreChatSender,
 } from "./chat.auth.js";
 import {
-  decodeChatImageBase64,
   deleteChatImageByUrl,
-  saveChatImageBuffer,
   saveChatImageStream,
   saveChatOriginalStream,
   signChatMediaUrl,
@@ -305,23 +302,7 @@ async function persistChatImageMessage(
   }
 }
 
-export async function sendStoreChatImage(
-  input: SendStoreChatImageInput,
-): Promise<StoreChatMessage> {
-  const sender = await resolveStoreChatSender(input.storeId);
-  const existing = await chatRepo.findByClientMsgId(
-    input.storeId,
-    sender.userId,
-    input.clientMsgId,
-  );
-  if (existing) return toDto(existing);
-
-  const buffer = decodeChatImageBase64(input.imageBase64);
-  const saved = await saveChatImageBuffer(buffer);
-  return persistChatImageMessage(sender, input, saved);
-}
-
-/** 过渡协议：压缩图以原始二进制流上传（query 传元数据），避免 Base64 膨胀与整包内存驻留 */
+/** 压缩图以原始二进制流上传（query 传元数据），避免 Base64 膨胀与整包内存驻留 */
 export async function sendStoreChatImageBinary(
   query: UploadStoreChatImageBinaryQuery,
   stream: Readable,

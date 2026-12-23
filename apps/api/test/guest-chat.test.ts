@@ -580,7 +580,7 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
     ).toBe(2);
   });
 
-  it("跨店员工访问本店会话 403；分页 before/limit 正确", async () => {
+  it("跨店员工访问本店会话 403；分页 beforeSeq/limit 正确", async () => {
     const crossList = await request(app)
       .get("/api/v1/chat/guest/messages")
       .set(auth(staffBToken))
@@ -623,14 +623,6 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
       expect(message.seq).toBeLessThan(earliestSeq);
     }
 
-    // 旧 createdAt before 兼容
-    const earliest = latest.body.data.messages[0].createdAt as string;
-    const legacyOlder = await request(app)
-      .get("/api/v1/chat/guest/messages")
-      .set(auth(managerAToken))
-      .query({ sessionId: sessionA1Id, limit: 2, before: earliest });
-    expect(legacyOlder.status).toBe(200);
-    expect(legacyOlder.body.data.messages.length).toBeGreaterThanOrEqual(1);
   });
 
   it("SETTLED 仍可聊；清台后双端关闭事件、只读保留、overview 移入已结束", async () => {

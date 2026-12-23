@@ -8,7 +8,6 @@ import { success } from "../../core/response/index.js";
 import {
   listStoreChatMessagesQuerySchema,
   markStoreChatReadSchema,
-  sendStoreChatImageSchema,
   sendStoreChatMessageSchema,
   storeChatGroupQuerySchema,
   uploadStoreChatImageBinaryQuerySchema,
@@ -19,7 +18,6 @@ import {
   listStoreChatGroups,
   listStoreChatMessages,
   markStoreChatRead,
-  sendStoreChatImage,
   sendStoreChatImageBinary,
   sendStoreChatMessage,
   uploadStoreChatImageOriginal,
@@ -51,11 +49,6 @@ export async function listStoreChatMessagesHandler(req: Request, res: Response):
 export async function sendStoreChatMessageHandler(req: Request, res: Response): Promise<void> {
   const input = sendStoreChatMessageSchema.parse(req.body);
   success(res, await sendStoreChatMessage(input), 201);
-}
-
-export async function sendStoreChatImageHandler(req: Request, res: Response): Promise<void> {
-  const input = sendStoreChatImageSchema.parse(req.body);
-  success(res, await sendStoreChatImage(input), 201);
 }
 
 function contentTypeOf(req: Request): string {

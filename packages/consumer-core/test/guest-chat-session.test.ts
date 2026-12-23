@@ -61,7 +61,7 @@ interface ApiHandlers {
   getGuestChat?: (token: string) => Promise<GuestChatState>;
   listGuestChatMessages?: (
     token: string,
-    query?: { before?: string; limit?: number },
+    query?: { beforeSeq?: number; limit?: number },
   ) => Promise<{ messages: GuestChatMessage[]; hasMore: boolean }>;
   sendGuestChatMessage?: (
     token: string,
@@ -364,20 +364,26 @@ describe("顾客聊天会话控制器", () => {
     await expect(controller.sendImage({ fake: "file" })).resolves.toBe("DISABLED");
   });
 
-  it("loadOlder：before 取最早一条服务端消息 createdAt，前插去重并更新 hasMore", async () => {
+  it("loadOlder：beforeSeq 取最早一条服务端消息 seq，前插去重并更新 hasMore", async () => {
     const api = makeApi({
       listGuestChatMessages: async (_t, query) => {
-        if (!query?.before) {
-          return { messages: [staffMsg(MSG_2, "2026-12-22T10:00:02.000Z")], hasMore: true };
+        if (!query?.beforeSeq) {
+          return {
+            messages: [staffMsg(MSG_2, "2026-12-22T10:00:02.000Z", { seq: 2 })],
+            hasMore: true,
+          };
         }
-        return { messages: [staffMsg(MSG_1, "2026-12-22T10:00:01.000Z")], hasMore: false };
+        return {
+          messages: [staffMsg(MSG_1, "2026-12-22T10:00:01.000Z", { seq: 1 })],
+          hasMore: false,
+        };
       },
     });
     const { controller } = makeController(api);
     await controller.start();
     await controller.loadOlder();
     expect(api.listGuestChatMessages).toHaveBeenLastCalledWith("guest-token", {
-      before: "2026-12-22T10:00:02.000Z",
+      beforeSeq: 2,
       limit: 30,
     });
     const snap = controller.getSnapshot();
