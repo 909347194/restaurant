@@ -305,6 +305,114 @@ function renderKitchen(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   return { paperWidth, lines, cut: true };
 }
 
+function renderAdd(data: Record<string, unknown>, paperWidth: 58 | 80): PrintDocument {
+  const columns = columnsFor(paperWidth);
+  const table = str(data, ["tableNo", "table", "tableName"], "外带");
+  const orderNo = str(data, ["orderNo", "bizNo"]);
+  const time = str(data, ["printedAt", "createdAt", "time"], nowText());
+  const guests = num(data, ["guestCount", "peopleCount", "guests"]);
+  const settings = readPrintSettings(data);
+  const lines: PrintLine[] = [
+    textLine("加 菜 单", { align: "center", bold: true, size: "double" }),
+    { type: "divider" },
+    textLine(padRow("桌台", table, columns), { bold: true, size: "large" }),
+  ];
+  if (orderNo) lines.push(textLine(padRow("单号", orderNo, columns)));
+  if (guests !== null) lines.push(textLine(padRow("人数", `${guests} 人`, columns)));
+  lines.push(textLine(padRow("时间", time, columns)));
+  lines.push(...itemLines(data, columns, { showPrice: false }));
+  lines.push({ type: "divider" });
+  const remark = str(data, ["remark", "orderRemark"]);
+  if (remark) lines.push(textLine(`整单备注：${remark}`, { bold: true }));
+  if (settings.kitchenFooter)
+    lines.push(textLine(settings.kitchenFooter, { align: "center", bold: true }));
+  lines.push({ type: "feed", lines: 2 });
+  return { paperWidth, lines, cut: true };
+}
+
+function renderVoid(data: Record<string, unknown>, paperWidth: 58 | 80): PrintDocument {
+  const columns = columnsFor(paperWidth);
+  const table = str(data, ["tableNo", "table", "tableName"], "外带");
+  const orderNo = str(data, ["orderNo", "bizNo"]);
+  const operator = str(data, ["operatorName", "cashierName", "operator"]);
+  const time = str(data, ["printedAt", "voidedAt", "time"], nowText());
+  const reason = str(data, ["reason", "voidReason"], "未填写");
+  const allVoided = data.allVoided === true;
+  const lines: PrintLine[] = [
+    textLine("退 菜 单", { align: "center", bold: true, size: "double" }),
+    { type: "divider" },
+    textLine(padRow("桌台", table, columns), { bold: true, size: "large" }),
+  ];
+  if (orderNo) lines.push(textLine(padRow("单号", orderNo, columns)));
+  if (operator) lines.push(textLine(padRow("操作人", operator, columns)));
+  lines.push(textLine(padRow("时间", time, columns)));
+  lines.push(...itemLines(data, columns, { showPrice: false }));
+  lines.push({ type: "divider" });
+  lines.push(textLine(`退菜原因：${reason}`, { bold: true }));
+  if (allVoided) lines.push(textLine("本单已全部退菜，请整单撤下", { bold: true }));
+  lines.push(textLine("请后厨确认退菜并及时处理", { align: "center" }));
+  lines.push({ type: "feed", lines: 2 });
+  return { paperWidth, lines, cut: true };
+}
+
+function renderTable(data: Record<string, unknown>, paperWidth: 58 | 80): PrintDocument {
+  const columns = columnsFor(paperWidth);
+  const table = str(data, ["tableNo", "table", "tableName"], "外带");
+  const orderNo = str(data, ["orderNo", "bizNo"]);
+  const time = str(data, ["printedAt", "createdAt", "time"], nowText());
+  const guests = num(data, ["guestCount", "peopleCount", "guests"]);
+  const settings = readPrintSettings(data);
+  const lines: PrintLine[] = [
+    textLine("压 桌 单", { align: "center", bold: true, size: "double" }),
+    { type: "divider" },
+    textLine(padRow("桌台", table, columns), { bold: true, size: "large" }),
+  ];
+  if (orderNo) lines.push(textLine(padRow("单号", orderNo, columns)));
+  if (guests !== null) lines.push(textLine(padRow("人数", `${guests} 人`, columns)));
+  lines.push(textLine(padRow("时间", time, columns)));
+  lines.push(...itemLines(data, columns, { showPrice: false }));
+  lines.push({ type: "divider" });
+  const remark = str(data, ["remark", "orderRemark"]);
+  if (remark) lines.push(textLine(`整单备注：${remark}`, { bold: true }));
+  lines.push(textLine("请核对菜品，如需加菜请联系服务员", { align: "center" }));
+  if (settings.receiptFooter) lines.push(textLine(settings.receiptFooter, { align: "center" }));
+  lines.push({ type: "feed", lines: 2 });
+  return { paperWidth, lines, cut: true };
+}
+
+function renderPrecheck(data: Record<string, unknown>, paperWidth: 58 | 80): PrintDocument {
+  const columns = columnsFor(paperWidth);
+  const storeName = str(data, ["storeName", "shopName", "store"], "餐饮门店");
+  const orderNo = str(data, ["orderNo", "bizNo"]);
+  const table = str(data, ["tableNo", "table", "tableName"]);
+  const operator = str(data, ["operatorName", "cashierName"]);
+  const time = str(data, ["printedAt", "createdAt", "time"], nowText());
+  const settings = readPrintSettings(data);
+  const lines: PrintLine[] = [
+    textLine(storeName, { align: "center", bold: true, size: "large" }),
+    ...headerNoteLines(settings.headerNote, columns),
+    textLine("预 结 单", { align: "center", bold: true }),
+    { type: "divider" },
+  ];
+  if (orderNo) lines.push(textLine(padRow("单号", orderNo, columns)));
+  if (table) lines.push(textLine(padRow("桌台", table, columns)));
+  if (operator) lines.push(textLine(padRow("收银", operator, columns)));
+  lines.push(textLine(padRow("时间", time, columns)));
+  lines.push(...itemLines(data, columns, { showPrice: true }));
+  lines.push({ type: "divider" });
+  const total = num(data, ["totalAmount", "amount", "payableAmount"]);
+  if (total !== null)
+    lines.push(textLine(padRow("应收合计", money(total), columns), { bold: true, size: "large" }));
+  const remark = str(data, ["remark"]);
+  if (remark) lines.push(textLine(`备注：${remark}`));
+  lines.push({ type: "divider" });
+  lines.push(textLine("本单为预结单，非付款凭证", { align: "center" }));
+  lines.push(textLine("请至收银台结账", { align: "center", bold: true }));
+  if (settings.receiptFooter) lines.push(textLine(settings.receiptFooter, { align: "center" }));
+  lines.push({ type: "feed", lines: 2 });
+  return { paperWidth, lines, cut: true };
+}
+
 function renderRefund(data: Record<string, unknown>, paperWidth: 58 | 80): PrintDocument {
   const columns = columnsFor(paperWidth);
   const storeName = str(data, ["storeName", "shopName", "store"], "餐饮门店");
@@ -395,6 +503,10 @@ const TEMPLATES: Readonly<
 > = Object.freeze({
   "receipt-default": renderReceipt,
   "kitchen-default": renderKitchen,
+  "add-default": renderAdd,
+  "void-default": renderVoid,
+  "precheck-default": renderPrecheck,
+  "table-default": renderTable,
   "refund-default": renderRefund,
   "shift-default": renderShift,
 });

@@ -24,4 +24,7 @@ export const orderApi = {
    */
   voidItem: (orderId: string, itemId: string, input: VoidOrderItemInput) =>
     http.post<Order>(`/orders/${orderId}/items/${itemId}/void`, input),
+  /** 未收款订单打印预结单（对账单）：打前台小票机，不收款/不开钱箱，可重复打印 */
+  precheckPrint: (orderId: string) =>
+    http.post<{ taskNo: string }>(`/orders/${orderId}/precheck-print`),
 };

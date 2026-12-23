@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   renderTemplate,
+  isKnownTemplate,
   TemplateError,
   columnsFor,
   displayWidth,
@@ -225,5 +226,139 @@ describe("模板渲染", () => {
     expect(
       legacy.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n"),
     ).toContain("谢谢惠顾，欢迎再次光临");
+  });
+});
+
+describe("独立单据模板：加菜单 / 退菜单 / 预结单", () => {
+  const textOf = (lines: Array<{ type: string; text?: string }>) =>
+    lines.map((line) => (line.type === "text" ? line.text : "")).join("\n");
+
+  it("加菜单：标题「加 菜 单」，带桌台/整单备注/后厨页脚，菜品不显示金额", () => {
+    const doc = renderTemplate(
+      "add-default",
+      {
+        orderNo: "SO-20261223-0002",
+        tableNo: "A8",
+        printedAt: "2026-12-23 18:30",
+        remark: "少辣",
+        items: [{ name: "宫保鸡丁", qty: 2, amount: 60 }],
+        printSettings: {
+          headerNote: "",
+          receiptFooter: "谢谢光临",
+          kitchenFooter: "加菜请尽快",
+          receiptCopies: 1,
+          kitchenCopies: 1,
+        },
+      },
+      58,
+    );
+    const text = textOf(doc.lines);
+    expect(text).toContain("加 菜 单");
+    expect(text).toContain("A8");
+    expect(text).toContain("SO-20261223-0002");
+    expect(text).toContain("x2 宫保鸡丁");
+    expect(text).not.toContain("¥60.00");
+    expect(text).toContain("整单备注：少辣");
+    expect(text).toContain("加菜请尽快");
+    expect(doc.cut).toBe(true);
+  });
+
+  it("退菜单：只出退菜数量/原因/操作人，全部退完有整单撤下提示", () => {
+    const doc = renderTemplate(
+      "void-default",
+      {
+        orderNo: "SO-20261223-0002",
+        tableNo: "A8",
+        printedAt: "2026-12-23 18:40",
+        operatorName: "王收银",
+        reason: "顾客临时不要",
+        items: [{ name: "宫保鸡丁", qty: 1, amount: 30 }],
+        allVoided: true,
+      },
+      58,
+    );
+    const text = textOf(doc.lines);
+    expect(text).toContain("退 菜 单");
+    expect(text).toContain("x1 宫保鸡丁");
+    expect(text).not.toContain("¥30.00");
+    expect(text).toContain("退菜原因：顾客临时不要");
+    expect(text).toContain("操作人");
+    expect(text).toContain("王收银");
+    expect(text).toContain("本单已全部退菜");
+    expect(doc.openDrawer).toBeUndefined();
+  });
+
+  it("预结单：标题「预 结 单」，明细+应收合计+提示去收银台，不出现支付/实收/找零，不开钱箱", () => {
+    const doc = renderTemplate(
+      "precheck-default",
+      {
+        storeName: "望京店",
+        orderNo: "SO-20261223-0002",
+        tableNo: "A8",
+        operatorName: "王收银",
+        printedAt: "2026-12-23 18:50",
+        totalAmount: 88.5,
+        items: [
+          { name: "宫保鸡丁", qty: 2, amount: 60 },
+          { name: "酸梅汤", qty: 2, amount: 28.5 },
+        ],
+        printSettings: {
+          headerNote: "望京街 1 号",
+          receiptFooter: "谢谢光临",
+          kitchenFooter: "",
+          receiptCopies: 1,
+          kitchenCopies: 1,
+        },
+      },
+      80,
+    );
+    const text = textOf(doc.lines);
+    expect(text).toContain("望京店");
+    expect(text).toContain("望京街 1 号");
+    expect(text).toContain("预 结 单");
+    expect(text).toContain("¥88.50");
+    expect(text).toContain("应收合计");
+    expect(text).toContain("请至收银台结账");
+    expect(text).toContain("谢谢光临");
+    expect(text).not.toContain("支付方式");
+    expect(text).not.toContain("实收");
+    expect(text).not.toContain("找零");
+    expect("openDrawer" in doc).toBe(false);
+  });
+
+  it("压桌单：标题「压 桌 单」，菜品核对不显示金额，带桌台/整单备注/页脚", () => {
+    const doc = renderTemplate(
+      "table-default",
+      {
+        orderNo: "SO-20261223-0003",
+        tableNo: "B2",
+        printedAt: "2026-12-23 19:00",
+        remark: "免葱",
+        items: [{ name: "鱼香肉丝", qty: 1, amount: 32 }],
+        printSettings: {
+          headerNote: "",
+          receiptFooter: "谢谢光临",
+          kitchenFooter: "请尽快出餐",
+          receiptCopies: 1,
+          kitchenCopies: 1,
+        },
+      },
+      58,
+    );
+    const text = textOf(doc.lines);
+    expect(text).toContain("压 桌 单");
+    expect(text).toContain("B2");
+    expect(text).toContain("x1 鱼香肉丝");
+    expect(text).not.toContain("¥32.00");
+    expect(text).toContain("整单备注：免葱");
+    expect(text).toContain("请核对菜品");
+    expect(text).toContain("谢谢光临");
+  });
+
+  it("四个新模板都已注册（isKnownTemplate）", () => {
+    expect(isKnownTemplate("add-default")).toBe(true);
+    expect(isKnownTemplate("void-default")).toBe(true);
+    expect(isKnownTemplate("precheck-default")).toBe(true);
+    expect(isKnownTemplate("table-default")).toBe(true);
   });
 });

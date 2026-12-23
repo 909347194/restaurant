@@ -4,7 +4,8 @@
  * 全清后「结账」（settle）→「清台」（close）。
  * 收银台现场售后：已收款单可行级退菜退款 / 整单退款（记售后 + 回补库存 + 退款单）；
  * 未收款单可在本页直接行级退菜（划菜）或去点单页处理；结账后顾客加菜可「继续加菜（重新开台）」。
- * 收款/结账/清台/售后权限门槛：pos:cashier:write（与后端 requirePermission 同源）。
+ * 未收款单可打印预结单（对账单，前台小票机，不收款不开钱箱）。
+ * 收款/结账/清台/售后/预结单权限门槛：pos:cashier:write（与后端 requirePermission 同源）。
  */
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -32,6 +33,7 @@ import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
 import { tableSessionApi } from "@/modules/session/api/session.api";
 import { orderAdjustmentApi } from "@/modules/order/api/adjustment.api";
+import { orderApi } from "@/modules/order/api/order.api";
 import ItemOpDialog from "@/modules/order/components/ItemOpDialog.vue";
 import FundAdjustDialog from "@/modules/order/components/FundAdjustDialog.vue";
 import { returnableQuantity, useOrderItemOps } from "@/modules/order/order-item-ops";
@@ -47,6 +49,21 @@ const posStore = usePosStore();
 const sessionId = computed(() => String(route.params.id ?? ""));
 /** 收银线（本页路由已限店长/经理）：可对已收款订单售后退菜/整单退款 */
 const canAdjust = computed(() => authStore.hasPermission(POS_ACCESS_PERMISSION.cashier));
+
+/** 未收款订单打印预结单（对账单）：打前台小票机，不收款、不开钱箱；可重复打印 */
+const precheckPrintingId = ref<string | null>(null);
+async function printPrecheck(order: Order): Promise<void> {
+  if (precheckPrintingId.value) return;
+  precheckPrintingId.value = order.id;
+  try {
+    await orderApi.precheckPrint(order.id);
+    toast.success("预结单已发送到前台小票机");
+  } catch {
+    // 请求层已统一提示（门店关闭预结单/未配置前台机/非待收款单等）
+  } finally {
+    precheckPrintingId.value = null;
+  }
+}
 
 /** 退菜/退款交互（与点单页共用同一套逻辑与后端口径） */
 const {
@@ -400,13 +417,23 @@ async function confirmClose() {
                   <div v-if="orderAdjustmentTotal(order.adjustments) > 0" class="text-[11px] text-muted-foreground">
                     原 {{ formatMoney(order.totalAmount) }} · 已退/减 {{ formatMoney(orderAdjustmentTotal(order.adjustments)) }}
                   </div>
-                  <button
-                    v-if="order.status === 'CREATED'"
-                    class="mt-2 h-10 rounded-lg bg-primary px-6 text-sm font-medium text-primary-foreground"
-                    @click="openPay(order)"
-                  >
-                    收款
-                  </button>
+                  <div v-if="order.status === 'CREATED'" class="mt-2 flex flex-col items-end gap-1.5">
+                    <button
+                      class="h-10 rounded-lg bg-primary px-6 text-sm font-medium text-primary-foreground"
+                      @click="openPay(order)"
+                    >
+                      收款
+                    </button>
+                    <button
+                      v-if="canAdjust"
+                      class="h-8 rounded-lg border px-3 text-xs hover:bg-muted disabled:opacity-50"
+                      :disabled="precheckPrintingId === order.id"
+                      title="打印未收款订单对账单（明细 + 应收合计），不收款、不打开钱箱"
+                      @click="printPrecheck(order)"
+                    >
+                      {{ precheckPrintingId === order.id ? "打印中…" : "打印预结单" }}
+                    </button>
+                  </div>
                   <template v-else-if="order.status !== 'CANCELLED'">
                     <div class="mt-2 text-xs text-muted-foreground">
                       {{ order.paymentMethod ? PAYMENT_METHOD_LABELS[order.paymentMethod] : "已收款" }}
