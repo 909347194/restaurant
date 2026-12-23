@@ -363,7 +363,7 @@ function goMenu(): void {
               <div class="ml-auto flex shrink-0 items-center gap-2.5">
                 <button
                   v-if="editingId !== item.id"
-                  class="press rounded-md border border-[var(--c-border)] px-2.5 py-1.5 text-[11px] tracking-[0.03em] text-[var(--c-muted)]"
+                  class="press rounded-md border border-[var(--c-border)] px-2.5 py-1.5 text-[12px] tracking-[0.03em] text-[var(--c-muted)]"
                   @click="startEditRemark(item.id, item.remark)"
                 >
                   {{ item.remark ? '改备注' : '加备注' }}

@@ -480,7 +480,7 @@ export default function CartPage() {
                             className="c-press c-hit rounded-[16rpx] border border-[var(--c-border)] px-3 py-1.5"
                             onClick={() => startEditRemark(item.id, item.remark)}
                           >
-                            <Text className="text-[23rpx] text-[var(--c-muted)]">
+                            <Text className="text-[24rpx] text-[var(--c-muted)]">
                               {item.remark ? "改备注" : "加备注"}
                             </Text>
                           </View>
