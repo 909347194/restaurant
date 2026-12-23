@@ -27,12 +27,20 @@ import type { VoiceRecorderPhase } from "../hooks/use-voice-recorder";
  * 微信式聊天输入栏（同事群 / 顾客接待共用）：
  * - 左侧语音切换（仅同事群提供 voice）：文字模式点麦克风切到「按住 说话」，键盘自动收起；
  *   语音模式点键盘切回文字并自动聚焦输入框弹出键盘；
- * - 中间输入框：未聚焦时由透明遮罩接管点击——短按聚焦弹键盘，长按 320ms 进入录音且不聚焦，
- *   所以按住取消/发送语音全程都不会唤起键盘（避免原来的 TextInput.onPressIn 先弹键盘）；
+ * - 中间输入框：未聚焦时由透明遮罩接管点击——短按聚焦弹键盘；长按 500ms 进入录音且不聚焦。
+ *   长按判定交给 Pressable 原生 onLongPress（超时未松手才触发，触发后不再触发 onPress），
+ *   并用 onPressMove 做 14px 位移容错，避免 iOS 上轻点/轻微滑动被误判成长按录音；
  * - 右侧：有文字时显示「发送」，为空时显示「＋」；点「＋」收起键盘并展开底部功能面板（照片 / 拍摄），
  *   与微信一致（先收起键盘再出面板，两者不同时出现）；
  * - 快捷短语横滑胶囊保留在输入行上方，一点即发。
  */
+/** 输入框长按进入语音的时长：取系统长按标准 500ms，明显长于轻点时长，降低误触 */
+const INPUT_VOICE_LONG_PRESS_MS = 500;
+/** 长按判定前的位移容错：超过该距离视为滑动/拖拽，不触发录音也不聚焦输入框 */
+const HOLD_MOVE_TOLERANCE_PX = 14;
+/** 语音模式「按住 说话」的启动防抖：按下后短暂停顿再录，避免误触旁边键盘切换键时立刻收音 */
+const VOICE_BUTTON_HOLD_DELAY_MS = 120;
+
 export interface ChatComposerVoice {
   phase: VoiceRecorderPhase;
   onPressIn: (event?: GestureResponderEvent, options?: { holdDelayMs?: number }) => void;
@@ -125,23 +133,28 @@ export function ChatComposer({
 
   const voicePhase = voice?.phase ?? "idle";
   const voiceActive = voicePhase === "starting" || voicePhase === "recording" || voicePhase === "finishing";
-  /**
-   * 本次按压是否真的进入了录音/准备录音（用于区分「短按聚焦输入框」与「长按录音松手」）。
-   * 不能直接读 voice.phase：松手后 phase 变 finishing 是异步渲染，Pressable 的 onPress
-   * 会先于重渲染触发，导致长按录音松手后误聚焦而弹出键盘。
-   */
-  const voiceHoldStartedRef = useRef(false);
+  const voicePressed = voicePhase === "holding" || voiceActive;
+  /** 输入框是否真正处于聚焦态（用于语音→文字切换后聚焦失败时重试） */
+  const focusedRef = useRef(false);
+  /** 输入框遮罩按下的起点 / 位移 / 是否已进入长按录音 */
+  const overlayStartRef = useRef({ x: 0, y: 0 });
+  const overlayMovedRef = useRef(false);
+  const overlayHoldTriggeredRef = useRef(false);
 
-  useEffect(() => {
-    if (voiceActive) voiceHoldStartedRef.current = true;
-  }, [voiceActive]);
-
-  // 语音模式切回文字模式：TextInput 重新挂载后自动聚焦弹键盘（参考微信键盘切换按钮）
+  // 语音模式切回文字模式：TextInput 重新挂载后自动聚焦弹键盘（参考微信键盘切换按钮）；
+  // iOS 上刚挂载时 focus 偶发不生效，这里做一次延迟重试（已聚焦则跳过）
   useEffect(() => {
     if (!voice || mode !== "text" || !pendingFocusRef.current) return;
     pendingFocusRef.current = false;
-    const timer = setTimeout(() => resolvedRef.current?.focus(), 60);
-    return () => clearTimeout(timer);
+    const tryFocus = () => {
+      if (!focusedRef.current) resolvedRef.current?.focus();
+    };
+    const first = setTimeout(tryFocus, 60);
+    const retry = setTimeout(tryFocus, 240);
+    return () => {
+      clearTimeout(first);
+      clearTimeout(retry);
+    };
   }, [mode, resolvedRef, voice]);
 
   // 不可输入时（如顾客会话已结束）回到文字模式，避免停留在只能录音的界面
@@ -152,6 +165,7 @@ export function ChatComposer({
   const dismissKeyboard = useCallback(() => {
     resolvedRef.current?.blur();
     Keyboard.dismiss();
+    focusedRef.current = false;
     setFocused(false);
   }, [resolvedRef]);
 
@@ -178,16 +192,44 @@ export function ChatComposer({
     setPlusOpen(true);
   };
 
+  /** 短按输入框：只聚焦弹键盘；滑动或已进入长按录音的按压不再聚焦 */
   const handleOverlayPress = () => {
-    // 长按录音松手后不聚焦：发送或取消语音都不再唤起键盘
-    if (voice && voiceHoldStartedRef.current) return;
+    if (overlayMovedRef.current || overlayHoldTriggeredRef.current) return;
     setPlusOpen(false);
     resolvedRef.current?.focus();
   };
 
   const handleOverlayPressIn = (event: GestureResponderEvent) => {
-    voiceHoldStartedRef.current = false;
-    voice?.onPressIn(event);
+    const { pageX, pageY } = event.nativeEvent;
+    overlayStartRef.current = { x: pageX ?? 0, y: pageY ?? 0 };
+    overlayMovedRef.current = false;
+    overlayHoldTriggeredRef.current = false;
+  };
+
+  const handleOverlayPressMove = (event: GestureResponderEvent) => {
+    // 已进入录音后手指上滑是「取消录音」手势，交给 voice hook 在松手时按位移判定
+    if (overlayHoldTriggeredRef.current) return;
+    const dx = (event.nativeEvent.pageX ?? 0) - overlayStartRef.current.x;
+    const dy = (event.nativeEvent.pageY ?? 0) - overlayStartRef.current.y;
+    if (dx * dx + dy * dy > HOLD_MOVE_TOLERANCE_PX * HOLD_MOVE_TOLERANCE_PX) {
+      overlayMovedRef.current = true;
+    }
+  };
+
+  /**
+   * 输入框长按达到 500ms：直接用按下时的 pageY 作为起点启动录音（holdDelayMs=0，不再二次等待）。
+   * Pressability 在 onLongPress 触发后不会回调 onPress，因此长按录音松手不会误聚焦弹键盘。
+   * 若按下后手指明显滑动过（overlayMovedRef），按滑动/拖拽处理，不启动录音。
+   */
+  const handleOverlayLongPress = (event: GestureResponderEvent) => {
+    if (!voice || overlayMovedRef.current) return;
+    overlayHoldTriggeredRef.current = true;
+    voice.onPressIn(event, { holdDelayMs: 0 });
+  };
+
+  const handleOverlayPressOut = (event: GestureResponderEvent) => {
+    if (!voice) return;
+    voice.onPressOut(event);
   };
 
   const handlePick = (action: "library" | "camera") => {
@@ -252,19 +294,19 @@ export function ChatComposer({
               accessibilityLabel={
                 voiceActive ? "正在录音，松开发送，上滑取消" : "按住说话，松开发送"
               }
-              onPressIn={(event) => voice.onPressIn(event, { holdDelayMs: 0 })}
+              onPressIn={(event) => voice.onPressIn(event, { holdDelayMs: VOICE_BUTTON_HOLD_DELAY_MS })}
               onPressOut={(event) => voice.onPressOut(event)}
               // 允许手指上滑超过取消阈值仍保持按住状态，松手时按 pageY 判定「上滑取消」
               pressRetentionOffset={240}
               className={cn(
                 "h-11 items-center justify-center rounded-2xl border active:opacity-90",
-                voiceActive ? "border-primary bg-primary" : "border-border bg-background",
+                voicePressed ? "border-primary bg-primary" : "border-border bg-background",
               )}
             >
               <Text
                 className={cn(
                   "text-[15px] font-semibold",
-                  voiceActive ? "text-primary-foreground" : "text-foreground",
+                  voicePressed ? "text-primary-foreground" : "text-foreground",
                 )}
               >
                 {voicePhase === "recording" ? "松开 发送" : "按住 说话"}
@@ -284,10 +326,14 @@ export function ChatComposer({
                 multiline
                 editable={editable}
                 onFocus={() => {
+                  focusedRef.current = true;
                   setFocused(true);
                   setPlusOpen(false);
                 }}
-                onBlur={() => setFocused(false)}
+                onBlur={() => {
+                  focusedRef.current = false;
+                  setFocused(false);
+                }}
                 className="border-border bg-background text-foreground max-h-[110px] min-h-[44px] rounded-2xl border px-4 py-2.5 text-[15px]"
               />
               {editable && !focused ? (
@@ -299,8 +345,12 @@ export function ChatComposer({
                       : inputAccessibilityLabel
                   }
                   onPress={handleOverlayPress}
-                  onPressIn={voice ? handleOverlayPressIn : undefined}
-                  onPressOut={voice ? (event) => voice.onPressOut(event) : undefined}
+                  onPressIn={handleOverlayPressIn}
+                  onPressMove={handleOverlayPressMove}
+                  onLongPress={voice ? handleOverlayLongPress : undefined}
+                  delayLongPress={INPUT_VOICE_LONG_PRESS_MS}
+                  onPressOut={handleOverlayPressOut}
+                  // 长按录音时允许手指上滑 ≥72px 取消录音，期间保持按压状态直到松手
                   pressRetentionOffset={240}
                   className="absolute inset-0 rounded-2xl"
                 />

@@ -69,7 +69,10 @@ const VOICE_RECORDING_OPTIONS: RecordingOptions = {
 };
 
 export interface VoicePressInOptions {
-  /** 进入录音前等待时长：0 = 按下即开始（专属「按住 说话」按钮）；默认 320ms（输入框长按防误触） */
+  /**
+   * 进入录音前等待时长：0 = 立即开始（输入框已由 Pressable 长按 500ms 判定后调用）；
+   * 默认 320ms（未做长按判定的入口作防误触延迟）。
+   */
   holdDelayMs?: number;
 }
 
@@ -87,9 +90,9 @@ export interface VoiceRecorderController {
   /** 当前录音时长（毫秒），用于悬浮录音条计时 */
   durationMs: number;
   /**
-   * 绑定到输入框遮罩 / 「按住 说话」按钮的 onPressIn：
-   * - 输入框长按：不传 options，等待 320ms 再录，短按按普通点击处理（聚焦输入法，不录音）；
-   * - 语音模式按钮：传 { holdDelayMs: 0 }，按下即录。
+   * 绑定到输入框遮罩长按 / 「按住 说话」按钮的 onPressIn：
+   * - 输入框长按：Pressable 长按判定后调用并传 { holdDelayMs: 0 }，按下点作为上滑取消的起点；
+   * - 语音模式按钮：传短防抖延迟，按下后短暂停顿再录，避免误触时立刻收音。
    */
   handlePressIn: (event?: GestureResponderEvent, options?: VoicePressInOptions) => void;
   handlePressOut: (event?: GestureResponderEvent) => void;
@@ -108,8 +111,8 @@ function deleteTempFile(uri: string | null | undefined): void {
 }
 
 /**
- * 门店群「长按输入框发语音」录制控制器：
- * - 按下先等 320ms，松手早于阈值按普通点击处理（正常聚焦输入法，不录音）；
+ * 门店群「长按输入框 / 按住说话」录制控制器：
+ * - 由入口先做长按/防抖判定，再调用 handlePressIn 开始录音（短按不会进入本 hook 的录制流程）；
  * - 计时到后请求麦克风权限 → 切录音音频模式 → prepare → record；授权期间松手则自动放弃；
  * - 录音中松手：向上滑动 ≥72px 取消，否则停止并读取 Base64 交给上层发送；
  * - 到 15 秒自动结束并发送；不足 700ms 丢弃并提示「说话时间太短」；
