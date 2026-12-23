@@ -165,6 +165,17 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: "print/template",
+    name: "print-template",
+    component: () => import("@/modules/print/views/PrintTemplateView.vue"),
+    meta: {
+      title: "打印模板",
+      group: "门店运营",
+      roles: [...PAGE_ACCESS.printManagement],
+      permissions: PAGE_ACCESS_PERMISSION.printManagement,
+    },
+  },
+  {
     path: "print/tasks",
     name: "print-tasks",
     component: () => import("@/modules/print/views/PrintTasksView.vue"),

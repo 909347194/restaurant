@@ -45,6 +45,7 @@ const ALL_SHORTCUTS: Shortcut[] = [
   { name: 'store-tables', title: '桌台档案', desc: '配置店内收银台只读消费的桌台' },
   { name: 'finance-settlements', title: '日结单', desc: '本店日结锁定/反结与当日汇总' },
   { name: 'print-tasks', title: '打印任务', desc: '异常确认与补打审批' },
+  { name: 'print-template', title: '打印模板', desc: '抬头、页脚与打印份数' },
 ]
 const shortcuts = computed<Shortcut[]>(() => ALL_SHORTCUTS.filter((s) => canVisit(s.name)))
 /** 指标卡下钻同样按准入过滤：无权限的目标不跳转（避免点进 403） */

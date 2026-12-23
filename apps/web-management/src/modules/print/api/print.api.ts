@@ -1,10 +1,12 @@
 import type {
   CreatePrinterInput,
   PageData,
+  PrintContentSettings,
   PrintPrinter,
   PrintTask,
   ReprintTaskInput,
   ResolveTaskInput,
+  UpdatePrintContentSettingsInput,
   UpdatePrinterInput,
   ListPrintTasksQuery,
   ListPrintersQuery,
@@ -23,6 +25,12 @@ export const printApi = {
     http.post<PrintPrinter>('/print/printers', input),
   updatePrinter: (id: string, input: UpdatePrinterInput) =>
     http.patch<PrintPrinter>(`/print/printers/${id}`, input),
+
+  // 打印内容（小票模板）配置：门店级抬头附注 / 页脚 / 份数
+  contentSettings: (storeId: string) =>
+    http.get<PrintContentSettings & { storeId: string }>('/print/settings', { params: { storeId } }),
+  saveContentSettings: (input: UpdatePrintContentSettingsInput) =>
+    http.put<PrintContentSettings & { storeId: string }>('/print/settings', input),
 
   // 任务管理
   tasks: (params: Partial<ListPrintTasksQuery>) =>

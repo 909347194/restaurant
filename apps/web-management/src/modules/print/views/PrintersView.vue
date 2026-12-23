@@ -153,10 +153,22 @@ async function toggleStatus(row: PrintPrinter): Promise<void> {
       <div>
         <h2 class="text-lg font-semibold">打印设备</h2>
         <p class="mt-1 max-w-3xl text-xs text-muted-foreground">{{ PRINT_SCOPE_NOTE }}</p>
+        <p class="mt-1 max-w-3xl text-xs text-muted-foreground">
+          云端设备负责逻辑路由（类型 + 编码）：后厨单 → 后厨厨单机，结账单 / 退款单 / 交班单 → 前台小票机；
+          打印机 IP / 串口、纸宽等物理连接在收银台「设置 → 本机硬件」按编码绑定。抬头、页脚与份数见「打印模板」。
+        </p>
       </div>
-      <button v-if="canManage" class="h-9 shrink-0 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="openCreate">
-        新增设备
-      </button>
+      <div class="flex shrink-0 items-center gap-2">
+        <router-link
+          :to="{ name: 'print-template' }"
+          class="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted"
+        >
+          打印模板
+        </router-link>
+        <button v-if="canManage" class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="openCreate">
+          新增设备
+        </button>
+      </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
