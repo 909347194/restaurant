@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { LogIn } from "lucide-react-native";
 import { loginSchema } from "@restaurant/shared";
@@ -11,6 +11,7 @@ import { BrandMark } from "@/src/core/ui/brand-mark";
 import { Screen } from "@/src/core/ui/screen";
 import { Field } from "@/src/core/ui/field";
 import { InlineError } from "@/src/core/ui/inline-error";
+import { ScreenKeyboardAvoidingView } from "@/src/core/ui/keyboard-avoiding-view";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { signIn } from "@/src/core/auth/session.actions";
 import { pickFieldErrors } from "@/src/shared/forms/validation";
@@ -49,10 +50,7 @@ export function LoginScreen() {
 
   return (
     <Screen edges={["top", "bottom", "left", "right"]} className="bg-background">
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior="padding"
-      >
+      <ScreenKeyboardAvoidingView className="flex-1">
         <ScrollView
           className="bg-background flex-1"
           contentContainerStyle={{ flexGrow: 1 }}
@@ -121,7 +119,7 @@ export function LoginScreen() {
             </Text>
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoidingView>
     </Screen>
   );
 }

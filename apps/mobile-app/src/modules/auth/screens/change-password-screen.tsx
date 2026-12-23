@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { KeyRound } from "lucide-react-native";
 import { changePasswordSchema } from "@restaurant/shared";
@@ -10,6 +10,7 @@ import { Text } from "@/components/ui/text";
 import { Field } from "@/src/core/ui/field";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { Screen } from "@/src/core/ui/screen";
+import { ScreenKeyboardAvoidingView } from "@/src/core/ui/keyboard-avoiding-view";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { submitPasswordChange } from "@/src/core/auth/session.actions";
 import { useSessionStore } from "@/src/core/auth/session.store";
@@ -63,7 +64,7 @@ export function ChangePasswordScreen() {
         description={forced ? "设置新密码后才能使用其他功能" : "直接设置新密码，当前设备无需重新登录"}
         showBack={!forced}
       />
-      <KeyboardAvoidingView className="flex-1" behavior="padding">
+      <ScreenKeyboardAvoidingView className="flex-1">
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
           <View className="gap-4">
             <Field
@@ -102,7 +103,7 @@ export function ChangePasswordScreen() {
             ) : null}
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </ScreenKeyboardAvoidingView>
     </Screen>
   );
 }

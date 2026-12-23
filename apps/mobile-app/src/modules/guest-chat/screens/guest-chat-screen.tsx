@@ -8,7 +8,6 @@ import {
 import {
   FlatList,
   Image as RNImage,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -18,6 +17,7 @@ import {
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeyboardVisible } from "@/src/core/ui/use-keyboard-visible";
+import { ScreenKeyboardAvoidingView } from "@/src/core/ui/keyboard-avoiding-view";
 import {
   ArrowDown,
   ChevronLeft,
@@ -446,7 +446,7 @@ export function GuestChatScreen() {
           </View>
         ) : null}
 
-        <KeyboardAvoidingView className="flex-1" behavior="padding">
+        <ScreenKeyboardAvoidingView className="flex-1">
           <View className="flex-1">
             <FlatList
               ref={listRef}
@@ -613,7 +613,7 @@ export function GuestChatScreen() {
               }
             />
           )}
-        </KeyboardAvoidingView>
+        </ScreenKeyboardAvoidingView>
       </View>
 
       {/* 发送前预览（拍照/选图后确认才上传） */}

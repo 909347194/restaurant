@@ -3,7 +3,6 @@ import {
   FlatList,
   Image,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import { newMessageTap } from "@/src/modules/notification/lib/feedback";
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeyboardVisible } from "@/src/core/ui/use-keyboard-visible";
+import { ScreenKeyboardAvoidingView } from "@/src/core/ui/keyboard-avoiding-view";
 import {
   SOCKET_CLIENT_EVENTS,
   SOCKET_EVENTS,
@@ -867,7 +867,7 @@ export function StoreChatScreen({
         {/* 群聊顶部悬浮公告条（管理后台发布，带时效；没有生效公告时不占位） */}
         <AnnouncementBanner onOpen={setOpenedAnnouncements} />
 
-        <KeyboardAvoidingView className="flex-1" behavior="padding">
+        <ScreenKeyboardAvoidingView className="flex-1">
           {groupQuery.isLoading && !group ? (
             <LoadingState label="正在进入门店群…" />
           ) : groupQuery.isError && !group ? (
@@ -1070,7 +1070,7 @@ export function StoreChatScreen({
               )}
             </>
           )}
-        </KeyboardAvoidingView>
+        </ScreenKeyboardAvoidingView>
       </View>
       {/* 拍照预览（参考微信：拍照后先整屏预览，可重拍/取消/发送；确认发送才压缩上传） */}
       <Modal
