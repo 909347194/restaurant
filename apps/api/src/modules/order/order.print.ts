@@ -11,6 +11,7 @@ import { PAYMENT_METHOD_LABELS, beijingDateTime, type PaymentMethod } from "@res
 
 /** 订单行快照中打印需要的字段（兼容 order_items 行、NewOrderItemRow 与 OrderItem 输出） */
 export interface PrintableOrderItem {
+  goodsId?: string | null;
   goodsName: string;
   pricingType: string;
   unit: string;
@@ -37,7 +38,8 @@ function isFullyVoided(item: PrintableOrderItem): boolean {
  * spec 为空时不传该键，避免模板把 remark 当规格吞掉。
  */
 function toPrintItem(item: PrintableOrderItem): Record<string, unknown> {
-  const weighted = item.pricingType === "WEIGHTED" && item.weight !== null && item.weight !== undefined;
+  const weighted =
+    item.pricingType === "WEIGHTED" && item.weight !== null && item.weight !== undefined;
   const effectiveQty = Math.max(0, (item.quantity ?? 1) - (item.voidedQuantity ?? 0));
   const qty = weighted ? Number(item.weight) : effectiveQty;
   const effectiveAmount = Math.max(0, Number(item.lineAmount) - Number(item.voidedAmount ?? 0));
@@ -53,6 +55,7 @@ function toPrintItem(item: PrintableOrderItem): Record<string, unknown> {
   const spec = specParts.join("/");
 
   return {
+    ...(item.goodsId ? { goodsId: item.goodsId } : {}),
     name: item.goodsName,
     qty,
     amount: Math.round(effectiveAmount * 100) / 100,
@@ -109,6 +112,87 @@ export function buildReceiptPrintPayload(order: ReceiptPrintSource): Record<stri
     paidAmount: order.receivedAmount,
     changeAmount: order.changeAmount,
     openDrawer: order.paymentMethod === "CASH",
+    ...(order.remark ? { remark: order.remark } : {}),
+  };
+}
+
+/** 加菜单：与后厨单同口径的菜品明细，带「加菜」业务标记和落单/加菜时间 */
+export function buildAddPrintPayload(order: KitchenPrintSource): Record<string, unknown> {
+  return {
+    ...buildKitchenPrintPayload(order),
+    isAdd: true,
+  };
+}
+
+/** 压桌单：堂食落单给桌台/前厅的菜品核对单（不显示金额，带整单备注） */
+export function buildTablePrintPayload(order: KitchenPrintSource): Record<string, unknown> {
+  return {
+    ...buildKitchenPrintPayload(order),
+    isTableTicket: true,
+  };
+}
+
+export interface VoidPrintSource {
+  orderNo: string;
+  tableNo: string | null;
+  voidedAt: Date;
+  voidedByName: string | null;
+  reason: string;
+  goodsId: string | null;
+  goodsName: string;
+  skuName: string | null;
+  pricingType: string;
+  unit: string;
+  voidQuantity: number;
+  voidAmount: number;
+  remainingAmount: number;
+  allVoided: boolean;
+}
+
+/** 退菜单：只出本次退掉的菜品与数量（不是整单有效明细），带原因、操作人、时间 */
+export function buildVoidPrintPayload(source: VoidPrintSource): Record<string, unknown> {
+  return {
+    orderNo: source.orderNo,
+    tableNo: source.tableNo ?? "外带",
+    printedAt: beijingDateTime(source.voidedAt),
+    ...(source.voidedByName ? { operatorName: source.voidedByName } : {}),
+    items: [
+      {
+        ...(source.goodsId ? { goodsId: source.goodsId } : {}),
+        name: source.goodsName,
+        qty: source.voidQuantity,
+        amount: Math.round(source.voidAmount * 100) / 100,
+        ...(source.skuName ? { spec: source.skuName } : {}),
+      },
+    ],
+    voidAmount: Math.round(source.voidAmount * 100) / 100,
+    remainingAmount: Math.round(source.remainingAmount * 100) / 100,
+    reason: source.reason,
+    allVoided: source.allVoided,
+  };
+}
+
+export interface PrecheckPrintSource {
+  storeName: string;
+  orderNo: string;
+  tableNo: string | null;
+  operatorName: string | null;
+  printedAt: Date;
+  totalAmount: number;
+  remark: string | null;
+  items: PrintableOrderItem[];
+}
+
+/** 预结单：未收款对账单（明细 + 应收合计），不打印支付方式/实收/找零，不打开钱箱 */
+export function buildPrecheckPrintPayload(order: PrecheckPrintSource): Record<string, unknown> {
+  return {
+    storeName: order.storeName,
+    orderNo: order.orderNo,
+    ...(order.tableNo ? { tableNo: order.tableNo } : {}),
+    ...(order.operatorName ? { operatorName: order.operatorName } : {}),
+    printedAt: beijingDateTime(order.printedAt),
+    items: order.items.filter((item) => !isFullyVoided(item)).map(toPrintItem),
+    totalAmount: order.totalAmount,
     ...(order.remark ? { remark: order.remark } : {}),
   };
 }

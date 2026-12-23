@@ -40,11 +40,16 @@ function auth(token: string) {
 
 async function login(employeeNo: string, password: string): Promise<string> {
   const res = await request(app).post("/api/v1/auth/login").send({ employeeNo, password });
-  if (res.status !== 200) throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
+  if (res.status !== 200)
+    throw new Error(`login failed ${res.status}: ${JSON.stringify(res.body)}`);
   return res.body.data.accessToken as string;
 }
 
-async function newActiveEmployee(name: string, roles: RoleCode[], storeId?: string): Promise<string> {
+async function newActiveEmployee(
+  name: string,
+  roles: RoleCode[],
+  storeId?: string,
+): Promise<string> {
   seq += 1;
   const phone = `135${String(Date.now()).slice(-6)}${String(seq).padStart(2, "0")}`;
   const created = await request(app)
@@ -74,7 +79,15 @@ async function newPrinter(storeId: string, code: string, kind: string): Promise<
   const res = await request(app)
     .post("/api/v1/print/printers")
     .set(auth(superToken))
-    .send({ storeId, code, name: `${code}-设备`, kind, host: "192.168.1.50", port: 9100, clientId: "POS-OPS-01" });
+    .send({
+      storeId,
+      code,
+      name: `${code}-设备`,
+      kind,
+      host: "192.168.1.50",
+      port: 9100,
+      clientId: "POS-OPS-01",
+    });
   expect(res.status).toBe(201);
   return res.body.data.id as string;
 }
@@ -101,7 +114,12 @@ async function createOrder(
   return res.body.data;
 }
 
-async function payOrder(orderId: string, receivedAmount: number, token = managerA, method = "CASH") {
+async function payOrder(
+  orderId: string,
+  receivedAmount: number,
+  token = managerA,
+  method = "CASH",
+) {
   return request(app)
     .post(`/api/v1/orders/${orderId}/pay`)
     .set(auth(token))
@@ -109,7 +127,10 @@ async function payOrder(orderId: string, receivedAmount: number, token = manager
 }
 
 function voidItem(orderId: string, itemId: string, body: Record<string, unknown>, token = staffA) {
-  return request(app).post(`/api/v1/orders/${orderId}/items/${itemId}/void`).set(auth(token)).send(body);
+  return request(app)
+    .post(`/api/v1/orders/${orderId}/items/${itemId}/void`)
+    .set(auth(token))
+    .send(body);
 }
 
 function adjust(body: Record<string, unknown>, token = managerA) {
@@ -117,7 +138,10 @@ function adjust(body: Record<string, unknown>, token = managerA) {
 }
 
 async function switchTiming(storeId: string, timing: string, token: string) {
-  return request(app).patch(`/api/v1/store/stores/${storeId}`).set(auth(token)).send({ kitchenPrintTiming: timing });
+  return request(app)
+    .patch(`/api/v1/store/stores/${storeId}`)
+    .set(auth(token))
+    .send({ kitchenPrintTiming: timing });
 }
 
 beforeAll(async () => {
@@ -130,7 +154,9 @@ beforeAll(async () => {
   const hq = await seedHq();
   hqId = hq.id;
   const seeded = await seedSuperAdmin();
-  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [seeded.employeeNo]);
+  await pool.query("UPDATE employees SET must_change_password = false WHERE employee_no = $1", [
+    seeded.employeeNo,
+  ]);
   superToken = await login(seeded.employeeNo, SUPER_PASSWORD);
 
   async function newStore(code: string, name: string): Promise<string> {
@@ -149,11 +175,25 @@ beforeAll(async () => {
   storeAId = await newStore("OPS_STORE_A", "门店视角A店");
   storeBId = await newStore("OPS_STORE_B", "门店视角B店");
 
-  async function newGoods(code: string, name: string, pricingType: string, unit: string, price: number) {
+  async function newGoods(
+    code: string,
+    name: string,
+    pricingType: string,
+    unit: string,
+    price: number,
+  ) {
     const g = await request(app)
       .post("/api/v1/store/goods")
       .set(auth(superToken))
-      .send({ code, name, pricingType, unit, guidePrice: price, minPrice: price - 5, maxPrice: price + 5 });
+      .send({
+        code,
+        name,
+        pricingType,
+        unit,
+        guidePrice: price,
+        minPrice: price - 5,
+        maxPrice: price + 5,
+      });
     expect(g.status).toBe(201);
     return g.body.data.id as string;
   }
@@ -206,15 +246,21 @@ describe("门店出单时机（门店级开关）", () => {
     });
     expect(order.totalAmount).toBe(150); // 30×2 + 60×1.5
 
-    // 落单即出后厨单：1 张 KITCHEN、无 RECEIPT
+    // 落单即出后厨单 + 压桌单（前台）：1 张 KITCHEN、1 张 TABLE、无 RECEIPT
     let tasks = await tasksByBizNo(storeAId, order.orderNo);
-    expect(tasks).toHaveLength(1);
-    const kitchen = tasks[0]!;
+    expect(tasks).toHaveLength(2);
+    expect(tasks.filter((t) => t.bizType === PRINT_BIZ_TYPE.KITCHEN)).toHaveLength(1);
+    expect(tasks.filter((t) => t.bizType === PRINT_BIZ_TYPE.TABLE)).toHaveLength(1);
+    const kitchen = tasks.find((t) => t.bizType === PRINT_BIZ_TYPE.KITCHEN)!;
     expect(kitchen.bizType).toBe(PRINT_BIZ_TYPE.KITCHEN);
     expect(kitchen.printerId).toBe(kitchenPrinterA);
     expect(kitchen.templateId).toBe(PRINT_TEMPLATE_IDS.KITCHEN);
     expect(kitchen.operatorName).toBe("运营员工");
-    expect(kitchen.payload).toMatchObject({ tableNo: "A01", orderNo: order.orderNo, remark: "少盐" });
+    expect(kitchen.payload).toMatchObject({
+      tableNo: "A01",
+      orderNo: order.orderNo,
+      remark: "少盐",
+    });
     const printed = kitchen.payload.items as Array<Record<string, any>>;
     expect(printed).toHaveLength(2);
     expect(printed[0]).toMatchObject({ name: "宫保鸡丁", qty: 2, amount: 60, remark: "不要辣" });
@@ -224,12 +270,17 @@ describe("门店出单时机（门店级开关）", () => {
     const paid = await payOrder(order.id, 200);
     expect(paid.status).toBe(200);
     tasks = await tasksByBizNo(storeAId, order.orderNo);
-    expect(tasks).toHaveLength(2);
+    expect(tasks).toHaveLength(3);
     expect(tasks.filter((t) => t.bizType === PRINT_BIZ_TYPE.KITCHEN)).toHaveLength(1);
     const receipt = tasks.find((t) => t.bizType === PRINT_BIZ_TYPE.RECEIPT)!;
     expect(receipt.printerId).toBe(frontPrinterA);
     expect(receipt.templateId).toBe(PRINT_TEMPLATE_IDS.RECEIPT);
-    expect(receipt.payload).toMatchObject({ totalAmount: 150, paidAmount: 200, changeAmount: 50, operatorName: "运营店长" });
+    expect(receipt.payload).toMatchObject({
+      totalAmount: 150,
+      paidAmount: 200,
+      changeAmount: 50,
+      operatorName: "运营店长",
+    });
   });
 
   it("店长/经理可切 ON_PAY，员工/财务/越店 403；ON_PAY 落单不出纸、收款同时出厨单与结账单", async () => {
@@ -241,28 +292,38 @@ describe("门店出单时机（门店级开关）", () => {
     expect(byManager.status).toBe(200);
     expect(byManager.body.data.kitchenPrintTiming).toBe("ON_PAY");
 
-    const order = await createOrder({ dineType: "DINE_IN", tableNo: "A01", items: [{ storeGoodsId: fixedSgA, quantity: 1 }] });
+    const order = await createOrder({
+      dineType: "DINE_IN",
+      tableNo: "A01",
+      items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
+    });
     expect(await tasksByBizNo(storeAId, order.orderNo)).toHaveLength(0);
 
     const paid = await payOrder(order.id, 30, cashierA);
     expect(paid.status).toBe(200);
     const tasks = await tasksByBizNo(storeAId, order.orderNo);
     expect(tasks).toHaveLength(2);
-    expect(tasks.map((t) => t.bizType).sort()).toEqual([PRINT_BIZ_TYPE.KITCHEN, PRINT_BIZ_TYPE.RECEIPT].sort());
+    expect(tasks.map((t) => t.bizType).sort()).toEqual(
+      [PRINT_BIZ_TYPE.KITCHEN, PRINT_BIZ_TYPE.RECEIPT].sort(),
+    );
   });
 
   it("落单后中途把 ON_ORDER 切成 ON_PAY：收款不会双打后厨单", async () => {
     expect((await switchTiming(storeAId, "ON_ORDER", managerA)).status).toBe(200);
 
-    const order = await createOrder({ dineType: "DINE_IN", tableNo: "A01", items: [{ storeGoodsId: fixedSgA, quantity: 1 }] });
-    expect(await tasksByBizNo(storeAId, order.orderNo)).toHaveLength(1);
+    const order = await createOrder({
+      dineType: "DINE_IN",
+      tableNo: "A01",
+      items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
+    });
+    expect(await tasksByBizNo(storeAId, order.orderNo)).toHaveLength(2);
 
     expect((await switchTiming(storeAId, "ON_PAY", cashierA)).status).toBe(200);
     const paid = await payOrder(order.id, 30);
     expect(paid.status).toBe(200);
 
     const tasks = await tasksByBizNo(storeAId, order.orderNo);
-    expect(tasks).toHaveLength(2);
+    expect(tasks).toHaveLength(3);
     expect(tasks.filter((t) => t.bizType === PRINT_BIZ_TYPE.KITCHEN)).toHaveLength(1);
 
     // 切回 ON_ORDER，后续用例按默认口径继续
@@ -289,15 +350,22 @@ describe("未收款订单行级退菜（划菜）", () => {
     expect(first.body.data.totalAmount).toBe(150);
     const afterFirst = first.body.data.items.find((i: { id: string }) => i.id === fixedItem.id);
     // 快照原值不改写，另记已退数量/金额
-    expect(afterFirst).toMatchObject({ quantity: 3, lineAmount: 90, voidedQuantity: 1, voidedAmount: 30 });
+    expect(afterFirst).toMatchObject({
+      quantity: 3,
+      lineAmount: 90,
+      voidedQuantity: 1,
+      voidedAmount: 30,
+    });
 
     const second = await voidItem(order.id, fixedItem.id, { quantity: 1, reason: "又退一份" });
     expect(second.status).toBe(200);
     expect(second.body.data.totalAmount).toBe(120);
-    expect(second.body.data.items.find((i: { id: string }) => i.id === fixedItem.id)).toMatchObject({
-      voidedQuantity: 2,
-      voidedAmount: 60,
-    });
+    expect(second.body.data.items.find((i: { id: string }) => i.id === fixedItem.id)).toMatchObject(
+      {
+        voidedQuantity: 2,
+        voidedAmount: 60,
+      },
+    );
 
     // 收款按折后应收 120；结账单只打有效数量 1 份、金额 30
     const paid = await payOrder(order.id, 120);
@@ -319,7 +387,11 @@ describe("未收款订单行级退菜（划菜）", () => {
       [fixedItem.id],
     );
     expect(logs.rows).toHaveLength(2);
-    expect(logs.rows[0]).toMatchObject({ action: "ORDER_ITEM_VOID", target_type: "ORDER_ITEM", reason: "客退一份" });
+    expect(logs.rows[0]).toMatchObject({
+      action: "ORDER_ITEM_VOID",
+      target_type: "ORDER_ITEM",
+      reason: "客退一份",
+    });
   });
 
   it("称重行仅支持整行退；超量 409；全部退完自动取消订单并留痕", async () => {
@@ -335,14 +407,19 @@ describe("未收款订单行级退菜（划菜）", () => {
     const weighted = order.items.find((i: { goodsName: string }) => i.goodsName === "酱牛肉");
     const fixed = order.items.find((i: { goodsName: string }) => i.goodsName === "宫保鸡丁");
 
-    const partialWeighted = await voidItem(order.id, weighted.id, { quantity: 2, reason: "称重拆退" });
+    const partialWeighted = await voidItem(order.id, weighted.id, {
+      quantity: 2,
+      reason: "称重拆退",
+    });
     expect(partialWeighted.status).toBe(400);
     expect(partialWeighted.body.message).toContain("仅支持整行退菜");
 
     const voidWeighted = await voidItem(order.id, weighted.id, { reason: "客人不要牛肉了" });
     expect(voidWeighted.status).toBe(200);
     expect(voidWeighted.body.data.totalAmount).toBe(60);
-    expect(voidWeighted.body.data.items.find((i: { id: string }) => i.id === weighted.id)).toMatchObject({
+    expect(
+      voidWeighted.body.data.items.find((i: { id: string }) => i.id === weighted.id),
+    ).toMatchObject({
       quantity: 1,
       voidedQuantity: 1,
       voidedAmount: 90,
@@ -379,16 +456,24 @@ describe("未收款订单行级退菜（划菜）", () => {
   });
 
   it("划菜守卫：原因必填、财务无收银权限 403、跨店店长 403、不存在订单行 404", async () => {
-    const order = await createOrder({ dineType: "DINE_IN", tableNo: "A01", items: [{ storeGoodsId: fixedSgA, quantity: 1 }] });
+    const order = await createOrder({
+      dineType: "DINE_IN",
+      tableNo: "A01",
+      items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
+    });
     const itemId = order.items[0].id as string;
 
     const noReason = await voidItem(order.id, itemId, { reason: "x" });
     expect(noReason.status).toBe(400);
 
-    expect((await voidItem(order.id, itemId, { reason: "财务越权" }, financeToken)).status).toBe(403);
+    expect((await voidItem(order.id, itemId, { reason: "财务越权" }, financeToken)).status).toBe(
+      403,
+    );
     expect((await voidItem(order.id, itemId, { reason: "跨店店长" }, managerB)).status).toBe(403);
 
-    const missingItem = await voidItem(order.id, "00000000-0000-4000-8000-000000000000", { reason: "行不存在" });
+    const missingItem = await voidItem(order.id, "00000000-0000-4000-8000-000000000000", {
+      reason: "行不存在",
+    });
     expect(missingItem.status).toBe(404);
 
     // 经理（收银线）与员工（前厅）都可划菜
@@ -401,34 +486,58 @@ describe("未收款订单行级退菜（划菜）", () => {
       managerB,
       storeBId,
     );
-    const crossStore = await voidItem(bOrder.id, bOrder.items[0].id, { reason: "A 店长越店划 B 店单" }, managerA);
+    const crossStore = await voidItem(
+      bOrder.id,
+      bOrder.items[0].id,
+      { reason: "A 店长越店划 B 店单" },
+      managerA,
+    );
     expect(crossStore.status).toBe(403);
   });
 });
 
 describe("已收款订单售后退菜（收银线通道）", () => {
   it("店长可对已收款订单分次退菜（按行快照折退），累计不超实收；员工 403", async () => {
-    const order = await createOrder({ dineType: "DINE_IN", tableNo: "A01", items: [{ storeGoodsId: fixedSgA, quantity: 3 }] });
+    const order = await createOrder({
+      dineType: "DINE_IN",
+      tableNo: "A01",
+      items: [{ storeGoodsId: fixedSgA, quantity: 3 }],
+    });
     const itemId = order.items[0].id as string;
     expect((await payOrder(order.id, 90)).status).toBe(200);
 
     // 员工无收银线/售后权限
     const staffTry = await adjust(
-      { orderId: order.id, type: "RETURN_ITEM", items: [{ orderItemId: itemId, quantity: 1 }], reason: "员工越权" },
+      {
+        orderId: order.id,
+        type: "RETURN_ITEM",
+        items: [{ orderItemId: itemId, quantity: 1 }],
+        reason: "员工越权",
+      },
       staffA,
     );
     expect(staffTry.status).toBe(403);
 
     for (const reason of ["退一份", "再退一份", "退最后一份"]) {
       const res = await adjust(
-        { orderId: order.id, type: "RETURN_ITEM", items: [{ orderItemId: itemId, quantity: 1 }], reason },
+        {
+          orderId: order.id,
+          type: "RETURN_ITEM",
+          items: [{ orderItemId: itemId, quantity: 1 }],
+          reason,
+        },
         cashierA,
       );
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       expect(res.body.data.amount).toBe(30);
     }
     const over = await adjust(
-      { orderId: order.id, type: "RETURN_ITEM", items: [{ orderItemId: itemId, quantity: 1 }], reason: "超退" },
+      {
+        orderId: order.id,
+        type: "RETURN_ITEM",
+        items: [{ orderItemId: itemId, quantity: 1 }],
+        reason: "超退",
+      },
       managerA,
     );
     expect(over.status).toBe(409);
@@ -439,7 +548,10 @@ describe("已收款订单售后退菜（收银线通道）", () => {
     expect(detail.status).toBe(200);
     expect(detail.body.data.totalAmount).toBe(90);
     expect(detail.body.data.adjustments).toHaveLength(3);
-    const totalAdjusted = detail.body.data.adjustments.reduce((s: number, a: { amount: number }) => s + a.amount, 0);
+    const totalAdjusted = detail.body.data.adjustments.reduce(
+      (s: number, a: { amount: number }) => s + a.amount,
+      0,
+    );
     expect(totalAdjusted).toBe(90);
   });
 
@@ -455,33 +567,53 @@ describe("已收款订单售后退菜（收银线通道）", () => {
     const fixed = order.items.find((i: { goodsName: string }) => i.goodsName === "宫保鸡丁");
     const weighted = order.items.find((i: { goodsName: string }) => i.goodsName === "酱牛肉");
 
-    expect((await voidItem(order.id, fixed.id, { quantity: 1, reason: "上菜前划一份" })).status).toBe(200); // 应收 150
+    expect(
+      (await voidItem(order.id, fixed.id, { quantity: 1, reason: "上菜前划一份" })).status,
+    ).toBe(200); // 应收 150
     expect((await payOrder(order.id, 150)).status).toBe(200);
 
     // 已划掉的 1 份不可再退：剩余有效 2 份
     const overReturn = await adjust(
-      { orderId: order.id, type: "RETURN_ITEM", items: [{ orderItemId: fixed.id, quantity: 3 }], reason: "按原量退" },
+      {
+        orderId: order.id,
+        type: "RETURN_ITEM",
+        items: [{ orderItemId: fixed.id, quantity: 3 }],
+        reason: "按原量退",
+      },
       managerA,
     );
     expect(overReturn.status).toBe(409);
     expect(overReturn.body.message).toContain("剩余可退 2 份");
 
     const returnFixed = await adjust(
-      { orderId: order.id, type: "RETURN_ITEM", items: [{ orderItemId: fixed.id, quantity: 2 }], reason: "退剩余两份" },
+      {
+        orderId: order.id,
+        type: "RETURN_ITEM",
+        items: [{ orderItemId: fixed.id, quantity: 2 }],
+        reason: "退剩余两份",
+      },
       managerA,
     );
     expect(returnFixed.status).toBe(201);
     expect(returnFixed.body.data.amount).toBe(60); // 有效金额 60（90-30），按剩余数量整取
 
     const returnWeighted = await adjust(
-      { orderId: order.id, type: "RETURN_ITEM", items: [{ orderItemId: weighted.id, quantity: 1 }], reason: "退牛肉" },
+      {
+        orderId: order.id,
+        type: "RETURN_ITEM",
+        items: [{ orderItemId: weighted.id, quantity: 1 }],
+        reason: "退牛肉",
+      },
       managerA,
     );
     expect(returnWeighted.status).toBe(201);
     expect(returnWeighted.body.data.amount).toBe(90);
 
     // 累计已退 150 == 实收 150：再退 1 元被累计上限拦截
-    const refundOver = await adjust({ orderId: order.id, type: "REFUND", amount: 1, reason: "超额退款" }, managerA);
+    const refundOver = await adjust(
+      { orderId: order.id, type: "REFUND", amount: 1, reason: "超额退款" },
+      managerA,
+    );
     expect(refundOver.status).toBe(409);
     expect(refundOver.body.message).toContain("累计售后金额不能超过订单实收");
   });
@@ -502,7 +634,9 @@ describe("结账后加菜（SETTLED → OPEN 重新开台）", () => {
       items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
     });
     expect((await payOrder(firstOrder.id, 30)).status).toBe(200);
-    const settled = await request(app).post(`/api/v1/table-sessions/${sessionId}/settle`).set(auth(managerA));
+    const settled = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/settle`)
+      .set(auth(managerA));
     expect(settled.status).toBe(200);
     expect(settled.body.data.status).toBe("SETTLED");
     expect(settled.body.data.settledAt).toBeTruthy();
@@ -511,21 +645,39 @@ describe("结账后加菜（SETTLED → OPEN 重新开台）", () => {
     const blocked = await request(app)
       .post("/api/v1/orders")
       .set(auth(staffA))
-      .send({ storeId: storeAId, dineType: "DINE_IN", tableSessionId: sessionId, items: [{ storeGoodsId: fixedSgA, quantity: 1 }] });
+      .send({
+        storeId: storeAId,
+        dineType: "DINE_IN",
+        tableSessionId: sessionId,
+        items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
+      });
     expect(blocked.status).toBe(409);
 
     // 权限：财务无前厅权限 403；跨店店长 403
-    expect((await request(app).post(`/api/v1/table-sessions/${sessionId}/reopen`).set(auth(financeToken))).status).toBe(403);
-    expect((await request(app).post(`/api/v1/table-sessions/${sessionId}/reopen`).set(auth(managerB))).status).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post(`/api/v1/table-sessions/${sessionId}/reopen`)
+          .set(auth(financeToken))
+      ).status,
+    ).toBe(403);
+    expect(
+      (await request(app).post(`/api/v1/table-sessions/${sessionId}/reopen`).set(auth(managerB)))
+        .status,
+    ).toBe(403);
 
     // 服务员（前厅）重新开台：SETTLED → OPEN，settledAt 清空
-    const reopened = await request(app).post(`/api/v1/table-sessions/${sessionId}/reopen`).set(auth(staffA));
+    const reopened = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/reopen`)
+      .set(auth(staffA));
     expect(reopened.status).toBe(200);
     expect(reopened.body.data.status).toBe("OPEN");
     expect(reopened.body.data.settledAt).toBeNull();
 
     // 幂等：OPEN 会话再点重新开台直接返回 OPEN
-    const reopenedAgain = await request(app).post(`/api/v1/table-sessions/${sessionId}/reopen`).set(auth(managerA));
+    const reopenedAgain = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/reopen`)
+      .set(auth(managerA));
     expect(reopenedAgain.status).toBe(200);
     expect(reopenedAgain.body.data.status).toBe("OPEN");
 
@@ -538,20 +690,30 @@ describe("结账后加菜（SETTLED → OPEN 重新开台）", () => {
     expect(addOn.tableNo).toBe("A01");
 
     // 有未收款加菜单时不能直接结账；收款后可再次结账
-    const settleTooEarly = await request(app).post(`/api/v1/table-sessions/${sessionId}/settle`).set(auth(managerA));
+    const settleTooEarly = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/settle`)
+      .set(auth(managerA));
     expect(settleTooEarly.status).toBe(400);
     expect((await payOrder(addOn.id, 60)).status).toBe(200);
-    const settledAgain = await request(app).post(`/api/v1/table-sessions/${sessionId}/settle`).set(auth(managerA));
+    const settledAgain = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/settle`)
+      .set(auth(managerA));
     expect(settledAgain.status).toBe(200);
-    const detail = await request(app).get(`/api/v1/table-sessions/${sessionId}`).set(auth(managerA));
+    const detail = await request(app)
+      .get(`/api/v1/table-sessions/${sessionId}`)
+      .set(auth(managerA));
     expect(detail.body.data.orderCount).toBe(2);
     expect(detail.body.data.totalAmount).toBe(90);
     expect(detail.body.data.unpaidCount).toBe(0);
 
     // 清台后不可重开（桌台已释放，新客请重新开台）
-    const closed = await request(app).post(`/api/v1/table-sessions/${sessionId}/close`).set(auth(managerA));
+    const closed = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/close`)
+      .set(auth(managerA));
     expect(closed.status).toBe(200);
-    const reopenClosed = await request(app).post(`/api/v1/table-sessions/${sessionId}/reopen`).set(auth(staffA));
+    const reopenClosed = await request(app)
+      .post(`/api/v1/table-sessions/${sessionId}/reopen`)
+      .set(auth(staffA));
     expect(reopenClosed.status).toBe(409);
     expect(reopenClosed.body.message).toContain("不可重新开台");
 
@@ -561,6 +723,10 @@ describe("结账后加菜（SETTLED → OPEN 重新开台）", () => {
       [sessionId],
     );
     expect(logs.rows).toHaveLength(1);
-    expect(logs.rows[0]).toMatchObject({ action: "TABLE_REOPEN", target_type: "TABLE_SESSION", operator_name: "运营员工" });
+    expect(logs.rows[0]).toMatchObject({
+      action: "TABLE_REOPEN",
+      target_type: "TABLE_SESSION",
+      operator_name: "运营员工",
+    });
   });
 });

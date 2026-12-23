@@ -5,11 +5,16 @@
  */
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
-import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
+import {
+  authenticate,
+  requirePasswordChanged,
+  requirePermission,
+} from "../auth/auth.middleware.js";
 import {
   createPrinterHandler,
   createTaskHandler,
   getPrintContentSettingsHandler,
+  getPrintRoutingHandler,
   getTaskHandler,
   listPrintersHandler,
   listTasksHandler,
@@ -17,6 +22,7 @@ import {
   resolveTaskHandler,
   scanTimeoutHandler,
   updatePrintContentSettingsHandler,
+  updatePrintRoutingHandler,
   updatePrinterHandler,
 } from "./print.controller.js";
 
@@ -31,6 +37,10 @@ printRouter.patch("/printers/:id", updatePrinterHandler);
 // 打印内容（小票模板）配置：门店级抬头/页脚/份数
 printRouter.get("/settings", getPrintContentSettingsHandler);
 printRouter.put("/settings", updatePrintContentSettingsHandler);
+
+// 分厨路由：分类 / 单品 → 后厨档口打印机
+printRouter.get("/routing", getPrintRoutingHandler);
+printRouter.put("/routing", updatePrintRoutingHandler);
 
 // 打印任务
 printRouter.get("/tasks", listTasksHandler);

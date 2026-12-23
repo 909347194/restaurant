@@ -97,6 +97,10 @@ const SAVED = {
   kitchenFooter: "请尽快出餐，谢谢师傅",
   receiptCopies: 2,
   kitchenCopies: 3,
+  addTicketEnabled: true,
+  voidTicketEnabled: true,
+  precheckEnabled: true,
+  tableTicketEnabled: true,
 };
 
 async function enqueue(storeId: string, bizType: string, bizNo: string): Promise<void> {
@@ -122,7 +126,7 @@ async function tasksOf(
 
 beforeAll(async () => {
   await pool.query(
-    `TRUNCATE TABLE print_task_events, print_tasks, print_printers, print_settings,
+    `TRUNCATE TABLE print_routing_rules, print_task_events, print_tasks, print_printers, print_settings,
        order_items, orders, stores, org_closure, org_units, refresh_tokens, employees
        RESTART IDENTITY CASCADE`,
   );

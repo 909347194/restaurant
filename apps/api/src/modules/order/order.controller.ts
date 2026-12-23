@@ -8,7 +8,15 @@ import {
   updateOrderStatusSchema,
   voidOrderItemSchema,
 } from "./order.schema.js";
-import { createOrder, getOrder, listOrders, payOrder, updateOrderStatus, voidOrderItem } from "./order.service.js";
+import {
+  createOrder,
+  getOrder,
+  listOrders,
+  payOrder,
+  printOrderPrecheck,
+  updateOrderStatus,
+  voidOrderItem,
+} from "./order.service.js";
 
 export async function createOrderHandler(req: Request, res: Response): Promise<void> {
   success(res, await createOrder(createOrderSchema.parse(req.body)), 201);
@@ -43,4 +51,8 @@ export async function voidOrderItemHandler(req: Request, res: Response): Promise
       voidOrderItemSchema.parse(req.body),
     ),
   );
+}
+
+export async function printPrecheckHandler(req: Request, res: Response): Promise<void> {
+  success(res, await printOrderPrecheck(String(req.params.id)));
 }

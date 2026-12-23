@@ -87,9 +87,51 @@ export const updatePrintContentSettingsSchema = z.object({
     .int("打印份数须为整数")
     .min(PRINT_COPIES_MIN, "打印份数至少 1 份")
     .max(PRINT_COPIES_MAX, "打印份数最多 3 份"),
+  addTicketEnabled: z.boolean(),
+  voidTicketEnabled: z.boolean(),
+  precheckEnabled: z.boolean(),
+  tableTicketEnabled: z.boolean(),
 });
 export type UpdatePrintContentSettingsInput = z.infer<typeof updatePrintContentSettingsSchema>;
 export const printContentSettingsSchema = updatePrintContentSettingsSchema.omit({ storeId: true });
+
+// ---------- 分厨路由规则（分类 / 单品 → 后厨档口打印机） ----------
+
+export const printRoutingRuleInputSchema = z.discriminatedUnion("scope", [
+  z.object({
+    scope: z.literal("CATEGORY"),
+    categoryId: z.string().uuid("分类 ID 须为 UUID"),
+    printerId: z.string().uuid("打印机 ID 须为 UUID"),
+  }),
+  z.object({
+    scope: z.literal("GOODS"),
+    goodsId: z.string().uuid("商品 ID 须为 UUID"),
+    printerId: z.string().uuid("打印机 ID 须为 UUID"),
+  }),
+]);
+export type PrintRoutingRuleInput = z.infer<typeof printRoutingRuleInputSchema>;
+
+/** 整店覆盖保存分厨路由：提交本店完整规则列表（空数组 = 全部走默认后厨机） */
+export const updatePrintRoutingSchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  rules: z.array(printRoutingRuleInputSchema).max(500, "规则数量过多"),
+});
+export type UpdatePrintRoutingInput = z.infer<typeof updatePrintRoutingSchema>;
+
+export const printRoutingRuleSchema = z.object({
+  id: z.string(),
+  storeId: z.string(),
+  scope: z.enum(["CATEGORY", "GOODS"]),
+  categoryId: z.string().nullable(),
+  goodsId: z.string().nullable(),
+  printerId: z.string(),
+  printerCode: z.string().optional(),
+  printerName: z.string().optional(),
+  categoryName: z.string().optional(),
+  goodsName: z.string().optional(),
+  createdAt: z.string(),
+});
+export type PrintRoutingRule = z.infer<typeof printRoutingRuleSchema>;
 
 // ---------- 打印任务 ----------
 

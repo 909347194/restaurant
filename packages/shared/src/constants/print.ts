@@ -89,6 +89,14 @@ export type PrintPrinterStatus = (typeof PRINT_PRINTER_STATUS)[keyof typeof PRIN
 export const PRINT_BIZ_TYPE = Object.freeze({
   RECEIPT: "RECEIPT",
   KITCHEN: "KITCHEN",
+  /** 加菜单：同一桌台会话的第二单起（加菜）走独立模板，落单/收款时触发 */
+  ADD: "ADD",
+  /** 退菜单：未收款订单行级划菜时发往后厨档口，通知停做/退菜 */
+  VOID: "VOID",
+  /** 预结单：未收款订单的预结/对账单，手动打印，只打前台小票机 */
+  PRECHECK: "PRECHECK",
+  /** 压桌单：堂食落单时打在桌台旁的菜品核对单（前台机），不显示金额 */
+  TABLE: "TABLE",
   REFUND: "REFUND",
   SHIFT: "SHIFT",
   OTHER: "OTHER",
@@ -97,6 +105,10 @@ export type PrintBizType = (typeof PRINT_BIZ_TYPE)[keyof typeof PRINT_BIZ_TYPE];
 export const PRINT_BIZ_TYPE_LABELS: Readonly<Record<PrintBizType, string>> = Object.freeze({
   RECEIPT: "结账单",
   KITCHEN: "后厨单",
+  ADD: "加菜单",
+  VOID: "退菜单",
+  PRECHECK: "预结单",
+  TABLE: "压桌单",
   REFUND: "退款单",
   SHIFT: "交班单",
   OTHER: "其他",
@@ -106,6 +118,10 @@ export const PRINT_BIZ_TYPE_LABELS: Readonly<Record<PrintBizType, string>> = Obj
 export const PRINT_TEMPLATE_IDS = Object.freeze({
   RECEIPT: "receipt-default",
   KITCHEN: "kitchen-default",
+  ADD: "add-default",
+  VOID: "void-default",
+  PRECHECK: "precheck-default",
+  TABLE: "table-default",
   REFUND: "refund-default",
   SHIFT: "shift-default",
 } as const);
@@ -125,6 +141,24 @@ export const PRINT_BIZ_ROUTING: Readonly<
   [PRINT_BIZ_TYPE.KITCHEN]: {
     printerKind: PRINT_PRINTER_KIND.KITCHEN,
     templateId: PRINT_TEMPLATE_IDS.KITCHEN,
+  },
+  [PRINT_BIZ_TYPE.ADD]: {
+    printerKind: PRINT_PRINTER_KIND.KITCHEN,
+    templateId: PRINT_TEMPLATE_IDS.ADD,
+  },
+  // 退菜单发往被退菜品所属后厨档口（按分厨路由解析），未配置分厨时走默认后厨机
+  [PRINT_BIZ_TYPE.VOID]: {
+    printerKind: PRINT_PRINTER_KIND.KITCHEN,
+    templateId: PRINT_TEMPLATE_IDS.VOID,
+  },
+  [PRINT_BIZ_TYPE.PRECHECK]: {
+    printerKind: PRINT_PRINTER_KIND.FRONT,
+    templateId: PRINT_TEMPLATE_IDS.PRECHECK,
+  },
+  // 压桌单：堂食落单时给桌台/前厅的菜品核对单，只打前台小票机
+  [PRINT_BIZ_TYPE.TABLE]: {
+    printerKind: PRINT_PRINTER_KIND.FRONT,
+    templateId: PRINT_TEMPLATE_IDS.TABLE,
   },
   [PRINT_BIZ_TYPE.REFUND]: {
     printerKind: PRINT_PRINTER_KIND.FRONT,
@@ -209,6 +243,14 @@ export const PRINT_CONTENT_DEFAULTS = Object.freeze({
   receiptCopies: 1,
   /** 后厨单打印份数（1-3） */
   kitchenCopies: 1,
+  /** 加菜单开关：开启时同一会话第二单起打「加菜单」模板；关闭则仍按普通后厨单出纸（不静默漏单） */
+  addTicketEnabled: true,
+  /** 退菜单开关：开启时划菜同步打印退菜单到后厨档口；关闭则不打印 */
+  voidTicketEnabled: true,
+  /** 预结单开关：开启时允许收银台打印未收款订单的预结单；关闭则拒绝打印 */
+  precheckEnabled: true,
+  /** 压桌单开关：开启时堂食落单打「压桌单」（前台机，菜品核对用）；关闭则不打印 */
+  tableTicketEnabled: true,
 });
 export interface PrintContentSettings {
   headerNote: string;
@@ -216,7 +258,20 @@ export interface PrintContentSettings {
   kitchenFooter: string;
   receiptCopies: number;
   kitchenCopies: number;
+  addTicketEnabled: boolean;
+  voidTicketEnabled: boolean;
+  precheckEnabled: boolean;
+  tableTicketEnabled: boolean;
 }
+
+/** 分厨路由规则范围：分类（含子分类继承）/ 单品（优先级高于分类） */
+export const PRINT_ROUTING_SCOPES = ["CATEGORY", "GOODS"] as const;
+export type PrintRoutingScope = (typeof PRINT_ROUTING_SCOPES)[number];
+export const PRINT_ROUTING_SCOPE_LABELS: Readonly<Record<PrintRoutingScope, string>> =
+  Object.freeze({
+    CATEGORY: "按分类",
+    GOODS: "按单品",
+  });
 
 /**
  * 任务层 Socket.IO 事件名定义在 constants/socket.ts（SOCKET_EVENTS / SOCKET_CLIENT_EVENTS），

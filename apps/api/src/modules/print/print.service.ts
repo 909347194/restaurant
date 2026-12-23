@@ -17,6 +17,7 @@ import {
   PRINT_ACK_TIMEOUT_MS,
   PRINT_BIZ_ROUTING,
   PRINT_CONTENT_DEFAULTS,
+  PRINT_PRINTER_KIND,
   PRINT_RESOLVE_DECISION,
   PRINT_TASK_STATUS,
   WRITE_SOURCE,
@@ -30,15 +31,17 @@ import {
   type PrintContentSettings,
   type PrintDispatchPayload,
   type PrintPrinter,
+  type PrintRoutingRule,
   type PrintTask,
   type PrintTaskEvent,
   type PrintTaskStatus,
   type ResolveTaskInput,
   type UpdatePrintContentSettingsInput,
+  type UpdatePrintRoutingInput,
   type UpdatePrinterInput,
   type WriteSource,
 } from "@restaurant/shared";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { currentWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
@@ -47,7 +50,9 @@ import { db } from "../../infra/db/client.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { printTaskRepo, printerRepo } from "./print.repo.js";
+import { categories, goods } from "../store/store.table.js";
 import {
+  printRoutingRules,
   printSettings,
   printTaskEvents,
   printTasks,
@@ -289,6 +294,10 @@ function toContentSettings(row: PrintSettingsRow | null | undefined): PrintConte
     kitchenFooter: row.kitchenFooter,
     receiptCopies: row.receiptCopies,
     kitchenCopies: row.kitchenCopies,
+    addTicketEnabled: row.addTicketEnabled,
+    voidTicketEnabled: row.voidTicketEnabled,
+    precheckEnabled: row.precheckEnabled,
+    tableTicketEnabled: row.tableTicketEnabled,
   };
 }
 
@@ -298,7 +307,11 @@ export async function getPrintContentSettings(
 ): Promise<PrintContentSettings & { storeId: string }> {
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, storeId);
-  const [row] = await db.select().from(printSettings).where(eq(printSettings.storeId, storeId)).limit(1);
+  const [row] = await db
+    .select()
+    .from(printSettings)
+    .where(eq(printSettings.storeId, storeId))
+    .limit(1);
   return { storeId, ...toContentSettings(row) };
 }
 
@@ -315,6 +328,10 @@ export async function updatePrintContentSettings(
     kitchenFooter: input.kitchenFooter,
     receiptCopies: input.receiptCopies,
     kitchenCopies: input.kitchenCopies,
+    addTicketEnabled: input.addTicketEnabled,
+    voidTicketEnabled: input.voidTicketEnabled,
+    precheckEnabled: input.precheckEnabled,
+    tableTicketEnabled: input.tableTicketEnabled,
   };
   const [row] = await db
     .insert(printSettings)
@@ -325,6 +342,118 @@ export async function updatePrintContentSettings(
     })
     .returning();
   return { storeId: input.storeId, ...toContentSettings(row) };
+}
+
+// ---------- 分厨路由规则（分类 / 单品 → 后厨档口打印机） ----------
+
+/** 本店分厨路由规则（带打印机编码/名称、分类/单品名称，供管理端展示） */
+export async function listPrintRouting(storeId: string): Promise<PrintRoutingRule[]> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, storeId);
+  const rows = await db
+    .select({
+      rule: printRoutingRules,
+      printerCode: printPrinters.code,
+      printerName: printPrinters.name,
+      categoryName: categories.name,
+      goodsName: goods.name,
+    })
+    .from(printRoutingRules)
+    .innerJoin(printPrinters, eq(printPrinters.id, printRoutingRules.printerId))
+    .leftJoin(categories, eq(categories.id, printRoutingRules.categoryId))
+    .leftJoin(goods, eq(goods.id, printRoutingRules.goodsId))
+    .where(eq(printRoutingRules.storeId, storeId))
+    .orderBy(asc(printRoutingRules.scope), asc(printRoutingRules.createdAt));
+  return rows.map(({ rule, printerCode, printerName, categoryName, goodsName }) => ({
+    id: rule.id,
+    storeId: rule.storeId,
+    scope: rule.scope as PrintRoutingRule["scope"],
+    categoryId: rule.categoryId,
+    goodsId: rule.goodsId,
+    printerId: rule.printerId,
+    printerCode,
+    printerName,
+    ...(categoryName ? { categoryName } : {}),
+    ...(goodsName ? { goodsName } : {}),
+    createdAt: rule.createdAt.toISOString(),
+  }));
+}
+
+/** 整店覆盖保存分厨路由规则：只能绑本店 kind=KITCHEN 设备；同一分类/单品不可重复 */
+export async function updatePrintRouting(
+  input: UpdatePrintRoutingInput,
+): Promise<PrintRoutingRule[]> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, input.storeId);
+  const seen = new Set<string>();
+  for (const rule of input.rules) {
+    const key = rule.scope === "CATEGORY" ? `C:${rule.categoryId}` : `G:${rule.goodsId}`;
+    if (seen.has(key)) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "同一分类/单品只能绑定一台打印机",
+        400,
+      );
+    }
+    seen.add(key);
+  }
+  const printerIds = [...new Set(input.rules.map((r) => r.printerId))];
+  if (printerIds.length > 0) {
+    const rows = await db
+      .select()
+      .from(printPrinters)
+      .where(and(eq(printPrinters.storeId, input.storeId), inArray(printPrinters.id, printerIds)));
+    const byId = new Map(rows.map((p) => [p.id, p]));
+    for (const rule of input.rules) {
+      const printer = byId.get(rule.printerId);
+      if (!printer) {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "所选打印机不属于该门店", 400);
+      }
+      if (printer.kind !== PRINT_PRINTER_KIND.KITCHEN) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          "分厨路由只能绑定「后厨厨单」类型的设备",
+          400,
+        );
+      }
+    }
+  }
+  const categoryIds = [
+    ...new Set(input.rules.flatMap((r) => (r.scope === "CATEGORY" ? [r.categoryId] : []))),
+  ];
+  if (categoryIds.length > 0) {
+    const rows = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(inArray(categories.id, categoryIds));
+    if (rows.length !== categoryIds.length) {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "所选分类不存在", 400);
+    }
+  }
+  const goodsIds = [
+    ...new Set(input.rules.flatMap((r) => (r.scope === "GOODS" ? [r.goodsId] : []))),
+  ];
+  if (goodsIds.length > 0) {
+    const rows = await db.select({ id: goods.id }).from(goods).where(inArray(goods.id, goodsIds));
+    if (rows.length !== goodsIds.length) {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "所选商品不存在", 400);
+    }
+  }
+  await db.transaction(async (tx) => {
+    await tx.delete(printRoutingRules).where(eq(printRoutingRules.storeId, input.storeId));
+    if (input.rules.length > 0) {
+      await tx.insert(printRoutingRules).values(
+        input.rules.map((rule) => ({
+          storeId: input.storeId,
+          scope: rule.scope,
+          categoryId: rule.scope === "CATEGORY" ? rule.categoryId : null,
+          goodsId: rule.scope === "GOODS" ? rule.goodsId : null,
+          printerId: rule.printerId,
+        })),
+      );
+    }
+  });
+  return listPrintRouting(input.storeId);
 }
 
 // ---------- 打印任务查询 ----------
@@ -426,24 +555,130 @@ export interface BizPrintTaskInput {
  * - 门店没有启用中的对应设备时返回 null——打印是可选能力，不阻断业务；
  * - 调用方应走 safeEnqueueBizTaskTx 包 savepoint，建单失败不影响业务事务。
  */
-export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Promise<string | null> {
-  const route = PRINT_BIZ_ROUTING[input.bizType];
-  if (!route) return null;
+interface KitchenStationGroup {
+  printer: PrintPrinterRow;
+  items: unknown[];
+  hasItems: boolean;
+}
 
-  // 多台同类型设备取最早配置的一台（确定性路由）；停用设备不参与自动建单
-  const [printer] = await tx
+/**
+ * 后厨档口拆分：按「单品规则 > 分类规则（沿分类树向上继承）> 默认后厨机（最早启用）」把 items 分到各档口打印机。
+ * - 只考虑 ENABLED 的 KITCHEN 设备；规则指向的设备已停用/缺失时回退默认后厨机，绝不静默漏单；
+ * - 没有任何启用后厨机返回空数组（调用方不建单）；items 为空时整单走默认后厨机。
+ */
+async function resolveKitchenStationGroups(
+  tx: DbTx,
+  storeId: string,
+  payload: Record<string, unknown>,
+): Promise<KitchenStationGroup[]> {
+  const printers = await tx
     .select()
     .from(printPrinters)
     .where(
       and(
-        eq(printPrinters.storeId, input.storeId),
-        eq(printPrinters.kind, route.printerKind),
+        eq(printPrinters.storeId, storeId),
+        eq(printPrinters.kind, PRINT_PRINTER_KIND.KITCHEN),
         eq(printPrinters.status, "ENABLED"),
       ),
     )
-    .orderBy(asc(printPrinters.createdAt), asc(printPrinters.id))
-    .limit(1);
-  if (!printer) return null;
+    .orderBy(asc(printPrinters.createdAt), asc(printPrinters.id));
+  if (printers.length === 0) return [];
+  const defaultPrinter = printers[0]!;
+  const printerById = new Map(printers.map((p) => [p.id, p]));
+  const rawItems = Array.isArray(payload.items) ? (payload.items as unknown[]) : null;
+  if (!rawItems || rawItems.length === 0) {
+    return [{ printer: defaultPrinter, items: [], hasItems: false }];
+  }
+
+  const ruleRows = await tx
+    .select()
+    .from(printRoutingRules)
+    .where(eq(printRoutingRules.storeId, storeId));
+  if (ruleRows.length === 0) {
+    return [{ printer: defaultPrinter, items: rawItems, hasItems: true }];
+  }
+  const goodsRule = new Map<string, string>();
+  const categoryRule = new Map<string, string>();
+  for (const rule of ruleRows) {
+    // 规则指向停用/非后厨设备：忽略该规则，回退默认后厨机
+    if (!printerById.has(rule.printerId)) continue;
+    if (rule.scope === "GOODS" && rule.goodsId) goodsRule.set(rule.goodsId, rule.printerId);
+    if (rule.scope === "CATEGORY" && rule.categoryId)
+      categoryRule.set(rule.categoryId, rule.printerId);
+  }
+  if (goodsRule.size === 0 && categoryRule.size === 0) {
+    return [{ printer: defaultPrinter, items: rawItems, hasItems: true }];
+  }
+
+  const goodsIds = [
+    ...new Set(
+      rawItems
+        .map((item) =>
+          item &&
+          typeof item === "object" &&
+          typeof (item as { goodsId?: unknown }).goodsId === "string"
+            ? (item as { goodsId: string }).goodsId
+            : null,
+        )
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const goodsCategory = new Map<string, string | null>();
+  if (goodsIds.length > 0) {
+    const rows = await tx
+      .select({ id: goods.id, categoryId: goods.categoryId })
+      .from(goods)
+      .where(inArray(goods.id, goodsIds));
+    for (const row of rows) goodsCategory.set(row.id, row.categoryId);
+  }
+  const parentById = new Map<string, string | null>();
+  if (categoryRule.size > 0) {
+    const cats = await tx
+      .select({ id: categories.id, parentId: categories.parentId })
+      .from(categories);
+    for (const cat of cats) parentById.set(cat.id, cat.parentId);
+  }
+
+  const resolvePrinterId = (item: unknown): string => {
+    if (!item || typeof item !== "object") return defaultPrinter.id;
+    const record = item as Record<string, unknown>;
+    const goodsId = typeof record.goodsId === "string" ? record.goodsId : null;
+    if (!goodsId) return defaultPrinter.id;
+    const goodsPid = goodsRule.get(goodsId);
+    if (goodsPid) return goodsPid;
+    let categoryId = goodsCategory.get(goodsId) ?? null;
+    if (!categoryId && typeof record.categoryId === "string") categoryId = record.categoryId;
+    const visited = new Set<string>();
+    while (categoryId && !visited.has(categoryId)) {
+      visited.add(categoryId);
+      const categoryPid = categoryRule.get(categoryId);
+      if (categoryPid) return categoryPid;
+      categoryId = parentById.get(categoryId) ?? null;
+    }
+    return defaultPrinter.id;
+  };
+
+  const grouped = new Map<string, unknown[]>();
+  for (const item of rawItems) {
+    const pid = resolvePrinterId(item);
+    const list = grouped.get(pid) ?? [];
+    list.push(item);
+    grouped.set(pid, list);
+  }
+  return printers
+    .filter((printer) => grouped.has(printer.id))
+    .map((printer) => ({ printer, items: grouped.get(printer.id)!, hasItems: true }));
+}
+
+/**
+ * 业务事件钩子：同事务创建 PENDING 打印任务，返回首个 taskNo（未建单返回 null）。
+ * - 路由（设备类型 + 模板）读 shared 的 PRINT_BIZ_ROUTING，业务模块不硬编码模板名；
+ * - 后厨类单据（KITCHEN / ADD / VOID）按分厨路由拆分到各档口打印机；
+ * - 门店没有启用中的对应设备 / 开关关闭时返回 null——打印是可选能力，不阻断业务；
+ * - 调用方应走 safeEnqueueBizTaskTx 包 savepoint，建单失败不影响业务事务。
+ */
+export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Promise<string | null> {
+  if (!PRINT_BIZ_ROUTING[input.bizType]) return null;
 
   // 打印内容配置在入队时快照进 payload：改配置只影响之后新建的任务，历史/补打任务口径不变
   const [settingRow] = await tx
@@ -452,43 +687,81 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
     .where(eq(printSettings.storeId, input.storeId))
     .limit(1);
   const content = toContentSettings(settingRow);
-  const payload: Record<string, unknown> = { ...input.payload, printSettings: content };
-  // 份数只对自动业务单生效（手工建单/补打由操作人自己决定打几张）
+
+  // 独立单据开关：加菜单关闭 → 仍按普通后厨单出纸（不静默漏单）；退菜单/预结单关闭 → 不建单
+  let bizType: PrintBizType = input.bizType;
+  if (bizType === "ADD" && !content.addTicketEnabled) bizType = "KITCHEN";
+  if (bizType === "VOID" && !content.voidTicketEnabled) return null;
+  if (bizType === "PRECHECK" && !content.precheckEnabled) return null;
+  if (bizType === "TABLE" && !content.tableTicketEnabled) return null;
+  const route = PRINT_BIZ_ROUTING[bizType]!;
+  const payloadBase: Record<string, unknown> = { ...input.payload, printSettings: content };
+
+  const groups: Array<{ printer: PrintPrinterRow; payload: Record<string, unknown> }> = [];
+  if (route.printerKind === PRINT_PRINTER_KIND.KITCHEN) {
+    const stationGroups = await resolveKitchenStationGroups(tx, input.storeId, payloadBase);
+    for (const group of stationGroups) {
+      groups.push({
+        printer: group.printer,
+        payload: group.hasItems ? { ...payloadBase, items: group.items } : payloadBase,
+      });
+    }
+  } else {
+    // 前台类设备多台同类型取最早启用的一台（确定性路由）
+    const [printer] = await tx
+      .select()
+      .from(printPrinters)
+      .where(
+        and(
+          eq(printPrinters.storeId, input.storeId),
+          eq(printPrinters.kind, route.printerKind),
+          eq(printPrinters.status, "ENABLED"),
+        ),
+      )
+      .orderBy(asc(printPrinters.createdAt), asc(printPrinters.id))
+      .limit(1);
+    if (printer) groups.push({ printer, payload: payloadBase });
+  }
+  if (groups.length === 0) return null;
+
+  // 份数只对自动业务单生效（手工建单/补打由操作人自己决定打几张）；退菜单/预结单恒 1 份
   const copies =
-    input.bizType === "KITCHEN"
+    bizType === "KITCHEN" || bizType === "ADD"
       ? content.kitchenCopies
-      : input.bizType === "RECEIPT"
+      : bizType === "RECEIPT"
         ? content.receiptCopies
         : 1;
 
   let firstTaskNo: string | null = null;
-  for (let copy = 0; copy < copies; copy++) {
-    const taskNo = await nextTaskNo(tx);
-    const [created] = await tx
-      .insert(printTasks)
-      .values({
-        taskNo,
-        storeId: input.storeId,
-        printerId: printer.id,
-        bizType: input.bizType,
-        bizNo: input.bizNo,
-        templateId: route.templateId,
-        payload,
-        status: PRINT_TASK_STATUS.PENDING,
-        operatorId: input.operatorId ?? null,
-        operatorName: input.operatorName ?? null,
-      })
-      .returning();
-    await tx.insert(printTaskEvents).values({
-      taskId: created!.id,
-      fromStatus: null,
-      toStatus: PRINT_TASK_STATUS.PENDING,
-      reason: copies > 1 ? `业务事件自动建单（第 ${copy + 1}/${copies} 份）` : "业务事件自动建单",
-      actor: input.operatorName ?? "system",
-      // 员工在 POS 落单/收款触发 = 该端来源；顾客自助等无员工上下文 = system
-      source: currentWriteSource(),
-    });
-    if (!firstTaskNo) firstTaskNo = created!.taskNo;
+  for (const group of groups) {
+    for (let copy = 0; copy < copies; copy++) {
+      const taskNo = await nextTaskNo(tx);
+      const [created] = await tx
+        .insert(printTasks)
+        .values({
+          taskNo,
+          storeId: input.storeId,
+          printerId: group.printer.id,
+          bizType,
+          bizNo: input.bizNo,
+          templateId: route.templateId,
+          payload: group.payload,
+          status: PRINT_TASK_STATUS.PENDING,
+          operatorId: input.operatorId ?? null,
+          operatorName: input.operatorName ?? null,
+        })
+        .returning();
+      await tx.insert(printTaskEvents).values({
+        taskId: created!.id,
+        fromStatus: null,
+        toStatus: PRINT_TASK_STATUS.PENDING,
+        reason: copies > 1 ? `业务事件自动建单（第 ${copy + 1}/${copies} 份）` : "业务事件自动建单",
+        actor: input.operatorName ?? "system",
+        // 员工在 POS 落单/收款触发 = 该端来源；顾客自助等无员工上下文 = system
+        source: currentWriteSource(),
+      });
+      if (!firstTaskNo) firstTaskNo = created!.taskNo;
+    }
   }
   return firstTaskNo;
 }
@@ -509,6 +782,25 @@ export async function hasBizTaskInTx(
         eq(printTasks.storeId, input.storeId),
         eq(printTasks.bizType, input.bizType),
         eq(printTasks.bizNo, input.bizNo),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
+/** 后厨类任务去重（后厨单 + 加菜单）：供收款补出后厨单时判断落单阶段是否已出过纸 */
+export async function hasKitchenTaskInTx(
+  tx: DbTx,
+  input: { storeId: string; bizNo: string },
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: printTasks.id })
+    .from(printTasks)
+    .where(
+      and(
+        eq(printTasks.storeId, input.storeId),
+        eq(printTasks.bizNo, input.bizNo),
+        inArray(printTasks.bizType, ["KITCHEN", "ADD"]),
       ),
     )
     .limit(1);

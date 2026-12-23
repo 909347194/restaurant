@@ -1,6 +1,10 @@
 /** print 模块 Zod 出入参：全部来自 @restaurant/shared（前后端同一份规则）。 */
 export {
   createPrinterSchema,
+  updatePrintRoutingSchema,
+  printRoutingRuleSchema,
+  type UpdatePrintRoutingInput,
+  type PrintRoutingRule,
   updatePrintContentSettingsSchema,
   printContentSettingsSchema,
   type UpdatePrintContentSettingsInput,

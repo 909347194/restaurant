@@ -1,6 +1,7 @@
 /** print 模块 Drizzle 表定义：打印设备 / 打印任务 / 状态流转审计。 */
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -12,14 +13,16 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import { employees } from "../employee/employee.table.js";
-import { stores } from "../store/store.table.js";
+import { categories, goods, stores } from "../store/store.table.js";
 
 /** 打印设备：门店 → 常开电脑(clientId) → 打印机(row)。配置存 DB，店外管理端维护。 */
 export const printPrinters = pgTable(
   "print_printers",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    storeId: uuid("store_id").notNull().references(() => stores.id),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id),
     code: varchar("code", { length: 40 }).notNull(),
     name: varchar("name", { length: 64 }).notNull(),
     kind: varchar("kind", { length: 16 }).notNull(),
@@ -49,8 +52,12 @@ export const printTasks = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     taskNo: varchar("task_no", { length: 48 }).notNull().unique(),
-    storeId: uuid("store_id").notNull().references(() => stores.id),
-    printerId: uuid("printer_id").notNull().references(() => printPrinters.id),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id),
+    printerId: uuid("printer_id")
+      .notNull()
+      .references(() => printPrinters.id),
     bizType: varchar("biz_type", { length: 24 }).notNull(),
     bizNo: varchar("biz_no", { length: 48 }).notNull(),
     templateId: varchar("template_id", { length: 64 }).notNull(),
@@ -112,10 +119,16 @@ export const printSettings = pgTable(
       .primaryKey()
       .references(() => stores.id, { onDelete: "cascade" }),
     headerNote: varchar("header_note", { length: 160 }).notNull().default(""),
-    receiptFooter: varchar("receipt_footer", { length: 160 }).notNull().default("谢谢惠顾，欢迎再次光临"),
+    receiptFooter: varchar("receipt_footer", { length: 160 })
+      .notNull()
+      .default("谢谢惠顾，欢迎再次光临"),
     kitchenFooter: varchar("kitchen_footer", { length: 160 }).notNull().default("请尽快出餐"),
     receiptCopies: integer("receipt_copies").notNull().default(1),
     kitchenCopies: integer("kitchen_copies").notNull().default(1),
+    addTicketEnabled: boolean("add_ticket_enabled").notNull().default(true),
+    voidTicketEnabled: boolean("void_ticket_enabled").notNull().default(true),
+    precheckEnabled: boolean("precheck_enabled").notNull().default(true),
+    tableTicketEnabled: boolean("table_ticket_enabled").notNull().default(true),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     updatedBy: uuid("updated_by").references(() => employees.id),
   },
@@ -124,6 +137,34 @@ export const printSettings = pgTable(
     check("chk_print_settings_kitchen_copies", sql`${t.kitchenCopies} between 1 and 3`),
   ],
 );
+
+/**
+ * 分厨路由规则：分类或单品 → 后厨档口打印机（kind=KITCHEN 的云端设备）。
+ * 优先级：单品规则 > 分类规则（沿分类树向上继承最近祖先）> 默认后厨机（最早创建且启用）。
+ * 规则指向的设备被停用/删除时入队回退默认后厨机，绝不静默漏单。
+ */
+export const printRoutingRules = pgTable(
+  "print_routing_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    scope: varchar("scope", { length: 16 }).notNull(),
+    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "cascade" }),
+    goodsId: uuid("goods_id").references(() => goods.id, { onDelete: "cascade" }),
+    printerId: uuid("printer_id")
+      .notNull()
+      .references(() => printPrinters.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("uq_print_routing_category").on(t.storeId, t.categoryId),
+    unique("uq_print_routing_goods").on(t.storeId, t.goodsId),
+    index("idx_print_routing_store").on(t.storeId),
+  ],
+);
+export type PrintRoutingRuleRow = typeof printRoutingRules.$inferSelect;
 
 export type PrintPrinterRow = typeof printPrinters.$inferSelect;
 export type PrintSettingsRow = typeof printSettings.$inferSelect;

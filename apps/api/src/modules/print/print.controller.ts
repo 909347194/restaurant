@@ -5,6 +5,7 @@ import { page, success } from "../../core/response/index.js";
 import { pushPendingToStore } from "../../infra/socket/socket.gateway.js";
 import {
   updatePrintContentSettingsSchema,
+  updatePrintRoutingSchema,
   createPrintTaskSchema,
   createPrinterSchema,
   listPrintTasksQuerySchema,
@@ -18,12 +19,14 @@ import {
   createPrinter,
   getPrintContentSettings,
   getTask,
+  listPrintRouting,
   listPrinters,
   listTasks,
   markStaleSentAsUnknown,
   reprintTask,
   resolveTask,
   updatePrintContentSettings,
+  updatePrintRouting,
   updatePrinter,
 } from "./print.service.js";
 
@@ -86,6 +89,20 @@ export async function getPrintContentSettingsHandler(req: Request, res: Response
   success(res, await getPrintContentSettings(storeId));
 }
 
-export async function updatePrintContentSettingsHandler(req: Request, res: Response): Promise<void> {
+export async function updatePrintContentSettingsHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
   success(res, await updatePrintContentSettings(updatePrintContentSettingsSchema.parse(req.body)));
+}
+
+// ---------- 分厨路由规则 ----------
+
+export async function getPrintRoutingHandler(req: Request, res: Response): Promise<void> {
+  const storeId = z.string().uuid("门店 ID 须为 UUID").parse(req.query.storeId);
+  success(res, await listPrintRouting(storeId));
+}
+
+export async function updatePrintRoutingHandler(req: Request, res: Response): Promise<void> {
+  success(res, await updatePrintRouting(updatePrintRoutingSchema.parse(req.body)));
 }

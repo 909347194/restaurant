@@ -23,7 +23,11 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
-import { emitToConsumerSession, emitToStore, pushPendingToStore } from "../../infra/socket/socket.gateway.js";
+import {
+  emitToConsumerSession,
+  emitToStore,
+  pushPendingToStore,
+} from "../../infra/socket/socket.gateway.js";
 import { deductForOrderTx } from "../stock/stock.index.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
@@ -33,11 +37,23 @@ import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store
 import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js";
 import { goods, stores, storeGoods } from "../store/store.table.js";
 import { employees } from "../employee/employee.table.js";
-import { hasBizTaskInTx, safeEnqueueBizTaskTx } from "../print/print.index.js";
+import {
+  getPrintContentSettings,
+  hasKitchenTaskInTx,
+  listPrinters,
+  safeEnqueueBizTaskTx,
+} from "../print/print.index.js";
 import { adjustmentRepo } from "./order-adjustment.repo.js";
 import { toOrderAdjustment } from "./order-adjustment.mapper.js";
 import { toOrder } from "./order.mapper.js";
-import { buildKitchenPrintPayload, buildReceiptPrintPayload } from "./order.print.js";
+import {
+  buildAddPrintPayload,
+  buildKitchenPrintPayload,
+  buildPrecheckPrintPayload,
+  buildReceiptPrintPayload,
+  buildTablePrintPayload,
+  buildVoidPrintPayload,
+} from "./order.print.js";
 import { orderRepo } from "./order.repo.js";
 import { orderItems, orders, type NewOrderItemRow, type OrderRow } from "./order.table.js";
 
@@ -91,6 +107,7 @@ export interface CreateOrderActor {
 export interface CreateOrderTxResult {
   orderRow: OrderRow;
   kitchenTaskNo: string | null;
+  tableTaskNo: string | null;
 }
 
 /**
@@ -104,232 +121,310 @@ export async function createOrderInTx(
 ): Promise<CreateOrderTxResult> {
   const createdBy = actor.employeeId;
   const now = new Date();
-    // 堂食点单/加菜挂接桌台会话：锁会话行校验 OPEN 且同店，桌号快照跟随会话桌台
-    let tableSessionId: string | null = null;
-    let tableNo = input.tableNo ?? null;
-    if (input.tableSessionId) {
-      const attached = await attachOrderToSessionTx(tx, {
-        sessionId: input.tableSessionId,
-        storeId: input.storeId,
-        dineType: input.dineType,
-      });
-      tableSessionId = attached.sessionId;
-      tableNo = attached.tableName;
+  // 堂食点单/加菜挂接桌台会话：锁会话行校验 OPEN 且同店，桌号快照跟随会话桌台
+  let tableSessionId: string | null = null;
+  let tableNo = input.tableNo ?? null;
+  if (input.tableSessionId) {
+    const attached = await attachOrderToSessionTx(tx, {
+      sessionId: input.tableSessionId,
+      storeId: input.storeId,
+      dineType: input.dineType,
+    });
+    tableSessionId = attached.sessionId;
+    tableNo = attached.tableName;
+  }
+
+  // 单号序号取数据库序列：并发安全，且不受历史订单 created_at 调整影响
+  const orderSeq = await orderRepo.nextOrderNoSeqInTx(tx);
+
+  const storeGoodsIds = [...new Set(input.items.map((i) => i.storeGoodsId))];
+  // 行锁：与改价/下架入口互斥，锁住后读到稳定的售价与状态
+  const lockedRows = await tx
+    .select({ sg: storeGoods, g: goods })
+    .from(storeGoods)
+    .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+    .where(inArray(storeGoods.id, storeGoodsIds))
+    .for("update", { of: [storeGoods] });
+
+  const byId = new Map(lockedRows.map((r) => [r.sg.id, r]));
+
+  // 二期配置数据：规格/选项组/选项。读的是下单瞬间的配置，写进快照后不随配置变化。
+  const goodsIds = [...new Set(lockedRows.map((r) => r.g.id))];
+  const allSkuIds = [...new Set(input.items.flatMap((i) => (i.skuId ? [i.skuId] : [])))];
+  const allOptionIds = [...new Set(input.items.flatMap((i) => i.optionIds ?? []))];
+
+  const [enabledSkuRows, referencedSkuRows, enabledGroupRows, optionJoins] = await Promise.all([
+    goodsIds.length === 0
+      ? Promise.resolve([])
+      : tx
+          .select()
+          .from(goodsSkus)
+          .where(and(inArray(goodsSkus.goodsId, goodsIds), eq(goodsSkus.status, "ENABLED"))),
+    allSkuIds.length === 0
+      ? Promise.resolve([])
+      : tx.select().from(goodsSkus).where(inArray(goodsSkus.id, allSkuIds)),
+    goodsIds.length === 0
+      ? Promise.resolve([])
+      : tx
+          .select()
+          .from(optionGroups)
+          .where(and(inArray(optionGroups.goodsId, goodsIds), eq(optionGroups.status, "ENABLED"))),
+    allOptionIds.length === 0
+      ? Promise.resolve([])
+      : tx
+          .select({ opt: options, grp: optionGroups })
+          .from(options)
+          .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
+          .where(inArray(options.id, allOptionIds)),
+  ]);
+
+  const enabledSkusByGoods = new Map<string, typeof enabledSkuRows>();
+  for (const sku of enabledSkuRows) {
+    const list = enabledSkusByGoods.get(sku.goodsId) ?? [];
+    list.push(sku);
+    enabledSkusByGoods.set(sku.goodsId, list);
+  }
+  const skuById = new Map(referencedSkuRows.map((s) => [s.id, s]));
+  const optionJoinById = new Map(optionJoins.map((j) => [j.opt.id, j]));
+
+  let total = 0;
+  const itemRows: NewOrderItemRow[] = [];
+  for (const [index, item] of input.items.entries()) {
+    const found = byId.get(item.storeGoodsId);
+    if (!found || found.sg.storeId !== input.storeId) {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "所选商品不属于该门店", 400);
+    }
+    if (found.g.status === "DISABLED") {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `商品「${found.g.name}」已停用，不可下单`,
+        400,
+      );
+    }
+    if (found.sg.status === "SOLD_OUT") {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `商品「${found.g.name}」今日已沽清，暂不可下单`,
+        400,
+      );
+    }
+    if (found.sg.status !== "ON_SALE") {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `商品「${found.g.name}」当前不可售`,
+        400,
+      );
     }
 
-    // 单号序号取数据库序列：并发安全，且不受历史订单 created_at 调整影响
-    const orderSeq = await orderRepo.nextOrderNoSeqInTx(tx);
-
-    const storeGoodsIds = [...new Set(input.items.map((i) => i.storeGoodsId))];
-    // 行锁：与改价/下架入口互斥，锁住后读到稳定的售价与状态
-    const lockedRows = await tx
-      .select({ sg: storeGoods, g: goods })
-      .from(storeGoods)
-      .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
-      .where(inArray(storeGoods.id, storeGoodsIds))
-      .for("update", { of: [storeGoods] });
-
-    const byId = new Map(lockedRows.map((r) => [r.sg.id, r]));
-
-    // 二期配置数据：规格/选项组/选项。读的是下单瞬间的配置，写进快照后不随配置变化。
-    const goodsIds = [...new Set(lockedRows.map((r) => r.g.id))];
-    const allSkuIds = [...new Set(input.items.flatMap((i) => (i.skuId ? [i.skuId] : [])))];
-    const allOptionIds = [...new Set(input.items.flatMap((i) => i.optionIds ?? []))];
-
-    const [enabledSkuRows, referencedSkuRows, enabledGroupRows, optionJoins] = await Promise.all([
-      goodsIds.length === 0
-        ? Promise.resolve([])
-        : tx.select().from(goodsSkus).where(and(inArray(goodsSkus.goodsId, goodsIds), eq(goodsSkus.status, "ENABLED"))),
-      allSkuIds.length === 0 ? Promise.resolve([]) : tx.select().from(goodsSkus).where(inArray(goodsSkus.id, allSkuIds)),
-      goodsIds.length === 0
-        ? Promise.resolve([])
-        : tx.select().from(optionGroups).where(and(inArray(optionGroups.goodsId, goodsIds), eq(optionGroups.status, "ENABLED"))),
-      allOptionIds.length === 0
-        ? Promise.resolve([])
-        : tx
-            .select({ opt: options, grp: optionGroups })
-            .from(options)
-            .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
-            .where(inArray(options.id, allOptionIds)),
-    ]);
-
-    const enabledSkusByGoods = new Map<string, typeof enabledSkuRows>();
-    for (const sku of enabledSkuRows) {
-      const list = enabledSkusByGoods.get(sku.goodsId) ?? [];
-      list.push(sku);
-      enabledSkusByGoods.set(sku.goodsId, list);
-    }
-    const skuById = new Map(referencedSkuRows.map((s) => [s.id, s]));
-    const optionJoinById = new Map(optionJoins.map((j) => [j.opt.id, j]));
-
-    let total = 0;
-    const itemRows: NewOrderItemRow[] = [];
-    for (const [index, item] of input.items.entries()) {
-      const found = byId.get(item.storeGoodsId);
-      if (!found || found.sg.storeId !== input.storeId) {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "所选商品不属于该门店", 400);
-      }
-      if (found.g.status === "DISABLED") {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」已停用，不可下单`, 400);
-      }
-      if (found.sg.status === "SOLD_OUT") {
+    // ---- 规格校验：有启用 SKU 必选一个；无 SKU 不可指定 ----
+    let skuAdjust = 0;
+    let skuSnapshot: { id: string; name: string } | null = null;
+    const skusForGoods = enabledSkusByGoods.get(found.g.id) ?? [];
+    if (skusForGoods.length > 0) {
+      if (!item.skuId) {
         throw new BusinessError(
           ERROR_CODES.VALIDATION_FAILED,
-          `商品「${found.g.name}」今日已沽清，暂不可下单`,
+          `商品「${found.g.name}」须选择规格`,
           400,
         );
       }
-      if (found.sg.status !== "ON_SALE") {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」当前不可售`, 400);
+      const sku = skuById.get(item.skuId);
+      if (!sku || sku.goodsId !== found.g.id || sku.status !== "ENABLED") {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `规格不属于该商品或已停用`, 400);
       }
-
-      // ---- 规格校验：有启用 SKU 必选一个；无 SKU 不可指定 ----
-      let skuAdjust = 0;
-      let skuSnapshot: { id: string; name: string } | null = null;
-      const skusForGoods = enabledSkusByGoods.get(found.g.id) ?? [];
-      if (skusForGoods.length > 0) {
-        if (!item.skuId) {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」须选择规格`, 400);
-        }
-        const sku = skuById.get(item.skuId);
-        if (!sku || sku.goodsId !== found.g.id || sku.status !== "ENABLED") {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `规格不属于该商品或已停用`, 400);
-        }
-        skuAdjust = Number(sku.priceAdjust);
-        skuSnapshot = { id: sku.id, name: sku.name };
-      } else if (item.skuId) {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」无规格，不可指定规格`, 400);
-      }
-
-      // ---- 选项校验：归属/启用/去重/单选与必选规则 ----
-      const selected = (item.optionIds ?? []).map((id) => {
-        const joined = optionJoinById.get(id);
-        if (!joined) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项不存在`, 400);
-        if (joined.grp.goodsId !== found.g.id) {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项「${joined.opt.name}」不属于该商品`, 400);
-        }
-        if (joined.grp.status !== "ENABLED" || joined.opt.status !== "ENABLED") {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项「${joined.opt.name}」已停用`, 400);
-        }
-        return joined;
-      });
-      if (new Set(selected.map((s) => s.opt.id)).size !== selected.length) {
-        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `同一选项不可重复选择`, 400);
-      }
-      const byGroup = new Map<string, typeof selected>();
-      for (const s of selected) {
-        const list = byGroup.get(s.grp.id) ?? [];
-        list.push(s);
-        byGroup.set(s.grp.id, list);
-      }
-      for (const grp of enabledGroupRows.filter((g) => g.goodsId === found.g.id)) {
-        const chosen = byGroup.get(grp.id) ?? [];
-        if (grp.selectMode === "SINGLE" && chosen.length > 1) {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为单选，最多选一项`, 400);
-        }
-        if (grp.required && chosen.length === 0) {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为必选`, 400);
-        }
-      }
-      const optionsAdjust = selected.reduce((sum, s) => sum + Number(s.opt.priceAdjust), 0);
-      const modifiersSnapshot: ModifierSnapshot[] = selected.map((s) => ({
-        groupId: s.grp.id,
-        groupName: s.grp.name,
-        optionId: s.opt.id,
-        optionName: s.opt.name,
-        priceAdjust: Number(s.opt.priceAdjust),
-      }));
-
-      // 行单价 = 门店基准价 + 规格差价 + Σ选项差价，服务端算，不信任前端金额
-      const unitPrice = money(Number(found.sg.price) + skuAdjust + optionsAdjust);
-      const pricingType = found.g.pricingType;
-      let quantity = 1;
-      let weight: number | null = null;
-      let amount: number;
-
-      if (pricingType === "WEIGHTED") {
-        if (item.weight === undefined) {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」为称重商品，须录入重量`, 400);
-        }
-        weight = item.weight;
-        amount = money(unitPrice * weight);
-      } else {
-        quantity = item.quantity ?? 1;
-        if (item.weight !== undefined) {
-          throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `商品「${found.g.name}」为计件商品，不按重量结算`, 400);
-        }
-        amount = money(unitPrice * quantity);
-      }
-      total = money(total + amount);
-
-      itemRows.push({
-        orderId: "", // 订单头写完后回填
-        lineNo: index + 1,
-        storeGoodsId: found.sg.id,
-        goodsId: found.g.id,
-        goodsName: found.g.name, // 快照：下单时名称
-        unitPrice: String(unitPrice), // 快照：下单时门店售价
-        pricingType: pricingType as NewOrderItemRow["pricingType"],
-        unit: found.g.unit,
-        quantity,
-        weight: weight === null ? null : String(weight),
-        lineAmount: String(amount), // 快照：落库定值
-        remark: item.remark ?? null,
-        skuId: skuSnapshot?.id ?? null, // 溯源，无外键
-        skuName: skuSnapshot?.name ?? null, // 快照：规格名
-        skuPriceAdjust: String(skuAdjust),
-        modifiersSnapshot,
-      });
+      skuAdjust = Number(sku.priceAdjust);
+      skuSnapshot = { id: sku.id, name: sku.name };
+    } else if (item.skuId) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        `商品「${found.g.name}」无规格，不可指定规格`,
+        400,
+      );
     }
 
-    const orderRow = await orderRepo.insertInTx(tx, {
-      orderNo: buildOrderNo(now, orderSeq),
-      storeId: input.storeId,
-      status: "CREATED",
-      dineType: input.dineType,
-      tableNo,
-      tableSessionId,
-      totalAmount: String(total),
-      createdBy,
-      source: actor.source,
-      guestId: actor.guestId ?? null,
-      memberId: actor.memberId ?? null,
-      clientPlatform: actor.clientPlatform ?? null,
-      clientRequestId: actor.clientRequestId ?? null,
-      remark: input.remark ?? null,
+    // ---- 选项校验：归属/启用/去重/单选与必选规则 ----
+    const selected = (item.optionIds ?? []).map((id) => {
+      const joined = optionJoinById.get(id);
+      if (!joined) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项不存在`, 400);
+      if (joined.grp.goodsId !== found.g.id) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `选项「${joined.opt.name}」不属于该商品`,
+          400,
+        );
+      }
+      if (joined.grp.status !== "ENABLED" || joined.opt.status !== "ENABLED") {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `选项「${joined.opt.name}」已停用`,
+          400,
+        );
+      }
+      return joined;
     });
-
-    const insertedItems = await orderRepo.insertItemsInTx(
-      tx,
-      itemRows.map((r) => ({ ...r, orderId: orderRow.id })),
-    );
-
-    // 出单时机（门店级开关，迁移 0024）：ON_ORDER=落单即出后厨单（正餐先吃后付，加菜单同样即时出单）；
-    // ON_PAY=落单不打印，等收款成功时再由 payOrder 统一出后厨单 + 结账单。
-    // 建单失败由 safeEnqueueBizTaskTx 包 savepoint 兜底：未配置后厨机/打印异常不阻断落单。
-    const [storeSetting] = await tx
-      .select({ kitchenPrintTiming: stores.kitchenPrintTiming })
-      .from(stores)
-      .where(eq(stores.id, input.storeId))
-      .limit(1);
-    let kitchenTaskNo: string | null = null;
-    if (storeSetting?.kitchenPrintTiming === "ON_ORDER") {
-      kitchenTaskNo = await safeEnqueueBizTaskTx(tx, {
-        storeId: input.storeId,
-        bizType: PRINT_BIZ_TYPE.KITCHEN,
-        bizNo: orderRow.orderNo,
-        payload: buildKitchenPrintPayload({
-          orderNo: orderRow.orderNo,
-          tableNo: orderRow.tableNo,
-          remark: orderRow.remark,
-          items: insertedItems,
-          createdAt: orderRow.createdAt,
-        }),
-        operatorId: createdBy,
-        operatorName: actor.operatorName,
-      });
+    if (new Set(selected.map((s) => s.opt.id)).size !== selected.length) {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `同一选项不可重复选择`, 400);
     }
-  return { orderRow, kitchenTaskNo };
+    const byGroup = new Map<string, typeof selected>();
+    for (const s of selected) {
+      const list = byGroup.get(s.grp.id) ?? [];
+      list.push(s);
+      byGroup.set(s.grp.id, list);
+    }
+    for (const grp of enabledGroupRows.filter((g) => g.goodsId === found.g.id)) {
+      const chosen = byGroup.get(grp.id) ?? [];
+      if (grp.selectMode === "SINGLE" && chosen.length > 1) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `选项组「${grp.name}」为单选，最多选一项`,
+          400,
+        );
+      }
+      if (grp.required && chosen.length === 0) {
+        throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, `选项组「${grp.name}」为必选`, 400);
+      }
+    }
+    const optionsAdjust = selected.reduce((sum, s) => sum + Number(s.opt.priceAdjust), 0);
+    const modifiersSnapshot: ModifierSnapshot[] = selected.map((s) => ({
+      groupId: s.grp.id,
+      groupName: s.grp.name,
+      optionId: s.opt.id,
+      optionName: s.opt.name,
+      priceAdjust: Number(s.opt.priceAdjust),
+    }));
+
+    // 行单价 = 门店基准价 + 规格差价 + Σ选项差价，服务端算，不信任前端金额
+    const unitPrice = money(Number(found.sg.price) + skuAdjust + optionsAdjust);
+    const pricingType = found.g.pricingType;
+    let quantity = 1;
+    let weight: number | null = null;
+    let amount: number;
+
+    if (pricingType === "WEIGHTED") {
+      if (item.weight === undefined) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `商品「${found.g.name}」为称重商品，须录入重量`,
+          400,
+        );
+      }
+      weight = item.weight;
+      amount = money(unitPrice * weight);
+    } else {
+      quantity = item.quantity ?? 1;
+      if (item.weight !== undefined) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          `商品「${found.g.name}」为计件商品，不按重量结算`,
+          400,
+        );
+      }
+      amount = money(unitPrice * quantity);
+    }
+    total = money(total + amount);
+
+    itemRows.push({
+      orderId: "", // 订单头写完后回填
+      lineNo: index + 1,
+      storeGoodsId: found.sg.id,
+      goodsId: found.g.id,
+      goodsName: found.g.name, // 快照：下单时名称
+      unitPrice: String(unitPrice), // 快照：下单时门店售价
+      pricingType: pricingType as NewOrderItemRow["pricingType"],
+      unit: found.g.unit,
+      quantity,
+      weight: weight === null ? null : String(weight),
+      lineAmount: String(amount), // 快照：落库定值
+      remark: item.remark ?? null,
+      skuId: skuSnapshot?.id ?? null, // 溯源，无外键
+      skuName: skuSnapshot?.name ?? null, // 快照：规格名
+      skuPriceAdjust: String(skuAdjust),
+      modifiersSnapshot,
+    });
+  }
+
+  // 加菜判定：同桌台会话已有更早订单 → 本单是「加菜单」（首单仍是普通后厨单）；
+  // 外带单无会话恒为后厨单。加菜单只是模板/标题差异，路由与后厨拆分口径一致。
+  const isAdditionalOrder = tableSessionId
+    ? (
+        await tx
+          .select({ id: orders.id })
+          .from(orders)
+          .where(eq(orders.tableSessionId, tableSessionId))
+          .limit(1)
+      ).length > 0
+    : false;
+
+  const orderRow = await orderRepo.insertInTx(tx, {
+    orderNo: buildOrderNo(now, orderSeq),
+    storeId: input.storeId,
+    status: "CREATED",
+    dineType: input.dineType,
+    tableNo,
+    tableSessionId,
+    totalAmount: String(total),
+    createdBy,
+    source: actor.source,
+    guestId: actor.guestId ?? null,
+    memberId: actor.memberId ?? null,
+    clientPlatform: actor.clientPlatform ?? null,
+    clientRequestId: actor.clientRequestId ?? null,
+    remark: input.remark ?? null,
+  });
+
+  const insertedItems = await orderRepo.insertItemsInTx(
+    tx,
+    itemRows.map((r) => ({ ...r, orderId: orderRow.id })),
+  );
+
+  // 出单时机（门店级开关，迁移 0024）：ON_ORDER=落单即出后厨单（正餐先吃后付，加菜单同样即时出单）；
+  // ON_PAY=落单不打印，等收款成功时再由 payOrder 统一出后厨单 + 结账单。
+  // 建单失败由 safeEnqueueBizTaskTx 包 savepoint 兜底：未配置后厨机/打印异常不阻断落单。
+  const [storeSetting] = await tx
+    .select({ kitchenPrintTiming: stores.kitchenPrintTiming })
+    .from(stores)
+    .where(eq(stores.id, input.storeId))
+    .limit(1);
+  let kitchenTaskNo: string | null = null;
+  if (storeSetting?.kitchenPrintTiming === "ON_ORDER") {
+    const kitchenPayloadSource = {
+      orderNo: orderRow.orderNo,
+      tableNo: orderRow.tableNo,
+      remark: orderRow.remark,
+      items: insertedItems,
+      createdAt: orderRow.createdAt,
+    };
+    kitchenTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: input.storeId,
+      bizType: isAdditionalOrder ? PRINT_BIZ_TYPE.ADD : PRINT_BIZ_TYPE.KITCHEN,
+      bizNo: orderRow.orderNo,
+      payload: isAdditionalOrder
+        ? buildAddPrintPayload(kitchenPayloadSource)
+        : buildKitchenPrintPayload(kitchenPayloadSource),
+      operatorId: createdBy,
+      operatorName: actor.operatorName,
+    });
+  }
+  // 压桌单：正餐「落单即出后厨单」门店的堂食单，落单时给桌台/前厅一张菜品核对单（前台机）；
+  // 先付后吃门店落单即要求收款，不压桌（结账单即凭证）。开关关闭 / 未配置前台机时不建单，不阻断落单。
+  let tableTaskNo: string | null = null;
+  if (input.dineType === "DINE_IN" && storeSetting?.kitchenPrintTiming === "ON_ORDER") {
+    tableTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: input.storeId,
+      bizType: PRINT_BIZ_TYPE.TABLE,
+      bizNo: orderRow.orderNo,
+      payload: buildTablePrintPayload({
+        orderNo: orderRow.orderNo,
+        tableNo: orderRow.tableNo,
+        remark: orderRow.remark,
+        items: insertedItems,
+        createdAt: orderRow.createdAt,
+      }),
+      operatorId: createdBy,
+      operatorName: actor.operatorName,
+    });
+  }
+  return { orderRow, kitchenTaskNo, tableTaskNo };
 }
 
 /** 员工代客点单（POS/管理端）：数据范围校验 + 当前员工署名；复用下单事务核心。 */
@@ -371,13 +466,15 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   }
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已落单）
-  if (result.kitchenTaskNo) await pushPendingToStore(input.storeId);
+  if (result.kitchenTaskNo || result.tableTaskNo) await pushPendingToStore(input.storeId);
   const items = await orderRepo.listItems(result.orderRow.id);
   return toOrder(result.orderRow, items);
 }
 
 /** 订单列表（数据范围内）；详情通过 getOrder 单独取 */
-export async function listOrders(query: ListOrdersQuery): Promise<{ list: Order[]; total: number }> {
+export async function listOrders(
+  query: ListOrdersQuery,
+): Promise<{ list: Order[]; total: number }> {
   const scope = await resolveStoreScope();
   // 跨店（超管/财务）不额外限制；门店职能线限可见门店集合，空集合查不到任何订单
   const storeIds = scope.crossStore ? undefined : scope.storeIds;
@@ -508,23 +605,40 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       operatorId: paidBy,
       operatorName: operator.name,
     };
-    const kitchenAlreadyQueued = await hasBizTaskInTx(tx, {
+    // 后厨类去重同时认 KITCHEN 与 ADD（同会话加菜单落单时已按 ADD 出过纸）
+    const kitchenAlreadyQueued = await hasKitchenTaskInTx(tx, {
       storeId: row.storeId,
-      bizType: PRINT_BIZ_TYPE.KITCHEN,
       bizNo: row.orderNo,
     });
+    // 未出过纸的补出也要区分加菜单：同桌台会话存在单号更早的订单 → ADD
+    const isAdditionalAtPay = row.tableSessionId
+      ? (
+          await tx
+            .select({ id: orders.id, orderNo: orders.orderNo })
+            .from(orders)
+            .where(eq(orders.tableSessionId, row.tableSessionId))
+        ).some((o) => o.id !== row.id && o.orderNo < row.orderNo)
+      : false;
     const kitchenTaskNo = kitchenAlreadyQueued
       ? null
       : await safeEnqueueBizTaskTx(tx, {
           ...printInput,
-          bizType: PRINT_BIZ_TYPE.KITCHEN,
-          payload: buildKitchenPrintPayload({
-            orderNo: row.orderNo,
-            tableNo: row.tableNo,
-            remark: row.remark,
-            items: itemRows,
-            createdAt: row.createdAt,
-          }),
+          bizType: isAdditionalAtPay ? PRINT_BIZ_TYPE.ADD : PRINT_BIZ_TYPE.KITCHEN,
+          payload: isAdditionalAtPay
+            ? buildAddPrintPayload({
+                orderNo: row.orderNo,
+                tableNo: row.tableNo,
+                remark: row.remark,
+                items: itemRows,
+                createdAt: row.createdAt,
+              })
+            : buildKitchenPrintPayload({
+                orderNo: row.orderNo,
+                tableNo: row.tableNo,
+                remark: row.remark,
+                items: itemRows,
+                createdAt: row.createdAt,
+              }),
         });
     const receiptTaskNo = await safeEnqueueBizTaskTx(tx, {
       ...printInput,
@@ -547,7 +661,8 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
   });
 
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已成功的收款）
-  if (result.kitchenTaskNo || result.receiptTaskNo) await pushPendingToStore(result.updated.storeId);
+  if (result.kitchenTaskNo || result.receiptTaskNo)
+    await pushPendingToStore(result.updated.storeId);
 
   const items = await orderRepo.listItems(id);
   const order = toOrder(result.updated, items);
@@ -566,7 +681,8 @@ function pushKdsEvent(
   order: Order,
   event: typeof SOCKET_EVENTS.KDS_TICKET_NEW | typeof SOCKET_EVENTS.KDS_TICKET_CHANGED,
 ): void {
-  if (order.status !== "PAID" && order.status !== "PREPARING" && order.status !== "COMPLETED") return;
+  if (order.status !== "PAID" && order.status !== "PREPARING" && order.status !== "COMPLETED")
+    return;
   try {
     emitToStore(order.storeId, event, {
       storeId: order.storeId,
@@ -714,7 +830,11 @@ export async function voidOrderItem(
 
     const remainingQty = target.quantity - target.voidedQuantity;
     if (remainingQty <= 0) {
-      throw new BusinessError(ERROR_CODES.CONFLICT, `「${target.goodsName}」已全部退菜，无可退数量`, 409);
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `「${target.goodsName}」已全部退菜，无可退数量`,
+        409,
+      );
     }
     let voidQty: number;
     if (target.pricingType === "WEIGHTED") {
@@ -742,7 +862,9 @@ export async function voidOrderItem(
     const newVoidedQty = target.voidedQuantity + voidQty;
     // 退完全部数量时直接取剩余行金额，避免比例折算的四舍五入残差
     const newVoidedAmount =
-      newVoidedQty >= target.quantity ? lineAmount : money((lineAmount * newVoidedQty) / target.quantity);
+      newVoidedQty >= target.quantity
+        ? lineAmount
+        : money((lineAmount * newVoidedQty) / target.quantity);
     const voidAmount = money(newVoidedAmount - Number(target.voidedAmount));
     const now = new Date();
 
@@ -812,13 +934,114 @@ export async function voidOrderItem(
       operatorName: operator.name,
     });
 
-    return { updatedOrder: updatedOrder!, updatedItem: updatedItem! };
+    // 退菜单：给后厨档口出被退菜品（数量、原因、操作人）；开关关闭时入队函数返回 null
+    const voidTaskNo = await safeEnqueueBizTaskTx(tx, {
+      storeId: row.storeId,
+      bizType: PRINT_BIZ_TYPE.VOID,
+      bizNo: `${row.orderNo}-V${target.lineNo}-${newVoidedQty}-${now.getTime()}`,
+      payload: buildVoidPrintPayload({
+        orderNo: row.orderNo,
+        tableNo: row.tableNo,
+        voidedAt: now,
+        voidedByName: operator.name,
+        reason: input.reason,
+        goodsId: target.goodsId,
+        goodsName: target.goodsName,
+        skuName: target.skuName,
+        pricingType: target.pricingType,
+        unit: target.unit,
+        voidQuantity: voidQty,
+        voidAmount,
+        remainingAmount: newTotal,
+        allVoided,
+      }),
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+
+    return {
+      updatedOrder: updatedOrder!,
+      updatedItem: updatedItem!,
+      storeId: row.storeId,
+      voidTaskNo,
+    };
   });
 
+  if (result.voidTaskNo) await pushPendingToStore(result.storeId);
   const items = await orderRepo.listItems(orderId);
   const order = toOrder(result.updatedOrder, items);
   notifyConsumerOrder(order);
   return order;
+}
+
+/**
+ * 手动打印预结单（对账单）：未收款订单打在前台小票机，不收款、不开钱箱；可重复打印，不幂等去重。
+ * 权限由路由层收口（收银写权限），这里校验门店范围、订单状态与开关/设备可用性。
+ */
+export async function printOrderPrecheck(id: string): Promise<{ taskNo: string }> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  const [orderRow] = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
+  if (!orderRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+  assertStoreInScope(scope, orderRow.storeId);
+  if (orderRow.status !== "CREATED") {
+    throw new BusinessError(ERROR_CODES.CONFLICT, "仅待收款订单可打印预结单", 409);
+  }
+
+  const settings = await getPrintContentSettings(orderRow.storeId);
+  if (!settings.precheckEnabled) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "门店已关闭预结单打印，请到管理端「打印模板」开启",
+      400,
+    );
+  }
+  const { list: printers } = await listPrinters({
+    page: 1,
+    pageSize: 50,
+    storeId: orderRow.storeId,
+    kind: "FRONT",
+  });
+  if (!printers.some((p) => p.kind === "FRONT" && p.status === "ENABLED")) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "本店未配置可用的前台小票打印机，无法打印预结单",
+      400,
+    );
+  }
+
+  const [storeRow] = await db
+    .select({ name: stores.name })
+    .from(stores)
+    .where(eq(stores.id, orderRow.storeId))
+    .limit(1);
+  const items = await orderRepo.listItems(id);
+  const taskNo = await db.transaction((tx) =>
+    safeEnqueueBizTaskTx(tx, {
+      storeId: orderRow.storeId,
+      bizType: PRINT_BIZ_TYPE.PRECHECK,
+      bizNo: `${orderRow.orderNo}-PRE-${Date.now()}`,
+      payload: buildPrecheckPrintPayload({
+        storeName: storeRow?.name ?? "门店",
+        orderNo: orderRow.orderNo,
+        tableNo: orderRow.tableNo,
+        operatorName: operator.name,
+        printedAt: new Date(),
+        totalAmount: Number(orderRow.totalAmount),
+        remark: orderRow.remark,
+        items,
+      }),
+      operatorId: operator.id,
+      operatorName: operator.name,
+    }),
+  );
+  if (!taskNo) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "预结单入队失败，请稍后重试", 500);
+  }
+  await pushPendingToStore(orderRow.storeId);
+  return { taskNo };
 }
 
 // ---------- 供 session 模块复用的会话订单视图（跨模块经 order.index 门面） ----------
@@ -874,7 +1097,6 @@ export async function listOrdersBySession(sessionId: string): Promise<Order[]> {
   );
 }
 
-
 /** 会话内未收款（CREATED）订单数：结账守卫使用，须在锁住会话行的事务内调用 */
 export async function countUnpaidOrdersInTx(tx: DbTx, sessionId: string): Promise<number> {
   const [row] = await tx
@@ -908,7 +1130,6 @@ export async function aggregatePaidOrdersByChannel(
 ): Promise<Array<{ method: string | null; count: number; amount: number; changeAmount: number }>> {
   return orderRepo.aggregatePaidByChannel(storeId, startedAt, endedAt);
 }
-
 
 /** 批量判断会话是否仍有有效（未取消）订单：幽灵会话释放使用 */
 export async function listSessionIdsWithActiveOrders(sessionIds: string[]): Promise<string[]> {

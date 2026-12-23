@@ -7,6 +7,7 @@ import {
   getOrderHandler,
   listOrdersHandler,
   payOrderHandler,
+  printPrecheckHandler,
   updateOrderStatusHandler,
   voidOrderItemHandler,
 } from "./order.controller.js";
@@ -20,6 +21,8 @@ orderRouter.get("/", listOrdersHandler);
 orderRouter.get("/:id", getOrderHandler);
 // 收款走专用接口，强制审计字段；通用状态接口不接受 PAID
 orderRouter.post("/:id/pay", payOrderHandler);
+// 预结单（未收款对账单）：与收款同线，收银写权限；不打支付信息、不开钱箱
+orderRouter.post("/:id/precheck-print", requirePermission(PERMISSIONS.POS_CASHIER_WRITE), printPrecheckHandler);
 orderRouter.patch("/:id/status", updateOrderStatusHandler);
 // 未收款订单行级退菜（划菜）：前厅操作（pos:floor:write：门店管理层 + 员工），后端另校验仅 CREATED 单可划
 orderRouter.post(
