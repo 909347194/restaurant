@@ -33,6 +33,18 @@ describe('打印模板页：打印内容配置', () => {
     expect(view).toContain('后厨单预览')
   })
 
+  it('独立单据开关：加菜单 / 退菜单 / 预结单三个开关随配置保存', () => {
+    expect(view).toContain('addTicketEnabled')
+    expect(view).toContain('voidTicketEnabled')
+    expect(view).toContain('precheckEnabled')
+    expect(view).toContain('tableTicketEnabled')
+    expect(view).toContain('压桌单')
+    expect(view).toContain('独立单据开关')
+    expect(view).toContain('不会漏单')
+    expect(view).toContain('关闭后划菜不出纸')
+    expect(view).toContain('关闭后收银台无法打印')
+  })
+
   it('入口：设备页与工作台可直达打印模板，设备页说明云端逻辑路由与本机物理绑定分工', () => {
     expect(printers).toContain(":to=\"{ name: 'print-template' }\"")
     expect(printers).toContain('云端设备负责逻辑路由')

@@ -47,6 +47,7 @@ const shortcuts: Shortcut[] = [
   { name: 'stock-purchases', title: '采购入库', desc: '采购建单与审核入库' },
   { name: 'print-tasks', title: '打印任务', desc: '异常确认与补打审批' },
   { name: 'print-template', title: '打印模板', desc: '抬头、页脚与打印份数' },
+  { name: 'print-routing', title: '分厨路由', desc: '按分类/单品拆到后厨档口机' },
   { name: 'finance-settlements', title: '日结单', desc: '日结锁定/反结与当日汇总' },
   { name: 'report-sales', title: '销售报表', desc: '全店营收与商品排行' },
 ]

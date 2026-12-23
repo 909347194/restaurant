@@ -3,10 +3,12 @@ import type {
   PageData,
   PrintContentSettings,
   PrintPrinter,
+  PrintRoutingRule,
   PrintTask,
   ReprintTaskInput,
   ResolveTaskInput,
   UpdatePrintContentSettingsInput,
+  UpdatePrintRoutingInput,
   UpdatePrinterInput,
   ListPrintTasksQuery,
   ListPrintersQuery,
@@ -31,6 +33,12 @@ export const printApi = {
     http.get<PrintContentSettings & { storeId: string }>('/print/settings', { params: { storeId } }),
   saveContentSettings: (input: UpdatePrintContentSettingsInput) =>
     http.put<PrintContentSettings & { storeId: string }>('/print/settings', input),
+
+  // 分厨路由：分类 / 单品 → 后厨档口打印机（整店覆盖保存）
+  routing: (storeId: string) =>
+    http.get<PrintRoutingRule[]>('/print/routing', { params: { storeId } }),
+  saveRouting: (input: UpdatePrintRoutingInput) =>
+    http.put<PrintRoutingRule[]>('/print/routing', input),
 
   // 任务管理
   tasks: (params: Partial<ListPrintTasksQuery>) =>

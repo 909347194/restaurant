@@ -46,6 +46,7 @@ const ALL_SHORTCUTS: Shortcut[] = [
   { name: 'finance-settlements', title: '日结单', desc: '本店日结锁定/反结与当日汇总' },
   { name: 'print-tasks', title: '打印任务', desc: '异常确认与补打审批' },
   { name: 'print-template', title: '打印模板', desc: '抬头、页脚与打印份数' },
+  { name: 'print-routing', title: '分厨路由', desc: '按分类/单品拆到后厨档口机' },
 ]
 const shortcuts = computed<Shortcut[]>(() => ALL_SHORTCUTS.filter((s) => canVisit(s.name)))
 /** 指标卡下钻同样按准入过滤：无权限的目标不跳转（避免点进 403） */

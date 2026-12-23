@@ -4,6 +4,7 @@
  * - 抬头附注：店名下方（地址 / 订餐电话），最多 2 行居中展示；
  * - 结账单页脚 / 后厨单页脚：留空 = 不打印该栏；结账单恒在收款成功时出，后厨单按门店「出单时机」出；
  * - 打印份数：结账单 / 后厨单各 1-3 份（每份一条独立打印任务，可分别追溯与补打）；
+ * - 独立单据开关：加菜单 / 退菜单 / 预结单 / 压桌单各一个开关；加菜单关闭回退普通后厨单，其余关闭则不出纸；
  * - 修改只影响之后新建的打印任务；已入队/历史任务与补打仍按当时快照出纸。
  */
 import { computed, ref, watch } from 'vue'
@@ -40,6 +41,10 @@ interface FormState {
   kitchenFooter: string
   receiptCopies: number
   kitchenCopies: number
+  addTicketEnabled: boolean
+  voidTicketEnabled: boolean
+  precheckEnabled: boolean
+  tableTicketEnabled: boolean
 }
 const form = ref<FormState>({ ...PRINT_CONTENT_DEFAULTS })
 const savedSnapshot = ref<FormState>({ ...PRINT_CONTENT_DEFAULTS })
@@ -52,6 +57,10 @@ function applySettings(settings: PrintContentSettings): void {
     kitchenFooter: settings.kitchenFooter,
     receiptCopies: settings.receiptCopies,
     kitchenCopies: settings.kitchenCopies,
+    addTicketEnabled: settings.addTicketEnabled,
+    voidTicketEnabled: settings.voidTicketEnabled,
+    precheckEnabled: settings.precheckEnabled,
+    tableTicketEnabled: settings.tableTicketEnabled,
   }
   form.value = { ...next }
   savedSnapshot.value = { ...next }
@@ -97,6 +106,10 @@ async function save(): Promise<void> {
       kitchenFooter: form.value.kitchenFooter.trim(),
       receiptCopies: form.value.receiptCopies,
       kitchenCopies: form.value.kitchenCopies,
+      addTicketEnabled: form.value.addTicketEnabled,
+      voidTicketEnabled: form.value.voidTicketEnabled,
+      precheckEnabled: form.value.precheckEnabled,
+      tableTicketEnabled: form.value.tableTicketEnabled,
     }
     const saved = await printApi.saveContentSettings(payload)
     applySettings(saved)
@@ -159,7 +172,7 @@ const kitchenPreview = computed(() => {
       <div>
         <h2 class="text-lg font-semibold">打印模板</h2>
         <p class="mt-1 max-w-3xl text-xs text-muted-foreground">
-          配置本店小票的抬头附注、页脚文案与打印份数。保存后只影响之后新建的打印任务；已入队、历史与补打任务仍按原快照出纸。
+          配置本店小票的抬头附注、页脚文案、打印份数与加菜单 / 退菜单 / 预结单 / 压桌单开关。保存后只影响之后新建的打印任务；已入队、历史与补打任务仍按原快照出纸。
         </p>
       </div>
       <label v-if="isCrossStore" class="flex items-center gap-2 text-sm">
@@ -235,6 +248,46 @@ const kitchenPreview = computed(() => {
               <option v-for="n in copiesOptions" :key="n" :value="n">{{ n }} 份</option>
             </select>
             <span class="text-xs text-muted-foreground">按门店「出单时机」落单或收款时各建一条任务。</span>
+          </label>
+        </div>
+
+        <div class="space-y-2 rounded-md border bg-muted/20 p-3">
+          <div class="text-sm font-medium">独立单据开关</div>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="form.addTicketEnabled" type="checkbox" class="mt-0.5" />
+            <span>
+              <span class="font-medium">加菜单</span>
+              <span class="block text-xs text-muted-foreground">
+                同桌台会话的第二张及之后订单按「加菜单」模板出纸（仍走分厨路由）；关闭后仍按普通后厨单出纸，不会漏单。
+              </span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="form.voidTicketEnabled" type="checkbox" class="mt-0.5" />
+            <span>
+              <span class="font-medium">退菜单</span>
+              <span class="block text-xs text-muted-foreground">
+                未收款订单划菜时给对应后厨档口出退菜单（菜品、数量、原因、操作人）；关闭后划菜不出纸。
+              </span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="form.precheckEnabled" type="checkbox" class="mt-0.5" />
+            <span>
+              <span class="font-medium">预结单</span>
+              <span class="block text-xs text-muted-foreground">
+                收银台对未收款订单手动打印对账单（明细 + 应收合计，不收款、不开钱箱）；关闭后收银台无法打印。
+              </span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="form.tableTicketEnabled" type="checkbox" class="mt-0.5" />
+            <span>
+              <span class="font-medium">压桌单</span>
+              <span class="block text-xs text-muted-foreground">
+                堂食落单时给桌台 / 前厅打印菜品核对单（前台小票机，不显示金额）；关闭后落单不出压桌单。
+              </span>
+            </span>
           </label>
         </div>
 

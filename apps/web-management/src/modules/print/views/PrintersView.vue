@@ -62,7 +62,7 @@ const routeHealthWarnings = computed<string[]>(() => {
   if (h.kitchen === 0) out.push('缺少启用的「后厨厨单」设备：后厨单不会出票（不影响下单收款）')
   if (h.front === 0) out.push('缺少启用的「前台小票机」设备：结账单 / 退款单 / 交班单不会出票')
   if (h.front > 1) out.push(`启用了 ${h.front} 台前台小票机：自动建单固定路由到最早创建的一台，其余作备机（主设备停用后自动接替）`)
-  if (h.kitchen > 1) out.push(`启用了 ${h.kitchen} 台后厨厨单设备：自动建单固定路由到最早创建的一台，其余作备机（分厨出单属二期）`)
+  if (h.kitchen > 1) out.push(`启用了 ${h.kitchen} 台后厨厨单设备：未配置分厨路由时自动建单固定路由到最早创建的一台，其余作备机；按分类 / 单品分档口请到「分厨路由」配置`)
   return out
 })
 
@@ -164,6 +164,12 @@ async function toggleStatus(row: PrintPrinter): Promise<void> {
           class="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted"
         >
           打印模板
+        </router-link>
+        <router-link
+          :to="{ name: 'print-routing' }"
+          class="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted"
+        >
+          分厨路由
         </router-link>
         <button v-if="canManage" class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground" @click="openCreate">
           新增设备
