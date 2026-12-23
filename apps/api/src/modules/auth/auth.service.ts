@@ -54,10 +54,51 @@ function accessTokenSourceOf(client: LoginClient): AccessTokenSource | undefined
   return undefined;
 }
 
+interface RefreshTokenValues {
+  employeeId: string;
+  familyId: string;
+  tokenHash: string;
+  tokenVersion: number;
+  expiresAt: Date;
+  client: string;
+}
+
+interface NewSession {
+  accessToken: string;
+  refreshToken: string;
+  tokenValues: RefreshTokenValues;
+}
+
 /**
- * 签发一对令牌：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie。
+ * 生成一对令牌（不落库）：access token 返回给调用方，refresh token 由 controller 写入 HttpOnly Cookie。
  * familyId 用于重放检测——同一会话家族的 token 由登录签发、刷新时沿用。
  */
+function buildSession(
+  employeeId: string,
+  tokenVersion: number,
+  familyId: string = randomUUID(),
+  client: LoginClient = LOGIN_CLIENT.WEB,
+): NewSession {
+  // 来源标记只由服务端按会话家族来源写入：桌面端家族（desktop-cashier）带 desktop-workbench，
+  // 员工 App 家族（mobile-app）带 mobile-app；web 家族不写 src（载荷保持原样）；
+  // 刷新沿用家族来源，不能在中途被客户端改写。
+  const source = accessTokenSourceOf(client);
+  const accessToken = signAccessToken(employeeId, tokenVersion, source ? { source } : undefined);
+  const refreshToken = generateRefreshToken();
+  return {
+    accessToken,
+    refreshToken,
+    tokenValues: {
+      employeeId,
+      familyId,
+      tokenHash: hashRefreshToken(refreshToken),
+      tokenVersion,
+      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+      client,
+    },
+  };
+}
+
 async function issueSession(
   employeeId: string,
   tokenVersion: number,
@@ -67,21 +108,9 @@ async function issueSession(
   accessToken: string;
   refreshToken: string;
 }> {
-  // 来源标记只由服务端按会话家族来源写入：桌面端家族（desktop-cashier）带 desktop-workbench，
-  // 员工 App 家族（mobile-app）带 mobile-app；web 家族不写 src（载荷保持原样）；
-  // 刷新沿用家族来源，不能在中途被客户端改写。
-  const source = accessTokenSourceOf(client);
-  const accessToken = signAccessToken(employeeId, tokenVersion, source ? { source } : undefined);
-  const refreshToken = generateRefreshToken();
-  await authRepo.insertToken({
-    employeeId,
-    familyId,
-    tokenHash: hashRefreshToken(refreshToken),
-    tokenVersion,
-    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-    client,
-  });
-  return { accessToken, refreshToken };
+  const session = buildSession(employeeId, tokenVersion, familyId, client);
+  await authRepo.insertToken(session.tokenValues);
+  return { accessToken: session.accessToken, refreshToken: session.refreshToken };
 }
 
 /** 登录：工号 + 密码；停用/注销账号拒绝登录；不区分"工号不存在"与"密码错误"防枚举 */
@@ -140,10 +169,16 @@ export async function refresh(rawRefreshToken: string | null): Promise<{
     throw invalidRefresh();
   }
 
-  // 正常轮换：旧 token 失效，新 token 沿用同一家族（含家族来源 client）
-  await authRepo.revokeById(row.id);
+  // 正常轮换：条件吊销旧 token + 写新 token 在同一事务内完成，消除并发刷新双成功的窗口。
+  // 若条件吊销失败（已被并发请求轮换），按旧 token 重放处理，吊销整个家族。
   const client: LoginClient = normalizeLoginClient(row.client);
-  return issueSession(row.employeeId, authState.tokenVersion, row.familyId, client);
+  const session = buildSession(row.employeeId, authState.tokenVersion, row.familyId, client);
+  const rotated = await authRepo.rotateToken(row.id, session.tokenValues);
+  if (!rotated) {
+    await authRepo.revokeFamily(row.familyId);
+    throw invalidRefresh();
+  }
+  return { accessToken: session.accessToken, refreshToken: session.refreshToken };
 }
 
 /** 登出：吊销当前 refresh token（无 Cookie 也视为成功，幂等） */

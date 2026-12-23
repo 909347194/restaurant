@@ -25,6 +25,19 @@ const envSchema = z.object({
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
   /** 登录防爆破：单 IP+工号在窗口期内的最大尝试次数 */
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  /** 登录防爆破限流开关（Redis 共享计数；可通过环境变量显式关闭做压测） */
+  LOGIN_RATE_LIMIT_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** 数据库连接池显式配置：单实例最大连接数（需结合实例数与 PG max_connections 评估） */
+  DB_POOL_MAX: z.coerce.number().int().positive().default(10),
+  /** 获取连接超时（毫秒） */
+  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().positive().default(5_000),
+  /** 空闲连接回收时间（毫秒） */
+  DB_IDLE_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+  /** 单条 SQL 超时（毫秒）；0 表示不限制 */
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().nonnegative().default(30_000),
   /** 桌码签名密钥（D11：qr_token = storeId + tableId + HMAC 签名，防篡改）；生产必填，可轮换 */
   QR_TOKEN_SECRET: z.string().min(16).default("dev-only-qr-secret"),
   /** 顾客游客令牌签名密钥（与员工 JWT_SECRET 隔离）；生产必填，禁止默认值 */

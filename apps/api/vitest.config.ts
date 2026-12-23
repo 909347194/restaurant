@@ -18,6 +18,7 @@ export default defineConfig({
       CUSTOMER_MEMBER_JWT_SECRET: "test-member-secret",
       SUPER_ADMIN_PASSWORD: "Admin@123456",
       ACCESS_TOKEN_TTL_SECONDS: "900",
+      LOGIN_RATE_LIMIT_MAX: "100000",
     },
   },
 });

@@ -498,6 +498,27 @@ describe("refresh token 轮换与登出", () => {
     });
   });
 
+  it("并发刷新同一 refresh token：事务条件吊销只允许一次成功，竞态重放吊销家族", async () => {
+    const loginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ employeeNo: superEmployeeNo, password: SUPER_PASSWORD });
+    const cookie = loginRes.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+
+    const [a, b] = await Promise.all([
+      request(app).post("/api/v1/auth/refresh").set("Cookie", cookie),
+      request(app).post("/api/v1/auth/refresh").set("Cookie", cookie),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 401]);
+    const winner = a.status === 200 ? a : b;
+    const newCookie = winner.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+    expect(newCookie).toContain("rm_refresh_token=");
+
+    // 失败方按重放吊销整个家族，即使成功方拿到的新 refresh token 也不能再用
+    const after = await request(app).post("/api/v1/auth/refresh").set("Cookie", newCookie);
+    expect(after.status).toBe(401);
+    expect(after.body.code).toBe(ERROR_CODES.REFRESH_TOKEN_INVALID);
+  });
+
   it("重放检测：已轮换的旧 token 复用时吊销整个家族，连新 token 一起失效", async () => {
     const loginRes = await request(app)
       .post("/api/v1/auth/login")

@@ -35,6 +35,33 @@ export const authRepo = {
   },
 
   /**
+   * 原子轮换：条件吊销旧 token + 写入新 token 在同一个事务内完成。
+   * 返回 false 表示旧 token 已被并发请求轮换（或已吊销），调用方应按重放处理吊销整个家族。
+   */
+  async rotateToken(
+    oldId: string,
+    values: {
+      employeeId: string;
+      familyId: string;
+      tokenHash: string;
+      tokenVersion: number;
+      expiresAt: Date;
+      client: string;
+    },
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const revoked = await tx
+        .update(refreshTokens)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(refreshTokens.id, oldId), isNull(refreshTokens.revokedAt)))
+        .returning({ id: refreshTokens.id });
+      if (revoked.length === 0) return false;
+      await tx.insert(refreshTokens).values(values).returning();
+      return true;
+    });
+  },
+
+  /**
    * 重放检测：吊销整个会话家族的所有有效 token。
    * 令牌被盗者用已轮换掉的旧 token 刷新时触发——连真会话一起吊销，强制重新登录。
    */
