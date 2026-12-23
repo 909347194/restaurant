@@ -167,6 +167,36 @@ describe("门店群：发消息与实时契约", () => {
     expect(tooLong.status).toBe(400);
   });
 
+  it("非法控制字符被拦截；同一员工短时间连发刷屏被 429，其他员工正常发言不受影响", async () => {
+    const bad = await request(app)
+      .post("/api/v1/chat/messages")
+      .set(auth(staffAToken))
+      .send({ storeId: storeAId, content: "正常\u0007响铃", clientMsgId: "client-msg-ctrl" });
+    expect(bad.status).toBe(400);
+
+    const flooder = await activeEmployee("刷屏测试员工", ROLE_CODES.STAFF, storeBId);
+    for (let i = 0; i < 6; i += 1) {
+      const res = await request(app)
+        .post("/api/v1/chat/messages")
+        .set(auth(flooder))
+        .send({ storeId: storeBId, content: `连续刷屏 ${i}`, clientMsgId: `flood-msg-${i}-${Date.now()}` });
+      expect(res.status).toBe(201);
+    }
+    const blocked = await request(app)
+      .post("/api/v1/chat/messages")
+      .set(auth(flooder))
+      .send({ storeId: storeBId, content: "第 7 条", clientMsgId: `flood-msg-6-${Date.now()}` });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.code).toBe(42900);
+    expect(blocked.headers["retry-after"]).toBeTruthy();
+
+    const normal = await request(app)
+      .post("/api/v1/chat/messages")
+      .set(auth(managerBToken))
+      .send({ storeId: storeBId, content: "他人正常发言", clientMsgId: "client-msg-normal" });
+    expect(normal.status).toBe(201);
+  });
+
   it("游标分页：limit=1 时 hasMore=true 且返回最新一条，before 可翻到更早", async () => {
     const latest = await request(app)
       .get("/api/v1/chat/messages")

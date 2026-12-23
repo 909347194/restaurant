@@ -59,6 +59,19 @@ const envSchema = z.object({
   AI_MODEL_API_KEY: z.string().optional(),
   /** 门店群文字/图片消息保留天数（默认 90 天≈一个季度，定时任务清理过期消息与图片文件） */
   STORE_CHAT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  /** 门店群防刷屏限流开关（独立于 NODE_ENV；测试/压测可显式关闭） */
+  STORE_CHAT_RATE_LIMIT_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  /** 门店群每人每分钟文字消息上限（另有 10 秒突发上限，默认 6 条） */
+  STORE_CHAT_TEXT_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
+  /** 门店群每人每分钟图片上限（另有 10 秒突发上限） */
+  STORE_CHAT_IMAGE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(20),
+  /** 门店群每人每分钟原图补传上限 */
+  STORE_CHAT_ORIGINAL_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(20),
+  /** 门店群语音对讲每人每分钟上限（Socket 通道，另有 10 秒突发上限） */
+  STORE_CHAT_VOICE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(20),
   /** 门店群图片本地上传目录；缺省为 API 进程工作目录下 uploads/chat */
   CHAT_UPLOAD_DIR: z.string().optional(),
   /** 顾客接待聊天图片目录；缺省为 API 进程工作目录下 uploads/guest-chat */

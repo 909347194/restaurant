@@ -160,7 +160,11 @@ export const sendStoreChatMessageSchema = z.object({
     .string()
     .trim()
     .min(1, "消息不能为空")
-    .max(STORE_CHAT_CONTENT_MAX, `消息最长 ${STORE_CHAT_CONTENT_MAX} 字`),
+    .max(STORE_CHAT_CONTENT_MAX, `消息最长 ${STORE_CHAT_CONTENT_MAX} 字`)
+    .refine(
+      (value) => !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value),
+      "消息包含非法字符",
+    ),
   clientMsgId: z.string().min(8, "clientMsgId 至少 8 位").max(64),
 });
 export type SendStoreChatMessageInput = z.infer<typeof sendStoreChatMessageSchema>;

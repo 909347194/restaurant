@@ -867,6 +867,7 @@ export function StoreChatScreen({
         pending={pending}
         localStatus={localStatus}
         onRetrySend={onRetrySend}
+        localError={local?.localError ?? null}
         playingVoice={item.feedKind === "voice" && playingId === item.id}
         onPressVoice={
           item.feedKind === "voice" && !pending ? () => void toggleVoice(item.message) : undefined

@@ -45,6 +45,8 @@ export interface ChatMessageBubbleProps {
   localStatus?: "sending" | "failed" | null;
   /** 发送失败气泡点击重试 */
   onRetrySend?: () => void;
+  /** 失败原因（限流/网络等），用于给出可操作提示 */
+  localError?: string | null;
 }
 
 export const ChatMessageBubble = memo(function ChatMessageBubble({
@@ -60,6 +62,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
   onRetryOriginalUpload,
   localStatus = null,
   onRetrySend,
+  localError = null,
 }: ChatMessageBubbleProps) {
   // 只给总部职能部门挂角标；门店侧职称（店长/厨师长/经理/员工…）不显示
   const roleLabel = own ? null : hqRoleBadge(message.senderRoles);
@@ -201,8 +204,11 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 hitSlop={8}
                 className="mt-1 px-1 py-0.5 active:opacity-70"
               >
-                <Text className="text-destructive text-[11px] font-medium">
-                  发送失败 · 点击重试
+                <Text
+                  className="text-destructive text-[11px] font-medium"
+                  numberOfLines={2}
+                >
+                  {localError ? `${localError} · 点击重试` : "发送失败 · 点击重试"}
                 </Text>
               </Pressable>
             ) : (

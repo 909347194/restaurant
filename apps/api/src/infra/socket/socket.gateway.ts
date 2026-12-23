@@ -44,7 +44,8 @@ import {
 } from "../../modules/print/print.service.js";
 import { resolveStoreScope } from "../../modules/store/store.scope.js";
 import { sessionRepo } from "../../modules/session/table-session.repo.js";
-import { corsOrigins } from "../../core/config/env.js";
+import { corsOrigins, env } from "../../core/config/env.js";
+import { consumeRateLimit } from "../../core/middleware/rate-limit.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { createRedisConnection } from "../cache/redis.client.js";
 
@@ -361,6 +362,35 @@ export function initSocket(httpServer: HttpServer): SocketServer {
               },
               () => resolveStoreChatSender(input.storeId),
             );
+            if (env.STORE_CHAT_RATE_LIMIT_ENABLED) {
+              const voiceSubject = `${identity.userId}:${input.storeId}`;
+              const minute = await consumeRateLimit(
+                "store-chat-voice-minute",
+                voiceSubject,
+                env.STORE_CHAT_VOICE_LIMIT_PER_MINUTE,
+                60_000,
+              );
+              if (!minute.allowed) {
+                ack?.({
+                  ok: false,
+                  error: `语音发送太频繁，请 ${minute.retryAfterSec} 秒后再试`,
+                });
+                return;
+              }
+              const burst = await consumeRateLimit(
+                "store-chat-voice-burst",
+                voiceSubject,
+                Math.max(2, Math.ceil(env.STORE_CHAT_VOICE_LIMIT_PER_MINUTE / 3)),
+                10_000,
+              );
+              if (!burst.allowed) {
+                ack?.({
+                  ok: false,
+                  error: `语音发送太快，请 ${burst.retryAfterSec} 秒后再试`,
+                });
+                return;
+              }
+            }
             const id = `voice-${randomUUID()}`;
             const createdAt = new Date().toISOString();
             const voiceMessage = {

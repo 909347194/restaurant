@@ -21,3 +21,60 @@ export function createRedisRateLimitStore(prefix: string): RedisStore {
     },
   });
 }
+/**
+ * 非 HTTP 通道（Socket 事件）的固定窗口限流：Redis INCR + PEXPIRE 原子执行，多实例共享计数。
+ * Redis 不可用时退回进程内固定窗口兜底，避免限流存储故障时语音对讲完全裸奔。
+ */
+interface LocalBucket {
+  count: number;
+  expiresAt: number;
+}
+const localRateBuckets = new Map<string, LocalBucket>();
+
+function consumeLocalRateLimit(key: string, limit: number, windowMs: number): RateLimitDecision {
+  const now = Date.now();
+  if (localRateBuckets.size > 5000) {
+    for (const [k, bucket] of localRateBuckets) {
+      if (bucket.expiresAt <= now) localRateBuckets.delete(k);
+    }
+  }
+  const current = localRateBuckets.get(key);
+  const bucket = current && current.expiresAt > now ? current : { count: 0, expiresAt: now + windowMs };
+  bucket.count += 1;
+  localRateBuckets.set(key, bucket);
+  return {
+    allowed: bucket.count <= limit,
+    retryAfterSec: Math.max(1, Math.ceil((bucket.expiresAt - now) / 1000)),
+  };
+}
+
+export interface RateLimitDecision {
+  allowed: boolean;
+  retryAfterSec: number;
+}
+
+export async function consumeRateLimit(
+  bucketName: string,
+  subject: string,
+  limit: number,
+  windowMs: number,
+): Promise<RateLimitDecision> {
+  const windowId = Math.floor(Date.now() / windowMs);
+  const key = `ratelimit:${bucketName}:${subject}:${windowId}`;
+  try {
+    const redis = await getGuestChatRedis(1_000);
+    const count = (await redis.eval(
+      "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return c",
+      1,
+      key,
+      String(windowMs + 1_000),
+    )) as number;
+    const ttlMs = await redis.pttl(key);
+    return {
+      allowed: count <= limit,
+      retryAfterSec: Math.max(1, Math.ceil((ttlMs > 0 ? ttlMs : windowMs) / 1000)),
+    };
+  } catch {
+    return consumeLocalRateLimit(key, limit, windowMs);
+  }
+}
