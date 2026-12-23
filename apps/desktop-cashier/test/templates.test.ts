@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { renderTemplate, TemplateError, columnsFor, displayWidth, fitWidth, padRow } from "../electron/print-bridge/templates";
+import {
+  renderTemplate,
+  TemplateError,
+  columnsFor,
+  displayWidth,
+  fitWidth,
+  padRow,
+} from "../electron/print-bridge/templates";
 
 describe("列宽与对齐", () => {
   it("58mm=32 列，80mm=48 列", () => {
@@ -50,7 +57,9 @@ describe("模板渲染", () => {
       },
       80,
     );
-    const text = doc.lines.map((line) => (line.type === "text" ? line.text : `[${line.type}]`)).join("\n");
+    const text = doc.lines
+      .map((line) => (line.type === "text" ? line.text : `[${line.type}]`))
+      .join("\n");
     expect(doc.paperWidth).toBe(80);
     expect(doc.cut).toBe(true);
     expect(doc.openDrawer).toBe(true);
@@ -87,7 +96,9 @@ describe("模板渲染", () => {
       },
       80,
     );
-    const text = doc.lines.map((line) => (line.type === "text" ? line.text : `[${line.type}]`)).join("\n");
+    const text = doc.lines
+      .map((line) => (line.type === "text" ? line.text : `[${line.type}]`))
+      .join("\n");
     expect(text).toContain("后 厨 单");
     expect(text).toContain("B12");
     expect(text).toContain("x1 水煮鱼（微辣）");
@@ -124,7 +135,9 @@ describe("模板渲染", () => {
       remark: "交班给晚班",
     };
     const long = renderTemplate("shift-default", { ...base, cashDiff: 10 }, 80);
-    const longText = long.lines.map((line) => (line.type === "text" ? line.text : `[${line.type}]`)).join("\n");
+    const longText = long.lines
+      .map((line) => (line.type === "text" ? line.text : `[${line.type}]`))
+      .join("\n");
     expect(long.cut).toBe(true);
     expect(long.openDrawer).toBeUndefined();
     expect(longText).toContain("交 班 单");
@@ -149,5 +162,68 @@ describe("模板渲染", () => {
 
   it("未知模板抛 TemplateError（调用方回执发出前失败交人工）", () => {
     expect(() => renderTemplate("unknown-template", {}, 80)).toThrow(TemplateError);
+  });
+
+  it("门店打印内容配置：抬头附注（最多 2 行）与自定义页脚生效，旧任务无配置走默认", () => {
+    const settings = {
+      headerNote: "北京市朝阳区望京街 1 号\n订餐电话 010-12345678\n第三行应被忽略",
+      receiptFooter: "谢谢光临，欢迎再来",
+      kitchenFooter: "请尽快出餐，谢谢师傅",
+      receiptCopies: 1,
+      kitchenCopies: 1,
+    };
+    const receipt = renderTemplate(
+      "receipt-default",
+      { storeName: "望京店", amount: 10, printSettings: settings },
+      80,
+    );
+    const rLines = receipt.lines;
+    const rText = rLines.map((line) => (line.type === "text" ? line.text : "")).join("\n");
+    expect(rText).toContain("北京市朝阳区望京街 1 号");
+    expect(rText).toContain("订餐电话 010-12345678");
+    expect(rText).not.toContain("第三行应被忽略");
+    expect(rText).toContain("谢谢光临，欢迎再来");
+    expect(rText).not.toContain("谢谢惠顾");
+    // 抬头附注居中
+    const noteLine = rLines.find(
+      (line) => line.type === "text" && line.text.includes("北京市朝阳区"),
+    );
+    expect(noteLine && noteLine.type === "text" ? noteLine.align : null).toBe("center");
+
+    const kitchen = renderTemplate(
+      "kitchen-default",
+      { tableNo: "A1", items: [{ name: "鱼香肉丝", qty: 1 }], printSettings: settings },
+      80,
+    );
+    const kText = kitchen.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n");
+    expect(kText).toContain("请尽快出餐，谢谢师傅");
+    expect(kText).not.toContain("请尽快出餐\n");
+
+    // 页脚置空 = 不打印页脚
+    const noFooter = renderTemplate(
+      "receipt-default",
+      {
+        storeName: "望京店",
+        amount: 10,
+        printSettings: { ...settings, receiptFooter: "", kitchenFooter: "" },
+      },
+      80,
+    );
+    const nfText = noFooter.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n");
+    expect(nfText).not.toContain("谢谢光临");
+    const kitchenNoFooter = renderTemplate(
+      "kitchen-default",
+      { tableNo: "A1", printSettings: { ...settings, kitchenFooter: "" } },
+      80,
+    );
+    expect(
+      kitchenNoFooter.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n"),
+    ).not.toContain("请尽快出餐");
+
+    // 旧任务无 printSettings：走默认页脚
+    const legacy = renderTemplate("receipt-default", { storeName: "望京店", amount: 10 }, 80);
+    expect(
+      legacy.lines.map((line) => (line.type === "text" ? line.text : "")).join("\n"),
+    ).toContain("谢谢惠顾，欢迎再次光临");
   });
 });

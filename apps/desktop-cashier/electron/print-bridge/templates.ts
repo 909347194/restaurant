@@ -75,7 +75,8 @@ function num(data: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
     const value = data[key];
     if (typeof value === "number" && Number.isFinite(value)) return value;
-    if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+    if (typeof value === "string" && value.trim() && Number.isFinite(Number(value)))
+      return Number(value);
   }
   return null;
 }
@@ -88,7 +89,9 @@ function list(data: Record<string, unknown>, keys: string[]): Array<Record<strin
   for (const key of keys) {
     const value = data[key];
     if (Array.isArray(value)) {
-      return value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object");
+      return value.filter(
+        (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object",
+      );
     }
   }
   return [];
@@ -100,8 +103,56 @@ function nowText(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function textLine(text: string, extra: Omit<Extract<PrintLine, { type: "text" }>, "type" | "text"> = {}): PrintLine {
+function textLine(
+  text: string,
+  extra: Omit<Extract<PrintLine, { type: "text" }>, "type" | "text"> = {},
+): PrintLine {
   return { type: "text", text, ...extra };
+}
+
+/** 门店打印内容配置快照（任务入队时由云端写入 payload.printSettings；旧任务无此字段走默认值） */
+interface PrintSettingsSnapshot {
+  headerNote: string;
+  /** 空字符串 = 不打印页脚 */
+  receiptFooter: string;
+  kitchenFooter: string;
+}
+
+const DEFAULT_RECEIPT_FOOTER = "谢谢惠顾，欢迎再次光临";
+const DEFAULT_KITCHEN_FOOTER = "请尽快出餐";
+const HEADER_NOTE_MAX_LINES = 2;
+
+function readPrintSettings(data: Record<string, unknown>): PrintSettingsSnapshot {
+  const raw = data.printSettings;
+  const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!source) {
+    return {
+      headerNote: "",
+      receiptFooter: DEFAULT_RECEIPT_FOOTER,
+      kitchenFooter: DEFAULT_KITCHEN_FOOTER,
+    };
+  }
+  return {
+    headerNote: typeof source.headerNote === "string" ? source.headerNote : "",
+    receiptFooter:
+      typeof source.receiptFooter === "string"
+        ? source.receiptFooter.trim()
+        : DEFAULT_RECEIPT_FOOTER,
+    kitchenFooter:
+      typeof source.kitchenFooter === "string"
+        ? source.kitchenFooter.trim()
+        : DEFAULT_KITCHEN_FOOTER,
+  };
+}
+
+/** 抬头附注：按换行拆成最多 2 行、居中小字（地址/电话等），超宽按纸宽截断 */
+function headerNoteLines(headerNote: string, columns: number): PrintLine[] {
+  return headerNote
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, HEADER_NOTE_MAX_LINES)
+    .map((line) => textLine(fitWidth(line, columns), { align: "center" }));
 }
 
 function itemLines(
@@ -138,9 +189,11 @@ function renderReceipt(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   const table = str(data, ["tableNo", "table", "tableName"]);
   const operator = str(data, ["operatorName", "cashierName", "cashier"]);
   const time = str(data, ["printedAt", "paidAt", "time", "createdAt"], nowText());
+  const settings = readPrintSettings(data);
 
   const lines: PrintLine[] = [
     textLine(storeName, { align: "center", bold: true, size: "large" }),
+    ...headerNoteLines(settings.headerNote, columns),
     textLine("结 账 单", { align: "center", bold: true }),
     { type: "divider" },
   ];
@@ -198,8 +251,10 @@ function renderReceipt(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
       ].includes(key),
   );
 
-  if (total !== null) lines.push(textLine(padRow("合计", money(total), columns), { bold: true, size: "large" }));
-  if (discount !== null && discount > 0) lines.push(textLine(padRow("优惠", `-${money(discount)}`, columns)));
+  if (total !== null)
+    lines.push(textLine(padRow("合计", money(total), columns), { bold: true, size: "large" }));
+  if (discount !== null && discount > 0)
+    lines.push(textLine(padRow("优惠", `-${money(discount)}`, columns)));
   if (payMethod) lines.push(textLine(padRow("支付方式", payMethod, columns)));
   if (received !== null) lines.push(textLine(padRow("实收", money(received), columns)));
   if (change !== null && change > 0) lines.push(textLine(padRow("找零", money(change), columns)));
@@ -214,7 +269,7 @@ function renderReceipt(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   const remark = str(data, ["remark"]);
   if (remark) lines.push(textLine(`备注：${remark}`));
   lines.push({ type: "divider" });
-  lines.push(textLine("谢谢惠顾，欢迎再次光临", { align: "center" }));
+  if (settings.receiptFooter) lines.push(textLine(settings.receiptFooter, { align: "center" }));
   lines.push({ type: "feed", lines: 2 });
 
   return {
@@ -231,6 +286,7 @@ function renderKitchen(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   const orderNo = str(data, ["orderNo", "bizNo"]);
   const time = str(data, ["printedAt", "createdAt", "time"], nowText());
   const guests = num(data, ["guestCount", "peopleCount", "guests"]);
+  const settings = readPrintSettings(data);
   const lines: PrintLine[] = [
     textLine("后 厨 单", { align: "center", bold: true, size: "double" }),
     { type: "divider" },
@@ -243,7 +299,8 @@ function renderKitchen(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   lines.push({ type: "divider" });
   const remark = str(data, ["remark", "orderRemark"]);
   if (remark) lines.push(textLine(`整单备注：${remark}`, { bold: true }));
-  lines.push(textLine("请尽快出餐", { align: "center", bold: true }));
+  if (settings.kitchenFooter)
+    lines.push(textLine(settings.kitchenFooter, { align: "center", bold: true }));
   lines.push({ type: "feed", lines: 2 });
   return { paperWidth, lines, cut: true };
 }
@@ -252,8 +309,10 @@ function renderRefund(data: Record<string, unknown>, paperWidth: 58 | 80): Print
   const columns = columnsFor(paperWidth);
   const storeName = str(data, ["storeName", "shopName", "store"], "餐饮门店");
   const amount = num(data, ["refundAmount", "amount", "totalAmount"]);
+  const settings = readPrintSettings(data);
   const lines: PrintLine[] = [
     textLine(storeName, { align: "center", bold: true, size: "large" }),
+    ...headerNoteLines(settings.headerNote, columns),
     textLine("退 款 单", { align: "center", bold: true }),
     { type: "divider" },
   ];
@@ -266,7 +325,8 @@ function renderRefund(data: Record<string, unknown>, paperWidth: 58 | 80): Print
   if (orderNo) lines.push(textLine(padRow("单号", orderNo, columns)));
   if (originNo) lines.push(textLine(padRow("原单号", originNo, columns)));
   if (table) lines.push(textLine(padRow("桌台", table, columns)));
-  if (amount !== null) lines.push(textLine(padRow("退款金额", money(amount), columns), { bold: true, size: "large" }));
+  if (amount !== null)
+    lines.push(textLine(padRow("退款金额", money(amount), columns), { bold: true, size: "large" }));
   if (reason) lines.push(textLine(padRow("原因", reason, columns)));
   if (operator) lines.push(textLine(padRow("操作人", operator, columns)));
   lines.push(textLine(padRow("时间", time, columns)));
@@ -283,8 +343,10 @@ function renderShift(data: Record<string, unknown>, paperWidth: 58 | 80): PrintD
   const startedAt = str(data, ["startedAt", "startTime"]);
   const endedAt = str(data, ["endedAt", "endTime"]);
 
+  const settings = readPrintSettings(data);
   const lines: PrintLine[] = [
     textLine(storeName, { align: "center", bold: true, size: "large" }),
+    ...headerNoteLines(settings.headerNote, columns),
     textLine("交 班 单", { align: "center", bold: true }),
     { type: "divider" },
   ];
@@ -312,7 +374,8 @@ function renderShift(data: Record<string, unknown>, paperWidth: 58 | 80): PrintD
   const diff = num(data, ["cashDiff"]);
   if (expected !== null) lines.push(textLine(padRow("应收现金", money(expected), columns)));
   if (float !== null) lines.push(textLine(padRow("备用金", money(float), columns)));
-  if (counted !== null) lines.push(textLine(padRow("实收现金", money(counted), columns), { bold: true }));
+  if (counted !== null)
+    lines.push(textLine(padRow("实收现金", money(counted), columns), { bold: true }));
   if (diff !== null) {
     const diffText =
       diff > 0 ? `长款 +${money(diff)}` : diff < 0 ? `短款 -${money(Math.abs(diff))}` : "平账";
