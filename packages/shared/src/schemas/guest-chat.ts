@@ -121,6 +121,8 @@ function refineGuestChatSend(
     const text = (input.content ?? "").trim();
     if (text.length < 1) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message: "消息内容不能为空" });
+    } else if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message: "消息包含非法字符" });
     } else if (text.length > GUEST_CHAT_CONTENT_MAX) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
