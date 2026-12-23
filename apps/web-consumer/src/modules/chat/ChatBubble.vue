@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { guestChatPreview, type GuestChatBubble } from '@restaurant/consumer-core'
-import { ROLE_DEFINITIONS, type RoleCode } from '@restaurant/shared/constants'
 import { useGuestChatStore } from '@/stores/guest-chat'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 
 const props = defineProps<{
   bubble: GuestChatBubble
   sessionId: string
+  /** 会话门店名：员工消息缺少 senderStoreName 快照（旧消息）时的兜底 */
+  storeName?: string
 }>()
 
 const emit = defineEmits<{
@@ -27,14 +28,10 @@ const senderName = computed(() => {
   return ''
 })
 const avatarChar = computed(() => senderName.value.trim().slice(0, 1) || '店')
-const roleLabels = computed(() => {
+/** 员工气泡身份角标统一展示所属门店名，不向顾客暴露内部职务（副厨师长/员工等） */
+const storeLabel = computed(() => {
   if (props.bubble.senderType !== 'STAFF') return ''
-  const labels: string[] = []
-  for (const role of props.bubble.senderRoles ?? []) {
-    const label = ROLE_DEFINITIONS[role as RoleCode]?.label
-    if (label && !labels.includes(label)) labels.push(label)
-  }
-  return labels.slice(0, 2).join(' · ')
+  return (props.bubble.senderStoreName ?? '').trim() || (props.storeName ?? '').trim()
 })
 
 /** 图片气泡可展示的 src：优先乐观项本地预览，否则向控制器要（带令牌 blob/objectURL 缓存） */
@@ -125,14 +122,14 @@ function retry(): void {
     </span>
 
     <div class="flex min-w-0 max-w-[78%] flex-col" :class="isMine ? 'items-end' : 'items-start'">
-      <!-- 员工气泡上方：姓名 + 角色 -->
+      <!-- 员工气泡上方：姓名 + 所属门店名（不展示职务） -->
       <div v-if="!isMine" class="mb-1 flex items-center gap-1.5 px-1">
         <span class="text-[12px] font-medium leading-none text-[var(--c-muted)]">{{ senderName }}</span>
         <span
-          v-if="roleLabels"
+          v-if="storeLabel"
           class="rounded bg-[var(--c-primary)]/10 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-[var(--c-primary)]"
         >
-          {{ roleLabels }}
+          {{ storeLabel }}
         </span>
       </div>
 

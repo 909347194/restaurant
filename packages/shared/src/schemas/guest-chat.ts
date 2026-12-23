@@ -45,7 +45,12 @@ export const guestChatMessageSchema = z.object({
   senderType: guestChatSenderTypeSchema,
   /** 员工姓名快照；顾客消息为 null（界面按「本桌顾客」渲染）；系统消息可写固定名 */
   senderName: z.string().nullable(),
-  /** 员工角色快照（角色码，展示用 ROLE_DEFINITIONS[role].label）；顾客/系统消息为空数组 */
+  /**
+   * 员工所属门店名称快照（顾客/员工界面统一展示门店名，不向顾客暴露内部职务）：
+   * 员工消息为发送时所属门店名；顾客/系统消息为 null。旧消息缺失时由端上按会话门店名兜底。
+   */
+  senderStoreName: z.string().nullable().optional(),
+  /** 员工角色快照（保留写入用于审计/内部数据，不再在聊天界面展示职务角标）；顾客/系统消息为空数组 */
   senderRoles: z.array(z.string()),
   kind: guestChatKindSchema,
   content: z.string().nullable(),

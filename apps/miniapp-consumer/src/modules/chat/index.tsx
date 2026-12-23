@@ -419,6 +419,7 @@ export default function ChatPage() {
                     key={row.key}
                     bubble={row.bubble}
                     sessionId={sessionId}
+                    storeName={storeName}
                     onRetry={(id) => void handleRetry(id)}
                   />
                 ),

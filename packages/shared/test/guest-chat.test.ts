@@ -70,6 +70,7 @@ describe("顾客桌台聊天契约", () => {
       id: UUID,
       senderType: "STAFF",
       senderName: "王店长",
+      senderStoreName: "江汉路店",
       senderRoles: ["STORE_MANAGER"],
       kind: "TEXT",
       content: "好的马上来",
@@ -100,6 +101,8 @@ describe("顾客桌台聊天契约", () => {
       status: "SETTLED",
       canSend: true,
       closedAt: null,
+      dayKey: "2026-12-22",
+      resetEpoch: 1,
     });
     expect(state.partySize).toBe(4);
     expect(
@@ -112,7 +115,12 @@ describe("顾客桌台聊天契约", () => {
     expect(guestChatMessagesQuerySchema.parse({ limit: "50" }).limit).toBe(50);
     expect(guestChatMessagesQuerySchema.safeParse({ limit: 51 }).success).toBe(false);
     expect(
-      guestChatMessagesPageSchema.safeParse({ messages: [], hasMore: false }).success,
+      guestChatMessagesPageSchema.safeParse({
+        messages: [],
+        hasMore: false,
+        dayKey: "2026-12-22",
+        resetEpoch: 1,
+      }).success,
     ).toBe(true);
   });
 

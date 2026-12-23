@@ -27,6 +27,8 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { peekAccessToken } from "@/src/core/auth/token-store";
+import { useSessionStore } from "@/src/core/auth/session.store";
+import { useStoreName } from "@/src/modules/profile/api";
 import { env } from "@/src/core/config/env";
 import { readableMessage } from "@/src/core/http/errors";
 import { InlineError } from "@/src/core/ui/inline-error";
@@ -87,6 +89,13 @@ export function GuestChatScreen() {
   const partySizeParam = Number(params.partySize) > 0 ? Number(params.partySize) : null;
 
   const [composerError, setComposerError] = useState<string | null>(null);
+  const user = useSessionStore((state) => state.user);
+  const resolvedStoreName = useStoreName(user?.storeId ?? null);
+  /** 员工消息缺 senderStoreName 快照（旧消息/乐观消息）时的门店名兜底 */
+  const fallbackStoreName =
+    resolvedStoreName && resolvedStoreName !== "—" && resolvedStoreName !== "总部/未绑定门店"
+      ? resolvedStoreName
+      : null;
   const scope = useGuestChatScope();
   const thread = useGuestChatThread(sessionId, {
     tableName: tableNameParam,
@@ -316,6 +325,7 @@ export function GuestChatScreen() {
     return (
       <GuestChatBubble
         message={item}
+        fallbackStoreName={fallbackStoreName}
         showTime={needsTimeDivider(prev?.createdAt ?? null, item.createdAt)}
         onPressImage={item.kind === "IMAGE" ? () => setPreviewImage(item) : undefined}
         onLongPress={() => handleLongPressMessage(item)}

@@ -344,6 +344,7 @@ onMounted(() => {
               v-else
               :bubble="row.bubble"
               :session-id="sessionId"
+              :store-name="storeName"
               @retry="onRetry"
               @preview="previewSrc = $event"
             />

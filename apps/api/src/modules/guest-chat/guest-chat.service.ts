@@ -77,6 +77,8 @@ export interface StaffGuestChatMessageDto {
   senderType: "GUEST" | "STAFF" | "SYSTEM";
   senderEmployeeId: string | null;
   senderName: string | null;
+  /** 员工所属门店名称快照（顾客端/员工端统一展示门店名，不展示内部职务） */
+  senderStoreName: string | null;
   senderRoles: string[];
   kind: GuestChatKind;
   content: string | null;
@@ -182,12 +184,18 @@ function toConsumerMedia(media: GuestChatMediaSnapshot | null): GuestChatMedia |
   return { id: media.id, mime: media.mime as GuestChatMedia["mime"], width: media.width, height: media.height };
 }
 
-function toConsumerMessageDto(message: StoredGuestChatMessage): ConsumerGuestChatMessage {
+function toConsumerMessageDto(
+  message: StoredGuestChatMessage,
+  fallbackStoreName?: string | null,
+): ConsumerGuestChatMessage {
   const replyTo = message.replyTo;
   return {
     id: message.id,
     senderType: message.senderType,
     senderName: message.senderName,
+    senderStoreName:
+      message.senderStoreName ??
+      (message.senderType === "STAFF" ? (fallbackStoreName ?? null) : null),
     senderRoles: message.senderRoles,
     kind: message.kind,
     content: message.content,
@@ -210,6 +218,7 @@ function toStaffMessageDto(
   message: StoredGuestChatMessage,
   tableName: string,
   partySize: number,
+  fallbackStoreName?: string | null,
 ): StaffGuestChatMessageDto {
   const replyTo = message.replyTo;
   return {
@@ -220,6 +229,9 @@ function toStaffMessageDto(
     senderType: message.senderType,
     senderEmployeeId: message.senderEmployeeId,
     senderName: message.senderName,
+    senderStoreName:
+      message.senderStoreName ??
+      (message.senderType === "STAFF" ? (fallbackStoreName ?? null) : null),
     senderRoles: message.senderRoles,
     kind: message.kind,
     content: message.content,
@@ -334,6 +346,7 @@ export async function requireGuestChatStaff(): Promise<{
   userId: string;
   storeId: string;
   senderName: string;
+  senderStoreName: string;
   senderRoles: string[];
 }> {
   const ctx = getContext();
@@ -350,10 +363,12 @@ export async function requireGuestChatStaff(): Promise<{
   if (!storeId || state.authUser.storeId !== storeId) {
     throw new BusinessError(ERROR_CODES.FORBIDDEN, "仅本店在职员工可以使用顾客接待", 403);
   }
+  const store = await storeRepo.findById(storeId);
   return {
     userId: ctx.userId,
     storeId,
     senderName: state.authUser.name,
+    senderStoreName: store?.name ?? "",
     senderRoles: [...roles],
   };
 }
@@ -529,12 +544,13 @@ export async function listGuestChatMessages(
   if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(guest.sessionId))) {
     throw sessionClosedError();
   }
-  const [{ messages, hasMore }, timeline] = await Promise.all([
+  const [store, { messages, hasMore }, timeline] = await Promise.all([
+    storeRepo.findById(guest.storeId),
     pageMessages(guest.sessionId, query),
     timelineMeta(),
   ]);
   return {
-    messages: messages.map(toConsumerMessageDto),
+    messages: messages.map((message) => toConsumerMessageDto(message, store?.name)),
     hasMore,
     dayKey: timeline.dayKey,
     resetEpoch: timeline.resetEpoch,
@@ -584,6 +600,7 @@ export async function sendGuestChatMessage(input: GuestChatSendInput): Promise<C
     senderType: "GUEST",
     senderEmployeeId: null,
     senderName: null,
+    senderStoreName: null,
     senderRoles: [],
     kind: input.kind,
     content,
@@ -738,15 +755,21 @@ export async function listGuestChatMessagesForStaff(
 ): Promise<StaffGuestChatMessagesPage> {
   const staff = await requireGuestChatStaff();
   const row = await staffSessionInStore(query.sessionId, staff.storeId);
-  const [closedByRedis, page, timeline] = await Promise.all([
+  const [closedByRedis, page, timeline, store] = await Promise.all([
     guestChatStore.isSessionClosed(row.session.id),
     pageMessages(row.session.id, query),
     timelineMeta(),
+    storeRepo.findById(staff.storeId),
   ]);
   const closed = !isActiveStatus(row.session.status) || closedByRedis;
   return {
     messages: page.messages.map((message) =>
-      toStaffMessageDto(message, row.tableName, row.session.partySize),
+      toStaffMessageDto(
+        message,
+        row.tableName,
+        row.session.partySize,
+        store?.name ?? staff.senderStoreName,
+      ),
     ),
     hasMore: page.hasMore,
     closed,
@@ -767,7 +790,7 @@ export async function sendGuestChatStaffMessage(
     if (existing.senderType !== "STAFF") {
       throw new BusinessError(ERROR_CODES.CONFLICT, "clientMsgId 已被占用，请重试", 409);
     }
-    return toStaffMessageDto(existing, row.tableName, row.session.partySize);
+    return toStaffMessageDto(existing, row.tableName, row.session.partySize, staff.senderStoreName);
   }
 
   if (!isActiveStatus(row.session.status) || (await guestChatStore.isSessionClosed(sessionId))) {
@@ -795,6 +818,7 @@ export async function sendGuestChatStaffMessage(
     senderType: "STAFF",
     senderEmployeeId: staff.userId,
     senderName: staff.senderName,
+    senderStoreName: staff.senderStoreName || null,
     senderRoles: staff.senderRoles,
     kind: input.kind,
     content,
@@ -814,7 +838,12 @@ export async function sendGuestChatStaffMessage(
     if (appended.message.senderType !== "STAFF") {
       throw new BusinessError(ERROR_CODES.CONFLICT, "clientMsgId 已被占用，请重试", 409);
     }
-    return toStaffMessageDto(appended.message, row.tableName, row.session.partySize);
+    return toStaffMessageDto(
+      appended.message,
+      row.tableName,
+      row.session.partySize,
+      staff.senderStoreName,
+    );
   }
 
   const message = appended.message;
@@ -838,7 +867,7 @@ export async function sendGuestChatStaffMessage(
     },
     "guest chat staff reply sent",
   );
-  return toStaffMessageDto(message, row.tableName, row.session.partySize);
+  return toStaffMessageDto(message, row.tableName, row.session.partySize, staff.senderStoreName);
 }
 
 /** `POST /chat/guest/read`：标记本员工对该桌已读到服务端当前 seq（水位只前进不倒退） */

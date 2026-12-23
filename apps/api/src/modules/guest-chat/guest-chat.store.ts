@@ -66,6 +66,8 @@ export interface StoredGuestChatMessage {
   senderType: GuestChatSenderType;
   senderEmployeeId: string | null;
   senderName: string | null;
+  /** 员工所属门店名称快照（展示用；顾客/系统消息为 null，旧消息读取时补 null） */
+  senderStoreName: string | null;
   senderRoles: string[];
   kind: GuestChatKind;
   content: string | null;
@@ -184,6 +186,7 @@ function parseMessage(raw: string | null | undefined): StoredGuestChatMessage | 
     if (typeof parsed.seq !== "number") return null;
     // Redis Lua cjson 会把空数组编码为 {}；读取时归一化为数组，保证 DTO 契约稳定
     if (!Array.isArray(parsed.senderRoles)) parsed.senderRoles = [];
+    if (typeof parsed.senderStoreName !== "string") parsed.senderStoreName = null;
     return parsed;
   } catch {
     return null;

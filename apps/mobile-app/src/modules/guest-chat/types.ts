@@ -60,6 +60,8 @@ export interface GuestChatMessage {
   /** 可选：若有则可区分本人/其他员工回复，用于本地未读增量估算 */
   senderEmployeeId?: string | null;
   senderName: string | null;
+  /** 员工所属门店名称快照（顾客/员工界面展示门店名，不展示内部职务）；顾客/系统消息为 null */
+  senderStoreName?: string | null;
   senderRoles: string[];
   kind: GuestChatKind;
   content: string | null;

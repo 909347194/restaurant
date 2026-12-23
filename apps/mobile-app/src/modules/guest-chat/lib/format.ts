@@ -1,4 +1,4 @@
-import { ERROR_CODES, ROLE_LABELS, type RoleCode } from "@restaurant/shared";
+import { ERROR_CODES } from "@restaurant/shared";
 
 import type {
   GuestChatKind,
@@ -23,14 +23,6 @@ export type GuestChatFeedMessage = GuestChatMessage &
     Pick<GuestChatLocalMessage, "localStatus" | "localError" | "uploadedMediaId" | "localImageUri">
   >;
 
-const ROLE_PRIORITY: readonly RoleCode[] = [
-  "STORE_MANAGER",
-  "MANAGER",
-  "HEAD_CHEF",
-  "DEPUTY_HEAD_CHEF",
-  "STAFF",
-];
-
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -41,17 +33,6 @@ function asNumber(value: unknown): number | null {
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-}
-
-/** 员工发送者姓名/角色快照 → 展示职称（取最高管理角色；未知角色原样降级） */
-export function guestChatRoleLabel(roles: readonly string[] | null | undefined): string | null {
-  if (!roles || roles.length === 0) return null;
-  for (const code of ROLE_PRIORITY) {
-    if (roles.includes(code)) return ROLE_LABELS[code] ?? code;
-  }
-  const first = roles.find((role) => role.trim());
-  if (!first) return null;
-  return ROLE_LABELS[first as RoleCode] ?? first;
 }
 
 /** 生成幂等 clientMsgId（员工回复用 s: 前缀，与顾客 c: 前缀区分；长度 ≤64） */
@@ -134,6 +115,7 @@ export function normalizeGuestChatMessage(
     senderEmployeeId:
       asString(record.senderEmployeeId) ?? asString(record.senderEmployeeID) ?? null,
     senderName: asString(record.senderName),
+    senderStoreName: asString(record.senderStoreName),
     senderRoles: Array.isArray(record.senderRoles)
       ? record.senderRoles.filter((role): role is string => typeof role === "string")
       : [],

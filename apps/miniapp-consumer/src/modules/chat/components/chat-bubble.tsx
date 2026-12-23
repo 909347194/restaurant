@@ -4,7 +4,6 @@ import { Image, Text, View } from "@tarojs/components";
 import Taro from "@tarojs/taro";
 
 import type { GuestChatBubble } from "@restaurant/consumer-core";
-import { ROLE_DEFINITIONS, type RoleCode } from "@restaurant/shared/constants";
 
 import { GlyphIcon } from "@/shared/ui/glyph-icon";
 import { useGuestChatStore } from "@/shared/stores/guest-chat";
@@ -14,6 +13,8 @@ import { chatAnchorId, replyQuoteOf } from "../utils";
 export interface ChatBubbleProps {
   bubble: GuestChatBubble;
   sessionId: string;
+  /** 会话门店名：员工消息缺少 senderStoreName 快照（旧消息）时的兜底 */
+  storeName?: string;
   onRetry: (clientMsgId: string) => void;
 }
 
@@ -63,7 +64,7 @@ function useMediaSrc(
   return { src, failed };
 }
 
-export function ChatBubble({ bubble, sessionId, onRetry }: ChatBubbleProps) {
+export function ChatBubble({ bubble, sessionId, storeName = "", onRetry }: ChatBubbleProps) {
   const isMine = bubble.senderType === "GUEST";
   const isSystem = bubble.senderType === "SYSTEM";
 
@@ -89,13 +90,11 @@ export function ChatBubble({ bubble, sessionId, onRetry }: ChatBubbleProps) {
   const senderName =
     bubble.senderType === "STAFF" ? bubble.senderName || "门店" : bubble.senderName || "我";
   const avatarChar = senderName.trim().slice(0, 1) || "店";
-  const roleLabels: string[] = [];
-  if (bubble.senderType === "STAFF") {
-    for (const role of bubble.senderRoles ?? []) {
-      const label = ROLE_DEFINITIONS[role as RoleCode]?.label;
-      if (label && !roleLabels.includes(label)) roleLabels.push(label);
-    }
-  }
+  // 员工气泡角标统一展示所属门店名，不向顾客暴露内部职务（副厨师长/员工等）
+  const storeLabel =
+    bubble.senderType === "STAFF"
+      ? (bubble.senderStoreName ?? "").trim() || storeName.trim()
+      : "";
 
   function previewImage(): void {
     if (!imageSrc) return;
@@ -120,10 +119,10 @@ export function ChatBubble({ bubble, sessionId, onRetry }: ChatBubbleProps) {
             <Text className="text-[24rpx] font-medium leading-none text-[var(--c-muted)]">
               {senderName}
             </Text>
-            {roleLabels.length > 0 ? (
-              <View className="rounded bg-[var(--c-primary-weak)] px-1.5 py-0.5">
+            {storeLabel ? (
+              <View className="rounded-full bg-[var(--c-primary-weak)] px-2 py-0.5">
                 <Text className="text-[20rpx] font-medium leading-none text-[var(--c-primary)]">
-                  {roleLabels.slice(0, 2).join(" · ")}
+                  {storeLabel}
                 </Text>
               </View>
             ) : null}

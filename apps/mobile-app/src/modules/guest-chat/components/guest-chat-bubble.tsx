@@ -8,7 +8,6 @@ import { computeChatImageDisplaySize } from "@/src/modules/chat/lib/chat-media";
 import { formatChatTime } from "@/src/modules/chat/lib/format";
 import {
   guestChatMessagePreview,
-  guestChatRoleLabel,
   guestChatSenderName,
   type GuestChatFeedMessage,
 } from "../lib/format";
@@ -61,6 +60,8 @@ function QuoteBlock({
 
 export interface GuestChatBubbleProps {
   message: GuestChatFeedMessage;
+  /** 员工消息缺少 senderStoreName 快照（旧消息/本地乐观消息）时的门店名兜底 */
+  fallbackStoreName?: string | null;
   showTime: boolean;
   onPressImage?: () => void;
   onLongPress?: () => void;
@@ -71,6 +72,7 @@ export interface GuestChatBubbleProps {
 
 export function GuestChatBubble({
   message,
+  fallbackStoreName = null,
   showTime,
   onPressImage,
   onLongPress,
@@ -93,7 +95,10 @@ export function GuestChatBubble({
   }
 
   const isStaff = message.senderType === "STAFF";
-  const roleLabel = isStaff ? guestChatRoleLabel(message.senderRoles) : null;
+  // 统一展示员工所属门店名，不显示内部职务（副厨师长/员工等）
+  const storeLabel = isStaff
+    ? (message.senderStoreName?.trim() || fallbackStoreName?.trim() || null)
+    : null;
   const senderLabel = guestChatSenderName(message);
   const pending = Boolean(message.localStatus);
   const failed = message.localStatus === "failed";
@@ -115,10 +120,10 @@ export function GuestChatBubble({
           <Text className="text-foreground/75 text-[12px] font-medium" numberOfLines={1}>
             {senderLabel}
           </Text>
-          {roleLabel ? (
-            <View className="border-primary/25 bg-primary/5 rounded-[5px] border px-1.5 py-[1px]">
+          {storeLabel ? (
+            <View className="border-primary/25 bg-primary/5 rounded-full border px-2 py-[1px]">
               <Text className="text-primary text-[10px] font-medium leading-[15px]">
-                {roleLabel}
+                {storeLabel}
               </Text>
             </View>
           ) : null}
