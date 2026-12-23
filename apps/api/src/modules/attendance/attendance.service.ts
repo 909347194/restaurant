@@ -58,6 +58,16 @@ export function minutesBetween(later: Date, earlier: Date): number {
   return Math.max(0, Math.ceil((later.getTime() - earlier.getTime()) / 60_000));
 }
 
+/** 门店时区 HH:mm（重复打卡提示用） */
+function formatPunchTime(instant: Date): string {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: STORE_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(instant);
+}
+
 export function combineStatus(late: boolean, early: boolean): AttendanceStatus {
   if (late && early) return "LATE_EARLY_LEAVE";
   if (late) return "LATE";
@@ -236,13 +246,11 @@ export async function clockIn(punch: AttendancePunchInput): Promise<AttendanceRe
 
   const existing = await attendanceRepo.findByEmployeeDate(employee.id, workDate);
   if (existing?.clockInAt) {
-    const at = new Intl.DateTimeFormat("zh-CN", {
-      timeZone: STORE_TIME_ZONE,
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(existing.clockInAt);
-    throw new BusinessError(ERROR_CODES.CONFLICT, `今天已经打过上班卡（${at}），无需重复打卡`, 409);
+    throw new BusinessError(
+      ERROR_CODES.CONFLICT,
+      `今天已经打过上班卡（${formatPunchTime(existing.clockInAt)}），无需重复打卡`,
+      409,
+    );
   }
 
   const target = await resolvePunchTarget(employee.storeId, punch);
@@ -262,7 +270,7 @@ export async function clockIn(punch: AttendancePunchInput): Promise<AttendanceRe
     status = combineStatus(lateMinutes > 0, false);
   }
 
-  const row = await attendanceRepo.insert({
+  const inserted = await attendanceRepo.insertIfAbsent({
     storeId: target.storeId,
     employeeId: employee.id,
     workDate,
@@ -282,7 +290,17 @@ export async function clockIn(punch: AttendancePunchInput): Promise<AttendanceRe
     geofenceRadius: ATTENDANCE_GEOFENCE_RADIUS_M,
     note: joinNotes(target.note, accuracyNote(punch.accuracy)),
   });
-  return toDto(row, target.storeName);
+  if (!inserted) {
+    // 并发双击 / 弱网重试：另一请求已先插入今天的上班卡，按重复打卡返回 409 而不是 500
+    const latest = await attendanceRepo.findByEmployeeDate(employee.id, workDate);
+    const at = latest?.clockInAt ? formatPunchTime(latest.clockInAt) : null;
+    throw new BusinessError(
+      ERROR_CODES.CONFLICT,
+      at ? `今天已经打过上班卡（${at}），无需重复打卡` : "今天已经打过上班卡，无需重复打卡",
+      409,
+    );
+  }
+  return toDto(inserted, target.storeName);
 }
 
 /** 下班卡：判定早退；与迟到合并成一档状态 */
@@ -320,7 +338,7 @@ export async function clockOut(punch: AttendancePunchInput): Promise<AttendanceR
       ? (existing.status as AttendanceStatus)
       : combineStatus(existing.lateMinutes > 0, earlyLeaveMinutes > 0);
 
-  const row = await attendanceRepo.updateClockOut(existing.id, {
+  const updated = await attendanceRepo.updateClockOut(existing.id, {
     clockOutAt: now,
     clockOutLatitude: punch.latitude.toFixed(6),
     clockOutLongitude: punch.longitude.toFixed(6),
@@ -332,7 +350,17 @@ export async function clockOut(punch: AttendancePunchInput): Promise<AttendanceR
     earlyLeaveMinutes,
     note: existing.note ?? joinNotes(target.note, accuracyNote(punch.accuracy)),
   });
-  return toDto(row, target.storeName);
+  if (!updated) {
+    // 并发双击签退：另一请求已先写入下班卡，按重复打卡返回 409
+    const latest = await attendanceRepo.findById(existing.id);
+    const at = latest?.clockOutAt ? formatPunchTime(latest.clockOutAt) : null;
+    throw new BusinessError(
+      ERROR_CODES.CONFLICT,
+      at ? `今天已经打过下班卡（${at}），无需重复打卡` : "今天已经打过下班卡，无需重复打卡",
+      409,
+    );
+  }
+  return toDto(updated, target.storeName);
 }
 
 /** 今日概览：排班 + 记录 + 下一步动作（App 打卡页唯一数据源，端上不自己推算状态） */

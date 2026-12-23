@@ -238,9 +238,12 @@ export function bindNotificationNavigation(navigate: (route: string) => void): v
       void queryClient.invalidateQueries({ queryKey: guestChatKeys.all });
       const sessionId = typeof data.sessionId === "string" ? data.sessionId : null;
       const inCurrent = Boolean(sessionId && getActiveGuestChatSession() === sessionId);
-      if (!inCurrent && Date.now() - lastGuestHapticAt >= 3_000) {
-        lastGuestHapticAt = Date.now();
-        newMessageTap();
+      if (!inCurrent) {
+        lastSystemAlertAt = Date.now();
+        if (Date.now() - lastGuestHapticAt >= 3_000) {
+          lastGuestHapticAt = Date.now();
+          newMessageTap();
+        }
       }
       return;
     }

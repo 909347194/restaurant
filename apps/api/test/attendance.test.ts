@@ -190,6 +190,23 @@ describe("考勤打卡：围栏与防重复", () => {
     expect(today.body.data.nextAction).toBe("DONE");
   });
 
+  it("并发双击打卡：上班只成功一条，另一条返回 409 而不是 500", async () => {
+    const staff = await activeEmployee("考勤并发员工", ROLE_CODES.STAFF, storeAId);
+    const [first, second] = await Promise.all([
+      request(app).post("/api/v1/attendance/clock-in").set(auth(staff.token)).send(INSIDE),
+      request(app).post("/api/v1/attendance/clock-in").set(auth(staff.token)).send(INSIDE),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([201, 409]);
+    const loser = first.status === 409 ? first : second;
+    expect(String(loser.body.message)).toContain("已经打过上班卡");
+
+    const [out1, out2] = await Promise.all([
+      request(app).post("/api/v1/attendance/clock-out").set(auth(staff.token)).send(INSIDE),
+      request(app).post("/api/v1/attendance/clock-out").set(auth(staff.token)).send(INSIDE),
+    ]);
+    expect([out1.status, out2.status].sort()).toEqual([200, 409]);
+  });
+
   it("没有上班卡就打下班卡 400", async () => {
     const res = await request(app)
       .post("/api/v1/attendance/clock-out")

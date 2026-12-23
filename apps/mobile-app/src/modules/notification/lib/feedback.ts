@@ -23,8 +23,15 @@ export function lightTap(): void {
   void task.catch(() => {});
 }
 
-/** 群聊新消息：Heavy 双脉冲，比通用轻提示明显更强（外层按 3 秒节流合并连发） */
+/** 新消息触感全局冷却：Socket 实时事件与系统推送可能同一条消息双路到达，跨来源也只振一次 */
+let lastNewMessageTapAt = 0;
+const NEW_MESSAGE_TAP_COOLDOWN_MS = 1_200;
+
+/** 群聊新消息：Heavy 双脉冲，比通用轻提示明显更强（调用方 3 秒节流 + 内部跨来源冷却） */
 export function newMessageTap(): void {
+  const now = Date.now();
+  if (now - lastNewMessageTapAt < NEW_MESSAGE_TAP_COOLDOWN_MS) return;
+  lastNewMessageTapAt = now;
   const pulse = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
   };

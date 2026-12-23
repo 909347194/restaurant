@@ -6,6 +6,7 @@ import { clearAccessToken, loadAccessToken, saveAccessToken } from "./token-stor
 import { changePasswordRequest, fetchMe, loginRequest, logoutRequest } from "./auth.api";
 import { initialSessionState, useSessionStore, type SessionState } from "./session.store";
 import { clearPushToken, resetPushTokenState, syncPushToken } from "@/src/modules/notification/lib/push";
+import { clearAllChatDrafts } from "@/src/modules/chat/lib/draft-store";
 
 function setState(patch: Partial<SessionState>): void {
   useSessionStore.setState(patch);
@@ -71,6 +72,7 @@ export async function signOut(): Promise<void> {
     logger.warn("登出接口失败，仍执行本地清理", readableMessage(error));
   }
   await clearAccessToken();
+  await clearAllChatDrafts();
   queryClient.clear();
   useSessionStore.setState({ ...initialSessionState, status: "unauthenticated" });
 }
@@ -104,6 +106,7 @@ export async function submitPasswordChange(input: ChangePasswordInput): Promise<
 export async function handleSessionExpired(reason: "expired" | "invalid" = "expired"): Promise<void> {
   resetPushTokenState();
   await clearAccessToken();
+  await clearAllChatDrafts();
   queryClient.clear();
   useSessionStore.setState({
     ...initialSessionState,

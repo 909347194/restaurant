@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ActivityIndicator, Image, Pressable, View } from "react-native";
 
 import { Text } from "@/components/ui/text";
@@ -70,7 +71,7 @@ export interface GuestChatBubbleProps {
   retrying?: boolean;
 }
 
-export function GuestChatBubble({
+export const GuestChatBubble = memo(function GuestChatBubble({
   message,
   fallbackStoreName = null,
   showTime,
@@ -222,7 +223,7 @@ export function GuestChatBubble({
       </View>
     </View>
   );
-}
+});
 
 function TimeDivider({ iso }: { iso: string }) {
   return (

@@ -7,9 +7,34 @@ import type { StoreChatMessage, StoreChatVoiceMessage } from "@restaurant/shared
  * - 文字消息 + 语音内存消息按时间合并为同一消息流。
  */
 
+export type StoreChatLocalStatus = "sending" | "failed";
+
+/** 本地乐观消息（未确认/失败待重试）：沿用服务端消息结构，额外带本地投递状态 */
+export interface StoreChatLocalMessage extends StoreChatMessage {
+  localStatus: StoreChatLocalStatus;
+  localError?: string | null;
+}
+
 export type ChatFeedItem =
   | { feedKind: "text"; id: string; createdAt: string; message: StoreChatMessage }
   | { feedKind: "voice"; id: string; createdAt: string; message: StoreChatVoiceMessage };
+
+/**
+ * 过滤出尚未被服务端确认的本地消息：同 id 或同 clientMsgId 的已落库/回声消息优先，
+ * 避免乐观气泡和 Socket 回声重复显示（与顾客接待 mergeGuestChatFeed 同一口径）。
+ */
+export function pendingLocalMessages(
+  serverMessages: readonly StoreChatMessage[],
+  outbox: readonly StoreChatLocalMessage[],
+): StoreChatLocalMessage[] {
+  const serverIds = new Set(serverMessages.map((message) => message.id));
+  const serverClientIds = new Set(
+    serverMessages.map((message) => message.clientMsgId).filter(Boolean),
+  );
+  return outbox.filter(
+    (message) => !serverIds.has(message.id) && !serverClientIds.has(message.clientMsgId),
+  );
+}
 
 /** 服务端相对地址按 API 根地址补全；本地文件/已有绝对地址/data URI 原样返回 */
 export function resolveChatMediaUrl(

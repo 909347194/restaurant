@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { connectStaffSocket } from "@/src/core/realtime/socket";
 import { newMessageTap } from "@/src/modules/notification/lib/feedback";
+import { hasRecentSystemAlert } from "@/src/modules/notification/lib/push";
 import { guestChatKeys } from "../api";
 import { useGuestChatScope } from "../hooks/use-guest-chat";
 import {
@@ -104,7 +105,8 @@ export function GuestChatRealtimeBridge() {
           const onThisThread = pathnameRef.current.startsWith(`/guest-chat/${sessionId}`);
           if (message.senderType === "GUEST" && !onThisThread) {
             const now = Date.now();
-            if (now - lastHapticAtRef.current >= 3_000) {
+            // 同一条消息的系统推送可能已响铃/震动：5 秒内不叠加 App 内触感
+            if (now - lastHapticAtRef.current >= 3_000 && !hasRecentSystemAlert()) {
               lastHapticAtRef.current = now;
               newMessageTap();
             }

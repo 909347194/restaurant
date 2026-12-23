@@ -59,6 +59,7 @@ import {
 import { setActiveGuestChatSession } from "../lib/active-session";
 import { resolveGuestChatMediaSource } from "../lib/media";
 import { GUEST_CHAT_CONTENT_MAX, type GuestChatMessage } from "../types";
+import { usePersistentDraft } from "@/src/modules/chat/hooks/use-persistent-draft";
 
 const QUICK_PHRASES = ["收到", "马上来", "请稍等", "好的"] as const;
 
@@ -108,7 +109,8 @@ export function GuestChatScreen() {
   const { takePhoto, pickFromLibrary, saveImageToAlbum, savingId } =
     useGuestChatImage(setComposerError);
 
-  const [draft, setDraft] = useState("");
+  const draftStorageKey = user?.id && sessionId ? `u:${user.id}:g:${sessionId}` : null;
+  const { value: draft, setValue: setDraft, clear: clearDraft } = usePersistentDraft(draftStorageKey);
   const [replyTarget, setReplyTarget] = useState<GuestChatMessage | null>(null);
   const [menuMessage, setMenuMessage] = useState<GuestChatFeedMessage | null>(null);
   const [previewImage, setPreviewImage] = useState<GuestChatFeedMessage | null>(null);
@@ -135,7 +137,6 @@ export function GuestChatScreen() {
     stickToBottom.current = true;
     setNewBelowCount(0);
     setReplyTarget(null);
-    setDraft("");
     setComposerError(null);
     setMenuMessage(null);
     setPreviewImage(null);
@@ -240,7 +241,7 @@ export function GuestChatScreen() {
       const content = raw.trim();
       if (!content || !sessionId || thread.closed) return;
       const target = replyTarget;
-      if (restoreDraftOnClosed) setDraft("");
+      if (restoreDraftOnClosed) clearDraft();
       setReplyTarget(null);
       setComposerError(null);
       thread.clearSendError();
@@ -253,7 +254,7 @@ export function GuestChatScreen() {
         setReplyTarget(target);
       }
     },
-    [replyTarget, sessionId, thread],
+    [clearDraft, replyTarget, sessionId, thread],
   );
 
   const handleSendDraft = () => {

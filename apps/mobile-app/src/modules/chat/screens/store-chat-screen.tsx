@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
   ChevronLeft,
@@ -66,11 +66,14 @@ import { VoiceRecordingOverlay } from "../components/voice-recording-overlay";
 import {
   isImageMessage,
   mergeChatFeed,
+  pendingLocalMessages,
   resolveChatMediaUrl,
   upsertVoiceMessage,
   type ChatFeedItem,
+  type StoreChatLocalMessage,
 } from "../lib/chat-media";
 import { needsTimeDivider, newClientMsgId } from "../lib/format";
+import { usePersistentDraft } from "../hooks/use-persistent-draft";
 import { prepareChatImageFileForUpload } from "../lib/image-prepare";
 import {
   enqueueOriginalUpload,
@@ -187,7 +190,14 @@ export function StoreChatScreen({
   const sessionStatus = useSessionStore((state) => state.status);
   const storeId = storeIdProp ?? user?.storeId ?? null;
 
-  const [draft, setDraft] = useState("");
+  const draftStorageKey = user?.id && storeId ? `u:${user.id}:s:${storeId}` : null;
+  const { value: draft, setValue: setDraft, clear: clearDraft } = usePersistentDraft(draftStorageKey);
+  /** 未确认/发送失败待重试的本地文字/图片消息（会话内保留，服务端回声到达后自动去重） */
+  const [outbox, setOutbox] = useState<StoreChatLocalMessage[]>([]);
+  /** 发送失败的语音（保留气泡可重试，直到重试成功或切店/离开） */
+  const [voiceFailures, setVoiceFailures] = useState<Record<string, RecordedVoicePayload>>({});
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const sendTapGuardRef = useRef(false);
   const [openedAnnouncements, setOpenedAnnouncements] = useState<Announcement[]>([]);
   const [sendError, setSendError] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -257,10 +267,56 @@ export function StoreChatScreen({
 
   /**
    * 发语音（不落库）：先插入内存乐观气泡 → 通过现有门店群 Socket 发送 → 服务端鉴权后
-   * 只向同店其他在线连接广播并 ack 回服务端消息 id/时间；失败则撤下气泡并提示重试。
+   * 只向同店其他在线连接广播并 ack 回服务端消息 id/时间；失败保留气泡可点击重试（不丢录音）。
    */
+  const deliverVoice = useCallback(
+    async (optimistic: StoreChatVoiceMessage, recorded: RecordedVoicePayload) => {
+      if (!storeId || inFlightRef.current.has(optimistic.clientMsgId)) return;
+      inFlightRef.current.add(optimistic.clientMsgId);
+      stickToBottom.current = true;
+      setNewBelowCount(0);
+      setSendError(null);
+      setVoiceFailures((prev) => {
+        if (!(optimistic.clientMsgId in prev)) return prev;
+        const next = { ...prev };
+        delete next[optimistic.clientMsgId];
+        return next;
+      });
+      setVoiceMessages((prev) => upsertVoiceMessage(prev, optimistic));
+      try {
+        const ack = await emitStaffSocketWithAck<StoreChatVoiceSendAck>(
+          SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND,
+          {
+            storeId,
+            clientMsgId: optimistic.clientMsgId,
+            durationMs: recorded.durationMs,
+            mimeType: recorded.mimeType,
+            audioBase64: recorded.audioBase64,
+          },
+        );
+        if (!ack?.ok) throw new Error(ack?.error || "语音发送失败");
+        const confirmed: StoreChatVoiceMessage = {
+          ...optimistic,
+          id: ack.id ?? optimistic.id,
+          createdAt: ack.createdAt ?? optimistic.createdAt,
+        };
+        setVoiceMessages((prev) => upsertVoiceMessage(prev, confirmed));
+      } catch {
+        setVoiceFailures((prev) => ({ ...prev, [optimistic.clientMsgId]: recorded }));
+        setVoiceMessages((prev) =>
+          prev.map((item) =>
+            item.clientMsgId === optimistic.clientMsgId ? optimistic : item,
+          ),
+        );
+      } finally {
+        inFlightRef.current.delete(optimistic.clientMsgId);
+      }
+    },
+    [storeId],
+  );
+
   const sendVoice = useCallback(
-    async (recorded: RecordedVoicePayload) => {
+    (recorded: RecordedVoicePayload) => {
       if (!storeId || !user || !canSend) {
         setSendError("当前账号暂无在本店群发言的权限");
         return;
@@ -278,34 +334,21 @@ export function StoreChatScreen({
         mimeType: recorded.mimeType,
         audioBase64: recorded.audioBase64,
       };
-      stickToBottom.current = true;
-      setNewBelowCount(0);
+      if (inFlightRef.current.has(clientMsgId)) return;
       setSendError(null);
       setVoiceMessages((prev) => upsertVoiceMessage(prev, optimistic));
-      try {
-        const ack = await emitStaffSocketWithAck<StoreChatVoiceSendAck>(
-          SOCKET_CLIENT_EVENTS.STORE_CHAT_VOICE_SEND,
-          {
-            storeId,
-            clientMsgId,
-            durationMs: recorded.durationMs,
-            mimeType: recorded.mimeType,
-            audioBase64: recorded.audioBase64,
-          },
-        );
-        if (!ack?.ok) throw new Error(ack?.error || "语音发送失败，请重试");
-        const confirmed: StoreChatVoiceMessage = {
-          ...optimistic,
-          id: ack.id ?? optimistic.id,
-          createdAt: ack.createdAt ?? optimistic.createdAt,
-        };
-        setVoiceMessages((prev) => upsertVoiceMessage(prev, confirmed));
-      } catch (error) {
-        setVoiceMessages((prev) => prev.filter((item) => item.clientMsgId !== clientMsgId));
-        setSendError(error instanceof Error ? error.message : "语音发送失败，请重试");
-      }
+      void deliverVoice(optimistic, recorded);
     },
-    [storeId, user, canSend],
+    [storeId, user, canSend, deliverVoice],
+  );
+
+  const retryVoice = useCallback(
+    (message: StoreChatVoiceMessage) => {
+      const payload = voiceFailures[message.clientMsgId];
+      if (!payload) return;
+      void deliverVoice(message, payload);
+    },
+    [voiceFailures, deliverVoice],
   );
 
   const handleBeforeVoiceStart = useCallback(() => {
@@ -363,6 +406,9 @@ export function StoreChatScreen({
     setPendingPhoto(null);
     setImageMenu(null);
     setPreviewImage(null);
+    setOutbox([]);
+    setVoiceFailures({});
+    inFlightRef.current.clear();
     hideToast();
     stickToBottom.current = true;
   }, [storeId, stopVoice, cancelVoice, hideToast]);
@@ -518,30 +564,6 @@ export function StoreChatScreen({
     return disconnect;
   }, [storeId, queryClient, user?.id, markChatRead, patchMessageOriginal]);
 
-  const sendMutation = useMutation({
-    mutationFn: (input: { storeId: string; content: string; clientMsgId: string }) =>
-      chatApi.send(input),
-    onSuccess: (saved, input) => {
-      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
-        const base = prev ?? { messages: [], hasMore: false };
-        return { ...base, messages: upsertMessage(base.messages, saved) };
-      });
-      applyLastMessageToGroups(queryClient, saved);
-    },
-    onError: (error, input) => {
-      // 发送失败：撤下乐观气泡，把原文还给输入框方便重发，并在输入框上方说明原因
-      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          messages: prev.messages.filter((m) => m.clientMsgId !== input.clientMsgId),
-        };
-      });
-      setSendError(readableMessage(error));
-      setDraft((current) => (current ? current : input.content));
-    },
-  });
-
   /**
    * 原图后台补传（不阻塞消息发送）：
    * 聊天首屏只上传压缩图用于展示；发送成功后把本机原图二进制后台上传，成功后把 originalUrl 补进缓存，
@@ -560,62 +582,112 @@ export function StoreChatScreen({
     [],
   );
 
-  const sendImageMutation = useMutation({
-    mutationFn: async (input: {
-      storeId: string;
-      clientMsgId: string;
-      photo: CapturedPhoto;
-    }) => {
-      const prepared = await prepareChatImageFileForUpload(
-        input.photo.uri,
-        input.photo.width,
-        input.photo.height,
+  const patchOutbox = useCallback(
+    (clientMsgId: string, patch: Partial<StoreChatLocalMessage>) => {
+      setOutbox((prev) =>
+        prev.map((item) =>
+          item.clientMsgId === clientMsgId ? { ...item, ...patch } : item,
+        ),
       );
-      return chatApi.sendImageBinary({
-        storeId: input.storeId,
-        clientMsgId: input.clientMsgId,
-        uri: prepared.uri,
-        width: prepared.width,
-        height: prepared.height,
-        hasOriginal: true,
-      });
     },
-    onSuccess: (saved, input) => {
-      // 发送端在服务端原图就绪前先用本机原图 URI 作为 originalUrl，长按保存可立即存原图
-      const merged = saved.originalUrl
-        ? saved
-        : {
-            ...saved,
-            originalUrl: input.photo.uri,
-            originalStatus: "PENDING" as const,
-          };
-      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
-        const base = prev ?? { messages: [], hasMore: false };
-        return { ...base, messages: upsertMessage(base.messages, merged) };
-      });
-      applyLastMessageToGroups(queryClient, saved);
-      setSendError(null);
-      void uploadImageOriginalInBackground(saved, {
-        clientMsgId: input.clientMsgId,
-        photo: input.photo,
-      });
+    [],
+  );
+
+  const removeOutbox = useCallback((clientMsgId: string) => {
+    setOutbox((prev) => prev.filter((item) => item.clientMsgId !== clientMsgId));
+  }, []);
+
+  /** 发送一条本地文字/图片消息：成功后替换为服务端消息；失败保留气泡并允许原地重试（同 clientMsgId 幂等） */
+  const deliverOutbox = useCallback(
+    async (local: StoreChatLocalMessage) => {
+      if (!storeId || inFlightRef.current.has(local.clientMsgId)) return;
+      inFlightRef.current.add(local.clientMsgId);
+      patchOutbox(local.clientMsgId, { localStatus: "sending", localError: null });
+      try {
+        if (local.kind === "IMAGE") {
+          const localUri = local.imageUrl;
+          if (!localUri) throw new Error("图片已失效，请重新选择");
+          const prepared = await prepareChatImageFileForUpload(
+            localUri,
+            local.imageWidth ?? 0,
+            local.imageHeight ?? 0,
+          );
+          const saved = await chatApi.sendImageBinary({
+            storeId,
+            clientMsgId: local.clientMsgId,
+            uri: prepared.uri,
+            width: prepared.width,
+            height: prepared.height,
+            hasOriginal: true,
+          });
+          // 发送端在服务端原图就绪前先用本机原图 URI 作为 originalUrl，长按保存可立即存原图
+          const merged = saved.originalUrl
+            ? saved
+            : {
+                ...saved,
+                originalUrl: localUri,
+                originalStatus: "PENDING" as const,
+              };
+          queryClient.setQueryData<StoreChatMessageList>(
+            chatKeys.messages(storeId),
+            (prev) => {
+              const base = prev ?? { messages: [], hasMore: false };
+              return { ...base, messages: upsertMessage(base.messages, merged) };
+            },
+          );
+          applyLastMessageToGroups(queryClient, saved);
+          removeOutbox(local.clientMsgId);
+          setSendError(null);
+          void uploadImageOriginalInBackground(saved, {
+            clientMsgId: local.clientMsgId,
+            photo: {
+              uri: localUri,
+              width: local.imageWidth ?? 0,
+              height: local.imageHeight ?? 0,
+            },
+          });
+        } else {
+          const saved = await chatApi.send({
+            storeId,
+            content: local.content,
+            clientMsgId: local.clientMsgId,
+          });
+          queryClient.setQueryData<StoreChatMessageList>(
+            chatKeys.messages(storeId),
+            (prev) => {
+              const base = prev ?? { messages: [], hasMore: false };
+              return { ...base, messages: upsertMessage(base.messages, saved) };
+            },
+          );
+          applyLastMessageToGroups(queryClient, saved);
+          removeOutbox(local.clientMsgId);
+          setSendError(null);
+        }
+      } catch (error) {
+        patchOutbox(local.clientMsgId, {
+          localStatus: "failed",
+          localError: readableMessage(error),
+        });
+      } finally {
+        inFlightRef.current.delete(local.clientMsgId);
+      }
     },
-    onError: (error, input) => {
-      // 上传失败：撤下本地预览乐观气泡并在输入区上方说明原因（用户可重新拍照发送）
-      queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(input.storeId), (prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          messages: prev.messages.filter((m) => m.clientMsgId !== input.clientMsgId),
-        };
-      });
-      setSendError(readableMessage(error));
+    [storeId, queryClient, patchOutbox, removeOutbox, uploadImageOriginalInBackground],
+  );
+
+  const retryOutboxItem = useCallback(
+    (clientMsgId: string) => {
+      const item = outbox.find((entry) => entry.clientMsgId === clientMsgId);
+      if (!item || item.localStatus !== "failed") return;
+      void deliverOutbox(item);
     },
-  });
+    [outbox, deliverOutbox],
+  );
 
   const baseMessages = messagesQuery.data?.messages ?? [];
   const textMessages = older.length > 0 ? [...older, ...baseMessages] : baseMessages;
-  const feed = mergeChatFeed(textMessages, voiceMessages);
+  const localPending = pendingLocalMessages(textMessages, outbox);
+  const feed = mergeChatFeed([...textMessages, ...localPending], voiceMessages);
   const hasMore = olderHasMore ?? messagesQuery.data?.hasMore ?? false;
   const trimmedDraft = draft.trim();
   const connectionMeta = CONNECTION_META[connection];
@@ -626,8 +698,14 @@ export function StoreChatScreen({
   const broadcast = (raw: string) => {
     const content = raw.trim();
     if (!content || !storeId || !user || !canSend) return;
+    // 防止同一帧连点「发送」产生两条重复消息（草稿清空后立即放行）
+    if (sendTapGuardRef.current) return;
+    sendTapGuardRef.current = true;
+    setTimeout(() => {
+      sendTapGuardRef.current = false;
+    }, 150);
     const clientMsgId = newClientMsgId();
-    const optimistic: StoreChatMessage = {
+    const optimistic: StoreChatLocalMessage = {
       id: `pending-${clientMsgId}`,
       storeId,
       senderId: user.id,
@@ -641,16 +719,15 @@ export function StoreChatScreen({
       originalUrl: null,
       clientMsgId,
       createdAt: new Date().toISOString(),
+      localStatus: "sending",
+      localError: null,
     };
     stickToBottom.current = true;
     setNewBelowCount(0);
-    queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(storeId), (prev) => {
-      const base = prev ?? { messages: [], hasMore: false };
-      return { ...base, messages: upsertMessage(base.messages, optimistic) };
-    });
-    setDraft("");
+    clearDraft();
     setSendError(null);
-    sendMutation.mutate({ storeId, content, clientMsgId });
+    setOutbox((prev) => [...prev, optimistic]);
+    void deliverOutbox(optimistic);
   };
 
   /** 点相机按钮：先停掉正在播放的语音，再申请相机权限并打开系统相机；返回后进入预览 */
@@ -680,7 +757,7 @@ export function StoreChatScreen({
   const sendPhoto = (photo: CapturedPhoto) => {
     if (!storeId || !user || !canSend) return;
     const clientMsgId = newClientMsgId();
-    const optimistic: StoreChatMessage = {
+    const optimistic: StoreChatLocalMessage = {
       id: `pending-${clientMsgId}`,
       storeId,
       senderId: user.id,
@@ -695,16 +772,15 @@ export function StoreChatScreen({
       originalStatus: "PENDING",
       clientMsgId,
       createdAt: new Date().toISOString(),
+      localStatus: "sending",
+      localError: null,
     };
     stickToBottom.current = true;
     setNewBelowCount(0);
     setPendingPhoto(null);
     setSendError(null);
-    queryClient.setQueryData<StoreChatMessageList>(chatKeys.messages(storeId), (prev) => {
-      const base = prev ?? { messages: [], hasMore: false };
-      return { ...base, messages: upsertMessage(base.messages, optimistic) };
-    });
-    sendImageMutation.mutate({ storeId, clientMsgId, photo });
+    setOutbox((prev) => [...prev, optimistic]);
+    void deliverOutbox(optimistic);
   };
 
   const loadOlder = async () => {
@@ -746,16 +822,51 @@ export function StoreChatScreen({
     }
   };
 
-  const renderItem = ({ item, index }: { item: ChatFeedItem; index: number }) => {
+  // 网络/实时连接恢复：自动补发失败的文字与图片（同一 clientMsgId 幂等；语音体积大留用户手动重试）
+  const prevConnectionRef = useRef<ConnectionState>("connecting");
+  useEffect(() => {
+    const prev = prevConnectionRef.current;
+    prevConnectionRef.current = connection;
+    if (connection !== "connected" || prev === "connected") return;
+    for (const item of outbox) {
+      if (item.localStatus === "failed") void deliverOutbox(item);
+    }
+  }, [connection, outbox, deliverOutbox]);
+
+  const keyExtractor = useCallback((item: ChatFeedItem) => `${item.feedKind}-${item.id}`, []);
+
+  const renderItem = useCallback(({ item, index }: { item: ChatFeedItem; index: number }) => {
     const prev = index > 0 ? feed[index - 1] : null;
     const message = item.message;
     const pending = item.id.startsWith("pending-");
+    const local =
+      item.feedKind === "text"
+        ? outbox.find((entry) => entry.clientMsgId === message.clientMsgId)
+        : undefined;
+    const voiceMessage = item.feedKind === "voice" ? item.message : null;
+    const voiceFailed = voiceMessage ? Boolean(voiceFailures[voiceMessage.clientMsgId]) : false;
+    const localStatus =
+      item.feedKind === "text"
+        ? (local?.localStatus ?? null)
+        : voiceFailed
+          ? ("failed" as const)
+          : null;
+    const onRetrySend =
+      item.feedKind === "text"
+        ? local?.localStatus === "failed"
+          ? () => retryOutboxItem(local.clientMsgId)
+          : undefined
+        : voiceMessage && voiceFailed
+          ? () => retryVoice(voiceMessage)
+          : undefined;
     return (
       <ChatMessageBubble
         message={message}
         own={message.senderId === user?.id}
         showTime={needsTimeDivider(prev?.createdAt ?? null, item.createdAt)}
         pending={pending}
+        localStatus={localStatus}
+        onRetrySend={onRetrySend}
         playingVoice={item.feedKind === "voice" && playingId === item.id}
         onPressVoice={
           item.feedKind === "voice" && !pending ? () => void toggleVoice(item.message) : undefined
@@ -787,7 +898,7 @@ export function StoreChatScreen({
         }
       />
     );
-  };
+  }, [feed, outbox, user?.id, playingId, retryOutboxItem, retryVoice, toggleVoice, voiceFailures]);
 
   // 总部账号（未绑定门店）：没有门店群，如实展示原因与出口说明
   if (!storeId) {
@@ -888,8 +999,11 @@ export function StoreChatScreen({
                 <FlatList
                   ref={listRef}
                   data={feed}
-                  keyExtractor={(item) => `${item.feedKind}-${item.id}`}
+                  keyExtractor={keyExtractor}
                   renderItem={renderItem}
+                  initialNumToRender={12}
+                  maxToRenderPerBatch={10}
+                  windowSize={9}
                   className="flex-1"
                   contentContainerStyle={{
                     flexGrow: 1,

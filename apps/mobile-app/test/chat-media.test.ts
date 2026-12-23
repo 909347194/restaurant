@@ -7,6 +7,8 @@ import {
   formatRecordingClock,
   formatVoiceSeconds,
   mergeChatFeed,
+  pendingLocalMessages,
+  type StoreChatLocalMessage,
   originalMimeFromUri,
   resolveChatMediaUrl,
   upsertVoiceMessage,
@@ -157,5 +159,29 @@ describe("语音内存消息合并与消息流排序", () => {
     );
     expect(feed.map((item) => item.id)).toEqual(["text-1", "voice-0", "voice-1", "text-2"]);
     expect(feed.map((item) => item.feedKind)).toEqual(["text", "voice", "voice", "text"]);
+  });
+
+  it("本地未确认消息按 id / clientMsgId 与服务端消息去重，失败气泡继续保留", () => {
+    const failed: StoreChatLocalMessage = {
+      ...textMessage({ id: "pending-c2", clientMsgId: "c2", content: "断网失败" }),
+      localStatus: "failed",
+      localError: "网络异常",
+    };
+    const sending: StoreChatLocalMessage = {
+      ...textMessage({ id: "pending-c3", clientMsgId: "c3", content: "发送中" }),
+      localStatus: "sending",
+    };
+    const confirmedServer = textMessage({ id: "server-1", clientMsgId: "c1", content: "已落库" });
+    const echoServer = textMessage({ id: "server-2", clientMsgId: "c3", content: "发送中" });
+    const pending = pendingLocalMessages(
+      [confirmedServer, echoServer],
+      [
+        { ...textMessage({ id: "pending-c1", clientMsgId: "c1" }), localStatus: "sending" },
+        failed,
+        sending,
+      ],
+    );
+    expect(pending.map((message) => message.clientMsgId)).toEqual(["c2"]);
+    expect(pending[0]?.localStatus).toBe("failed");
   });
 });

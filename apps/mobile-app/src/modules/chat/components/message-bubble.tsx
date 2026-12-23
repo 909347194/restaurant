@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Image, Pressable, View } from "react-native";
 import { Pause, Play } from "lucide-react-native";
 import type { StoreChatMessage, StoreChatVoiceMessage } from "@restaurant/shared";
@@ -40,9 +41,13 @@ export interface ChatMessageBubbleProps {
   originalUploadState?: "uploading" | "failed" | "ready" | null;
   /** 点击「原图上传失败·点击重试」 */
   onRetryOriginalUpload?: () => void;
+  /** 本地投递状态（发送中 / 失败可重试）；未确认的乐观气泡用 */
+  localStatus?: "sending" | "failed" | null;
+  /** 发送失败气泡点击重试 */
+  onRetrySend?: () => void;
 }
 
-export function ChatMessageBubble({
+export const ChatMessageBubble = memo(function ChatMessageBubble({
   message,
   own,
   showTime,
@@ -53,6 +58,8 @@ export function ChatMessageBubble({
   onLongPressImage,
   originalUploadState = null,
   onRetryOriginalUpload,
+  localStatus = null,
+  onRetrySend,
 }: ChatMessageBubbleProps) {
   // 只给总部职能部门挂角标；门店侧职称（店长/厨师长/经理/员工…）不显示
   const roleLabel = own ? null : hqRoleBadge(message.senderRoles);
@@ -65,6 +72,7 @@ export function ChatMessageBubble({
     !isVoice && message.kind === "IMAGE"
       ? computeChatImageDisplaySize(message.imageWidth, message.imageHeight)
       : null;
+  const showPendingDim = pending && localStatus !== "failed";
 
   return (
     <View>
@@ -108,7 +116,7 @@ export function ChatMessageBubble({
               className={cn(
                 "max-w-[82%] min-w-[136px] flex-row items-center gap-3 rounded-3xl px-4 py-3 active:opacity-85",
                 own ? "bg-primary rounded-br-md" : "border-border/70 bg-card rounded-bl-md border",
-                pending && "opacity-60",
+                showPendingDim && "opacity-60",
               )}
             >
               <Icon
@@ -148,7 +156,7 @@ export function ChatMessageBubble({
               className={cn(
                 "max-w-[82%] overflow-hidden rounded-2xl active:opacity-90",
                 own ? "rounded-br-md" : "rounded-bl-md",
-                pending && "opacity-60",
+                showPendingDim && "opacity-60",
               )}
             >
               <Image
@@ -167,7 +175,7 @@ export function ChatMessageBubble({
               className={cn(
                 "max-w-[82%] rounded-3xl px-4 py-2.5",
                 own ? "bg-primary rounded-br-md" : "border-border/70 bg-card rounded-bl-md border",
-                pending && "opacity-60",
+                showPendingDim && "opacity-60",
               )}
             >
               <Text
@@ -181,8 +189,25 @@ export function ChatMessageBubble({
             </View>
           )}
 
-          {pending ? (
+          {localStatus === "sending" || (pending && localStatus !== "failed") ? (
             <Text className="text-muted-foreground mt-1 px-1 text-[10px]">发送中…</Text>
+          ) : localStatus === "failed" ? (
+            own ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="发送失败，点击重试"
+                disabled={!onRetrySend}
+                onPress={onRetrySend}
+                hitSlop={8}
+                className="mt-1 px-1 py-0.5 active:opacity-70"
+              >
+                <Text className="text-destructive text-[11px] font-medium">
+                  发送失败 · 点击重试
+                </Text>
+              </Pressable>
+            ) : (
+              <Text className="text-muted-foreground mt-1 px-1 text-[10px]">发送中…</Text>
+            )
           ) : own && originalUploadState ? (
             originalUploadState === "failed" ? (
               <Pressable
@@ -206,4 +231,4 @@ export function ChatMessageBubble({
       </View>
     </View>
   );
-}
+});

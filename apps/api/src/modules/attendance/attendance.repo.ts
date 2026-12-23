@@ -3,7 +3,7 @@
  * 唯一键 (employee_id, work_date) 是「一天一对卡」的物理保证：
  * 并发双击打卡时第二次 insert 会冲突，由 service 转成「今天已经打过上班卡」。
  */
-import { and, asc, between, eq } from "drizzle-orm";
+import { and, asc, between, eq, isNull } from "drizzle-orm";
 import { db } from "../../infra/db/client.js";
 import {
   attendanceRecords,
@@ -68,17 +68,35 @@ export const attendanceRepo = {
     return rows[0] ?? null;
   },
 
-  async insert(row: NewAttendanceRecordRow): Promise<AttendanceRecordRow> {
-    const [created] = await db.insert(attendanceRecords).values(row).returning();
-    if (!created) throw new Error("写入考勤记录失败");
-    return created;
+  /**
+   * 写入上班卡：依赖唯一键 (employee_id, work_date) 原子防重。
+   * 并发双击/弱网重试时第二次插入返回 null（不抛 500），由 service 转成 409 冲突文案。
+   */
+  async insertIfAbsent(row: NewAttendanceRecordRow): Promise<AttendanceRecordRow | null> {
+    const [created] = await db
+      .insert(attendanceRecords)
+      .values(row)
+      .onConflictDoNothing({
+        target: [attendanceRecords.employeeId, attendanceRecords.workDate],
+      })
+      .returning();
+    return created ?? null;
   },
 
+  /**
+   * 落下班卡：条件更新 WHERE clock_out_at IS NULL，保证并发双击/重试只有一次写入生效；
+   * 返回 null 表示同事已被另一次请求落下班卡（由 service 转成 409）。
+   */
   async updateClockOut(
     id: string,
     patch: Partial<NewAttendanceRecordRow>,
-  ): Promise<AttendanceRecordRow> {
-    return this.updateById(id, patch);
+  ): Promise<AttendanceRecordRow | null> {
+    const [updated] = await db
+      .update(attendanceRecords)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(attendanceRecords.id, id), isNull(attendanceRecords.clockOutAt)))
+      .returning();
+    return updated ?? null;
   },
 
   /** 通用更新（补卡 / 复核共用）：只更新传入的字段，updated_at 自动刷新 */
