@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>KDS 方案 B 四宫格</title><style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden}
+body{background:#09090b;color:#f4f4f5;display:grid;grid-template-rows:66px minmax(0,1fr) 64px;
+ font-family:"Noto Sans CJK SC","Noto Sans CJK JP","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+.top{height:66px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 30px;border-bottom:1px solid #27272a}
+.brand{display:flex;align-items:baseline;gap:12px}
+.brand h1{font-size:24px;font-weight:800;letter-spacing:.05em}
+.brand .sub{font-size:13px;color:#71717a}
+.chips{display:flex;gap:9px;font-size:14px}
+.chip{padding:6px 13px;border-radius:999px;background:#18181b;border:1px solid #27272a;color:#a1a1aa}
+.chip b{color:#e4e4e7}
+.chip.warn{background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);color:#fbbf24}
+.chip.live{background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);color:#34d399}
+
+.grid{min-height:0;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px;padding:20px 30px 0}
+.c{display:flex;flex-direction:column;border:1px solid #3f3f46;border-radius:18px;overflow:hidden;
+ background:linear-gradient(180deg,#191919 0%,#121214 100%);position:relative}
+.c.late{border-color:rgba(239,68,68,.6);box-shadow:0 0 0 1px rgba(239,68,68,.25)}
+.c.late::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#ef4444}
+.c.warn::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#f59e0b}
+.ch{flex:none;display:flex;align-items:center;justify-content:space-between;padding:14px 22px;border-bottom:1px solid #2a2a2e;
+ background:linear-gradient(90deg,rgba(255,255,255,.03),transparent)}
+.cno{font-size:74px;font-weight:900;line-height:.86;letter-spacing:-.02em}
+.ctime{text-align:right}
+.ctime .w{font-size:40px;font-weight:800;color:#fbbf24;line-height:1}
+.ctime.late .w{color:#f87171}
+.ctime .p{font-size:15px;color:#a1a1aa;margin-top:5px}
+.ci{flex:1;min-height:0;overflow:hidden;padding:2px 22px;display:flex;flex-direction:column;justify-content:flex-start}
+.ci .row{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid #222225}
+.ci .row:last-child{border-bottom:none}
+.ci .nm{font-size:26px;font-weight:700}
+.ci .sp{font-size:13px;color:#a1a1aa;margin-top:1px}
+.ci .qt{font-size:27px;font-weight:800;color:#fbbf24}
+.cr{flex:none;margin:0 16px 12px;padding:9px 14px;border-radius:8px;background:rgba(245,158,11,.08);
+ border-left:3px solid rgba(245,158,11,.65);font-size:16px;color:#e4e4e7;line-height:1.55;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cr em{font-style:normal;color:#fbbf24;font-weight:700;margin-right:8px}
+
+.foot{display:flex;align-items:center;gap:14px;padding:0 30px}
+.dots{display:flex;gap:9px;align-items:center}
+.dot{width:11px;height:11px;border-radius:50%;background:#3f3f46}
+.dot.on{background:#f59e0b;transform:scale(1.25)}
+.foot .t{font-size:15px;color:#71717a}
+.foot .right{margin-left:auto;font-size:15px;color:#71717a}
+</style></head><body>
+<div class="top">
+  <div class="brand"><h1>后厨大屏</h1><span class="sub">按桌出菜 · 先到先做 · 明湖小馆</span></div>
+  <div class="chips">
+    <span class="chip">活跃 <b>6</b> 桌</span>
+    <span class="chip">待出 <b>14</b> 份</span>
+    <span class="chip warn">超时 <b>1</b> 桌</span>
+    <span class="chip">平均 <b>16:20</b></span>
+    <span class="chip live">实时在线</span>
+  </div>
+</div>
+
+<div class="grid">
+  <div class="c warn">
+    <div class="ch"><div class="cno">A01</div><div class="ctime"><div class="w">12:34</div><div class="p">未出 4/7 · 未结账</div></div></div>
+    <div class="ci">
+      <div class="row"><div><div class="nm">宫保鸡丁</div><div class="sp">微辣 · 不要花生</div></div><div class="qt">×2</div></div>
+      <div class="row"><div><div class="nm">麻婆豆腐</div><div class="sp">加辣 · 免葱</div></div><div class="qt">×1</div></div>
+      <div class="row"><div><div class="nm">米饭</div><div class="sp">大碗</div></div><div class="qt">×2</div></div>
+    </div>
+    <div class="cr"><em>整单</em>三位，先上凉菜，孩子在场不要太油</div>
+  </div>
+
+  <div class="c late">
+    <div class="ch"><div class="cno">A03</div><div class="ctime late"><div class="w">21:05</div><div class="p">未出 2/5 · 已收款</div></div></div>
+    <div class="ci">
+      <div class="row"><div><div class="nm">水煮鱼</div><div class="sp">特辣 · 大份</div></div><div class="qt">×1</div></div>
+      <div class="row"><div><div class="nm">干煸四季豆</div><div class="sp">免蒜</div></div><div class="qt">×1</div></div>
+    </div>
+    <div class="cr"><em>水煮鱼</em>鱼片分开装，汤另盛</div>
+  </div>
+
+  <div class="c">
+    <div class="ch"><div class="cno">A02</div><div class="ctime"><div class="w">04:10</div><div class="p">未出 1/3 · 未结账</div></div></div>
+    <div class="ci">
+      <div class="row"><div><div class="nm">宫保鸡丁</div><div class="sp">免辣</div></div><div class="qt">×1</div></div>
+    </div>
+    <div class="cr"><em>整单</em>打包盒另收费，先确认</div>
+  </div>
+
+  <div class="c">
+    <div class="ch"><div class="cno">B05</div><div class="ctime"><div class="w">01:40</div><div class="p">未出 3/3 · 未结账</div></div></div>
+    <div class="ci">
+      <div class="row"><div><div class="nm">蒜蓉西兰花</div><div class="sp">—</div></div><div class="qt">×1</div></div>
+      <div class="row"><div><div class="nm">农家小炒肉</div><div class="sp">微辣</div></div><div class="qt">×1</div></div>
+      <div class="row"><div><div class="nm">紫菜蛋花汤</div><div class="sp">—</div></div><div class="qt">×2</div></div>
+    </div>
+    <div class="cr"><em>整单</em>米饭先上</div>
+  </div>
+</div>
+
+<div class="foot">
+  <div class="dots"><span class="dot on"></span><span class="dot"></span><span class="dot"></span></div>
+  <span class="t">第 1 / 3 屏 · 6 秒后切换</span>
+  <span class="right">出餐请用员工 App 划单 · 本屏只读</span>
+</div>
+</body></html>

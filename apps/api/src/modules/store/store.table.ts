@@ -2,12 +2,14 @@
 import { sql } from "drizzle-orm";
 import { geometryPoint } from "../../infra/db/columns.js";
 import {
+  boolean,
   check,
   index,
   integer,
   numeric,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   unique,
@@ -74,12 +76,19 @@ export const stores = pgTable(
     ),
     /** 门店级出单时机（迁移 0024）：ON_ORDER=落单即出后厨单；ON_PAY=收款后出后厨单 */
     kitchenPrintTiming: varchar("kitchen_print_timing", { length: 16 }).notNull().default("ON_ORDER"),
+    /** 后厨大屏展示配置（迁移 0062）：自动轮换 / 每桌秒数 / 轮换顺序 / 是否显示等待时长 */
+    kdsAutoRotate: boolean("kds_auto_rotate").notNull().default(true),
+    kdsRotateSeconds: smallint("kds_rotate_seconds").notNull().default(5),
+    kdsRotateOrder: varchar("kds_rotate_order", { length: 8 }).notNull().default("FIFO"),
+    kdsShowWaitTime: boolean("kds_show_wait_time").notNull().default(true),
     status: varchar("status", { length: 16 }).notNull().default("ACTIVE"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check("chk_stores_kitchen_print_timing", sql`${t.kitchenPrintTiming} in ('ON_ORDER','ON_PAY')`),
+    check("chk_stores_kds_rotate_seconds", sql`${t.kdsRotateSeconds} between 2 and 30`),
+    check("chk_stores_kds_rotate_order", sql`${t.kdsRotateOrder} in ('FIFO','TABLE')`),
   ],
 );
 

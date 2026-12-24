@@ -8,8 +8,10 @@ import type { RealtimeAdapter, RealtimeConnection, RealtimeStatus } from "./adap
 import { eventMatchesStore, mapKdsEvent } from "./domain.js";
 
 export interface KdsRealtimeCallbacks {
-  /** 收到属于本店的 KDS 事件（已过滤门店） */
+  /** 收到属于本店的 KDS 工单事件（已过滤门店） */
   onTicketEvent(event: string, payload: KdsTicketEventPayload): void;
+  /** 收到属于本店的大屏配置变更事件（店长改了轮换/显示设置）→ 重新拉取配置 */
+  onConfigEvent?(): void;
   onStatus?(status: RealtimeStatus): void;
 }
 
@@ -27,7 +29,14 @@ export function connectKdsRealtime(
 ): RealtimeConnection {
   const conn = adapter.connect({
     onEvent(event, payload) {
-      if (!mapKdsEvent(event) || !isTicketEvent(event)) return;
+      const scopes = mapKdsEvent(event);
+      if (!scopes) return;
+      if (event === SOCKET_EVENTS.KDS_CONFIG_CHANGED) {
+        if (!eventMatchesStore(payload as { storeId?: string } | null, storeId)) return;
+        callbacks.onConfigEvent?.();
+        return;
+      }
+      if (!isTicketEvent(event)) return;
       const ticket = payload as KdsTicketEventPayload;
       if (!eventMatchesStore(ticket, storeId)) return;
       callbacks.onTicketEvent(event, ticket);

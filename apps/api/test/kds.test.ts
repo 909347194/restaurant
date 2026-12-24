@@ -234,3 +234,113 @@ describe("KDS：数据范围与鉴权", () => {
     expect(resB.status).toBe(200);
   });
 });
+
+describe("KDS：大屏展示配置（门店级）", () => {
+  const DEFAULTS = { autoRotate: true, rotateSeconds: 5, rotateOrder: "FIFO", showWaitTime: true };
+  const DEFAULT_PATCH = {
+    kdsAutoRotate: true,
+    kdsRotateSeconds: 5,
+    kdsRotateOrder: "FIFO",
+    kdsShowWaitTime: true,
+  };
+
+  async function resetConfig(): Promise<void> {
+    const res = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}`)
+      .set(auth(superToken))
+      .send(DEFAULT_PATCH);
+    expect(res.status).toBe(200);
+  }
+
+  it("默认配置：自动轮换 / 5 秒 / 先到先做 / 显示等待时长，商店输出也带出四个字段", async () => {
+    await resetConfig();
+    const res = await request(app).get(`/api/v1/kds/config?storeId=${storeAId}`).set(auth(superToken));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual(DEFAULTS);
+
+    const store = await request(app).get(`/api/v1/store/stores/${storeAId}`).set(auth(superToken));
+    expect(store.status).toBe(200);
+    expect(store.body.data).toMatchObject({
+      kdsAutoRotate: true,
+      kdsRotateSeconds: 5,
+      kdsRotateOrder: "FIFO",
+      kdsShowWaitTime: true,
+    });
+  });
+
+  it("保存后立即生效：秒数 / 顺序 / 开关都可改，读回一致", async () => {
+    try {
+      const patch = await request(app)
+        .patch(`/api/v1/store/stores/${storeAId}`)
+        .set(auth(superToken))
+        .send({ kdsAutoRotate: false, kdsRotateSeconds: 8, kdsRotateOrder: "TABLE", kdsShowWaitTime: false });
+      expect(patch.status).toBe(200);
+      expect(patch.body.data).toMatchObject({
+        kdsAutoRotate: false,
+        kdsRotateSeconds: 8,
+        kdsRotateOrder: "TABLE",
+        kdsShowWaitTime: false,
+      });
+
+      const res = await request(app).get(`/api/v1/kds/config?storeId=${storeAId}`).set(auth(superToken));
+      expect(res.body.data).toEqual({ autoRotate: false, rotateSeconds: 8, rotateOrder: "TABLE", showWaitTime: false });
+
+      // 另一家门店不受影响（配置是门店级，不是全局）
+      const other = await request(app).get(`/api/v1/kds/config?storeId=${storeBId}`).set(auth(superToken));
+      expect(other.body.data).toEqual(DEFAULTS);
+    } finally {
+      await resetConfig();
+    }
+  });
+
+  it("参数校验：秒数越界（1 / 31）或非整数、非法顺序均 400", async () => {
+    for (const body of [
+      { kdsRotateSeconds: 1 },
+      { kdsRotateSeconds: 31 },
+      { kdsRotateSeconds: 4.5 },
+      { kdsRotateOrder: "RANDOM" },
+    ]) {
+      const res = await request(app)
+        .patch(`/api/v1/store/stores/${storeAId}`)
+        .set(auth(superToken))
+        .send(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
+    const after = await request(app).get(`/api/v1/kds/config?storeId=${storeAId}`).set(auth(superToken));
+    expect(after.body.data).toEqual(DEFAULTS);
+  });
+
+  it("权限：普通后厨（HEAD_CHEF）能读本店配置但不能改；越店读配置 403", async () => {
+    const phone = `135${String(Date.now()).slice(-8)}`;
+    const created = await request(app).post("/api/v1/employees").set(auth(superToken)).send({
+      name: "KDS配置测试", phone, roles: [ROLE_CODES.HEAD_CHEF], storeId: storeAId,
+      hireDate: "2026-01-01", monthlySalary: 7000, initialPassword: "Chef@123456",
+    });
+    expect(created.status).toBe(201);
+    const employeeNo = created.body.data.employeeNo as string;
+    const first = await login(employeeNo, "Chef@123456");
+    await request(app).post("/api/v1/auth/change-password").set(auth(first))
+      .send({ oldPassword: "Chef@123456", newPassword: "Chef@New1234" });
+    const chef = await login(employeeNo, "Chef@New1234");
+
+    const read = await request(app).get(`/api/v1/kds/config?storeId=${storeAId}`).set(auth(chef));
+    expect(read.status).toBe(200);
+    expect(read.body.data).toEqual(DEFAULTS);
+
+    const write = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}`)
+      .set(auth(chef))
+      .send({ kdsRotateSeconds: 8 });
+    expect(write.status).toBe(403);
+
+    const cross = await request(app).get(`/api/v1/kds/config?storeId=${storeBId}`).set(auth(chef));
+    expect(cross.status).toBe(403);
+  });
+
+  it("未登录读配置 401；缺 storeId 400", async () => {
+    const anon = await request(app).get(`/api/v1/kds/config?storeId=${storeAId}`);
+    expect(anon.status).toBe(401);
+    const missing = await request(app).get("/api/v1/kds/config").set(auth(superToken));
+    expect(missing.status).toBe(400);
+  });
+});

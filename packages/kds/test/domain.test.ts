@@ -7,10 +7,15 @@ import type { Order } from "@restaurant/shared";
 import {
   KDS_WAIT_LATE_MINUTES,
   KDS_WAIT_WARN_MINUTES,
+  describeItemSpec,
   eventMatchesStore,
+  formatItemQuantity,
   groupTicketsByTable,
   isLiveItem,
+  locateAfterRefresh,
   mapKdsEvent,
+  nextRotationIndex,
+  orderGroups,
   ticketTone,
   waitLevel,
   waitMinutes,
@@ -20,15 +25,15 @@ import {
 const orderAt = (createdAt: string, paidAt: string | null): Order =>
   ({ id: "o1", createdAt, paidAt }) as Order;
 
-describe("waitMinutes：等待时长", () => {
+describe("waitMinutes：等待时长（按下单时间起算）", () => {
   const NOW = new Date("2026-12-20T12:00:00.000Z").getTime();
 
-  it("已收款订单从 paidAt 起算，忽略 createdAt", () => {
+  it("从顾客下单时间 createdAt 起算，与是否已收款无关", () => {
     const order = orderAt("2026-12-20T11:00:00.000Z", "2026-12-20T11:45:00.000Z");
-    expect(waitMinutes(order, NOW)).toBe(15);
+    expect(waitMinutes(order, NOW)).toBe(60);
   });
 
-  it("未收款回退到 createdAt 起算", () => {
+  it("未收款单同样从 createdAt 起算", () => {
     const order = orderAt("2026-12-20T11:50:00.000Z", null);
     expect(waitMinutes(order, NOW)).toBe(10);
   });
@@ -89,6 +94,10 @@ describe("mapKdsEvent：事件映射", () => {
     expect(mapKdsEvent("kds:ticket:changed")).toEqual(["tickets"]);
   });
 
+  it("大屏配置变更映射为 config 刷新", () => {
+    expect(mapKdsEvent("kds:config:changed")).toEqual(["config"]);
+  });
+
   it("无关事件（顾客端等）返回 null", () => {
     expect(mapKdsEvent("consumer:cart:updated")).toBeNull();
     expect(mapKdsEvent("print:task:dispatch")).toBeNull();
@@ -103,7 +112,18 @@ const ticket = (input: {
   createdAt: string;
   status?: Order["status"];
   dineType?: Order["dineType"];
-  items?: Array<{ quantity: number; voidedQuantity?: number; pricingType?: string }>;
+  remark?: string | null;
+  items?: Array<{
+    quantity: number;
+    voidedQuantity?: number;
+    pricingType?: string;
+    goodsName?: string;
+    skuName?: string | null;
+    modifiersSnapshot?: Array<{ optionName: string }>;
+    remark?: string | null;
+    weight?: number | null;
+    unit?: string;
+  }>;
 }): Order =>
   ({
     id: input.id,
@@ -112,12 +132,18 @@ const ticket = (input: {
     createdAt: input.createdAt,
     status: input.status ?? "PAID",
     dineType: input.dineType ?? "DINE_IN",
+    remark: input.remark ?? null,
     items: (input.items ?? [{ quantity: 1 }]).map((it, index) => ({
       id: `${input.id}-i${index}`,
-      goodsName: "宫保鸡丁",
+      goodsName: it.goodsName ?? "宫保鸡丁",
       quantity: it.quantity,
       voidedQuantity: it.voidedQuantity ?? 0,
       pricingType: it.pricingType ?? "COUNT",
+      skuName: it.skuName ?? null,
+      modifiersSnapshot: it.modifiersSnapshot ?? [],
+      remark: it.remark ?? null,
+      weight: it.weight ?? null,
+      unit: it.unit ?? "份",
     })),
   }) as unknown as Order;
 
@@ -208,6 +234,131 @@ describe("groupTicketsByTable：按桌聚合", () => {
 
   it("空列表返回空组，不抛错", () => {
     expect(groupTicketsByTable([], NOW)).toEqual([]);
+  });
+});
+
+describe("菜品平铺：整桌全部列出，不折叠", () => {
+  it("同桌多单的菜按单时间顺序平铺；后一批单的菜标记 added（加菜）", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "a1", tableNo: "A01", createdAt: "2026-12-24T12:00:00.000Z",
+          items: [
+            { quantity: 2, goodsName: "宫保鸡丁", skuName: "大份", modifiersSnapshot: [{ optionName: "微辣" }], remark: "不要花生" },
+            { quantity: 1, goodsName: "米饭" },
+          ],
+        }),
+        ticket({
+          id: "a2", tableNo: "A01", createdAt: "2026-12-24T12:10:00.000Z",
+          items: [{ quantity: 2, goodsName: "酸梅汤", remark: "少冰" }],
+        }),
+      ],
+      new Date("2026-12-24T12:15:00.000Z").getTime(),
+    );
+    const g = groups[0]!;
+    expect(g.dishes.map((d) => d.goodsName)).toEqual(["宫保鸡丁", "米饭", "酸梅汤"]);
+    expect(g.dishes.map((d) => d.added)).toEqual([false, false, true]);
+    expect(g.dishes[0]!.spec).toBe("大份 · 微辣");
+    expect(g.dishes[0]!.quantityText).toBe("× 2");
+    expect(g.dishes[0]!.remark).toBe("不要花生");
+  });
+
+  it("备注集中在卡底：整单在前、单菜在后，带归属标签", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "r1", tableNo: "A01", createdAt: "2026-12-24T12:00:00.000Z",
+          remark: "三位，先上凉菜",
+          items: [{ quantity: 1, goodsName: "宫保鸡丁", remark: "不要花生（过敏）" }],
+        }),
+        ticket({
+          id: "r2", tableNo: "A01", createdAt: "2026-12-24T12:10:00.000Z",
+          remark: "孩子在场不要太油",
+          items: [{ quantity: 1, goodsName: "米饭" }],
+        }),
+      ],
+      new Date("2026-12-24T12:15:00.000Z").getTime(),
+    );
+    const g = groups[0]!;
+    expect(g.remarks).toEqual([
+      { key: "order:r1", label: "整单", text: "三位，先上凉菜" },
+      { key: "item:r1-i0", label: "宫保鸡丁", text: "不要花生（过敏）" },
+      { key: "order:r2", label: "整单", text: "孩子在场不要太油" },
+    ]);
+  });
+
+  it("整行退掉的菜不进入列表；称重行数量显示重量", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "v1", tableNo: "A01", createdAt: "2026-12-24T12:00:00.000Z",
+          items: [
+            { quantity: 1, goodsName: "已退菜", voidedQuantity: 1 },
+            { quantity: 1, goodsName: "清蒸鲈鱼", pricingType: "WEIGHTED", weight: 1.5, unit: "斤" },
+          ],
+        }),
+      ],
+      new Date("2026-12-24T12:15:00.000Z").getTime(),
+    );
+    const g = groups[0]!;
+    expect(g.dishes.map((d) => d.goodsName)).toEqual(["清蒸鲈鱼"]);
+    expect(g.dishes[0]!.quantityText).toBe("1.5 斤");
+    expect(g.dishes[0]!.portions).toBe(1);
+    expect(g.dishCount).toBe(1);
+    expect(g.portionCount).toBe(1);
+  });
+
+  it("describeItemSpec / formatItemQuantity 工具函数", () => {
+    expect(describeItemSpec({ skuName: null, modifiersSnapshot: [] } as never)).toBe("");
+    expect(describeItemSpec({ skuName: "小份", modifiersSnapshot: [{ optionName: "免辣" }, { optionName: "免葱" }] } as never)).toBe("小份 · 免辣 / 免葱");
+    expect(formatItemQuantity({ pricingType: "FIXED", quantity: 3, voidedQuantity: 1 } as never)).toBe("× 2");
+  });
+});
+
+describe("orderGroups：轮换顺序", () => {
+  const NOW = new Date("2026-12-24T12:30:00.000Z").getTime();
+  const groups = groupTicketsByTable(
+    [
+      ticket({ id: "t1", tableNo: "B02", createdAt: "2026-12-24T12:05:00.000Z" }),
+      ticket({ id: "t2", tableNo: "A10", createdAt: "2026-12-24T12:20:00.000Z" }),
+      ticket({ id: "t3", tableNo: "A2", createdAt: "2026-12-24T12:15:00.000Z" }),
+      ticket({ id: "t4", createdAt: "2026-12-24T12:01:00.000Z", dineType: "TAKEOUT" }),
+    ],
+    NOW,
+  );
+
+  it("FIFO：先到先做（最早下单在前）", () => {
+    expect(orderGroups(groups, "FIFO").map((g) => g.label)).toEqual(["外带 00t4", "B02", "A2", "A10"]);
+  });
+
+  it("TABLE：按桌号自然序（A2 在 A10 前），外带/无桌恒排最后", () => {
+    expect(orderGroups(groups, "TABLE").map((g) => g.label)).toEqual(["A2", "A10", "B02", "外带 00t4"]);
+  });
+
+  it("不修改入参顺序（返回新数组）", () => {
+    const before = groups.map((g) => g.label);
+    orderGroups(groups, "TABLE");
+    expect(groups.map((g) => g.label)).toEqual(before);
+  });
+});
+
+describe("轮换定位", () => {
+  it("nextRotationIndex：到末尾回到第一张，空队列恒为 0", () => {
+    expect(nextRotationIndex(0, 3)).toBe(1);
+    expect(nextRotationIndex(2, 3)).toBe(0);
+    expect(nextRotationIndex(0, 1)).toBe(0);
+    expect(nextRotationIndex(5, 0)).toBe(0);
+  });
+
+  it("locateAfterRefresh：当前桌还在就留在原桌，不因别桌进出而跳走", () => {
+    expect(locateAfterRefresh(["A01", "A03", "A02"], "A03", 1)).toBe(1);
+    expect(locateAfterRefresh(["A09", "A01", "A03", "A02"], "A03", 1)).toBe(2);
+  });
+
+  it("locateAfterRefresh：当前桌出队后落到它后面那张，越界回到第 1 张", () => {
+    expect(locateAfterRefresh(["A01", "A02"], "A03", 1)).toBe(1);
+    expect(locateAfterRefresh(["A01"], "A03", 1)).toBe(0);
+    expect(locateAfterRefresh([], "A03", 1)).toBe(0);
   });
 });
 

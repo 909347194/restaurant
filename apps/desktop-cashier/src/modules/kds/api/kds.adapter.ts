@@ -114,12 +114,15 @@ export function createDesktopKdsRealtimeAdapter(): RealtimeAdapter {
         handlers.onEvent(SOCKET_EVENTS.KDS_TICKET_NEW, payload);
       const onChanged = (payload: KdsTicketEventPayload) =>
         handlers.onEvent(SOCKET_EVENTS.KDS_TICKET_CHANGED, payload);
+      const onConfig = (payload: unknown) =>
+        handlers.onEvent(SOCKET_EVENTS.KDS_CONFIG_CHANGED, payload);
 
       s.on("connect", onConnect);
       s.on("disconnect", onDisconnect);
       s.io.on("reconnect_attempt", onReconnectAttempt);
       s.on(SOCKET_EVENTS.KDS_TICKET_NEW, onNew);
       s.on(SOCKET_EVENTS.KDS_TICKET_CHANGED, onChanged);
+      s.on(SOCKET_EVENTS.KDS_CONFIG_CHANGED, onConfig);
 
       return {
         disconnect() {
@@ -128,6 +131,7 @@ export function createDesktopKdsRealtimeAdapter(): RealtimeAdapter {
           s.io.off("reconnect_attempt", onReconnectAttempt);
           s.off(SOCKET_EVENTS.KDS_TICKET_NEW, onNew);
           s.off(SOCKET_EVENTS.KDS_TICKET_CHANGED, onChanged);
+          s.off(SOCKET_EVENTS.KDS_CONFIG_CHANGED, onConfig);
           s.disconnect();
           socket = null;
         },

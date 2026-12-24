@@ -14,11 +14,20 @@ import { Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
   CONSUMER_TEMPLATE_LABELS,
   CONSUMER_THEME_PRESET_LABELS,
+  DEFAULT_KDS_CONFIG,
+  KDS_ROTATE_ORDERS,
+  KDS_ROTATE_ORDER_HINTS,
+  KDS_ROTATE_ORDER_LABELS,
+  KDS_ROTATE_SECONDS_MAX,
+  KDS_ROTATE_SECONDS_MIN,
+  KDS_ROTATE_SECONDS_PRESETS,
   KITCHEN_PRINT_TIMINGS,
   KITCHEN_PRINT_TIMING_HINTS,
   KITCHEN_PRINT_TIMING_LABELS,
   PERMISSIONS,
   POS_ACCESS_PERMISSION,
+  type KdsConfig,
+  type KdsRotateOrder,
   type KitchenPrintTiming,
   type PrintPrinter,
 } from "@restaurant/shared";
@@ -282,6 +291,78 @@ async function saveTiming() {
     // 请求层已提示（无权限 403 等）
   } finally {
     timingSaving.value = false;
+  }
+}
+
+// ---------- 后厨大屏展示配置（门店级，全店大屏共用；店长/经理或超管可改，保存后实时下发） ----------
+const kdsDraft = ref<KdsConfig>({ ...DEFAULT_KDS_CONFIG });
+watch(
+  currentStore,
+  (store) => {
+    if (!store) return;
+    kdsDraft.value = {
+      autoRotate: store.kdsAutoRotate,
+      rotateSeconds: store.kdsRotateSeconds,
+      rotateOrder: store.kdsRotateOrder,
+      showWaitTime: store.kdsShowWaitTime,
+    };
+  },
+  { immediate: true },
+);
+const kdsSaving = ref(false);
+const kdsDirty = computed(() => {
+  const store = currentStore.value;
+  if (!store) return false;
+  const d = kdsDraft.value;
+  return (
+    d.autoRotate !== store.kdsAutoRotate ||
+    d.rotateSeconds !== store.kdsRotateSeconds ||
+    d.rotateOrder !== store.kdsRotateOrder ||
+    d.showWaitTime !== store.kdsShowWaitTime
+  );
+});
+const kdsCanEdit = computed(() => canEditTiming.value && Boolean(currentStore.value));
+
+/** 步进/滑杆都夹在 2–30 秒，保证提交值永远通过后端校验 */
+function setRotateSeconds(value: number): void {
+  if (!Number.isFinite(value)) return;
+  kdsDraft.value.rotateSeconds = Math.min(
+    KDS_ROTATE_SECONDS_MAX,
+    Math.max(KDS_ROTATE_SECONDS_MIN, Math.round(value)),
+  );
+}
+function stepRotateSeconds(delta: number): void {
+  setRotateSeconds(kdsDraft.value.rotateSeconds + delta);
+}
+function setRotateOrder(order: KdsRotateOrder): void {
+  kdsDraft.value.rotateOrder = order;
+}
+function resetKdsDraft(): void {
+  kdsDraft.value = { ...DEFAULT_KDS_CONFIG };
+}
+
+async function saveKdsConfig(): Promise<void> {
+  const store = currentStore.value;
+  if (!store || !kdsCanEdit.value || kdsSaving.value || !kdsDirty.value) return;
+  kdsSaving.value = true;
+  try {
+    const d = kdsDraft.value;
+    await storeApi.updateStore(store.id, {
+      kdsAutoRotate: d.autoRotate,
+      kdsRotateSeconds: d.rotateSeconds,
+      kdsRotateOrder: d.rotateOrder,
+      kdsShowWaitTime: d.showWaitTime,
+    });
+    logLocal(
+      "修改后厨大屏配置",
+      `${store.name}：${d.autoRotate ? `自动轮换 ${d.rotateSeconds} 秒` : "手动切换"} · ${KDS_ROTATE_ORDER_LABELS[d.rotateOrder]}${d.showWaitTime ? "" : " · 隐藏等待时长"}`,
+    );
+    toast.success("大屏配置已保存，本店后厨大屏即时生效");
+    await queryClient.invalidateQueries({ queryKey: ["stores"] });
+  } catch {
+    // 请求层已提示（无权限 403 / 参数校验 400 等）
+  } finally {
+    kdsSaving.value = false;
   }
 }
 
@@ -704,27 +785,191 @@ function addressPlaceholder(transport: PrinterTransport): string {
           </p>
         </section>
 
-        <section class="rounded-xl border bg-card p-5">
+        <section class="rounded-xl border bg-card p-5 xl:col-span-2">
           <div class="mb-1 flex items-center justify-between">
-            <h2 class="text-base font-semibold">后厨第二屏</h2>
-            <span class="text-xs text-muted-foreground">本店订单看板</span>
+            <h2 class="text-base font-semibold">后厨第二屏 · 大屏配置</h2>
+            <span class="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">全店共用</span>
           </div>
           <p class="mb-3 text-xs text-muted-foreground">
-            优先投到外接显示器，没有外接屏则在本屏全屏展示；后厨无需登录，复用当前门店工号身份，门店锁定不可跨店。
+            优先投到外接显示器，没有外接屏则在本屏全屏展示；后厨无需登录。下面只配置「怎么展示」，
+            上齐/划单仍在其他端操作；大屏始终只读，且不显示轮换秒数或倒计时。
           </p>
-          <div class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-            KDS
-            只负责把顾客订单讲清楚（菜名、规格、口味、备注、桌号、等待时长）；接单/出餐仍在前台终端操作。
+
+          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <!-- 左：轮换 -->
+            <div class="space-y-4 rounded-lg border p-4">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-sm font-medium">自动轮换</div>
+                  <div class="mt-0.5 text-xs text-muted-foreground">
+                    关闭后固定当前桌，由后厨点大屏右侧桌台手动切换
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="kdsDraft.autoRotate"
+                  class="relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50"
+                  :class="kdsDraft.autoRotate ? 'bg-primary' : 'bg-muted-foreground/30'"
+                  :disabled="!kdsCanEdit || kdsSaving"
+                  @click="kdsDraft.autoRotate = !kdsDraft.autoRotate"
+                >
+                  <span
+                    class="absolute top-0.5 size-5 rounded-full bg-white shadow transition-all"
+                    :class="kdsDraft.autoRotate ? 'left-[22px]' : 'left-0.5'"
+                  />
+                </button>
+              </div>
+
+              <div :class="kdsDraft.autoRotate ? '' : 'opacity-50'">
+                <div class="flex items-center justify-between gap-3">
+                  <div>
+                    <div class="text-sm font-medium">每桌停留时间</div>
+                    <div class="mt-0.5 text-xs text-muted-foreground">
+                      只在大屏生效，不在屏上显示秒数；{{ KDS_ROTATE_SECONDS_MIN }}–{{ KDS_ROTATE_SECONDS_MAX }} 秒
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center overflow-hidden rounded-lg border">
+                    <button
+                      type="button"
+                      class="flex h-9 w-9 items-center justify-center bg-muted/50 text-base disabled:opacity-40"
+                      :disabled="!kdsCanEdit || !kdsDraft.autoRotate || kdsDraft.rotateSeconds <= KDS_ROTATE_SECONDS_MIN"
+                      @click="stepRotateSeconds(-1)"
+                    >−</button>
+                    <span class="flex h-9 w-20 items-center justify-center border-x text-base font-bold tabular-nums">
+                      {{ kdsDraft.rotateSeconds }}<span class="ml-1 text-xs font-normal text-muted-foreground">秒</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="flex h-9 w-9 items-center justify-center bg-muted/50 text-base disabled:opacity-40"
+                      :disabled="!kdsCanEdit || !kdsDraft.autoRotate || kdsDraft.rotateSeconds >= KDS_ROTATE_SECONDS_MAX"
+                      @click="stepRotateSeconds(1)"
+                    >＋</button>
+                  </div>
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-1.5">
+                  <button
+                    v-for="sec in KDS_ROTATE_SECONDS_PRESETS"
+                    :key="sec"
+                    type="button"
+                    class="rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-50"
+                    :class="kdsDraft.rotateSeconds === sec
+                      ? 'border-primary bg-primary/10 font-semibold text-primary'
+                      : 'text-muted-foreground hover:bg-muted/50'"
+                    :disabled="!kdsCanEdit || !kdsDraft.autoRotate"
+                    @click="setRotateSeconds(sec)"
+                  >{{ sec }} 秒</button>
+                  <input
+                    type="range"
+                    class="ml-1 min-w-24 flex-1 accent-primary"
+                    :min="KDS_ROTATE_SECONDS_MIN"
+                    :max="KDS_ROTATE_SECONDS_MAX"
+                    step="1"
+                    :value="kdsDraft.rotateSeconds"
+                    :disabled="!kdsCanEdit || !kdsDraft.autoRotate"
+                    aria-label="每桌停留秒数"
+                    @input="setRotateSeconds(Number(($event.target as HTMLInputElement).value))"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div class="mb-1.5 text-sm font-medium">轮换顺序</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <label
+                    v-for="order in KDS_ROTATE_ORDERS"
+                    :key="order"
+                    class="cursor-pointer rounded-lg border p-2.5 text-xs transition-colors"
+                    :class="[
+                      kdsDraft.rotateOrder === order ? 'border-primary bg-primary/5' : 'hover:bg-muted/40',
+                      !kdsCanEdit ? 'cursor-not-allowed opacity-70' : '',
+                    ]"
+                  >
+                    <input
+                      type="radio"
+                      class="sr-only"
+                      name="kds-rotate-order"
+                      :value="order"
+                      :checked="kdsDraft.rotateOrder === order"
+                      :disabled="!kdsCanEdit || kdsSaving"
+                      @change="setRotateOrder(order)"
+                    />
+                    <span class="block font-semibold">{{ KDS_ROTATE_ORDER_LABELS[order] }}</span>
+                    <span class="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                      {{ KDS_ROTATE_ORDER_HINTS[order] }}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右：显示 + 预览 -->
+            <div class="flex flex-col gap-4">
+              <div class="flex items-center justify-between gap-3 rounded-lg border p-4">
+                <div>
+                  <div class="text-sm font-medium">显示等待时长</div>
+                  <div class="mt-0.5 text-xs text-muted-foreground">
+                    桌卡右上角显示「已等 X 分」，中性灰、仅提示，不标红不催单
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="kdsDraft.showWaitTime"
+                  class="relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50"
+                  :class="kdsDraft.showWaitTime ? 'bg-primary' : 'bg-muted-foreground/30'"
+                  :disabled="!kdsCanEdit || kdsSaving"
+                  @click="kdsDraft.showWaitTime = !kdsDraft.showWaitTime"
+                >
+                  <span
+                    class="absolute top-0.5 size-5 rounded-full bg-white shadow transition-all"
+                    :class="kdsDraft.showWaitTime ? 'left-[22px]' : 'left-0.5'"
+                  />
+                </button>
+              </div>
+
+              <div class="flex-1 rounded-lg border border-dashed bg-muted/30 p-4">
+                <div class="mb-2 text-xs text-muted-foreground">大屏上只会看到（示意）</div>
+                <div class="flex gap-1.5">
+                  <span
+                    v-for="(t, i) in ['A01 菜品', 'A03', 'A02', 'B05', '外带']"
+                    :key="t"
+                    class="flex h-9 flex-1 items-center justify-center rounded-md text-[11px]"
+                    :class="i === 0 ? 'bg-amber-500 font-bold text-white' : 'bg-muted text-muted-foreground'"
+                  >{{ t }}</span>
+                </div>
+                <p class="mt-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                  没有「几秒后换桌 / 倒计时 / 进度条」字样；轮换节奏是后台配置，不展示给后厨。
+                </p>
+              </div>
+            </div>
           </div>
-          <div class="mt-3 flex items-center gap-3">
-            <button
-              class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
-              :disabled="!isDesktop"
-              @click="openKds"
-            >
-              打开后厨大屏
-            </button>
-            <span v-if="!isDesktop" class="text-xs text-amber-600">需在桌面客户端内使用</span>
+
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <button
+                class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                :disabled="!isDesktop"
+                @click="openKds"
+              >
+                打开后厨大屏
+              </button>
+              <span v-if="!isDesktop" class="text-xs text-amber-600">需在桌面客户端内使用</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span v-if="!canEditTiming" class="text-xs text-muted-foreground">仅店长/经理或超管可修改</span>
+              <span v-else-if="!kdsDirty" class="text-xs text-muted-foreground">保存后本店大屏即时生效，无需重启</span>
+              <button
+                class="h-9 rounded-lg border px-3 text-sm disabled:opacity-50"
+                :disabled="!kdsCanEdit || kdsSaving || !kdsDirty"
+                @click="resetKdsDraft"
+              >恢复默认（5 秒）</button>
+              <button
+                class="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                :disabled="!kdsCanEdit || kdsSaving || !kdsDirty"
+                @click="saveKdsConfig"
+              >{{ kdsSaving ? "保存中…" : "保存大屏配置" }}</button>
+            </div>
           </div>
         </section>
       </div>

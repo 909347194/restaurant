@@ -15,6 +15,7 @@ import { io, type Socket } from 'socket.io-client'
 import {
   SOCKET_CLIENT_EVENTS,
   SOCKET_EVENTS,
+  type KdsConfigEventPayload,
   type KdsTicketEventPayload,
 } from '@restaurant/shared'
 import { readonly, ref, type Ref } from 'vue'
@@ -32,9 +33,11 @@ let recoveringUnauthorized = false
 let activeStoreId: string | null = null
 
 type KdsHandler = (payload: KdsTicketEventPayload) => void
+type KdsConfigHandler = (payload: KdsConfigEventPayload) => void
 const handlers = {
   newTicket: new Set<KdsHandler>(),
   ticketChanged: new Set<KdsHandler>(),
+  configChanged: new Set<KdsConfigHandler>(),
 }
 
 /** 连接状态（只读响应式，UI 可显示"实时/重连中"） */
@@ -105,6 +108,9 @@ export function connectSocket(): void {
   })
   instance.on(SOCKET_EVENTS.KDS_TICKET_CHANGED, (payload: KdsTicketEventPayload) => {
     handlers.ticketChanged.forEach((h) => h(payload))
+  })
+  instance.on(SOCKET_EVENTS.KDS_CONFIG_CHANGED, (payload: KdsConfigEventPayload) => {
+    handlers.configChanged.forEach((h) => h(payload))
   })
 
   instance.on('disconnect', () => {
@@ -177,6 +183,14 @@ export function onKdsTicket(events: {
   return () => {
     if (events.onNew) handlers.newTicket.delete(events.onNew)
     if (events.onChange) handlers.ticketChanged.delete(events.onChange)
+  }
+}
+
+/** 注册大屏配置变更处理器（收到后重取 GET /kds/config） */
+export function onKdsConfigChanged(handler: KdsConfigHandler): () => void {
+  handlers.configChanged.add(handler)
+  return () => {
+    handlers.configChanged.delete(handler)
   }
 }
 

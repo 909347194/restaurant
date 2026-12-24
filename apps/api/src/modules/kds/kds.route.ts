@@ -10,9 +10,10 @@
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
-import { listTicketsHandler } from "./kds.controller.js";
+import { getKdsConfigHandler, listTicketsHandler } from "./kds.controller.js";
 
 export const kdsRouter: Router = Router();
 kdsRouter.use(authenticate, requirePasswordChanged);
 
 kdsRouter.get("/tickets", requirePermission(PERMISSIONS.KDS_ACCESS), listTicketsHandler);
+kdsRouter.get("/config", requirePermission(PERMISSIONS.KDS_ACCESS), getKdsConfigHandler);

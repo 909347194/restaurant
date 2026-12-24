@@ -40,6 +40,10 @@ onMounted(async () => {
     onTicketEvent: () => {
       void queryClient.invalidateQueries({ queryKey: ["kds-tickets"] });
     },
+    // 店长在收银台设置页改了轮换/显示配置 → 立刻重取，新节奏即时生效（无需刷新大屏）
+    onConfigEvent: () => {
+      void queryClient.invalidateQueries({ queryKey: ["kds-config", storeId.value] });
+    },
     onStatus: (status) => {
       connected.value = status === "connected";
     },
@@ -47,6 +51,14 @@ onMounted(async () => {
 });
 
 onUnmounted(() => realtime?.disconnect());
+
+const { data: config } = useQuery({
+  queryKey: computed(() => ["kds-config", storeId.value]),
+  queryFn: () => (storeId.value ? api.config({ storeId: storeId.value }) : Promise.resolve(undefined)),
+  enabled: ready,
+  // 兜底：实时通道断开时每 60 秒重取一次配置
+  refetchInterval: () => (connected.value ? false : 60_000),
+});
 
 const { data: tickets, isPending, isError } = useQuery({
   queryKey: computed(() => ["kds-tickets", storeId.value]),
@@ -58,12 +70,12 @@ const { data: tickets, isPending, isError } = useQuery({
 </script>
 
 <template>
-  <div class="min-h-screen bg-zinc-950">
+  <div class="flex h-screen flex-col overflow-hidden bg-zinc-950">
     <p v-if="error" class="py-24 text-center text-lg text-amber-400">{{ error }}</p>
     <p v-else-if="!ready || isPending" class="py-24 text-center text-lg text-zinc-500">加载工单…</p>
     <p v-else-if="isError" class="py-24 text-center text-lg text-red-400">
       加载失败，请检查网络或关闭后重新打开第二屏
     </p>
-    <KdsBoard v-else :tickets="tickets ?? []" :connected="connected" />
+    <KdsBoard v-else :tickets="tickets ?? []" :config="config" :connected="connected" />
   </div>
 </template>

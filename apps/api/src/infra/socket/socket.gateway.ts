@@ -483,6 +483,18 @@ export function emitConsumerStoreUpdated(storeId: string): void {
 }
 
 /**
+ * 后厨大屏配置变更（店长在收银台改轮换/显示设置后调用）→ 本店员工 Room。
+ * 大屏壳体收到后重取 GET /kds/config 并即时套用新节奏，无需刷新页面。
+ */
+export function emitKdsConfigChanged(storeId: string): void {
+  if (!io) return;
+  io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.KDS_CONFIG_CHANGED, {
+    storeId,
+    at: new Date().toISOString(),
+  });
+}
+
+/**
  * 新任务/补打任务的实时下发。
  * 只把「本店在线客户端声明可处理的打印机」对应的 PENDING 置 SENT 并精确投递：
  * - 源头过滤：dispatchPending 只取在线编码并集，无人能打的任务保持 PENDING 等重连补发；

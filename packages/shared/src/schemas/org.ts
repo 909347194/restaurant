@@ -9,6 +9,11 @@ import {
   STORE_GOODS_STATUSES,
 } from "../constants/org.js";
 import { KITCHEN_PRINT_TIMINGS } from "../constants/print.js";
+import {
+  KDS_ROTATE_ORDERS,
+  KDS_ROTATE_SECONDS_MAX,
+  KDS_ROTATE_SECONDS_MIN,
+} from "../constants/kds.js";
 import { pageQuerySchema } from "./api.js";
 
 /** 组织单元 ID（UUID） */
@@ -92,6 +97,11 @@ export const storeSchema = z.object({
   longitude: z.number().nullable(),
   /** 门店级出单时机：后厨单在落单时出（ON_ORDER）还是收款后出（ON_PAY） */
   kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS),
+  /** 后厨大屏展示配置（门店级，全店大屏共用）：自动轮换 / 每桌秒数 / 轮换顺序 / 等待时长提示 */
+  kdsAutoRotate: z.boolean(),
+  kdsRotateSeconds: z.number().int(),
+  kdsRotateOrder: z.enum(KDS_ROTATE_ORDERS),
+  kdsShowWaitTime: z.boolean(),
   status: z.enum(ORG_UNIT_STATUSES),
   createdAt: z.string(),
 });
@@ -120,6 +130,16 @@ export const createStoreSchema = z
     phone: storePhoneSchema.nullable().optional(),
     businessHours: z.string().trim().max(100).nullable().optional(),
     kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
+    /** 后厨大屏展示配置（可选，缺省用默认值） */
+    kdsAutoRotate: z.boolean().optional(),
+    kdsRotateSeconds: z
+      .number()
+      .int()
+      .min(KDS_ROTATE_SECONDS_MIN)
+      .max(KDS_ROTATE_SECONDS_MAX)
+      .optional(),
+    kdsRotateOrder: z.enum(KDS_ROTATE_ORDERS).optional(),
+    kdsShowWaitTime: z.boolean().optional(),
     /** 门店坐标（WGS84/GCJ02 由采集端决定）：考勤围栏 100m 判定基准；不填则不做距离校验 */
     latitude: storeLatitudeSchema.nullable().optional(),
     longitude: storeLongitudeSchema.nullable().optional(),
@@ -146,6 +166,16 @@ export const updateStoreSchema = z
     longitude: storeLongitudeSchema.nullable().optional(),
     /** 出单时机（门店级开关）：店长/经理或超管可改，见 store.service 字段级权限 */
     kitchenPrintTiming: z.enum(KITCHEN_PRINT_TIMINGS).optional(),
+    /** 后厨大屏展示配置：店长/经理或超管可改，保存后同店所有大屏即时生效 */
+    kdsAutoRotate: z.boolean().optional(),
+    kdsRotateSeconds: z
+      .number()
+      .int("轮换间隔须为整数秒")
+      .min(KDS_ROTATE_SECONDS_MIN, `轮换间隔最短 ${KDS_ROTATE_SECONDS_MIN} 秒`)
+      .max(KDS_ROTATE_SECONDS_MAX, `轮换间隔最长 ${KDS_ROTATE_SECONDS_MAX} 秒`)
+      .optional(),
+    kdsRotateOrder: z.enum(KDS_ROTATE_ORDERS).optional(),
+    kdsShowWaitTime: z.boolean().optional(),
     status: z.enum(ORG_UNIT_STATUSES).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });

@@ -1,18 +1,17 @@
 /**
- * KDS 展示域纯函数：等待时长、状态色标。与 UI 框架无关，两端共用，避免两份展示逻辑漂移。
- * KDS 核心职责是"把顾客订单讲清楚"——这些函数服务于"理解订单"，不是流程管理。
+ * KDS 展示域纯函数：等待时长、状态色标、按桌聚合、菜品平铺、轮换顺序。与 UI 框架无关，两端共用，
+ * 避免 web 管理端与桌面第二屏出现两份展示逻辑漂移。
  */
 import {
   orderItemEffectiveQuantity,
-  type KdsTicketEventPayload,
+  type KdsRotateOrder,
   type Order,
   type OrderItem,
 } from "@restaurant/shared";
 
-/** 等待分钟数：从已收款时间算起（未收款回退创建时间），钳到 0 */
+/** 等待分钟数：从顾客下单时间（createdAt）算到当前，钳到 0 —— 只做提示，不催单 */
 export function waitMinutes(order: Order, now: number = Date.now()): number {
-  const from = order.paidAt ?? order.createdAt;
-  return Math.max(0, Math.floor((now - new Date(from).getTime()) / 60_000));
+  return Math.max(0, Math.floor((now - new Date(order.createdAt).getTime()) / 60_000));
 }
 
 /** 工单状态色调（卡片边框 / 状态徽标），供各端套用自身设计令牌 */
@@ -24,8 +23,7 @@ export function ticketTone(status: Order["status"]): KdsTone {
 }
 
 /**
- * 等待分级：后厨大屏挂在 2–3 米外，靠颜色判断"哪桌该催了"。
- * 阈值是常量而非门店配置——一期全店同一节奏，避免过早引入配置面。
+ * 等待分级（保留给旧版配色/测试）：大屏新版不再用颜色催促，等待时长一律中性灰。
  */
 export type KdsWaitLevel = "calm" | "warn" | "late";
 export const KDS_WAIT_WARN_MINUTES = 5;
@@ -37,11 +35,47 @@ export function waitLevel(minutes: number): KdsWaitLevel {
   return "calm";
 }
 
-/**
- * 一桌的待做工单聚合。
- * 后厨按桌上菜：同一桌的多张单（先吃后付时常见"落单→加菜"）必须落在同一块，
- * 否则一次上菜要在四列卡片里来回找。
- */
+/** 该行是否还有待做的量（整行退掉的行不显示） */
+export function isLiveItem(item: OrderItem): boolean {
+  return orderItemEffectiveQuantity(item) > 0;
+}
+
+/** 单行有效份数：称重行恒记 1 份，整行退掉记 0 */
+function linePortion(item: OrderItem): number {
+  const live = orderItemEffectiveQuantity(item) > 0;
+  if (item.pricingType === "WEIGHTED") return live ? 1 : 0;
+  return orderItemEffectiveQuantity(item);
+}
+
+/** 一个菜品行（大屏主卡逐行展示用）：已退满的行不会进入列表 */
+export interface KdsDishLine {
+  /** 行键：订单项 id */
+  key: string;
+  orderId: string;
+  orderNo: string;
+  goodsName: string;
+  /** 规格 + 口味，一行展示；都没有为空串 */
+  spec: string;
+  /** 单菜备注（无则 null） */
+  remark: string | null;
+  /** 数量文案：计数行「× 2」；称重行「1.5 斤」 */
+  quantityText: string;
+  /** 数字份数（计数为有效数量，称重为 1） */
+  portions: number;
+  /** 是否加菜：该行来自本桌除最早一单之外的单 */
+  added: boolean;
+  orderedAt: string;
+}
+
+/** 卡底备注行：整单备注在前，单菜备注在后 */
+export interface KdsRemarkLine {
+  key: string;
+  /** 备注归属标签：整单 / 菜品名 */
+  label: string;
+  text: string;
+}
+
+/** 一桌的待做工单聚合。后厨按桌上菜：同桌多张单必须落在同一块。 */
 export interface KdsTableGroup {
   /** 分组键：有桌号用桌号，外带/无桌用单号（外带单各自独立成组） */
   key: string;
@@ -56,31 +90,55 @@ export interface KdsTableGroup {
   dishCount: number;
   /** 待做份数合计（称重行记 1 份） */
   portionCount: number;
+  /** 整桌全部菜品（按单时间、行号顺序；已上/未上状态由后续出餐时间戳扩展） */
+  dishes: KdsDishLine[];
+  /** 卡底备注：整单在前、单菜在后 */
+  remarks: KdsRemarkLine[];
   /** 该桌最早一张单的时间，桌间按它先到先做 */
   oldestAt: string;
-  /** 该桌最长等待分钟数（取最早单） */
+  /** 该桌最长等待分钟数（取最早单，从下单时间起算） */
   waitMinutes: number;
-  /** 与 waitMinutes 对应的颜色档位 */
+  /** 与 waitMinutes 对应的颜色档位（旧版字段，保留兼容） */
   level: KdsWaitLevel;
   /** 桌内是否存在未收款单（先吃后付门店，后厨需知道这桌还没结账） */
   hasUnpaid: boolean;
 }
 
-/** 单行有效份数：称重行恒记 1 份，整行退掉记 0 */
-function linePortion(item: OrderItem): number {
-  const live = orderItemEffectiveQuantity(item) > 0;
-  if (item.pricingType === "WEIGHTED") return live ? 1 : 0;
-  return orderItemEffectiveQuantity(item);
+/** 规格与口味合并成一行：规格在前，口味按「/」连接 */
+export function describeItemSpec(item: OrderItem): string {
+  const parts: string[] = [];
+  if (item.skuName) parts.push(item.skuName);
+  if (item.modifiersSnapshot?.length) {
+    parts.push(item.modifiersSnapshot.map((m) => m.optionName).join(" / "));
+  }
+  return parts.join(" · ");
 }
 
-/** 该行是否还有待做的量（整行退掉的行不显示） */
-export function isLiveItem(item: OrderItem): boolean {
-  return orderItemEffectiveQuantity(item) > 0;
+/** 数量文案：称重行显示重量与单位，计数行显示有效数量 */
+export function formatItemQuantity(item: OrderItem): string {
+  if (item.pricingType === "WEIGHTED") return `${item.weight ?? 0} ${item.unit}`;
+  return `× ${orderItemEffectiveQuantity(item)}`;
+}
+
+/** 工单行 → 菜品行 */
+function toDishLine(item: OrderItem, order: Order, added: boolean): KdsDishLine {
+  return {
+    key: item.id,
+    orderId: order.id,
+    orderNo: order.orderNo,
+    goodsName: item.goodsName,
+    spec: describeItemSpec(item),
+    remark: item.remark?.trim() ? item.remark.trim() : null,
+    quantityText: formatItemQuantity(item),
+    portions: linePortion(item),
+    added,
+    orderedAt: order.createdAt,
+  };
 }
 
 /**
- * 工单 → 按桌分组。桌间按"最早单时间"升序（先到先做），桌内按单时间升序。
- * 纯函数：不依赖 Vue / DOM，两端共用，避免管理端与第二屏的桌序漂移。
+ * 工单 → 按桌分组。桌间默认按"最早单时间"升序，桌内按单时间升序；
+ * 其他轮换顺序由 orderGroups() 按门店配置再排。
  */
 export function groupTicketsByTable(
   tickets: readonly Order[],
@@ -101,7 +159,26 @@ export function groupTicketsByTable(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
     );
     const first = sorted[0]!;
+
+    const dishes: KdsDishLine[] = [];
+    const remarks: KdsRemarkLine[] = [];
+    sorted.forEach((order, orderIdx) => {
+      const orderRemark = order.remark?.trim();
+      if (orderRemark) {
+        remarks.push({ key: `order:${order.id}`, label: "整单", text: orderRemark });
+      }
+      const liveItems = (order.items ?? []).filter(isLiveItem);
+      for (const item of liveItems) {
+        const added = orderIdx > 0;
+        dishes.push(toDishLine(item, order, added));
+        if (item.remark?.trim()) {
+          remarks.push({ key: `item:${item.id}`, label: item.goodsName, text: item.remark.trim() });
+        }
+      }
+    });
+
     const liveRows = sorted.flatMap((order) => (order.items ?? []).filter(isLiveItem));
+    const waited = waitMinutes(first, now);
 
     groups.push({
       key,
@@ -113,36 +190,89 @@ export function groupTicketsByTable(
       ticketCount: sorted.length,
       dishCount: liveRows.length,
       portionCount: liveRows.reduce((sum, item) => sum + linePortion(item), 0),
+      dishes,
+      remarks,
       oldestAt: first.createdAt,
-      waitMinutes: waitMinutes(first, now),
-      level: waitLevel(waitMinutes(first, now)),
+      waitMinutes: waited,
+      level: waitLevel(waited),
       hasUnpaid: sorted.some((order) => order.status === "CREATED"),
     });
   }
 
-  return groups.sort((a, b) => {
-    const diff = new Date(a.oldestAt).getTime() - new Date(b.oldestAt).getTime();
-    if (diff !== 0) return diff;
-    // 同一时刻下单时，有桌号的排前面，外带靠后
-    return (a.tableNo ? 0 : 1) - (b.tableNo ? 0 : 1);
-  });
+  return groups.sort(compareFifo);
 }
 
-/** 该事件是否属于指定门店（两端收到广播后据此决定是否刷新） */
-export function eventMatchesStore(payload: KdsTicketEventPayload, storeId: string): boolean {
-  return payload.storeId === storeId;
+/** 先到先做：最早单时间升序；同一时刻有桌号的排前面 */
+function compareFifo(a: KdsTableGroup, b: KdsTableGroup): number {
+  const diff = new Date(a.oldestAt).getTime() - new Date(b.oldestAt).getTime();
+  if (diff !== 0) return diff;
+  return (a.tableNo ? 0 : 1) - (b.tableNo ? 0 : 1);
+}
+
+/** 桌号自然序：A2 在 A10 之前；无桌号（外带）恒排最后 */
+function compareTableNo(a: KdsTableGroup, b: KdsTableGroup): number {
+  if (a.tableNo === null && b.tableNo === null) return compareFifo(a, b);
+  if (a.tableNo === null) return 1;
+  if (b.tableNo === null) return -1;
+  const cmp = a.tableNo.localeCompare(b.tableNo, "zh-CN", { numeric: true, sensitivity: "base" });
+  return cmp !== 0 ? cmp : compareFifo(a, b);
+}
+
+/** 按门店配置的轮换顺序排列桌组（FIFO=先到先做；TABLE=按桌号，外带最后） */
+export function orderGroups(
+  groups: readonly KdsTableGroup[],
+  order: KdsRotateOrder,
+): KdsTableGroup[] {
+  return [...groups].sort(order === "TABLE" ? compareTableNo : compareFifo);
+}
+
+/** 下一张要展示的桌：到末尾回到第一张（空队列恒为 0） */
+export function nextRotationIndex(current: number, total: number): number {
+  if (total <= 0) return 0;
+  return (Math.max(current, 0) + 1) % total;
 }
 
 /**
- * 实时事件 → 需要刷新的范围。KDS 只关心本店工单队列，新单与状态变更都刷新同一份数据。
- * 返回 null 表示与本域无关（如顾客端事件），壳层可忽略。
+ * 数据刷新后定位当前展示桌：
+ * 1) 当前桌仍在队列里 → 留在原桌（不因别的桌进出而跳走）；
+ * 2) 当前桌已出队（已上齐/撤单）→ 落到它后面那张（越界则回到第 1 张）。
  */
-export type KdsRealtimeScope = "tickets";
+export function locateAfterRefresh(
+  keys: readonly string[],
+  activeKey: string | null,
+  previousIndex: number,
+): number {
+  if (keys.length === 0) return 0;
+  if (activeKey) {
+    const found = keys.indexOf(activeKey);
+    if (found >= 0) return found;
+    return Math.min(Math.max(previousIndex, 0), keys.length - 1);
+  }
+  return Math.min(Math.max(previousIndex, 0), keys.length - 1);
+}
+
+/** 该事件是否属于指定门店（两端收到广播后据此决定是否刷新） */
+export function eventMatchesStore(
+  payload: { storeId?: string | null } | null | undefined,
+  storeId: string,
+): boolean {
+  return payload?.storeId === storeId;
+}
+
+/**
+ * 实时事件 → 需要刷新的范围。
+ * - 工单新单/变更 → tickets；
+ * - 大屏配置变更 → config（重取 GET /kds/config，即时套用新节奏）；
+ * - 其他事件返回 null。
+ */
+export type KdsRealtimeScope = "tickets" | "config";
 export function mapKdsEvent(event: string): KdsRealtimeScope[] | null {
   switch (event) {
     case "kds:ticket:new":
     case "kds:ticket:changed":
       return ["tickets"];
+    case "kds:config:changed":
+      return ["config"];
     default:
       return null;
   }

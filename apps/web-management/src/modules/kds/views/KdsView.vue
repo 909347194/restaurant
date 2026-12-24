@@ -61,6 +61,13 @@ const { data: tickets, isPending, isError } = useQuery({
   enabled: computed(() => !!storeId.value),
 });
 
+const { data: kdsConfig } = useQuery({
+  queryKey: computed(() => ["kds-config", storeId.value]),
+  queryFn: () => (storeId.value ? api.config({ storeId: storeId.value }) : Promise.resolve(undefined)),
+  enabled: computed(() => !!storeId.value),
+  refetchInterval: () => (connected.value ? false : 60_000),
+});
+
 watch(
   storeId,
   (id) => {
@@ -72,6 +79,9 @@ watch(
         // 共享层已按 storeId 过滤；这里只提示新单
         if (payload.status === "PAID") toast.info(`新单 · ${payload.orderNo}`);
         refreshTickets();
+      },
+      onConfigEvent: () => {
+        void queryClient.invalidateQueries({ queryKey: ["kds-config", id] });
       },
       onStatus: (status) => {
         connected.value = status === "connected";
@@ -85,7 +95,7 @@ onUnmounted(() => realtime?.disconnect());
 </script>
 
 <template>
-  <div class="min-h-screen bg-zinc-950">
+  <div class="flex h-screen flex-col overflow-hidden bg-zinc-950">
     <!-- 管理端专属工具条：门店下拉（链接分享）+ 返回管理后台；看板本体由共享组件渲染 -->
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900 px-5 py-3">
       <div class="flex items-center gap-3 text-sm text-zinc-300">
@@ -110,7 +120,9 @@ onUnmounted(() => realtime?.disconnect());
     <p v-else-if="isError" class="py-24 text-center text-red-400">加载失败（可能无权查看该门店）</p>
     <KdsBoard
       v-else
+      class="min-h-0 flex-1"
       :tickets="tickets ?? []"
+      :config="kdsConfig"
       :store-name="currentStore?.name ?? ''"
       :connected="connected"
     />

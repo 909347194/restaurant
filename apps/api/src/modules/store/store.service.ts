@@ -6,6 +6,7 @@
  *       只改 status 额外放行 pos:floor:write（前厅要能报「卖完了」，不必等店长）。
  */
 import {
+  DEFAULT_KDS_ROTATE_SECONDS,
   DEFAULT_KITCHEN_PRINT_TIMING,
   ERROR_CODES,
   HQ_UNIT_CODE,
@@ -41,7 +42,11 @@ import { getContext } from "../../core/context/als.js";
 import { assertStoreMenuWriteSource } from "../../core/auth/token-source.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
-import { emitConsumerMenuChanged, emitConsumerStoreUpdated } from "../../infra/socket/socket.gateway.js";
+import {
+  emitConsumerMenuChanged,
+  emitConsumerStoreUpdated,
+  emitKdsConfigChanged,
+} from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
@@ -144,6 +149,10 @@ function toStore(row: StoreRow): Store {
     latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
     longitude: row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
     kitchenPrintTiming: row.kitchenPrintTiming as Store["kitchenPrintTiming"],
+    kdsAutoRotate: row.kdsAutoRotate,
+    kdsRotateSeconds: row.kdsRotateSeconds,
+    kdsRotateOrder: row.kdsRotateOrder as Store["kdsRotateOrder"],
+    kdsShowWaitTime: row.kdsShowWaitTime,
     status: row.status as Store["status"],
     createdAt: row.createdAt.toISOString(),
   };
@@ -343,6 +352,10 @@ export async function createStore(input: CreateStoreInput): Promise<Store> {
         latitude: toNumericCoordinate(input.latitude),
         longitude: toNumericCoordinate(input.longitude),
         kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
+        kdsAutoRotate: input.kdsAutoRotate ?? true,
+        kdsRotateSeconds: input.kdsRotateSeconds ?? DEFAULT_KDS_ROTATE_SECONDS,
+        kdsRotateOrder: input.kdsRotateOrder ?? "FIFO",
+        kdsShowWaitTime: input.kdsShowWaitTime ?? true,
         status: "ACTIVE",
       });
       return toStore(row);
@@ -391,6 +404,10 @@ export async function createStore(input: CreateStoreInput): Promise<Store> {
           latitude: toNumericCoordinate(input.latitude),
           longitude: toNumericCoordinate(input.longitude),
           kitchenPrintTiming: input.kitchenPrintTiming ?? DEFAULT_KITCHEN_PRINT_TIMING,
+          kdsAutoRotate: input.kdsAutoRotate ?? true,
+          kdsRotateSeconds: input.kdsRotateSeconds ?? DEFAULT_KDS_ROTATE_SECONDS,
+          kdsRotateOrder: input.kdsRotateOrder ?? "FIFO",
+          kdsShowWaitTime: input.kdsShowWaitTime ?? true,
           status: "ACTIVE",
         })
         .returning();
@@ -443,6 +460,19 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
       PERMISSIONS.STORE_CONFIG_WRITE,
     );
   }
+  // 后厨大屏展示配置：同属收银动线设置，店长/经理与超管可改；改动后同店在线大屏即时生效
+  const touchesKds =
+    input.kdsAutoRotate !== undefined ||
+    input.kdsRotateSeconds !== undefined ||
+    input.kdsRotateOrder !== undefined ||
+    input.kdsShowWaitTime !== undefined;
+  if (touchesKds) {
+    assertPermission(
+      "无后厨大屏配置权限（需店长/经理或超管）",
+      PERMISSIONS.POS_CASHIER_WRITE,
+      PERMISSIONS.STORE_CONFIG_WRITE,
+    );
+  }
   const patch: Partial<StoreRow> = {};
   if (input.name !== undefined) patch.name = input.name;
   if (input.address !== undefined) patch.address = input.address;
@@ -451,6 +481,10 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
   if (input.latitude !== undefined) patch.latitude = toNumericCoordinate(input.latitude);
   if (input.longitude !== undefined) patch.longitude = toNumericCoordinate(input.longitude);
   if (input.kitchenPrintTiming !== undefined) patch.kitchenPrintTiming = input.kitchenPrintTiming;
+  if (input.kdsAutoRotate !== undefined) patch.kdsAutoRotate = input.kdsAutoRotate;
+  if (input.kdsRotateSeconds !== undefined) patch.kdsRotateSeconds = input.kdsRotateSeconds;
+  if (input.kdsRotateOrder !== undefined) patch.kdsRotateOrder = input.kdsRotateOrder;
+  if (input.kdsShowWaitTime !== undefined) patch.kdsShowWaitTime = input.kdsShowWaitTime;
   if (input.status !== undefined) patch.status = input.status;
 
   const nameChanged = input.name !== undefined && input.name !== current.name;
@@ -475,10 +509,12 @@ export async function updateStore(id: string, input: UpdateStoreInput): Promise<
       return row;
     });
     emitConsumerStoreUpdated(id);
+    if (touchesKds) emitKdsConfigChanged(id);
     return toStore(updated!);
   }
   const updated = toStore((await storeRepo.updateById(id, patch))!);
   emitConsumerStoreUpdated(id);
+  if (touchesKds) emitKdsConfigChanged(id);
   return updated;
 }
 

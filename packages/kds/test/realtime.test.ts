@@ -83,6 +83,19 @@ describe("connectKdsRealtime", () => {
     expect(calls).toBe(0);
   });
 
+  it("本店大屏配置变更转发给 onConfigEvent", () => {
+    const fake = fakeAdapter();
+    let calls = 0;
+    connectKdsRealtime(fake.adapter, "store-A", {
+      onTicketEvent: () => {},
+      onConfigEvent: () => { calls += 1; },
+    });
+    fake.emit("kds:config:changed", { storeId: "store-A", at: "2026-12-24T00:00:00.000Z" });
+    expect(calls).toBe(1);
+    fake.emit("kds:config:changed", { storeId: "store-B", at: "2026-12-24T00:00:00.000Z" });
+    expect(calls).toBe(1);
+  });
+
   it("连接状态透传给宿主回调", () => {
     const fake = fakeAdapter();
     const statuses: RealtimeStatus[] = [];

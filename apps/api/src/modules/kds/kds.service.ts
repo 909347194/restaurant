@@ -3,7 +3,14 @@
  * 不引入新领域表——KDS 是订单数据的消费视图。设计见 docs/design/2026-12-19-KDS后厨设计.md。
  */
 import { eq } from "drizzle-orm";
-import { type KdsTicketStatus, type Order, type OrderItem } from "@restaurant/shared";
+import {
+  DEFAULT_KDS_CONFIG,
+  type KdsConfig,
+  type KdsTicketStatus,
+  type KdsRotateOrder,
+  type Order,
+  type OrderItem,
+} from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import { stores } from "../store/store.table.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
@@ -46,6 +53,33 @@ export async function listTickets(input: {
     const base = toOrder(row);
     return { ...base, items: (itemsMap.get(row.id) ?? []).map(toOrderItem) };
   });
+}
+
+/**
+ * 大屏展示配置（门店级）：数据范围校验与工单一致。
+ * 门店行缺失时回退默认值（自动轮换 5 秒 / 先到先做 / 显示等待时长），不让大屏因配置读不到而空白。
+ */
+export async function getKdsConfig(input: { storeId: string }): Promise<KdsConfig> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, input.storeId);
+
+  const [row] = await db
+    .select({
+      autoRotate: stores.kdsAutoRotate,
+      rotateSeconds: stores.kdsRotateSeconds,
+      rotateOrder: stores.kdsRotateOrder,
+      showWaitTime: stores.kdsShowWaitTime,
+    })
+    .from(stores)
+    .where(eq(stores.id, input.storeId))
+    .limit(1);
+  if (!row) return { ...DEFAULT_KDS_CONFIG };
+  return {
+    autoRotate: row.autoRotate,
+    rotateSeconds: row.rotateSeconds,
+    rotateOrder: row.rotateOrder as KdsRotateOrder,
+    showWaitTime: row.showWaitTime,
+  };
 }
 
 /** 门店出单时机是否为「落单即出后厨单」；门店不存在时按先付后吃保守处理 */

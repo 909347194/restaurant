@@ -9,6 +9,8 @@ export const SOCKET_EVENTS = Object.freeze({
   KDS_TICKET_NEW: "kds:ticket:new",
   /** 工单状态变更（接单/完成，广播给同店所有 KDS 大屏） */
   KDS_TICKET_CHANGED: "kds:ticket:changed",
+  /** 大屏展示配置变更（店长在收银台改轮换/显示设置后，同店所有大屏即时重取配置，无需刷新） */
+  KDS_CONFIG_CHANGED: "kds:config:changed",
   /** 连接确认（服务端在鉴权 + 加入 Room 后回推） */
   READY: "socket:ready",
   /** 下发打印任务（云端 → 门店 Electron，按门店 Room 广播，客户端按 printerId/clientId 过滤） */
@@ -99,6 +101,12 @@ export interface KdsTicketEventPayload {
   orderId: string;
   orderNo: string;
   status: "PAID" | "PREPARING" | "COMPLETED";
+}
+
+/** KDS 配置变更事件 payload（仅带门店与时间，客户端收到后重新 GET /kds/config） */
+export interface KdsConfigEventPayload {
+  storeId: string;
+  at: string;
 }
 
 /** 顾客端：共享购物车变更事件载荷（前端收到后刷新购物车/会话） */

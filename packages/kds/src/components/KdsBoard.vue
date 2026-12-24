@@ -1,280 +1,289 @@
 <script setup lang="ts">
 /**
- * KDS 工单看板（共享展示组件）：把顾客订单讲清楚——桌号/菜名/规格/口味/数量/备注/等待时长。
- * 一份展示逻辑，两个部署点（web-management 只读查看、desktop-cashier 第二屏后厨看板）。
+ * KDS 工单看板（共享展示组件）· C 版布局（2026-12-24 定稿）：
  *
- * 布局（2026-12-24 重构）：左宽右窄的一屏两栏。
- * - 宽区（约 3/4）：**按桌聚合**的桌卡，一桌一块，桌内按单列出菜品。后厨按桌上菜，
- *   同一桌的多张单（先吃后付的"落单→加菜"）必须落在同一块，不能散落到网格各处。
- * - 窄栏（约 1/4，竖屏感）：时钟、待做汇总、超时红榜、连接态。后厨抬头就能看到"哪桌该催了"。
- *
- * 纯展示：数据获取、身份、门店来源由宿主注入。组件本身不提供任何状态流转能力——
- * 制作进度变更在门店前台终端完成，两个部署点均只读。
+ * - 左宽右窄：左侧只展示一桌——桌号、右上角"已等 X 分"（中性灰，仅提示，不催单）、
+ *   整桌全部菜品（未上亮色；加菜带「加」标记；已上的留在原位划线，后续出餐时间戳接入即生效）、
+ *   卡底备注（整单在前、单菜在后）；右侧是全部待上桌的队列，高亮跟着主卡走。
+ * - 轮换：按门店配置的间隔（默认 5 秒）逐桌轮换；大屏上**不显示**秒数、倒计时或进度条——
+ *   节奏是后台配置（收银台「后厨第二屏」），不是给后厨看的信息。配置关闭自动轮换时，
+ *   固定当前桌，点右侧桌台切换（只切展示，不写任何数据）。
+ * - 纯展示：不提供任何写操作、不 emit 任何事件；上齐/划单/退菜由其他端写入。
  */
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import {
-  ORDER_DINE_TYPE_LABELS,
-  ORDER_STATUS_LABELS,
-  orderItemEffectiveQuantity,
+  DEFAULT_KDS_CONFIG,
+  type KdsConfig,
   type Order,
-  type OrderItem,
 } from "@restaurant/shared";
 import {
   groupTicketsByTable,
-  isLiveItem,
-  ticketTone,
-  waitLevel,
-  KDS_WAIT_LATE_MINUTES,
-  type KdsWaitLevel,
+  locateAfterRefresh,
+  nextRotationIndex,
+  orderGroups,
 } from "../domain.js";
 
 const props = withDefaults(
   defineProps<{
     tickets: readonly Order[];
+    /** 门店级大屏展示配置（自动轮换 / 停留秒数 / 轮换顺序 / 是否显示等待时长） */
+    config?: Partial<KdsConfig>;
     storeName?: string;
     connected?: boolean;
     emptyText?: string;
   }>(),
-  { storeName: "", connected: false, emptyText: "暂无待做 · 顾客下单会立刻出现在这里" },
+  { storeName: "", connected: false, emptyText: "暂无待上 · 顾客下单会立刻出现在这里" },
 );
 
+const cfg = computed<KdsConfig>(() => ({ ...DEFAULT_KDS_CONFIG, ...(props.config ?? {}) }));
+
+/** 等待时长只显示到分钟：每 15 秒刷新一次即可（不跑秒） */
 const now = ref(Date.now());
-const timer = setInterval(() => {
+const clockTimer = setInterval(() => {
   now.value = Date.now();
 }, 15_000);
-onUnmounted(() => clearInterval(timer));
+onUnmounted(() => clearInterval(clockTimer));
 
-const groups = computed(() => groupTicketsByTable(props.tickets, now.value));
+/** 左侧主卡当前展示的桌组键；null 表示尚未选中（首次自动选第 1 桌） */
+const activeKey = ref<string | null>(null);
+/** 最近一次定位到的下标：当前桌出队后，落到它后面那张（越界回到第 1 张） */
+const focusIndex = ref(0);
 
-/** 外带组标题过长（"外带 0008"），拆成主标题 + 副号，避免挤掉右侧统计 */
+const groups = computed(() =>
+  orderGroups(groupTicketsByTable(props.tickets, now.value), cfg.value.rotateOrder),
+);
+
+const activeIndex = computed(() => {
+  const list = groups.value;
+  if (!list.length) return 0;
+  const located = locateAfterRefresh(
+    list.map((g) => g.key),
+    activeKey.value,
+    focusIndex.value,
+  );
+  return located;
+});
+
+const activeGroup = computed(() => groups.value[activeIndex.value] ?? null);
+
+/** 数据刷新后把高亮钉在当前桌：还在就留原位，出队了就顺延到下一张 */
+watch(
+  groups,
+  (list) => {
+    const keys = list.map((g) => g.key);
+    const next = locateAfterRefresh(keys, activeKey.value, focusIndex.value);
+    focusIndex.value = next;
+    activeKey.value = keys[next] ?? null;
+  },
+  { immediate: true },
+);
+
+/** 右侧队列：未上菜名预览（最多两个 + 等） */
+const pendingPreview = (group: (typeof groups.value)[number]): string =>
+  group.dishes
+    .slice(0, 2)
+    .map((d) => `${d.goodsName} ${d.quantityText}`)
+    .join("、") + (group.dishes.length > 2 ? " 等" : "");
+
+// ---------- 轮换 ----------
+let rotateTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopRotate(): void {
+  if (rotateTimer !== null) {
+    clearInterval(rotateTimer);
+    rotateTimer = null;
+  }
+}
+
+function startRotate(): void {
+  stopRotate();
+  if (!cfg.value.autoRotate) return;
+  rotateTimer = setInterval(() => {
+    const total = groups.value.length;
+    if (total <= 1) return;
+    const next = nextRotationIndex(activeIndex.value, total);
+    focusIndex.value = next;
+    activeKey.value = groups.value[next]?.key ?? null;
+  }, cfg.value.rotateSeconds * 1000);
+}
+
+// 间隔秒数或开关变化（含保存配置后的实时推送）→ 重置计时器，立即按新节奏走
+watch(
+  () => [cfg.value.autoRotate, cfg.value.rotateSeconds],
+  () => startRotate(),
+  { immediate: true },
+);
+onUnmounted(stopRotate);
+
+/** 点右侧桌台：切到该桌（只切展示，不写数据），并重新计时 */
+function focusGroup(index: number, key: string): void {
+  focusIndex.value = index;
+  activeKey.value = key;
+  startRotate();
+}
+
+/** 外带组标题过长（"外带 0008"），拆成主标题 + 副号 */
 const labelParts = (label: string): { main: string; sub: string } => {
   const m = label.match(/^外带\s+(\S+)$/);
   return m ? { main: "外带", sub: m[1]! } : { main: label, sub: "" };
 };
-
-const totalTickets = computed(() => groups.value.reduce((sum, g) => sum + g.ticketCount, 0));
-const totalPortions = computed(() => groups.value.reduce((sum, g) => sum + g.portionCount, 0));
-const maxWait = computed(() => groups.value.reduce((max, g) => Math.max(max, g.waitMinutes), 0));
-const lateGroups = computed(() => groups.value.filter((g) => g.level === "late"));
-const unpaidGroups = computed(() => groups.value.filter((g) => g.hasUnpaid));
-
-const clock = computed(() => {
-  const d = new Date(now.value);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-});
-const dateText = computed(() => {
-  const d = new Date(now.value);
-  const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][d.getDay()];
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${weekday}`;
-});
-
-const hhmm = (iso: string): string => {
-  const d = new Date(iso);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
-
-/** 有效数量文案：称重行显示重量，计数行显示剩余份数（退菜后的量） */
-const quantityText = (item: OrderItem): string => {
-  if (item.pricingType === "WEIGHTED") return `${item.weight} ${item.unit}`;
-  return `× ${orderItemEffectiveQuantity(item)}`;
-};
-
-const liveItems = (order: Order): OrderItem[] => (order.items ?? []).filter(isLiveItem);
-
-/** 桌卡左侧色条：按该桌最长等待分级，远处一眼看出哪桌压单 */
-const barClass = (level: KdsWaitLevel): string =>
-  level === "late" ? "bg-red-500" : level === "warn" ? "bg-amber-400" : "bg-emerald-500";
-
-const waitTextClass = (level: KdsWaitLevel): string =>
-  level === "late" ? "text-red-400" : level === "warn" ? "text-amber-400" : "text-emerald-400";
-
-const statusChipClass = (order: Order): string => {
-  const t = ticketTone(order.status);
-  if (t === "preparing") return "bg-amber-500/20 text-amber-300";
-  if (t === "paid") return "bg-sky-500/20 text-sky-300";
-  return "bg-zinc-700/50 text-zinc-300";
-};
-
-/** 单标题行：状态文案对后厨说人话——未收款单标「未结账」，避免误认为已收 */
-const statusText = (order: Order): string =>
-  order.status === "CREATED" ? "未结账" : ORDER_STATUS_LABELS[order.status];
-
 </script>
 
 <template>
-  <div class="flex h-full min-h-[70vh] w-full bg-zinc-950 text-zinc-100">
-    <!-- ============ 宽区：按桌聚合的桌卡 ============ -->
-    <main class="flex min-w-0 flex-1 flex-col">
-      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-6 py-3">
-        <div class="flex items-baseline gap-3">
-          <h1 class="text-2xl font-bold tracking-wide">后厨大屏</h1>
-          <p class="text-xs text-zinc-500">
-            按桌出菜 · 先到先做<template v-if="storeName"> · {{ storeName }}</template>
-          </p>
-        </div>
-        <div class="flex items-center gap-2 text-xs">
-          <span
-            class="rounded-full px-2.5 py-1"
-            :class="connected ? 'bg-emerald-600/20 text-emerald-400' : 'bg-amber-600/20 text-amber-400'"
-          >{{ connected ? "实时在线" : "重连中…" }}</span>
-          <span class="rounded-full bg-zinc-800 px-2.5 py-1 text-zinc-400">
-            {{ groups.length }} 桌 · {{ totalTickets }} 单 · {{ totalPortions }} 份
-          </span>
-        </div>
-      </header>
-
-      <div v-if="!groups.length" class="flex-1 px-6 py-5">
-        <p class="py-24 text-center text-lg text-zinc-600">{{ emptyText }}</p>
+  <div class="flex h-full min-h-0 w-full flex-1 flex-col bg-[#09090b] text-zinc-100 tabular-nums">
+    <!-- 顶栏：只在座几桌与连接态，不放催单指标 -->
+    <header class="flex h-[68px] shrink-0 items-center justify-between border-b border-zinc-800 px-8">
+      <div class="flex items-baseline gap-3">
+        <h1 class="text-[25px] font-extrabold tracking-wider">后厨大屏</h1>
+        <p class="text-[13px] text-zinc-500">
+          按桌出菜<template v-if="storeName"> · {{ storeName }}</template>
+        </p>
       </div>
+      <div class="flex items-center gap-2.5 text-[14px]">
+        <span class="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-zinc-400">
+          在座 <b class="font-semibold text-zinc-200">{{ groups.length }}</b> 桌
+        </span>
+        <span
+          class="rounded-full border px-3 py-1.5"
+          :class="connected
+            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+            : 'border-amber-500/35 bg-amber-500/10 text-amber-400'"
+        >{{ connected ? "实时在线" : "重连中…" }}</span>
+      </div>
+    </header>
 
-      <div v-else class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <!-- 一行尽量并排两桌，末行单桌自动拉通整行：既不留黑洞，也不让卡被拉成空壳 -->
-        <div class="flex flex-wrap content-start gap-4">
-          <article
-            v-for="group in groups"
-            :key="group.key"
-            class="relative flex min-h-[15rem] min-w-0 flex-1 basis-[34rem] flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/80"
-            :class="group.level === 'late' ? 'ring-1 ring-red-600/50' : ''"
-          >
-            <!-- 左侧色条：整桌等待分级 -->
-            <span class="absolute inset-y-0 left-0 w-1.5" :class="barClass(group.level)" />
+    <div class="flex min-h-0 flex-1 gap-5 px-8 py-5">
+      <!-- ============ 左宽：当前一桌的全部菜 ============ -->
+      <main class="relative flex min-w-0 flex-1">
+        <div
+          v-if="!activeGroup"
+          class="flex flex-1 items-center justify-center rounded-[20px] border border-zinc-800 bg-gradient-to-b from-zinc-900 to-[#121214]"
+        >
+          <p class="text-xl text-zinc-600">{{ emptyText }}</p>
+        </div>
 
-            <!-- 桌头：桌号是第一视觉，后厨 2–3 米外靠它找桌 -->
-            <div class="flex items-end justify-between gap-3 border-b border-zinc-800 px-5 py-4 pl-6">
-              <div class="flex items-baseline gap-3">
-                <span class="text-6xl font-black leading-none tracking-tight">
-                  {{ labelParts(group.label).main }}<span
-                    v-if="labelParts(group.label).sub"
-                    class="ml-2 align-baseline text-3xl font-bold text-zinc-400"
-                  >{{ labelParts(group.label).sub }}</span>
-                </span>
+        <article
+          v-else
+          :key="activeGroup.key"
+          class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214]"
+        >
+          <!-- 桌头：桌号第一视觉；时间只在右上角一行中性灰小字 -->
+          <div class="flex shrink-0 items-start justify-between border-b border-zinc-800 px-[34px] pb-[18px] pt-6">
+            <div>
+              <div class="text-[104px] font-black leading-[0.86] tracking-tight">
+                {{ labelParts(activeGroup.label).main
+                }}<span
+                  v-if="labelParts(activeGroup.label).sub"
+                  class="ml-3 text-[44px] font-bold text-zinc-400"
+                >{{ labelParts(activeGroup.label).sub }}</span>
+              </div>
+              <div class="mt-2.5 flex items-center gap-2.5">
                 <span
-                  v-if="group.hasUnpaid"
-                  class="rounded border border-amber-500/40 px-1.5 py-0.5 text-[11px] text-amber-400"
-                >未结账</span>
-              </div>
-              <div class="shrink-0 text-right">
-                <div class="text-sm font-semibold text-zinc-300">
-                  {{ group.ticketCount }} 单 · {{ group.portionCount }} 份
-                </div>
-                <div class="mt-1 text-sm font-semibold" :class="waitTextClass(group.level)">
-                  等待 {{ group.waitMinutes }} 分
-                </div>
+                  class="rounded-md border px-2.5 py-0.5 text-[13px] font-semibold"
+                  :class="activeGroup.hasUnpaid
+                    ? 'border-amber-500/45 text-amber-400'
+                    : 'border-zinc-700 text-zinc-400'"
+                >{{ activeGroup.hasUnpaid ? "未结账" : "已结账" }}</span>
               </div>
             </div>
+            <div
+              v-if="cfg.showWaitTime"
+              class="flex shrink-0 items-center gap-2.5 pt-2 text-[22px] font-medium text-zinc-500"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-7 opacity-75">
+                <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 1.9" />
+              </svg>
+              <span>已等 {{ activeGroup.waitMinutes }} 分</span>
+            </div>
+          </div>
 
-            <!-- 桌内按单列菜：同桌上菜顺序 = 单时间升序 -->
-            <div class="flex-1 px-5 py-2 pl-6">
-              <div
-                v-for="order in group.tickets"
-                :key="order.id"
-                class="border-b border-zinc-800/50 py-2.5 last:border-b-0"
-              >
-                <div class="mb-1.5 flex items-center justify-between text-[11px] text-zinc-500">
-                  <span class="flex items-center gap-2">
-                    <span class="rounded px-1.5 py-0.5" :class="statusChipClass(order)">
-                      {{ statusText(order) }}
-                    </span>
-                    <span>{{ hhmm(order.createdAt) }}</span>
-                    <span v-if="order.dineType === 'TAKEOUT'" class="text-violet-300">
-                      {{ ORDER_DINE_TYPE_LABELS[order.dineType] }}
-                    </span>
-                  </span>
-                  <span class="font-mono text-[10px] text-zinc-600">{{ order.orderNo.slice(-4) }}</span>
-                </div>
-
-                <div
-                  v-for="item in liveItems(order)"
-                  :key="item.id"
-                  class="py-1"
-                >
-                  <div class="flex items-baseline justify-between gap-3">
-                    <span class="text-2xl font-bold leading-snug">{{ item.goodsName }}</span>
-                    <span class="shrink-0 text-2xl font-bold text-amber-400">{{ quantityText(item) }}</span>
-                  </div>
-                  <div v-if="item.skuName" class="mt-0.5 text-sm text-sky-300">规格：{{ item.skuName }}</div>
-                  <div
-                    v-if="item.modifiersSnapshot?.length"
-                    class="mt-0.5 text-sm text-violet-300"
-                  >口味：{{ item.modifiersSnapshot.map((m) => m.optionName).join(" / ") }}</div>
-                  <div
-                    v-if="item.remark"
-                    class="mt-1 rounded bg-zinc-800 px-2 py-1 text-sm text-orange-300"
-                  >备注：{{ item.remark }}</div>
-                </div>
+          <!-- 整桌全部菜品：一道不折叠，按点单顺序；加菜带「加」标记 -->
+          <div class="flex min-h-0 flex-1 flex-col px-[34px] py-1">
+            <div
+              v-for="dish in activeGroup.dishes"
+              :key="dish.key"
+              class="flex min-h-0 flex-1 items-center justify-between gap-6 border-b border-zinc-800/70 last:border-b-0"
+            >
+              <div class="flex min-w-0 items-baseline gap-4">
+                <span class="whitespace-nowrap text-[46px] font-extrabold leading-tight">{{ dish.goodsName }}</span>
+                <span v-if="dish.spec" class="whitespace-nowrap text-[19px] text-zinc-400">{{ dish.spec }}</span>
+              </div>
+              <div class="flex shrink-0 items-center gap-4">
+                <span
+                  v-if="dish.added"
+                  class="inline-flex size-11 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 text-[20px] font-extrabold text-amber-400"
+                >加</span>
+                <span class="whitespace-nowrap text-[46px] font-extrabold text-amber-400">{{ dish.quantityText }}</span>
               </div>
             </div>
-          </article>
-        </div>
-      </div>
-    </main>
+          </div>
 
-    <!-- ============ 窄栏：时钟 / 汇总 / 超时红榜 ============ -->
-    <aside
-      class="flex w-64 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/60 2xl:w-72"
-    >
-      <div class="border-b border-zinc-800 px-4 py-5 text-center">
-        <div class="font-mono text-5xl font-bold tabular-nums tracking-tight">{{ clock }}</div>
-        <div class="mt-1 text-xs text-zinc-500">{{ dateText }}</div>
-      </div>
-
-      <div class="grid grid-cols-3 gap-px border-b border-zinc-800 bg-zinc-800/60 text-center">
-        <div class="bg-zinc-900/80 px-1 py-3">
-          <div class="text-2xl font-bold tabular-nums">{{ totalTickets }}</div>
-          <div class="mt-0.5 text-[10px] text-zinc-500">待做单</div>
-        </div>
-        <div class="bg-zinc-900/80 px-1 py-3">
-          <div class="text-2xl font-bold tabular-nums">{{ totalPortions }}</div>
-          <div class="mt-0.5 text-[10px] text-zinc-500">待做份</div>
-        </div>
-        <div class="bg-zinc-900/80 px-1 py-3">
+          <!-- 备注：整单在前、单菜在后，统一贴在卡底 -->
           <div
-            class="text-2xl font-bold tabular-nums"
-            :class="waitTextClass(waitLevel(maxWait))"
-          >{{ maxWait }}</div>
-          <div class="mt-0.5 text-[10px] text-zinc-500">最长等待(分)</div>
-        </div>
-      </div>
-
-      <div class="flex-1 overflow-y-auto px-4 py-4">
-        <h2 class="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-widest text-zinc-500">
-          <span class="h-2 w-2 rounded-full bg-red-500" />超时（≥{{ KDS_WAIT_LATE_MINUTES }} 分钟）
-        </h2>
-        <ul v-if="lateGroups.length" class="space-y-1.5">
-          <li
-            v-for="group in lateGroups"
-            :key="group.key"
-            class="flex items-center justify-between rounded-lg bg-red-500/10 px-2.5 py-2"
+            v-if="activeGroup.remarks.length"
+            class="mx-[34px] mb-4 shrink-0 rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-[18px] py-3"
           >
-            <span class="text-sm font-bold text-zinc-100">{{ group.label }}</span>
-            <span class="font-mono text-sm font-bold text-red-400">{{ group.waitMinutes }}′</span>
-          </li>
-        </ul>
-        <p v-else class="text-xs text-zinc-600">暂无超时工单</p>
+            <div
+              v-for="r in activeGroup.remarks"
+              :key="r.key"
+              class="flex gap-3 text-[19px] leading-relaxed"
+            >
+              <span class="min-w-[92px] shrink-0 font-bold text-amber-400">{{ r.label }}</span>
+              <span class="text-zinc-200">{{ r.text }}</span>
+            </div>
+          </div>
+        </article>
+      </main>
 
-        <h2 class="mb-2 mt-5 text-[11px] font-semibold tracking-widest text-zinc-500">未结账桌台</h2>
-        <ul v-if="unpaidGroups.length" class="space-y-1">
-          <li
-            v-for="group in unpaidGroups"
-            :key="group.key"
-            class="flex items-center justify-between rounded px-1 py-1 text-xs text-zinc-400"
-          >
-            <span>{{ group.label }}</span>
-            <span class="text-amber-400">{{ group.waitMinutes }}′</span>
-          </li>
-        </ul>
-        <p v-else class="text-xs text-zinc-600">无</p>
-      </div>
-
-      <div class="space-y-1 border-t border-zinc-800 px-4 py-3 text-[11px] leading-relaxed text-zinc-500">
-        <div class="flex items-center justify-between">
-          <span>{{ storeName || "—" }}</span>
-          <span :class="connected ? 'text-emerald-500' : 'text-amber-500'">
-            {{ connected ? "已连接" : "重连中" }}
-          </span>
+      <!-- ============ 右窄：全部待上桌的队列 ============ -->
+      <aside class="flex min-h-0 w-[520px] shrink-0 flex-col gap-[11px]">
+        <div class="flex shrink-0 items-baseline justify-between px-1">
+          <span class="text-[16px] tracking-[0.1em] text-zinc-400">待 上 桌 台</span>
+          <span v-if="!cfg.autoRotate && groups.length > 1" class="text-[13px] text-zinc-500">点桌台切换</span>
         </div>
-        <p>出餐完成 / 退菜在前台收银台操作，本屏只读。</p>
-      </div>
-    </aside>
+
+        <div class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto">
+          <div
+            v-for="(group, index) in groups"
+            :key="group.key"
+            class="relative flex h-[118px] shrink-0 cursor-pointer flex-col justify-center gap-2 overflow-hidden rounded-[14px] border px-[18px] py-3.5 transition-colors"
+            :class="index === activeIndex
+              ? 'border-amber-500 bg-amber-500/10 shadow-[0_0_0_1px_rgba(245,158,11,0.25)]'
+              : 'border-zinc-800 bg-[#131316] hover:border-zinc-700'"
+            @click="focusGroup(index, group.key)"
+          >
+            <span
+              v-if="index === activeIndex"
+              class="absolute inset-y-0 left-0 w-1 bg-amber-500"
+            />
+            <div class="flex items-baseline justify-between">
+              <div class="text-[32px] font-extrabold leading-none">
+                {{ labelParts(group.label).main
+                }}<span
+                  v-if="labelParts(group.label).sub"
+                  class="ml-2 text-[17px] font-semibold text-zinc-400"
+                >{{ labelParts(group.label).sub }}</span>
+              </div>
+              <div v-if="cfg.showWaitTime" class="text-[18px] font-medium text-zinc-500">
+                {{ group.waitMinutes }} 分
+              </div>
+            </div>
+            <div class="truncate text-[16px] text-zinc-400">{{ pendingPreview(group) }}</div>
+          </div>
+        </div>
+
+        <div class="flex shrink-0 items-center justify-between border-t border-zinc-800 px-1 py-2.5 text-[13px] text-zinc-500">
+          <div class="flex items-center gap-1.5">
+            <span
+              v-for="(group, index) in groups"
+              :key="group.key"
+              class="size-2 rounded-full"
+              :class="index === activeIndex ? 'bg-amber-500' : 'bg-zinc-700'"
+            />
+          </div>
+          <span>第 {{ groups.length ? activeIndex + 1 : 0 }} / {{ groups.length }} 桌</span>
+        </div>
+      </aside>
+    </div>
   </div>
 </template>

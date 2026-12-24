@@ -4,6 +4,7 @@ export * from "./auth.js";
 export * from "./source.js";
 export * from "./order-adjustment.js";
 export * from "./order.js";
+export * from "./kds.js";
 export * from "./goods-option.js";
 export * from "./report.js";
 export * from "./org.js";
