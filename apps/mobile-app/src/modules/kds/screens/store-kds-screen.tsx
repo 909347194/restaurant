@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { DEFAULT_KDS_CONFIG, SOCKET_EVENTS, type KdsConfig } from "@restaurant/shared";
 import {
+  DEFAULT_KDS_CONFIG,
   KDS_SERVICE_STATE_LABELS,
+  SOCKET_EVENTS,
   formatWaitMinutes,
   groupTicketsByTable,
   orderGroups,
+  type KdsConfig,
   type KdsTableGroup,
-} from "@restaurant/kds/domain";
+} from "@restaurant/shared";
 
 import { Text } from "@/components/ui/text";
 import { useRealtimeStatus } from "@/src/core/realtime/use-realtime-status";

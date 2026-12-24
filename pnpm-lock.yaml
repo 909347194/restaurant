@@ -552,9 +552,6 @@ importers:
       '@expo/metro-runtime':
         specifier: ~58.0.19
         version: 58.0.19(@expo/log-box@58.0.16)(expo@58.1.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.20(supports-color@7.2.0))(@react-native/metro-config@0.89.1(@babel/core@7.29.20(supports-color@7.2.0))(supports-color@7.2.0))(@types/react@19.3.4)(react@19.3.0)(supports-color@7.2.0))(react@19.3.0)
-      '@restaurant/kds':
-        specifier: workspace:*
-        version: link:../../packages/kds
       '@restaurant/shared':
         specifier: workspace:*
         version: link:../../packages/shared
