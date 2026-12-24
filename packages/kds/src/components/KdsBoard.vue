@@ -45,6 +45,22 @@ const clockTimer = setInterval(() => {
 }, 15_000);
 onUnmounted(() => clearInterval(clockTimer));
 
+/** 顶部只留一个北京时间时钟（后厨对时用），不显示标题/桌数/在线态 */
+const beijingTime = ref("");
+const beijingFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+const tickBeijing = () => {
+  beijingTime.value = beijingFormatter.format(new Date());
+};
+tickBeijing();
+const beijingClock = setInterval(tickBeijing, 1_000);
+onUnmounted(() => clearInterval(beijingClock));
+
 /** 左侧主卡当前展示的桌组键；null 表示尚未选中（首次自动选第 1 桌） */
 const activeKey = ref<string | null>(null);
 /** 最近一次定位到的下标：当前桌出队后，落到它后面那张（越界回到第 1 张） */
@@ -132,26 +148,10 @@ const labelParts = (label: string): { main: string; sub: string } => {
 
 <template>
   <div class="flex h-full min-h-0 w-full flex-1 flex-col bg-[#09090b] text-zinc-100 tabular-nums">
-    <!-- 顶栏：只在座几桌与连接态，不放催单指标 -->
-    <header class="flex h-[54px] shrink-0 items-center justify-between border-b border-zinc-800 px-7">
-      <div class="flex items-baseline gap-3">
-        <h1 class="text-[21px] font-extrabold tracking-wider">后厨大屏</h1>
-        <p class="text-[12.5px] text-zinc-500">
-          按桌出菜<template v-if="storeName"> · {{ storeName }}</template>
-        </p>
-      </div>
-      <div class="flex items-center gap-2 text-[13px]">
-        <span class="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-zinc-400">
-          在座 <b class="font-semibold text-zinc-200">{{ groups.length }}</b> 桌
-        </span>
-        <span
-          class="rounded-full border px-2.5 py-1"
-          :class="connected
-            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-            : 'border-amber-500/35 bg-amber-500/10 text-amber-400'"
-        >{{ connected ? "实时在线" : "重连中…" }}</span>
-      </div>
-    </header>
+    <!-- 顶部只保留一个北京时间时钟，其余空间全部让给菜品 -->
+    <div class="flex h-[46px] shrink-0 items-center justify-end border-b border-zinc-800 px-7">
+      <span class="text-[19px] font-medium tracking-wide text-zinc-400 tabular-nums">北京时间 {{ beijingTime }}</span>
+    </div>
 
     <div class="flex min-h-0 flex-1 gap-5 px-8 py-5">
       <!-- ============ 左宽：当前一桌的全部菜 ============ -->

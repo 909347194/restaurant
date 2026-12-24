@@ -13,7 +13,7 @@
  * 支持通过链接直达：`/kds?storeId=<uuid>`，超管可看任意门店，门店员工仅本店（后端数据范围兜底）。
  */
 import { computed, onUnmounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { KdsBoard, connectKdsRealtime, createKdsApi } from "@restaurant/kds";
@@ -21,7 +21,6 @@ import { storeApi } from "@/modules/store/api/store.api";
 import { kdsHttpAdapter, createWebKdsRealtimeAdapter } from "../api/kds.adapter";
 
 const route = useRoute();
-const router = useRouter();
 const queryClient = useQueryClient();
 const api = createKdsApi(kdsHttpAdapter);
 
@@ -38,12 +37,6 @@ watch(storeList, (list) => {
 }, { immediate: true });
 
 const currentStore = computed(() => storeList.value.find((s) => s.id === storeId.value));
-
-function selectStore(id: string): void {
-  storeId.value = id;
-  // 同步到 URL，便于把当前门店的 KDS 链接分享给同事
-  void router.replace({ query: id ? { storeId: id } : {} });
-}
 
 const connected = ref(false);
 const refreshTickets = () => {
@@ -96,26 +89,8 @@ onUnmounted(() => realtime?.disconnect());
 
 <template>
   <div class="flex h-screen flex-col overflow-hidden bg-zinc-950">
-    <!-- 管理端专属工具条：门店下拉（链接分享）+ 返回管理后台；看板本体由共享组件渲染 -->
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900 px-5 py-3">
-      <div class="flex items-center gap-3 text-sm text-zinc-300">
-        <span class="font-semibold text-zinc-100">后厨大屏 · 查看</span>
-        <span class="text-xs text-zinc-500">管理端只读，接单/出餐在门店前台终端操作</span>
-      </div>
-      <div class="flex items-center gap-3">
-        <select
-          :value="storeId"
-          class="h-9 rounded-md border border-zinc-700 bg-zinc-900 px-3 text-sm text-zinc-100"
-          @change="selectStore(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">选择门店</option>
-          <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select>
-        <span class="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-400">{{ currentStore?.name ?? "—" }}</span>
-      </div>
-    </div>
 
-    <p v-if="!storeId" class="py-24 text-center text-zinc-500">请先在上方选择门店，或通过链接 ?storeId= 指定</p>
+    <p v-if="!storeId" class="py-24 text-center text-zinc-500">请通过链接 ?storeId= 指定门店</p>
     <p v-else-if="isPending" class="py-24 text-center text-zinc-500">加载工单…</p>
     <p v-else-if="isError" class="py-24 text-center text-red-400">加载失败（可能无权查看该门店）</p>
     <KdsBoard
