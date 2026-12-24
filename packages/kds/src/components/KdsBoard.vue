@@ -167,7 +167,7 @@ function useAutoScroll(
   };
 
   watch(
-    target,
+    () => target.value,
     (el) => {
       detach?.();
       detach = null;
