@@ -12,6 +12,7 @@ import {
   describeItemSpec,
   eventMatchesStore,
   formatItemQuantity,
+  formatWaitMinutes,
   groupTicketsByTable,
   isLiveItem,
   locateAfterRefresh,
@@ -27,6 +28,23 @@ import {
 /** 只构造 waitMinutes 用到的时间字段，其余以断言补齐类型 */
 const orderAt = (createdAt: string, paidAt: string | null): Order =>
   ({ id: "o1", createdAt, paidAt }) as Order;
+
+describe("formatWaitMinutes：等待时长展示（超过 1 小时封顶）", () => {
+  it("不足 60 分钟按实际分钟展示", () => {
+    expect(formatWaitMinutes(0)).toBe("0 分");
+    expect(formatWaitMinutes(59)).toBe("59 分");
+  });
+
+  it("满 60 分钟统一显示 60+ 分，不出现几千分钟", () => {
+    expect(formatWaitMinutes(60)).toBe("60+ 分");
+    expect(formatWaitMinutes(3302)).toBe("60+ 分");
+  });
+
+  it("负数与小数按非负整数兜底", () => {
+    expect(formatWaitMinutes(-3)).toBe("0 分");
+    expect(formatWaitMinutes(12.9)).toBe("12 分");
+  });
+});
 
 describe("waitMinutes：等待时长（按下单时间起算）", () => {
   const NOW = new Date("2026-12-20T12:00:00.000Z").getTime();

@@ -24,6 +24,7 @@ import {
   KDS_SCROLL_BOTTOM_PAUSE_MS,
   KDS_SCROLL_DEFAULT_SPEED,
   KDS_SCROLL_START_DELAY_MS,
+  formatWaitMinutes,
   groupTicketsByTable,
   locateAfterRefresh,
   nextRotationIndex,
@@ -390,7 +391,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-5 opacity-75">
                 <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 1.9" />
               </svg>
-              <span>已等 {{ activeGroup.waitMinutes }} 分</span>
+              <span>已等 {{ formatWaitMinutes(activeGroup.waitMinutes) }}</span>
             </div>
           </div>
 
@@ -482,7 +483,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
                 >{{ labelParts(group.label).sub }}</span>
               </div>
               <div v-if="cfg.showWaitTime" class="text-[18px] font-medium text-zinc-500">
-                {{ group.waitMinutes }} 分
+                {{ formatWaitMinutes(group.waitMinutes) }}
               </div>
             </div>
             <div class="truncate text-[16px] text-zinc-400">{{ pendingPreview(group) }}</div>

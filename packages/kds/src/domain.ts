@@ -14,6 +14,13 @@ export function waitMinutes(order: Order, now: number = Date.now()): number {
   return Math.max(0, Math.floor((now - new Date(order.createdAt).getTime()) / 60_000));
 }
 
+/** KDS 等待时长展示：超过 1 小时统一显示「60+ 分」，避免遗留长挂单出现几千分钟 */
+export const KDS_WAIT_CAP_MINUTES = 60;
+export function formatWaitMinutes(minutes: number): string {
+  const safe = Math.max(0, Math.floor(minutes));
+  return safe >= KDS_WAIT_CAP_MINUTES ? `${KDS_WAIT_CAP_MINUTES}+ 分` : `${safe} 分`;
+}
+
 /** 工单状态色调（卡片边框 / 状态徽标），供各端套用自身设计令牌 */
 export type KdsTone = "paid" | "preparing" | "other";
 export function ticketTone(status: Order["status"]): KdsTone {
