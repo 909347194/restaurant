@@ -506,6 +506,12 @@ export function StoreChatScreen({
         }, 800);
       }
 
+      // 不在群聊页：会话已由全局 socket 收到，未读角标别再等 30 秒轮询
+      if (!focusedRef.current) {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.unread() });
+        void queryClient.invalidateQueries({ queryKey: chatKeys.groups() });
+      }
+
       // 不在群里，或正在群里向上翻历史：给一次明显震动（不出声——群消息高频，
       // 声音留给系统推送的业务通知）；3 秒内连发多条合并为一次，避免麻手。
       if (!focusedRef.current || !stickToBottom.current) {

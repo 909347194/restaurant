@@ -163,6 +163,23 @@ export function StoreOverviewScreen({
     allowed,
   );
 
+  // 断线期间可能漏掉事件：重连成功立即补偿一次同步（首次建连由查询自己拉，不重复请求）
+  const scheduleLiveSyncRef = useRef(scheduleLiveSync);
+  useEffect(() => {
+    scheduleLiveSyncRef.current = scheduleLiveSync;
+  }, [scheduleLiveSync]);
+  const prevRealtimeStatusRef = useRef(realtimeStatus);
+  const everConnectedRef = useRef(realtimeStatus === "connected");
+  useEffect(() => {
+    const prev = prevRealtimeStatusRef.current;
+    prevRealtimeStatusRef.current = realtimeStatus;
+    if (realtimeStatus !== "connected") return;
+    if (everConnectedRef.current && prev !== "connected") {
+      scheduleLiveSyncRef.current();
+    }
+    everConnectedRef.current = true;
+  }, [realtimeStatus]);
+
   // 开台时长要自己走：接口不会每秒推，页面停留时按 30s 重算，避免显示"坐了 0 分钟"直到手动刷新
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);

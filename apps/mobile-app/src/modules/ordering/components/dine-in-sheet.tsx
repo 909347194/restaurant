@@ -1,23 +1,35 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Armchair, Check, Users, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SHEET_MAX_WIDTH, sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
-import type { DiningTable, TableSession, TableSessionEntryTicket } from "@restaurant/shared";
+import {
+  SOCKET_EVENTS,
+  type DiningTable,
+  type TableSession,
+  type TableSessionEntryTicket,
+} from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
+import { useRealtimeStatus } from "@/src/core/realtime/use-realtime-status";
+import { useStaffSocketEvents } from "@/src/core/realtime/use-staff-socket-events";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { cn } from "@/lib/utils";
 import { posApi, posKeys } from "@/src/modules/pos/api";
 import { TableOpenFields } from "@/src/modules/pos/components/table-open-fields";
 import { readableError } from "@/src/modules/pos/lib/format";
+
+const DINE_IN_LIVE_EVENTS = [
+  SOCKET_EVENTS.STORE_SESSION_UPDATED,
+  SOCKET_EVENTS.CONSUMER_ORDER_CREATED,
+] as const;
 
 export interface DineInSheetProps {
   storeId: string;
@@ -122,22 +134,46 @@ export function DineInSheet({ storeId, initialTableId, onClose, onTicket }: Dine
     Math.floor((sheetWidth - 40 - 8 * (gridColumns - 1)) / gridColumns),
   );
 
-  // 桌态静默自动更新：每 10 秒在后台刷一次（弹层卸载即停，App 退后台时 react-query 自动暂停），
-  // 不摆「刷新」按钮让服务员分心——看到的就是当下桌态，选桌期间桌被开台/结账也会自己跟上
+  // 桌态以实时为主、轮询兜底：在线时 30 秒兜底，断线回到 10 秒；
+  // 弹层卸载即停，App 退后台时 react-query 自动暂停，不摆「刷新」按钮。
+  const queryClient = useQueryClient();
+  const realtimeStatus = useRealtimeStatus();
   const AUTO_REFRESH_MS = 10_000;
+  const liveRefreshMs = realtimeStatus === "connected" ? 30_000 : AUTO_REFRESH_MS;
   const tablesQuery = useQuery({
     queryKey: posKeys.tables(storeId),
     queryFn: () => posApi.tables(storeId),
     staleTime: 30_000,
-    refetchInterval: AUTO_REFRESH_MS,
+    refetchInterval: liveRefreshMs,
   });
 
   const sessionsQuery = useQuery({
     queryKey: posKeys.sessions(storeId),
     queryFn: () => posApi.sessions({ storeId }),
     staleTime: 10_000,
-    refetchInterval: AUTO_REFRESH_MS,
+    refetchInterval: liveRefreshMs,
   });
+
+  // 选桌期间别桌被开台/结账/加菜：本店会话或点单事件到达后合并成一次静默刷新
+  const liveSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLiveSync = useCallback(() => {
+    if (liveSyncTimer.current) return;
+    liveSyncTimer.current = setTimeout(() => {
+      liveSyncTimer.current = null;
+      void queryClient.invalidateQueries({ queryKey: posKeys.tables(storeId) });
+      void queryClient.invalidateQueries({ queryKey: posKeys.sessions(storeId) });
+    }, 400);
+  }, [queryClient, storeId]);
+
+  useEffect(
+    () => () => {
+      if (liveSyncTimer.current) clearTimeout(liveSyncTimer.current);
+      liveSyncTimer.current = null;
+    },
+    [],
+  );
+
+  useStaffSocketEvents(DINE_IN_LIVE_EVENTS, scheduleLiveSync, Boolean(storeId));
 
   const rows = useMemo<TableRow[]>(() => {
     const tables = (tablesQuery.data ?? []).filter(
