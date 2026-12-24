@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { SOCKET_EVENTS } from "@restaurant/shared";
+import { SOCKET_EVENTS, type TableSession } from "@restaurant/shared";
 import { Armchair, ChevronLeft, Users } from "lucide-react-native";
 import { router } from "expo-router";
 
@@ -22,6 +22,12 @@ import { useStoreName } from "@/src/modules/profile/api";
 import { posApi, posKeys } from "../api";
 import { TableDetailSheet, type SelectedTable } from "../components/table-detail-sheet";
 import { formatDuration } from "../lib/format";
+import {
+  deriveTableDisplayState,
+  TABLE_DISPLAY_STATE_LABELS,
+  tableServingSummaryText,
+  type TableDisplayState,
+} from "../lib/table-serving";
 
 /** 现场大盘关心的门店事件：桌会话状态变更 + 顾客自助新下单（都会改变桌态或该桌已点菜单） */
 const STORE_LIVE_EVENTS = [
@@ -29,25 +35,30 @@ const STORE_LIVE_EVENTS = [
   SOCKET_EVENTS.CONSUMER_ORDER_CREATED,
 ] as const;
 
-type Occupancy = "IDLE" | "OCCUPIED" | "TO_CLEAR";
-
-const OCCUPANCY_TEXT: Record<Occupancy, string> = {
-  IDLE: "空闲",
-  OCCUPIED: "用餐中",
-  TO_CLEAR: "待清台",
-};
-
-const OCCUPANCY_CARD: Record<Occupancy, string> = {
+const TABLE_CARD: Record<TableDisplayState, string> = {
   IDLE: "border-border/70 bg-card",
-  OCCUPIED: "border-primary/35 bg-primary/5",
+  OPENED: "border-primary/25 bg-primary/5",
+  SERVING: "border-primary/40 bg-primary/5",
+  SERVED: "border-info/35 bg-info/5",
   TO_CLEAR: "border-warning/40 bg-warning/10",
 };
 
-const OCCUPANCY_DOT: Record<Occupancy, string> = {
+const TABLE_DOT: Record<TableDisplayState, string> = {
   IDLE: "#B8BFC9",
-  OCCUPIED: "#089151",
+  OPENED: "#089151",
+  SERVING: "#089151",
+  SERVED: "#2F7FA3",
   TO_CLEAR: "#C76005",
 };
+
+/** 桌卡右上角主状态：出餐中额外带待上道数，一眼知道还差几道 */
+function tableStateChipText(
+  state: TableDisplayState,
+  session: Pick<TableSession, "serving"> | undefined | null,
+): string {
+  if (state === "SERVING" && session) return `出餐中 · 待上 ${session.serving.pending}`;
+  return TABLE_DISPLAY_STATE_LABELS[state];
+}
 
 /**
  * 门店（底部第 2 格）：本店现场概览（只读查看）。
@@ -215,10 +226,8 @@ export function StoreOverviewScreen({
     ? (metrics.byTable.get(selectedTableId)?.id ?? null)
     : null;
 
-  const occupancyOf = (session: { status: string } | undefined): Occupancy => {
-    if (!session) return "IDLE";
-    return session.status === "SETTLED" ? "TO_CLEAR" : "OCCUPIED";
-  };
+  const tableStateOf = (session: TableSession | undefined): TableDisplayState =>
+    deriveTableDisplayState(session);
 
   const refreshAll = () => {
     setRefreshing(true);
@@ -314,7 +323,7 @@ export function StoreOverviewScreen({
           <View className="flex-row gap-2.5">
             {[
               { key: "idle", label: "空闲桌", value: metrics.idle, accent: "text-foreground" },
-              { key: "occupied", label: "用餐中", value: metrics.occupied, accent: "text-primary" },
+              { key: "occupied", label: "在用桌", value: metrics.occupied, accent: "text-primary" },
               {
                 key: "toClear",
                 label: "待清台",
@@ -359,26 +368,31 @@ export function StoreOverviewScreen({
 
                 <View className="flex-row flex-wrap gap-2.5">
                   {items.map((item) => {
-                    const occupancy = occupancyOf(item.session);
+                    const state = tableStateOf(item.session);
                     const session = item.session;
+                    const stateChip = tableStateChipText(state, session);
                     return (
                       <Pressable
                         key={item.id}
                         accessibilityRole="button"
-                        accessibilityLabel={`${item.name} ${OCCUPANCY_TEXT[occupancy]}`}
+                        accessibilityLabel={`${item.name} ${stateChip}`}
                         onPress={() => setSelectedTableId(item.id)}
                         style={{ width: tableTileWidth }}
-                        className={`rounded-2xl border p-3.5 active:opacity-85 ${OCCUPANCY_CARD[occupancy]}`}
+                        className={`rounded-2xl border p-3.5 active:opacity-85 ${TABLE_CARD[state]}`}
                       >
                         <View className="flex-row items-center justify-between">
                           <Text className="text-foreground text-[15px] font-bold">{item.name}</Text>
                           <View className="flex-row items-center gap-1">
                             <View
-                              style={{ backgroundColor: OCCUPANCY_DOT[occupancy] }}
+                              style={{ backgroundColor: TABLE_DOT[state] }}
                               className="h-1.5 w-1.5 rounded-full"
                             />
-                            <Text className="text-muted-foreground text-[10px]">
-                              {OCCUPANCY_TEXT[occupancy]}
+                            <Text
+                              className={`text-[10px] font-medium ${
+                                state === "TO_CLEAR" ? "text-warning" : "text-muted-foreground"
+                              }`}
+                            >
+                              {stateChip}
                             </Text>
                           </View>
                         </View>
@@ -396,8 +410,8 @@ export function StoreOverviewScreen({
                         </View>
 
                         <View className="mt-2 flex-row items-center justify-between">
-                          <Text className="text-muted-foreground text-[11px]">
-                            {session ? `已点 ${session.orderCount} 单` : "—"}
+                          <Text className="text-muted-foreground flex-1 text-[11px]" numberOfLines={1}>
+                            {session ? tableServingSummaryText(session) : "—"}
                           </Text>
                           {session && session.unpaidAmount > 0 ? (
                             <Text className="text-warning text-[11px] font-medium">待收款</Text>
@@ -419,7 +433,7 @@ export function StoreOverviewScreen({
             <Text className="text-muted-foreground text-[12px] leading-5">
               {hq
                 ? "总部只读视角：桌态与收银台是同一份数据（回到页面自动更新，停留时每 15 秒静默刷新），点桌卡可查看该桌已点菜单与账单明细；开台、收款、结账等由门店完成。"
-                : "本页用于查看经营信息与该桌已点菜单：点桌卡可看桌况、账单汇总与菜品明细；开台点单请走底部「点单」Tab，收款、结账、清台在门店桌面收银台完成。桌态自动更新，停留时每 15 秒静默刷新。"}
+                : "本页用于查看经营信息与该桌已点菜单：点桌卡可看桌况、账单汇总与菜品明细；开台点单请走底部「点单」Tab，收款、结账、清台在门店桌面收银台完成。桌态与出餐进度自动更新（下单进入出餐中，上齐后待清台），停留时每 15 秒静默刷新。"}
             </Text>
           </View>
         </View>

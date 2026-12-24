@@ -35,9 +35,14 @@ export function waitLevel(minutes: number): KdsWaitLevel {
   return "calm";
 }
 
-/** 该行是否还有待做的量（整行退掉的行不显示） */
+/** 该行是否还有有效量（整行退掉的行不显示） */
 export function isLiveItem(item: OrderItem): boolean {
   return orderItemEffectiveQuantity(item) > 0;
+}
+
+/** 该行是否仍待上桌：还有有效量，且未被员工标记已上（servedAt 为空） */
+export function isPendingItem(item: OrderItem): boolean {
+  return isLiveItem(item) && !item.servedAt;
 }
 
 /** 单行有效份数：称重行恒记 1 份，整行退掉记 0 */
@@ -64,6 +69,8 @@ export interface KdsDishLine {
   portions: number;
   /** 是否加菜：该行来自本桌除最早一单之外的单 */
   added: boolean;
+  /** 是否已上桌：员工 App 标记已上后为 true（大屏保留在原位，变灰划线；整桌全上后整桌下屏） */
+  served: boolean;
   orderedAt: string;
 }
 
@@ -132,6 +139,7 @@ function toDishLine(item: OrderItem, order: Order, added: boolean): KdsDishLine 
     quantityText: formatItemQuantity(item),
     portions: linePortion(item),
     added,
+    served: Boolean(item.servedAt),
     orderedAt: order.createdAt,
   };
 }
@@ -158,6 +166,8 @@ export function groupTicketsByTable(
     const sorted = [...list].sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
     );
+    // 一桌还有任一道未上菜才上屏；全部已上齐的整桌从大屏消失（加菜新单生成后自然重新入队）
+    if (!sorted.some((order) => (order.items ?? []).some(isPendingItem))) continue;
     const first = sorted[0]!;
 
     const dishes: KdsDishLine[] = [];
@@ -167,6 +177,7 @@ export function groupTicketsByTable(
       if (orderRemark) {
         remarks.push({ key: `order:${order.id}`, label: "整单", text: orderRemark });
       }
+      // 已上的菜不隐藏：保留在原位由大屏置灰划线展示进度，只有整桌全上后才一起下屏
       const liveItems = (order.items ?? []).filter(isLiveItem);
       // 同一张单内完全相同的行（同菜/同规格/同备注）合并份数；跨单永不合并——
       // 后下的单是"加菜"，必须另起一行追加在后面并带「加」标记，不能累加成 ×3。
@@ -179,7 +190,9 @@ export function groupTicketsByTable(
           dishes.push(line);
           continue;
         }
-        const sig = [line.goodsName, line.spec, line.remark ?? "", item.unit ?? ""].join("\u0001");
+        const sig = [line.goodsName, line.spec, line.remark ?? "", item.unit ?? "", line.served ? "S" : "P"].join(
+          "\u0001",
+        );
         const merged = inOrder.get(sig);
         if (merged) {
           merged.portions += line.portions;
@@ -194,7 +207,7 @@ export function groupTicketsByTable(
     // 整桌菜全被退掉（没有任何可做的菜）时不上大屏，避免后厨看到空桌占位
     if (dishes.length === 0) continue;
 
-    const liveRows = sorted.flatMap((order) => (order.items ?? []).filter(isLiveItem));
+    const liveRows = sorted.flatMap((order) => (order.items ?? []).filter(isPendingItem));
     const waited = waitMinutes(first, now);
 
     groups.push({

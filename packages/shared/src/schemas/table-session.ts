@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   DINING_TABLE_STATUSES,
+  TABLE_SERVING_STATES,
   TABLE_SESSION_PARTY_SIZE_MAX,
   TABLE_SESSION_PARTY_SIZE_MIN,
   TABLE_SESSION_SOURCES,
@@ -87,8 +88,20 @@ export const mergeTableSessionSchema = z.object({
 });
 export type MergeTableSessionInput = z.infer<typeof mergeTableSessionSchema>;
 
+/** 桌台出餐汇总：按有效订单行（未整行退掉）实时派生，不存桌台状态字段 */
+export const tableServingSummarySchema = z.object({
+  state: z.enum(TABLE_SERVING_STATES),
+  /** 有效菜行总数（一行算一道；整行退掉不计） */
+  total: z.number().int().nonnegative(),
+  /** 已上菜行数 */
+  served: z.number().int().nonnegative(),
+  /** 待上菜行数 = total - served */
+  pending: z.number().int().nonnegative(),
+});
+export type TableServingSummary = z.infer<typeof tableServingSummarySchema>;
+
 /**
- * 桌台会话输出：含订单聚合视图（订单数/总额/已收/未收），
+ * 桌台会话输出：含订单聚合视图（订单数/总额/已收/未收）与出餐进度，
  * 详情接口附带 orders（含行快照），列表接口可省略以控制体积。
  */
 export const tableSessionSchema = z.object({
@@ -111,6 +124,8 @@ export const tableSessionSchema = z.object({
   paidAmount: z.number(),
   unpaidAmount: z.number(),
   unpaidCount: z.number().int(),
+  /** 出餐进度（derived）：支持「下单→出餐中→已上齐→加菜自动回出餐中」 */
+  serving: tableServingSummarySchema,
   orders: z.array(orderSchema).optional(),
 });
 export type TableSession = z.infer<typeof tableSessionSchema>;
@@ -169,3 +184,13 @@ export const tableQrSchema = z.object({
   scanUrl: z.string(),
 });
 export type TableQr = z.infer<typeof tableQrSchema>;
+
+/**
+ * 员工标记/撤销菜品已上（App 桌台详情使用）：
+ * 必须显式传 itemIds（服务端只处理这些行）——加菜并发时不会把员工没看到的新菜误标为已上。
+ */
+export const setServedItemsSchema = z.object({
+  itemIds: z.array(z.string().uuid("菜品行 ID 须为 UUID")).min(1).max(500),
+  served: z.boolean(),
+});
+export type SetServedItemsInput = z.infer<typeof setServedItemsSchema>;

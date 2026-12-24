@@ -10,6 +10,7 @@ import type {
   OrderStatus,
   PageData,
   PayOrderInput,
+  SetServedItemsInput,
   StoreGoods,
   TableSession,
   TableSessionEntryTicket,
@@ -87,6 +88,13 @@ export const posApi = {
 
   /** 结账后加菜：SETTLED → OPEN（需重新收款 + 结账；已清台不可重开） */
   reopenSession: (id: string) => http.post<TableSession>(`/table-sessions/${id}/reopen`),
+
+  /**
+   * 标记/撤销本桌指定菜品已上（显式 itemIds：并发加菜的新菜不会被误标已上）。
+   * 服务端返回最新会话详情（含 orders 与 serving 进度），调用方直接回填缓存。
+   */
+  setServedItems: (sessionId: string, input: SetServedItemsInput) =>
+    http.patch<TableSession>(`/table-sessions/${sessionId}/served-items`, input),
 };
 
 export const posKeys = {

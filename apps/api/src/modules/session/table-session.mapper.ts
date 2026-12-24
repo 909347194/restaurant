@@ -31,6 +31,7 @@ export function toTableSession(input: {
     paidAmount: aggregate.paidAmount,
     unpaidAmount: aggregate.unpaidAmount,
     unpaidCount: aggregate.unpaidCount,
+    serving: aggregate.serving,
     ...(input.orders ? { orders: input.orders } : {}),
   };
 }

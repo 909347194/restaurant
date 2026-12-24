@@ -112,6 +112,11 @@ export const orderItems = pgTable(
     voidReason: varchar("void_reason", { length: 200 }),
     voidedAt: timestamp("voided_at", { withTimezone: true }),
     voidedByName: varchar("voided_by_name", { length: 32 }),
+    /** 上菜时间戳（迁移 0063）：与订单状态机正交；null=未上桌 */
+    servedAt: timestamp("served_at", { withTimezone: true }),
+    /** 上菜操作人（员工 ID + 姓名快照；员工删除后 ID 置空、姓名仍留痕） */
+    servedBy: uuid("served_by").references(() => employees.id, { onDelete: "set null" }),
+    servedByName: varchar("served_by_name", { length: 32 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

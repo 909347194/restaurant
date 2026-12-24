@@ -6,6 +6,7 @@ import {
   listTableSessionsQuerySchema,
   mergeTableSessionSchema,
   qrOpenTableSessionSchema,
+  setServedItemsSchema,
   updateTableSessionSchema,
 } from "./table-session.schema.js";
 import {
@@ -15,6 +16,7 @@ import {
   listTableSessions,
   mergeTableSession,
   reopenTableSession,
+  setTableSessionItemsServed,
   settleTableSession,
   updateTableSession,
 } from "./table-session.service.js";
@@ -77,4 +79,15 @@ export async function issueTableSessionEntryTicketHandler(
   res: Response,
 ): Promise<void> {
   success(res, await issueTableSessionEntryTicket(String(req.params.id)));
+}
+
+/** 标记 / 撤销本桌菜品已上（App 桌台详情逐菜勾选、全部上齐、撤销） */
+export async function setTableSessionItemsServedHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await setTableSessionItemsServed(
+      String(req.params.id),
+      setServedItemsSchema.parse(req.body),
+    ),
+  );
 }

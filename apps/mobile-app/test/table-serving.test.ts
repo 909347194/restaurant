@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import type { TableSession } from "@restaurant/shared";
+
+import {
+  deriveTableDisplayState,
+  TABLE_DISPLAY_STATE_LABELS,
+  tableServingSummaryText,
+} from "@/src/modules/pos/lib/table-serving";
+
+const sessionOf = (input: {
+  status?: TableSession["status"];
+  state?: TableSession["serving"]["state"];
+  total?: number;
+  served?: number;
+  orderCount?: number;
+}): TableSession =>
+  ({
+    status: input.status ?? "OPEN",
+    orderCount: input.orderCount ?? 1,
+    serving: {
+      state: input.state ?? "NONE",
+      total: input.total ?? 0,
+      served: input.served ?? 0,
+      pending: Math.max(0, (input.total ?? 0) - (input.served ?? 0)),
+    },
+  }) as TableSession;
+
+describe("桌台出餐展示态（由会话 serving 实时派生）", () => {
+  it("无会话=空闲；已开台未点单=已开台", () => {
+    expect(deriveTableDisplayState(null)).toBe("IDLE");
+    expect(TABLE_DISPLAY_STATE_LABELS[deriveTableDisplayState(null)]).toBe("空闲");
+    expect(deriveTableDisplayState(sessionOf({ orderCount: 0 }))).toBe("OPENED");
+    expect(TABLE_DISPLAY_STATE_LABELS.OPENED).toBe("已开台");
+  });
+
+  it("下单后进入出餐中；全部上齐=已上齐；加菜回到出餐中", () => {
+    const serving = sessionOf({ state: "SERVING", total: 2, served: 0 });
+    expect(deriveTableDisplayState(serving)).toBe("SERVING");
+    expect(tableServingSummaryText(serving)).toBe("待上 2 道 · 已上 0/2");
+
+    const served = sessionOf({ state: "SERVED", total: 2, served: 2 });
+    expect(deriveTableDisplayState(served)).toBe("SERVED");
+    expect(tableServingSummaryText(served)).toBe("已上 2/2 道");
+
+    const added = sessionOf({ state: "SERVING", total: 3, served: 2 });
+    expect(deriveTableDisplayState(added)).toBe("SERVING");
+    expect(tableServingSummaryText(added)).toBe("待上 1 道 · 已上 2/3");
+  });
+
+  it("待清台优先于出餐状态（SETTLED 是占用态）", () => {
+    const toClear = sessionOf({ status: "SETTLED", state: "SETTLED" as never, total: 2, served: 1 });
+    expect(deriveTableDisplayState(toClear)).toBe("TO_CLEAR");
+    expect(TABLE_DISPLAY_STATE_LABELS.TO_CLEAR).toBe("待清台");
+  });
+});

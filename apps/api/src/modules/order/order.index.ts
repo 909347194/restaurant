@@ -13,6 +13,7 @@ export {
   listSessionIdsWithActiveOrders,
   moveOrdersToSessionInTx,
   pushKdsEvent,
+  setSessionItemsServedInTx,
   updateOrderStatus,
   voidOrderItem,
   type CreateOrderActor,

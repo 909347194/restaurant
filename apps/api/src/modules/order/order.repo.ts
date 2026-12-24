@@ -3,7 +3,7 @@
  * 事务编排在 service（跨表 + 行锁）；repo 提供可组合的查询/写入单元。
  * 数据范围由 service 用 store.scope 校验后再调用，repo 不自行放宽。
  */
-import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { ListOrdersQuery, OrderStatus } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import {
@@ -14,6 +14,7 @@ import {
   type OrderItemRow,
   type OrderRow,
 } from "./order.table.js";
+import { tableSessions } from "../session/table-session.table.js";
 
 /** 事务句柄类型（drizzle node-postgres） */
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -71,14 +72,34 @@ export const orderRepo = {
     return { rows, total: totalRow?.total ?? 0 };
   },
 
-  /** KDS：按门店+状态查工单，先来先做；状态集合由调用方限定 */
+  /**
+   * KDS：按门店+状态查工单，先来先做；状态集合由调用方限定。
+   * 只返回「仍有未上有效菜」的订单：
+   * - 整桌已上齐的订单/桌不再上屏（加菜生成新单后自然重新进入）；
+   * - 已清台/废弃会话的残留菜不上屏；
+   * - 无会话的旧口径订单/外带单维持原逻辑（不受会话状态影响）。
+   */
   async listByStatuses(storeId: string, statuses: readonly string[]): Promise<OrderRow[]> {
     if (statuses.length === 0) return [];
-    return db
-      .select()
+    const rows = await db
+      .select({ order: orders })
       .from(orders)
-      .where(and(eq(orders.storeId, storeId), inArray(orders.status, [...statuses])))
+      .leftJoin(tableSessions, eq(tableSessions.id, orders.tableSessionId))
+      .where(
+        and(
+          eq(orders.storeId, storeId),
+          inArray(orders.status, [...statuses]),
+          or(isNull(orders.tableSessionId), inArray(tableSessions.status, ["OPEN", "SETTLED"])),
+          sql`exists (
+            select 1 from order_items oi
+            where oi.order_id = ${orders.id}
+              and oi.voided_quantity < oi.quantity
+              and oi.served_at is null
+          )`,
+        ),
+      )
       .orderBy(asc(orders.createdAt));
+    return rows.map((row) => row.order);
   },
 
   /** KDS：批量取多张单的订单行快照，按订单分组返回，避免 N+1 */
@@ -149,6 +170,32 @@ export const orderRepo = {
         unpaidAmount: Number(row.unpaidAmount),
         unpaidCount: Number(row.unpaidCount),
       });
+    }
+    return map;
+  },
+
+  /**
+   * 按会话聚合出餐进度（有效菜行数/已上行数）：
+   * 只统计未取消订单且未整行退掉的行；一行算一道。独立查询避免与金额聚合 JOIN 放大。
+   */
+  async aggregateServingBySessions(
+    sessionIds: string[],
+  ): Promise<Map<string, { total: number; served: number }>> {
+    const map = new Map<string, { total: number; served: number }>();
+    if (sessionIds.length === 0) return map;
+    const rows = await db
+      .select({
+        sessionId: orders.tableSessionId,
+        total: sql<number>`count(*) filter (where ${orderItems.voidedQuantity} < ${orderItems.quantity})::int`,
+        served: sql<number>`count(*) filter (where ${orderItems.voidedQuantity} < ${orderItems.quantity} and ${orderItems.servedAt} is not null)::int`,
+      })
+      .from(orders)
+      .innerJoin(orderItems, eq(orderItems.orderId, orders.id))
+      .where(and(inArray(orders.tableSessionId, sessionIds), sql`${orders.status} <> 'CANCELLED'`))
+      .groupBy(orders.tableSessionId);
+    for (const row of rows) {
+      if (!row.sessionId) continue;
+      map.set(row.sessionId, { total: Number(row.total), served: Number(row.served) });
     }
     return map;
   },

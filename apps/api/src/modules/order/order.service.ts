@@ -11,6 +11,7 @@ import {
   type CreateOrderInput,
   type ListOrdersQuery,
   type ModifierSnapshot,
+  type TableServingSummary,
   type Order,
   type OrderSource,
   type OrderStatus,
@@ -18,7 +19,7 @@ import {
   type UpdateOrderStatusInput,
   type VoidOrderItemInput,
 } from "@restaurant/shared";
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -469,8 +470,12 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   if (result.kitchenTaskNo || result.tableTaskNo) await pushPendingToStore(input.storeId);
   const items = await orderRepo.listItems(result.orderRow.id);
   const created = toOrder(result.orderRow, items);
-  // 落单即出后厨单门店：未收款也要让大屏同步（先吃后付，后厨已经开始做）
-  pushKdsEvent(created, SOCKET_EVENTS.KDS_TICKET_NEW);
+  // 出单时机决定 KDS 是否现在看到新单：
+  // ON_ORDER 落单即出后厨单，未收款也要上屏；ON_PAY 先付后吃，收款后才推新单，避免未付款单出现在大屏。
+  const kitchenTiming = await getKitchenPrintTiming(input.storeId);
+  if (kitchenTiming !== "ON_PAY") pushKdsEvent(created, SOCKET_EVENTS.KDS_TICKET_NEW);
+  // 桌台挂接订单即进入「出餐中」：通知其他员工端现场页即时重算桌卡与详情
+  notifyStoreSessionChanged(created);
   return created;
 }
 
@@ -670,10 +675,24 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
   const items = await orderRepo.listItems(id);
   const order = toOrder(result.updated, items);
 
-  // 推送新单到本店 KDS Room。传输异常不影响已成功的收款。
-  pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_NEW);
+  // 收款后推 KDS：先付后吃门店此时才出现新单；落单即出后厨单的门店推状态变更，避免重复“新单”噪音。
+  const paidTiming = await getKitchenPrintTiming(order.storeId);
+  pushKdsEvent(
+    order,
+    paidTiming === "ON_PAY" ? SOCKET_EVENTS.KDS_TICKET_NEW : SOCKET_EVENTS.KDS_TICKET_CHANGED,
+  );
   notifyConsumerOrder(order);
   return order;
+}
+
+/** 门店出单时机；门店不存在时按默认 ON_ORDER 处理（与库表默认值一致） */
+async function getKitchenPrintTiming(storeId: string): Promise<"ON_ORDER" | "ON_PAY"> {
+  const [row] = await db
+    .select({ timing: stores.kitchenPrintTiming })
+    .from(stores)
+    .where(eq(stores.id, storeId))
+    .limit(1);
+  return row?.timing === "ON_PAY" ? "ON_PAY" : "ON_ORDER";
 }
 
 /**
@@ -684,15 +703,8 @@ export function pushKdsEvent(
   order: Pick<Order, "id" | "storeId" | "status" | "orderNo">,
   event: typeof SOCKET_EVENTS.KDS_TICKET_NEW | typeof SOCKET_EVENTS.KDS_TICKET_CHANGED,
 ): void {
-  // CREATED 也推：落单即出后厨单门店的工单在未收款时已进后厨，大屏必须同步；
-  // 先付后吃门店的 CREATED 单在服务端取数时已被排除，客户端收到事件只是白刷一次。
-  if (
-    order.status !== "CREATED" &&
-    order.status !== "PAID" &&
-    order.status !== "PREPARING" &&
-    order.status !== "COMPLETED"
-  )
-    return;
+  // 各状态都推：CREATED 让落单即出后厨单的大屏及时上屏；CANCELLED（含全部退菜）
+  // 让大屏立刻重取并下屏，不再等轮询。取数层会按门店出单时机与有效未上菜行自行过滤。
   try {
     emitToStore(order.storeId, event, {
       storeId: order.storeId,
@@ -702,6 +714,23 @@ export function pushKdsEvent(
     });
   } catch {
     // 传输层失败静默：客户端仍有首次拉取 + 定期兜底，不因推送抖动影响业务。
+  }
+}
+
+/**
+ * 通知本店员工端：桌台订单/待上集合发生变化（下单/取消/退菜）。
+ * App 现场页据此失效桌会话与桌台详情，桌台「出餐中/已上齐」状态即时重算。
+ */
+function notifyStoreSessionChanged(order: Pick<Order, "storeId" | "tableSessionId">): void {
+  if (!order.tableSessionId) return;
+  try {
+    emitToStore(order.storeId, SOCKET_EVENTS.STORE_SESSION_UPDATED, {
+      storeId: order.storeId,
+      sessionId: order.tableSessionId,
+      status: "OPEN",
+    });
+  } catch {
+    // Best-Effort：推送失败不影响已提交的业务，客户端仍有轮询兜底
   }
 }
 
@@ -798,6 +827,7 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
 
   // 事务已提交 → 广播状态变更给同店所有 KDS 大屏（多屏同步接单/完成）。
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  notifyStoreSessionChanged(order);
   notifyConsumerOrder(order);
   return order;
 }
@@ -980,6 +1010,9 @@ export async function voidOrderItem(
   if (result.voidTaskNo) await pushPendingToStore(result.storeId);
   const items = await orderRepo.listItems(orderId);
   const order = toOrder(result.updatedOrder, items);
+  // 划菜/全部退菜会改变桌台「待上」集合与 KDS：同步通知后厨大屏与员工端桌卡
+  pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  notifyStoreSessionChanged(order);
   notifyConsumerOrder(order);
   return order;
 }
@@ -1054,6 +1087,68 @@ export async function printOrderPrecheck(id: string): Promise<{ taskNo: string }
   return { taskNo };
 }
 
+/**
+ * 标记/撤销桌会话内指定订单行的上菜状态（事务内调用；调用方已锁会话行并校验权限）。
+ * - 只处理显式传入的 itemIds：并发加菜的新行不在列表里，绝不会被误标为已上；
+ * - 已取消订单、整行已退的菜不可操作（整体拒绝，不做部分更新）；
+ * - 已上再标已上 / 未上再撤销均幂等，不覆盖首次上菜时间。
+ * 返回受影响订单 ID（用于事务提交后推送 KDS）。
+ */
+export async function setSessionItemsServedInTx(
+  tx: DbTx,
+  input: {
+    sessionId: string;
+    itemIds: string[];
+    served: boolean;
+    operatorId: string;
+    operatorName: string;
+  },
+): Promise<string[]> {
+  const uniqueIds = [...new Set(input.itemIds)];
+  const rows = await tx
+    .select({
+      id: orderItems.id,
+      orderId: orders.id,
+      orderStatus: orders.status,
+      quantity: orderItems.quantity,
+      voidedQuantity: orderItems.voidedQuantity,
+    })
+    .from(orderItems)
+    .innerJoin(orders, eq(orders.id, orderItems.orderId))
+    .where(and(eq(orders.tableSessionId, input.sessionId), inArray(orderItems.id, uniqueIds)));
+  if (rows.length !== uniqueIds.length) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      "部分菜品不属于本桌或已不存在，请刷新后重试",
+      400,
+    );
+  }
+  for (const row of rows) {
+    if (row.orderStatus === "CANCELLED") {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "订单已取消，不能修改上菜状态", 409);
+    }
+    if (row.voidedQuantity >= row.quantity) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "已退掉的菜不能标记上菜", 409);
+    }
+  }
+  if (input.served) {
+    await tx
+      .update(orderItems)
+      .set({
+        servedAt: new Date(),
+        servedBy: input.operatorId,
+        servedByName: input.operatorName,
+      })
+      .where(and(inArray(orderItems.id, uniqueIds), isNull(orderItems.servedAt)));
+  } else {
+    await tx
+      .update(orderItems)
+      .set({ servedAt: null, servedBy: null, servedByName: null })
+      .where(and(inArray(orderItems.id, uniqueIds), isNotNull(orderItems.servedAt)));
+  }
+  return [...new Set(rows.map((row) => row.orderId))];
+}
+
 // ---------- 供 session 模块复用的会话订单视图（跨模块经 order.index 门面） ----------
 
 export interface SessionOrderAggregate {
@@ -1062,6 +1157,7 @@ export interface SessionOrderAggregate {
   paidAmount: number;
   unpaidAmount: number;
   unpaidCount: number;
+  serving: TableServingSummary;
 }
 
 const EMPTY_AGGREGATE: SessionOrderAggregate = {
@@ -1070,13 +1166,38 @@ const EMPTY_AGGREGATE: SessionOrderAggregate = {
   paidAmount: 0,
   unpaidAmount: 0,
   unpaidCount: 0,
+  serving: { state: "NONE", total: 0, served: 0, pending: 0 },
 };
 
-/** 批量聚合多个会话的订单数/总额/已收/未收；空数组直接返回空 Map，不发查询 */
+function toServingSummary(total: number, served: number): TableServingSummary {
+  const pending = Math.max(0, total - served);
+  return {
+    state: total <= 0 ? "NONE" : pending > 0 ? "SERVING" : "SERVED",
+    total,
+    served: Math.min(served, total),
+    pending,
+  };
+}
+
+/** 批量聚合多个会话的订单数/总额/已收/未收 + 出餐进度；空数组直接返回空 Map，不发查询 */
 export async function aggregateOrdersBySessions(
   sessionIds: string[],
 ): Promise<Map<string, SessionOrderAggregate>> {
-  return orderRepo.aggregateBySessions(sessionIds);
+  if (sessionIds.length === 0) return new Map();
+  const [money, serving] = await Promise.all([
+    orderRepo.aggregateBySessions(sessionIds),
+    orderRepo.aggregateServingBySessions(sessionIds),
+  ]);
+  const result = new Map<string, SessionOrderAggregate>();
+  for (const id of sessionIds) {
+    const base = money.get(id);
+    const sv = serving.get(id);
+    result.set(id, {
+      ...(base ?? { orderCount: 0, totalAmount: 0, paidAmount: 0, unpaidAmount: 0, unpaidCount: 0 }),
+      serving: toServingSummary(sv?.total ?? 0, sv?.served ?? 0),
+    });
+  }
+  return result;
 }
 
 export function emptySessionAggregate(): SessionOrderAggregate {

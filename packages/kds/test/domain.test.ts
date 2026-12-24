@@ -123,6 +123,7 @@ const ticket = (input: {
     remark?: string | null;
     weight?: number | null;
     unit?: string;
+    servedAt?: string | null;
   }>;
 }): Order =>
   ({
@@ -144,6 +145,7 @@ const ticket = (input: {
       remark: it.remark ?? null,
       weight: it.weight ?? null,
       unit: it.unit ?? "份",
+      servedAt: it.servedAt ?? null,
     })),
   }) as unknown as Order;
 
@@ -394,5 +396,68 @@ describe("isLiveItem：整行退掉的行不上屏", () => {
   it("计数行退满为 0 时隐藏，未退满仍显示", () => {
     expect(isLiveItem({ quantity: 2, voidedQuantity: 2 } as never)).toBe(false);
     expect(isLiveItem({ quantity: 2, voidedQuantity: 1 } as never)).toBe(true);
+  });
+});
+
+describe("出餐进度：已上菜保留原位标记 served，整桌全上才下屏", () => {
+  const NOW = new Date("2026-12-24T12:30:00.000Z").getTime();
+
+  it("部分已上：菜行不隐藏，served 标记区分待做与已上；待做计数只算未上", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "o1",
+          tableNo: "A01",
+          createdAt: "2026-12-24T12:10:00.000Z",
+          items: [
+            { quantity: 1, goodsName: "已上的菜", servedAt: "2026-12-24T12:15:00.000Z" },
+            { quantity: 2, goodsName: "待做的菜" },
+          ],
+        }),
+      ],
+      NOW,
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.dishes.map((d) => [d.goodsName, d.served])).toEqual([
+      ["已上的菜", true],
+      ["待做的菜", false],
+    ]);
+    expect(groups[0]!.dishCount).toBe(1);
+    expect(groups[0]!.portionCount).toBe(2);
+  });
+
+  it("全部已上：整桌从大屏队列消失", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "o1",
+          tableNo: "A01",
+          createdAt: "2026-12-24T12:10:00.000Z",
+          items: [{ quantity: 1, servedAt: "2026-12-24T12:15:00.000Z" }],
+        }),
+      ],
+      NOW,
+    );
+    expect(groups).toHaveLength(0);
+  });
+
+  it("同菜已上/未上不合并成一行（避免把已上份数混进待做数量）", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "o1",
+          tableNo: "A01",
+          createdAt: "2026-12-24T12:10:00.000Z",
+          items: [
+            { quantity: 1, servedAt: "2026-12-24T12:15:00.000Z" },
+            { quantity: 2 },
+          ],
+        }),
+      ],
+      NOW,
+    );
+    expect(groups[0]!.dishes).toHaveLength(2);
+    expect(groups[0]!.dishes.map((d) => d.served)).toEqual([true, false]);
+    expect(groups[0]!.portionCount).toBe(2);
   });
 });

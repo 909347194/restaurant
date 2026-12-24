@@ -51,6 +51,7 @@ export async function listTickets(input: {
   const itemsMap = await orderRepo.listItemsByOrderIds(rows.map((r) => r.id));
   return rows.map((row) => {
     const base = toOrder(row);
+    // 返回该单全部行快照（含 servedAt）：大屏保留已上菜并置灰划线，不隐藏；整单全上时查询层已排除
     return { ...base, items: (itemsMap.get(row.id) ?? []).map(toOrderItem) };
   });
 }

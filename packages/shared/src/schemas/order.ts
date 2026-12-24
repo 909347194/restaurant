@@ -74,6 +74,10 @@ export const orderItemSchema = z.object({
   voidedAmount: z.number(),
   /** 最近一次划菜原因（未划过为 null） */
   voidReason: z.string().nullable().optional(),
+  /** 上菜时间：员工在 App 标记已上后回填；null=尚未上桌（与订单状态机正交） */
+  servedAt: z.string().nullable().optional(),
+  /** 上菜操作人姓名快照（审计留痕；历史未标记行为 null） */
+  servedByName: z.string().nullable().optional(),
 });
 export type OrderItem = z.infer<typeof orderItemSchema>;
 

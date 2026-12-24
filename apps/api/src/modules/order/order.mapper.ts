@@ -27,6 +27,8 @@ export function toOrderItem(row: OrderItemRow): OrderItem {
     voidedQuantity: row.voidedQuantity ?? 0,
     voidedAmount: Number(row.voidedAmount ?? 0),
     voidReason: row.voidReason ?? null,
+    servedAt: timestamp(row.servedAt),
+    servedByName: row.servedByName ?? null,
   };
 }
 

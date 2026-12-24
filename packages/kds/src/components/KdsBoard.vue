@@ -3,7 +3,8 @@
  * KDS 工单看板（共享展示组件）· C 版布局（2026-12-24 定稿）：
  *
  * - 左宽右窄：左侧只展示一桌——桌号、右上角"已等 X 分"（中性灰，仅提示，不催单）、
- *   整桌全部菜品（未上亮色；加菜带「加」标记；已上的留在原位划线，后续出餐时间戳接入即生效）、
+ *   菜行不隐藏：员工 App 标记已上的菜保留原位并置灰划线（不误导后厨还能做，也能看到进度）；
+ *   整桌全部上齐后整桌从大屏消失，加菜新单生成后重新上屏；
  *   单菜备注内联跟在菜名后；卡底只放整单备注；加菜另起一行追加在末尾并带「加」标记（不合并累加）；
  *   内容超出一屏时，左（菜品/整单备注）右（桌台队列）两侧都会自动缓慢上下滚动（悬停暂停），
  *   后厨电视无人操作也能看全；右侧高亮跟着主卡走。
@@ -97,11 +98,15 @@ watch(
 );
 
 /** 右侧队列：未上菜名预览（最多两个 + 等） */
-const pendingPreview = (group: (typeof groups.value)[number]): string =>
-  group.dishes
-    .slice(0, 2)
-    .map((d) => `${d.goodsName} ${d.quantityText}`)
-    .join("、") + (group.dishes.length > 2 ? " 等" : "");
+const pendingPreview = (group: (typeof groups.value)[number]): string => {
+  const pending = group.dishes.filter((d) => !d.served);
+  return (
+    pending
+      .slice(0, 2)
+      .map((d) => `${d.goodsName} ${d.quantityText}`)
+      .join("、") + (pending.length > 2 ? " 等" : "")
+  );
+};
 
 /** 菜品行字号：以 44px 为上限，并受视口高度约束 (4.2vh)；放不下时交给自动滚动，不再压缩字号 */
 const dishListStyle = { fontSize: "min(44px, 4.2vh)" };
@@ -318,9 +323,13 @@ const labelParts = (label: string): { main: string; sub: string } => {
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
               class="flex min-h-[1.5em] flex-1 shrink-0 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
+              :class="dish.served ? 'opacity-40' : ''"
             >
               <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <span class="shrink-0 whitespace-nowrap font-extrabold leading-tight">{{ dish.goodsName }}</span>
+                <span
+                  class="shrink-0 whitespace-nowrap font-extrabold leading-tight"
+                  :class="dish.served ? 'text-zinc-500 line-through decoration-2 decoration-zinc-500' : ''"
+                >{{ dish.goodsName }}</span>
                 <span v-if="dish.spec" class="shrink-0 whitespace-nowrap text-[0.4em] text-zinc-400">{{ dish.spec }}</span>
                 <span
                   v-if="dish.remark"
@@ -332,7 +341,10 @@ const labelParts = (label: string): { main: string; sub: string } => {
                   v-if="dish.added"
                   class="inline-flex h-[0.92em] w-[0.92em] shrink-0 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 font-extrabold leading-none text-amber-400"
                 ><span class="text-[0.44em]">加</span></span>
-                <span class="whitespace-nowrap font-extrabold text-amber-400">{{ dish.quantityText }}</span>
+                <span
+                  class="whitespace-nowrap font-extrabold"
+                  :class="dish.served ? 'text-zinc-500' : 'text-amber-400'"
+                >{{ dish.quantityText }}</span>
               </div>
             </div>
           </div>

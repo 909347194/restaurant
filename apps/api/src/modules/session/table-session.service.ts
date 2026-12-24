@@ -11,6 +11,7 @@ import {
   type CreateTableSessionInput,
   type ListTableSessionsQuery,
   type MergeTableSessionInput,
+  type SetServedItemsInput,
   type TableSession,
   type TableSessionStatus,
   type UpdateTableSessionInput,
@@ -31,6 +32,8 @@ import {
   listOrdersBySession,
   listSessionIdsWithActiveOrders,
   moveOrdersToSessionInTx,
+  pushKdsEvent,
+  setSessionItemsServedInTx,
 } from "../order/order.index.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { toTableSession } from "./table-session.mapper.js";
@@ -168,6 +171,7 @@ export async function updateTableSession(
   const scope = await resolveStoreScope();
   requireWritable(scope);
 
+  let moved = false;
   await db.transaction(async (tx) => {
     const session = await sessionRepo.lockByIdInTx(tx, id);
     if (!session) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台会话不存在", 404);
@@ -204,6 +208,13 @@ export async function updateTableSession(
         );
       }
       patch.tableId = target.id;
+      // 菜随桌走：换桌时同步订单桌号快照，否则 KDS 按 table_no 分组仍挂在旧桌
+      await moveOrdersToSessionInTx(tx, {
+        fromSessionId: id,
+        toSessionId: id,
+        tableNo: target.name,
+      });
+      moved = true;
     }
 
     if (Object.keys(patch).length > 0) {
@@ -213,6 +224,12 @@ export async function updateTableSession(
 
   const detail = await buildDetail(id);
   notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  // 桌号变更后 KDS 立即重取（否则大屏继续显示旧桌号直到轮询）；提交后再读，确保拿到新桌号
+  if (moved) {
+    for (const order of await listOrdersBySession(id)) {
+      pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+    }
+  }
   return detail;
 }
 
@@ -419,4 +436,51 @@ export async function abandonIdleTableSessions(now: Date = new Date()): Promise<
     pinoLogger.info({ abandoned: abandoned.length }, "idle table sessions abandoned");
   }
   return abandoned.length;
+}
+
+/**
+ * 标记/撤销桌台菜品已上（App 桌台详情）。
+ *
+ * 设计要点：
+ * - 桌台出餐状态不落库，由订单行 served_at 实时派生：加菜/退菜/取消后自动重算；
+ * - 只处理客户端显式提交的 itemIds：并发加菜的新行不在列表里，不会被误标为已上；
+ * - 锁会话行，与下单挂桌/并台/清台串行；OPEN / SETTLED 均可操作（结账后仍可能上甜品）；
+ * - 提交后通知本店员工端（桌卡/详情刷新）与 KDS（已上菜移除、整桌出齐下屏、撤销重新上屏）。
+ */
+export async function setTableSessionItemsServed(
+  id: string,
+  input: SetServedItemsInput,
+): Promise<TableSession> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  let affectedOrderIds: string[] = [];
+  await db.transaction(async (tx) => {
+    const session = await sessionRepo.lockByIdInTx(tx, id);
+    if (!session) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台会话不存在", 404);
+    assertStoreInScope(scope, session.storeId);
+    if (session.status !== "OPEN" && session.status !== "SETTLED") {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `会话当前${statusLabel(session.status)}，不能修改上菜状态`,
+        409,
+      );
+    }
+    affectedOrderIds = await setSessionItemsServedInTx(tx, {
+      sessionId: id,
+      itemIds: input.itemIds,
+      served: input.served,
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+  });
+
+  const detail = await buildDetail(id);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  const affected = new Set(affectedOrderIds);
+  for (const order of detail.orders ?? []) {
+    if (affected.has(order.id)) pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  }
+  return detail;
 }

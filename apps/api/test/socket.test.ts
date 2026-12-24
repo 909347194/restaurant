@@ -161,28 +161,70 @@ describe("Socket.IO 网关", () => {
     } finally { a.disconnect(); b.disconnect(); }
   });
 
-  it("订单收款成功后自动推送新单事件到本店 KDS", async () => {
+  it("落单即出后厨单门店：创建即推 KDS 新单（CREATED），收款后推状态变更（PAID）", async () => {
     const s = await connect(superToken);
     try {
       await waitReady(s);
       await new Promise<boolean>((resolve) => s.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId: storeAId }, resolve));
-      const pushed = onceEvent<KdsTicketEventPayload>(s, SOCKET_EVENTS.KDS_TICKET_NEW);
+      const createdEvent = onceEvent<KdsTicketEventPayload>(s, SOCKET_EVENTS.KDS_TICKET_NEW);
 
       const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
         storeId: storeAId, tableNo: "S01",
         items: [{ storeGoodsId: storeGoodsAId, quantity: 1 }],
       });
       expect(created.status).toBe(201);
+
+      const first = await createdEvent;
+      expect(first.storeId).toBe(storeAId);
+      expect(first.orderId).toBe(created.body.data.id);
+      expect(first.status).toBe("CREATED");
+      expect(first.orderNo).toBeTruthy();
+
+      const changedEvent = onceEvent<KdsTicketEventPayload>(s, SOCKET_EVENTS.KDS_TICKET_CHANGED);
       const paid = await request(app).post(`/api/v1/orders/${created.body.data.id}/pay`)
         .set(auth(superToken)).send({ paymentMethod: "CASH", receivedAmount: 1000 });
       expect(paid.status).toBe(200);
 
-      const payload = await pushed;
-      expect(payload.storeId).toBe(storeAId);
-      expect(payload.orderId).toBe(created.body.data.id);
-      expect(payload.status).toBe("PAID");
-      expect(payload.orderNo).toBeTruthy();
+      const changed = await changedEvent;
+      expect(changed.orderId).toBe(created.body.data.id);
+      expect(changed.status).toBe("PAID");
     } finally { s.disconnect(); }
+  });
+
+  it("先付后吃门店：未收款不推 KDS，收款成功才推新单（PAID）", async () => {
+    const patched = await request(app).patch(`/api/v1/store/stores/${storeAId}`)
+      .set(auth(superToken)).send({ kitchenPrintTiming: "ON_PAY" });
+    expect(patched.status).toBe(200);
+    const s = await connect(superToken);
+    try {
+      await waitReady(s);
+      await new Promise<boolean>((resolve) => s.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId: storeAId }, resolve));
+      let sawEarlyNew = false;
+      const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+        storeId: storeAId, tableNo: "S03",
+        items: [{ storeGoodsId: storeGoodsAId, quantity: 1 }],
+      });
+      expect(created.status).toBe(201);
+      const createdId = created.body.data.id as string;
+      s.on(SOCKET_EVENTS.KDS_TICKET_NEW, (p: KdsTicketEventPayload) => {
+        if (p.orderId === createdId) sawEarlyNew = true;
+      });
+      // 给未收款事件一个到达窗口：ON_PAY 门店此处不应收到 KDS 新单
+      await new Promise((r) => setTimeout(r, 200));
+      expect(sawEarlyNew).toBe(false);
+
+      const pushed = onceEvent<KdsTicketEventPayload>(s, SOCKET_EVENTS.KDS_TICKET_NEW);
+      const paid = await request(app).post(`/api/v1/orders/${createdId}/pay`)
+        .set(auth(superToken)).send({ paymentMethod: "CASH", receivedAmount: 1000 });
+      expect(paid.status).toBe(200);
+      const payload = await pushed;
+      expect(payload.orderId).toBe(createdId);
+      expect(payload.status).toBe("PAID");
+    } finally {
+      s.disconnect();
+      await request(app).patch(`/api/v1/store/stores/${storeAId}`)
+        .set(auth(superToken)).send({ kitchenPrintTiming: "ON_ORDER" });
+    }
   });
 
   it("KDS 接单状态流转自动推送变更事件", async () => {

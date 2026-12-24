@@ -23,6 +23,7 @@ import {
   mergeTableSessionHandler,
   openTableSessionByQrHandler,
   reopenTableSessionHandler,
+  setTableSessionItemsServedHandler,
   settleTableSessionHandler,
   updateTableSessionHandler,
 } from "./table-session.controller.js";
@@ -62,6 +63,12 @@ tableSessionRouter.patch(
   "/:id",
   requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
   updateTableSessionHandler,
+);
+// 上菜标记 / 撤销：前厅现场作业（pos:floor:write，门店普通员工到店长/厨师长均可；总部只读无此码）
+tableSessionRouter.patch(
+  "/:id/served-items",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  setTableSessionItemsServedHandler,
 );
 tableSessionRouter.post(
   "/:id/merge",

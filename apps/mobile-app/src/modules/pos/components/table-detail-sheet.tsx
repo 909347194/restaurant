@@ -1,7 +1,15 @@
-import { Modal, Pressable, ScrollView, View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
-import { Armchair, CircleAlert, ReceiptText, RefreshCw, X } from "lucide-react-native";
-import type { Order, TableSession } from "@restaurant/shared";
+import { Alert, Modal, Pressable, ScrollView, View } from "react-native";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Armchair,
+  Check,
+  CheckCircle2,
+  CircleAlert,
+  ReceiptText,
+  RefreshCw,
+  X,
+} from "lucide-react-native";
+import type { Order, OrderItem, TableSession } from "@restaurant/shared";
 import {
   ORDER_DINE_TYPE_LABELS,
   ORDER_SOURCE_LABELS,
@@ -17,8 +25,15 @@ import { sheetFrameStyle, useResponsive } from "@/src/core/ui/responsive";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { LoadingState } from "@/src/core/ui/loading";
 import { formatMoney } from "@/src/shared/format/money";
+import { useSessionStore } from "@/src/core/auth/session.store";
+import { canUsePos } from "@/src/core/permissions/access";
 import { posApi, posKeys } from "../api";
 import { formatClock, formatDuration, readableError, shortOrderNo } from "../lib/format";
+import {
+  deriveTableDisplayState,
+  TABLE_DISPLAY_STATE_LABELS,
+  type TableDisplayState,
+} from "../lib/table-serving";
 
 export interface SelectedTable {
   id: string;
@@ -45,8 +60,27 @@ const ORDER_STATUS_TONE: Record<string, string> = {
   CANCELLED: "bg-muted text-muted-foreground",
 };
 
-/** 单张订单卡片：只读展示行快照（规格/选项/备注/退菜划掉）与收款状态 */
-function OrderBlock({ order }: { order: Order }) {
+/** 桌台状态 chip 配色：已开台/出餐中/已上齐/待清台 */
+const STATE_CHIP: Record<TableDisplayState, string> = {
+  IDLE: "bg-muted text-muted-foreground",
+  OPENED: "bg-info/10 text-info",
+  SERVING: "bg-primary/10 text-primary",
+  SERVED: "bg-success/10 text-success",
+  TO_CLEAR: "bg-warning/15 text-warning",
+};
+
+/** 单张订单卡片：展示行快照（规格/选项/备注/退菜划掉）与收款状态；可上菜时逐菜勾选 */
+function OrderBlock({
+  order,
+  canServe,
+  busy,
+  onToggleItem,
+}: {
+  order: Order;
+  canServe: boolean;
+  busy: boolean;
+  onToggleItem: (item: OrderItem) => void;
+}) {
   const items = order.items ?? [];
   const tone = ORDER_STATUS_TONE[order.status] ?? "bg-muted text-muted-foreground";
   const showPaymentTrail =
@@ -80,7 +114,7 @@ function OrderBlock({ order }: { order: Order }) {
       </View>
 
       {items.length > 0 ? (
-        <View className="border-border/60 mt-2.5 gap-1.5 border-t pt-2.5">
+        <View className="border-border/60 mt-2.5 gap-0.5 border-t pt-2">
           {items.map((item) => {
             const voidedQty = item.voidedQuantity ?? 0;
             const effQty = Math.max(0, item.quantity - voidedQty);
@@ -89,17 +123,38 @@ function OrderBlock({ order }: { order: Order }) {
               Math.round((item.lineAmount - (item.voidedAmount ?? 0)) * 100) / 100,
             );
             const voidedOut = effQty === 0;
+            const served = Boolean(item.servedAt);
+            const interactive = canServe && !voidedOut;
             const qtyText =
               item.weight === null || item.weight === undefined
                 ? `×${effQty}`
                 : `${item.weight}${item.unit}`;
             const modifiers = item.modifiersSnapshot ?? [];
-            return (
-              <View key={item.id} className="flex-row items-start justify-between gap-2">
+            const row = (
+              <>
+                {voidedOut ? (
+                  <View className="mt-0.5 h-5 w-5" />
+                ) : (
+                  <View
+                    className={`mt-0.5 h-5 w-5 items-center justify-center rounded-full border ${
+                      served
+                        ? "bg-success border-success"
+                        : interactive
+                          ? "border-border bg-background"
+                          : "border-border/60 bg-muted/40"
+                    }`}
+                  >
+                    {served ? <Icon as={Check} size={13} className="text-white" /> : null}
+                  </View>
+                )}
                 <View className="flex-1">
                   <Text
                     className={`text-[13px] ${
-                      voidedOut ? "text-muted-foreground line-through" : "text-foreground"
+                      voidedOut
+                        ? "text-muted-foreground line-through"
+                        : served
+                          ? "text-muted-foreground"
+                          : "text-foreground"
                     }`}
                   >
                     {item.goodsName}
@@ -117,11 +172,34 @@ function OrderBlock({ order }: { order: Order }) {
                 <Text className="text-muted-foreground text-[12px]">{qtyText}</Text>
                 <Text
                   className={`w-16 text-right text-[12px] ${
-                    voidedOut ? "text-muted-foreground line-through" : "text-foreground"
+                    voidedOut
+                      ? "text-muted-foreground line-through"
+                      : served
+                        ? "text-muted-foreground"
+                        : "text-foreground"
                   }`}
                 >
                   {formatMoney(effAmount)}
                 </Text>
+              </>
+            );
+            return interactive ? (
+              <Pressable
+                key={item.id}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: served, disabled: busy }}
+                accessibilityLabel={`${item.goodsName} ${served ? "已上，点按撤销" : "未上，点按标记已上"}`}
+                disabled={busy}
+                onPress={() => onToggleItem(item)}
+                className={`flex-row items-start gap-2 rounded-lg py-1 active:bg-muted/50 ${
+                  busy ? "opacity-60" : ""
+                }`}
+              >
+                {row}
+              </Pressable>
+            ) : (
+              <View key={item.id} className="flex-row items-start gap-2 py-1">
+                {row}
               </View>
             );
           })}
@@ -153,11 +231,12 @@ function OrderBlock({ order }: { order: Order }) {
 }
 
 /**
- * 桌台详情浮层（门店 Tab 的只读查看页）。
+ * 桌台详情浮层（门店 Tab）。
  *
- * 只做两件事：看该桌桌况与经营信息、看当前已下单的菜单与账单汇总。
- * 不提供开台、收款、结账、清台、重新开台等现场写操作——开台/代客点单走底部「点单」Tab，
- * 收银、清台等作业在门店桌面收银台完成。
+ * 查看桌况 / 账单 / 已点菜单，并允许门店前厅员工（pos:floor:write）标记/撤销菜品已上：
+ * - 逐道点菜行勾选；全部勾选到最后一道，或直接点「全部上齐」，都先弹确认；
+ * - 桌台出餐状态由后端按订单行实时派生（下单即出餐中，全上齐即已上齐，加菜自动回出餐中）；
+ * - 开台、收款、结账、清台、重新开台仍不在本页——开台点单走底部「点单」Tab，收银清台在桌面收银台。
  */
 export function TableDetailSheet({
   visible,
@@ -168,6 +247,9 @@ export function TableDetailSheet({
 }: TableDetailSheetProps) {
   const insets = useSafeAreaInsets();
   const { isWide } = useResponsive();
+  const queryClient = useQueryClient();
+  const user = useSessionStore((state) => state.user);
+  const canServe = canUsePos(user, "floor");
 
   const detailQuery = useQuery({
     queryKey: posKeys.sessionDetail(sessionId ?? "none"),
@@ -180,6 +262,21 @@ export function TableDetailSheet({
 
   const detail: TableSession | null = sessionId ? (detailQuery.data ?? null) : null;
 
+  /** 标记/撤销上菜：服务端返回最新桌台详情，直接回填并让门店列表重新取数 */
+  const serveMutation = useMutation({
+    mutationFn: (input: { itemIds: string[]; served: boolean }) => {
+      if (!sessionId) throw new Error("桌台会话不存在");
+      return posApi.setServedItems(sessionId, input);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(posKeys.sessionDetail(updated.id), updated);
+      void queryClient.invalidateQueries({ queryKey: posKeys.sessions(updated.storeId) });
+    },
+    onError: (err) => {
+      Alert.alert("没有更新成功", readableError(err, "上菜状态保存失败，请重试"));
+    },
+  });
+
   if (!table) {
     return (
       <Modal visible={false} transparent>
@@ -188,13 +285,67 @@ export function TableDetailSheet({
     );
   }
 
-  const sessionStatus = detail?.status ?? null;
-  const statusText = sessionId ? (sessionStatus === "SETTLED" ? "待清台" : "用餐中") : "空闲";
-  const statusTone = !sessionId
-    ? "bg-muted text-muted-foreground"
-    : sessionStatus === "SETTLED"
-      ? "bg-warning/15 text-warning"
-      : "bg-info/10 text-info";
+  /** 展示态：读取中先按「已开台」占位，避免短暂闪「空闲」 */
+  const tableState: TableDisplayState = !sessionId
+    ? "IDLE"
+    : detail
+      ? deriveTableDisplayState(detail)
+      : "OPENED";
+  const statusText = TABLE_DISPLAY_STATE_LABELS[tableState];
+  const statusTone = STATE_CHIP[tableState];
+  const serving = detail?.serving ?? { state: "NONE" as const, total: 0, served: 0, pending: 0 };
+  const busy = serveMutation.isPending;
+  const canWriteServing =
+    canServe && detail !== null && detail.status !== "CLOSED" && detail.status !== "ABANDONED";
+  // 当前可上菜的有效行（未取消订单 + 未整行退掉 + 尚未上）：作为显式 itemIds 提交
+  const pendingItems = (detail?.orders ?? []).flatMap((order) =>
+    order.status === "CANCELLED"
+      ? []
+      : (order.items ?? []).filter(
+          (item) =>
+            Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
+        ),
+  );
+
+  const runServe = (itemIds: string[], served: boolean) => {
+    if (busy || itemIds.length === 0) return;
+    serveMutation.mutate({ itemIds, served });
+  };
+
+  /** 全部上齐（直接点按钮，或逐道勾到最后一道）：必须确认，避免误清后厨大屏 */
+  const confirmServeAll = (itemIds: string[], message: string) => {
+    if (busy || itemIds.length === 0) return;
+    Alert.alert("确认全部上齐", message, [
+      { text: "取消", style: "cancel" },
+      { text: "确认全部上齐", onPress: () => runServe(itemIds, true) },
+    ]);
+  };
+
+  const handleServeAll = () => {
+    if (!canWriteServing || busy || pendingItems.length === 0) return;
+    confirmServeAll(
+      pendingItems.map((item) => item.id),
+      `还有 ${serving.pending} 道菜未标记已上。确认后本桌变为「已上齐」，后厨大屏会移除本桌。`,
+    );
+  };
+
+  const handleToggleItem = (item: OrderItem) => {
+    if (!canWriteServing || busy) return;
+    if (item.servedAt) {
+      // 撤销已上：立即生效，后厨大屏重新显示这道菜
+      runServe([item.id], false);
+      return;
+    }
+    if (serving.pending <= 1) {
+      // 勾选的是最后一道未上的菜：等同「全部上齐」，同样先确认
+      confirmServeAll(
+        [item.id],
+        `「${item.goodsName}」是最后一道未上的菜。确认后本桌变为「已上齐」，后厨大屏会移除本桌。`,
+      );
+      return;
+    }
+    runServe([item.id], true);
+  };
 
   const zonePrefix = table.zone ? `${table.zone} · ` : "";
   const subtitle = sessionId
@@ -301,6 +452,61 @@ export function TableDetailSheet({
                       </View>
                     ) : null}
 
+                    {/* 出餐进度：逐菜勾选与「全部上齐」并存；全部上齐需二次确认 */}
+                    {serving.total > 0 ? (
+                      <View className="border-border/70 bg-background mb-3 rounded-2xl border p-3.5">
+                        <View className="flex-row items-center justify-between gap-2">
+                          <View className="flex-1">
+                            <View className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <Text className="text-foreground text-[13px] font-semibold">
+                                出餐进度
+                              </Text>
+                              <Text className="text-muted-foreground text-[12px]">
+                                已上 {serving.served}/{serving.total} 道
+                              </Text>
+                            </View>
+                            {serving.pending > 0 && !canWriteServing ? (
+                              <Text className="text-muted-foreground mt-0.5 text-[11px]">
+                                待上 {serving.pending} 道
+                              </Text>
+                            ) : null}
+                          </View>
+                          {serving.pending > 0 ? (
+                            canWriteServing ? (
+                              <Button
+                                size="sm"
+                                disabled={busy}
+                                onPress={handleServeAll}
+                                accessibilityLabel="全部上齐"
+                              >
+                                <Icon
+                                  as={CheckCircle2}
+                                  size={15}
+                                  className="text-primary-foreground"
+                                />
+                                <Text>{busy ? "保存中…" : "全部上齐"}</Text>
+                              </Button>
+                            ) : null
+                          ) : (
+                            <View className="flex-row items-center gap-1">
+                              <Icon as={CheckCircle2} size={15} className="text-success" />
+                              <Text className="text-success text-[12px] font-medium">
+                                已全部上齐
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        <View className="bg-muted mt-2.5 h-1.5 overflow-hidden rounded-full">
+                          <View
+                            className="bg-primary h-full rounded-full"
+                            style={{
+                              width: `${serving.total > 0 ? Math.round((serving.served / serving.total) * 100) : 0}%`,
+                            }}
+                          />
+                        </View>
+                      </View>
+                    ) : null}
+
                     {/* 账单汇总：累计 / 已收 / 未收 */}
                     <View className="border-border/70 bg-background flex-row rounded-2xl border px-4 py-3">
                       {[
@@ -344,7 +550,13 @@ export function TableDetailSheet({
                     ) : (
                       <View className="gap-2.5">
                         {orders.map((order) => (
-                          <OrderBlock key={order.id} order={order} />
+                          <OrderBlock
+                            key={order.id}
+                            order={order}
+                            canServe={canWriteServing && order.status !== "CANCELLED"}
+                            busy={busy}
+                            onToggleItem={handleToggleItem}
+                          />
                         ))}
                       </View>
                     )}
