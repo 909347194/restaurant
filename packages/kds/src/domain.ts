@@ -191,6 +191,9 @@ export function groupTicketsByTable(
       }
     });
 
+    // 整桌菜全被退掉（没有任何可做的菜）时不上大屏，避免后厨看到空桌占位
+    if (dishes.length === 0) continue;
+
     const liveRows = sorted.flatMap((order) => (order.items ?? []).filter(isLiveItem));
     const waited = waitMinutes(first, now);
 

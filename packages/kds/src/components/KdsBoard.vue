@@ -11,7 +11,7 @@
  *   固定当前桌，点右侧桌台切换（只切展示，不写任何数据）。
  * - 纯展示：不提供任何写操作、不 emit 任何事件；上齐/划单/退菜由其他端写入。
  */
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import {
   DEFAULT_KDS_CONFIG,
   type KdsConfig,
@@ -101,6 +101,31 @@ const pendingPreview = (group: (typeof groups.value)[number]): string =>
     .slice(0, 2)
     .map((d) => `${d.goodsName} ${d.quantityText}`)
     .join("、") + (group.dishes.length > 2 ? " 等" : "");
+
+/** 菜品行字号：按整桌道数自适应（12 道内保持 44px 大字，桌太大时逐档缩小），并受视口高度约束 (4.2vh) */
+const dishFont = computed(() => {
+  const n = activeGroup.value?.dishes.length ?? 0;
+  if (n <= 12) return 44;
+  if (n <= 15) return 37;
+  if (n <= 18) return 31;
+  if (n <= 22) return 26;
+  return 22;
+});
+const dishListStyle = computed(() => ({ fontSize: `min(${dishFont.value}px, 4.2vh)` }));
+
+/** 右侧队列：当前桌滚出可视区时自动跟到可见位置（桌多时不会高亮到屏外） */
+const queueList = ref<HTMLElement | null>(null);
+watch(
+  [activeIndex, () => groups.value.length],
+  () => {
+    void nextTick(() => {
+      queueList.value
+        ?.querySelector<HTMLElement>('[data-active="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  },
+  { immediate: true },
+);
 
 // ---------- 轮换 ----------
 let rotateTimer: ReturnType<typeof setInterval> | null = null;
@@ -197,34 +222,37 @@ const labelParts = (label: string): { main: string; sub: string } => {
           </div>
 
           <!-- 整桌全部菜品：一道不折叠，按点单顺序；单菜备注内联跟在菜名后；加菜追加在后带「加」标记 -->
-          <div class="flex min-h-0 flex-1 flex-col px-[30px] py-1">
+          <div
+            class="flex min-h-0 flex-1 flex-col px-[30px] py-1"
+            :style="dishListStyle"
+          >
             <div
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
               class="flex min-h-0 flex-1 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
             >
-              <div class="flex min-w-0 flex-1 items-baseline gap-3 overflow-hidden">
-                <span class="shrink-0 whitespace-nowrap text-[44px] font-extrabold leading-tight">{{ dish.goodsName }}</span>
-                <span v-if="dish.spec" class="shrink-0 whitespace-nowrap text-[18px] text-zinc-400">{{ dish.spec }}</span>
+              <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <span class="shrink-0 whitespace-nowrap font-extrabold leading-tight">{{ dish.goodsName }}</span>
+                <span v-if="dish.spec" class="shrink-0 whitespace-nowrap text-[0.4em] text-zinc-400">{{ dish.spec }}</span>
                 <span
                   v-if="dish.remark"
-                  class="min-w-0 truncate rounded-md border border-amber-500/30 bg-amber-500/[0.12] px-2.5 py-0.5 text-[22px] font-bold leading-snug text-amber-300"
+                  class="min-w-0 whitespace-normal break-words rounded-md border border-amber-500/30 bg-amber-500/[0.12] px-[0.5em] py-[0.08em] text-[0.48em] font-bold leading-snug text-amber-300"
                 >{{ dish.remark }}</span>
               </div>
-              <div class="flex shrink-0 items-center gap-3">
+              <div class="flex shrink-0 items-center gap-[0.3em]">
                 <span
                   v-if="dish.added"
-                  class="inline-flex size-10 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 text-[19px] font-extrabold text-amber-400"
-                >加</span>
-                <span class="whitespace-nowrap text-[44px] font-extrabold text-amber-400">{{ dish.quantityText }}</span>
+                  class="inline-flex h-[0.92em] w-[0.92em] shrink-0 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 font-extrabold leading-none text-amber-400"
+                ><span class="text-[0.44em]">加</span></span>
+                <span class="whitespace-nowrap font-extrabold text-amber-400">{{ dish.quantityText }}</span>
               </div>
             </div>
           </div>
 
-          <!-- 整单备注：只有整单备注才贴卡底；单菜备注已内联在菜品行里 -->
+          <!-- 整单备注：只有整单备注才贴卡底；单菜备注已内联在菜品行里；单子很多时限高滚动不挤占菜品 -->
           <div
             v-if="activeGroup.remarks.length"
-            class="mx-[30px] mb-3 shrink-0 rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5"
+            class="mx-[30px] mb-3 max-h-[168px] shrink-0 overflow-y-auto rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5"
           >
             <div
               v-for="r in activeGroup.remarks"
@@ -232,7 +260,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
               class="flex gap-3 text-[19px] leading-relaxed"
             >
               <span class="min-w-[76px] shrink-0 font-bold text-amber-400">整单</span>
-              <span class="text-zinc-200">{{ r.text }}</span>
+              <span class="min-w-0 break-words text-zinc-200">{{ r.text }}</span>
             </div>
           </div>
         </article>
@@ -245,10 +273,11 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <span v-if="!cfg.autoRotate && groups.length > 1" class="text-[13px] text-zinc-500">点桌台切换</span>
         </div>
 
-        <div class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto">
+        <div ref="queueList" class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto scroll-smooth">
           <div
             v-for="(group, index) in groups"
             :key="group.key"
+            :data-active="index === activeIndex"
             class="relative flex h-[118px] shrink-0 cursor-pointer flex-col justify-center gap-2 overflow-hidden rounded-[14px] border px-[18px] py-3.5 transition-colors"
             :class="index === activeIndex
               ? 'border-amber-500 bg-amber-500/10 shadow-[0_0_0_1px_rgba(245,158,11,0.25)]'

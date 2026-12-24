@@ -298,6 +298,23 @@ describe("菜品平铺：整桌全部列出，不折叠", () => {
     ]);
   });
 
+  it("整桌菜全被退掉时该桌不上屏", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "e1", tableNo: "A01", createdAt: "2026-12-24T12:00:00.000Z",
+          items: [{ quantity: 1, goodsName: "已退菜", voidedQuantity: 1 }],
+        }),
+        ticket({
+          id: "e2", tableNo: "A02", createdAt: "2026-12-24T12:01:00.000Z",
+          items: [{ quantity: 1, goodsName: "米饭" }],
+        }),
+      ],
+      new Date("2026-12-24T12:15:00.000Z").getTime(),
+    );
+    expect(groups.map((g) => g.label)).toEqual(["A02"]);
+  });
+
   it("整行退掉的菜不进入列表；称重行数量显示重量", () => {
     const groups = groupTicketsByTable(
       [
