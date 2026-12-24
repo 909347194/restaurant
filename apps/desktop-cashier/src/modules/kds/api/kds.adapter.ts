@@ -9,6 +9,7 @@
  */
 import axios, { type AxiosRequestConfig } from "axios";
 import { io, type Socket } from "socket.io-client";
+import { reactive } from "vue";
 import {
   API_VERSION,
   SOCKET_CLIENT_EVENTS,
@@ -23,11 +24,15 @@ import { desktop } from "@/shared/bridge";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 const BASE_URL = `${API_BASE}/api/${API_VERSION}`;
 
-/** 第二屏设备会话：由 KdsView 在 bootstrap 成功后写入；续期成功后原地更新 */
-export const kdsDevice = {
+/**
+ * 第二屏设备会话：由 KdsView 在 bootstrap 成功后写入；续期成功后原地更新。
+ * 必须是响应式对象——KdsView 用 computed(() => kdsDevice.storeId) 驱动 queryKey/queryFn，
+ * 普通对象属性变更不会触发重算，会让工单查询永远读到空 storeId（后厨大屏恒为 0 单）。
+ */
+export const kdsDevice = reactive({
   token: "",
   storeId: "",
-};
+});
 
 /** 向主进程取短期设备凭证；成功则更新内存会话，失败（未登录/总部账号）返回 false */
 export async function bootstrapKdsDevice(): Promise<boolean> {
