@@ -4,7 +4,8 @@
  *
  * - 左宽右窄：左侧只展示一桌——桌号、右上角"已等 X 分"（中性灰，仅提示，不催单）、
  *   整桌全部菜品（未上亮色；加菜带「加」标记；已上的留在原位划线，后续出餐时间戳接入即生效）、
- *   卡底备注（整单在前、单菜在后）；右侧是全部待上桌的队列，高亮跟着主卡走。
+ *   单菜备注内联跟在菜名后；卡底只放整单备注；加菜另起一行追加在末尾并带「加」标记（不合并累加）；
+ *   右侧是全部待上桌的队列，高亮跟着主卡走。
  * - 轮换：按门店配置的间隔（默认 5 秒）逐桌轮换；大屏上**不显示**秒数、倒计时或进度条——
  *   节奏是后台配置（收银台「后厨第二屏」），不是给后厨看的信息。配置关闭自动轮换时，
  *   固定当前桌，点右侧桌台切换（只切展示，不写任何数据）。
@@ -132,19 +133,19 @@ const labelParts = (label: string): { main: string; sub: string } => {
 <template>
   <div class="flex h-full min-h-0 w-full flex-1 flex-col bg-[#09090b] text-zinc-100 tabular-nums">
     <!-- 顶栏：只在座几桌与连接态，不放催单指标 -->
-    <header class="flex h-[68px] shrink-0 items-center justify-between border-b border-zinc-800 px-8">
+    <header class="flex h-[54px] shrink-0 items-center justify-between border-b border-zinc-800 px-7">
       <div class="flex items-baseline gap-3">
-        <h1 class="text-[25px] font-extrabold tracking-wider">后厨大屏</h1>
-        <p class="text-[13px] text-zinc-500">
+        <h1 class="text-[21px] font-extrabold tracking-wider">后厨大屏</h1>
+        <p class="text-[12.5px] text-zinc-500">
           按桌出菜<template v-if="storeName"> · {{ storeName }}</template>
         </p>
       </div>
-      <div class="flex items-center gap-2.5 text-[14px]">
-        <span class="rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-zinc-400">
+      <div class="flex items-center gap-2 text-[13px]">
+        <span class="rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-zinc-400">
           在座 <b class="font-semibold text-zinc-200">{{ groups.length }}</b> 桌
         </span>
         <span
-          class="rounded-full border px-3 py-1.5"
+          class="rounded-full border px-2.5 py-1"
           :class="connected
             ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
             : 'border-amber-500/35 bg-amber-500/10 text-amber-400'"
@@ -167,68 +168,70 @@ const labelParts = (label: string): { main: string; sub: string } => {
           :key="activeGroup.key"
           class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214]"
         >
-          <!-- 桌头：桌号第一视觉；时间只在右上角一行中性灰小字 -->
-          <div class="flex shrink-0 items-start justify-between border-b border-zinc-800 px-[34px] pb-[18px] pt-6">
-            <div>
-              <div class="text-[104px] font-black leading-[0.86] tracking-tight">
+          <!-- 桌头：紧凑一行（桌号 + 结账态），时间仍只在右上角一行中性灰小字 -->
+          <div class="flex shrink-0 items-center justify-between gap-6 border-b border-zinc-800 px-[30px] pb-3 pt-3.5">
+            <div class="flex min-w-0 items-center gap-4">
+              <div class="shrink-0 text-[64px] font-black leading-[0.88] tracking-tight">
                 {{ labelParts(activeGroup.label).main
                 }}<span
                   v-if="labelParts(activeGroup.label).sub"
-                  class="ml-3 text-[44px] font-bold text-zinc-400"
+                  class="ml-2.5 text-[30px] font-bold text-zinc-400"
                 >{{ labelParts(activeGroup.label).sub }}</span>
               </div>
-              <div class="mt-2.5 flex items-center gap-2.5">
-                <span
-                  class="rounded-md border px-2.5 py-0.5 text-[13px] font-semibold"
-                  :class="activeGroup.hasUnpaid
-                    ? 'border-amber-500/45 text-amber-400'
-                    : 'border-zinc-700 text-zinc-400'"
-                >{{ activeGroup.hasUnpaid ? "未结账" : "已结账" }}</span>
-              </div>
+              <span
+                class="shrink-0 rounded-md border px-2.5 py-0.5 text-[13px] font-semibold"
+                :class="activeGroup.hasUnpaid
+                  ? 'border-amber-500/45 text-amber-400'
+                  : 'border-zinc-700 text-zinc-400'"
+              >{{ activeGroup.hasUnpaid ? "未结账" : "已结账" }}</span>
             </div>
             <div
               v-if="cfg.showWaitTime"
-              class="flex shrink-0 items-center gap-2.5 pt-2 text-[22px] font-medium text-zinc-500"
+              class="flex shrink-0 items-center gap-2 text-[19px] font-medium text-zinc-500"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-7 opacity-75">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-5 opacity-75">
                 <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 1.9" />
               </svg>
               <span>已等 {{ activeGroup.waitMinutes }} 分</span>
             </div>
           </div>
 
-          <!-- 整桌全部菜品：一道不折叠，按点单顺序；加菜带「加」标记 -->
-          <div class="flex min-h-0 flex-1 flex-col px-[34px] py-1">
+          <!-- 整桌全部菜品：一道不折叠，按点单顺序；单菜备注内联跟在菜名后；加菜追加在后带「加」标记 -->
+          <div class="flex min-h-0 flex-1 flex-col px-[30px] py-1">
             <div
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
-              class="flex min-h-0 flex-1 items-center justify-between gap-6 border-b border-zinc-800/70 last:border-b-0"
+              class="flex min-h-0 flex-1 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
             >
-              <div class="flex min-w-0 items-baseline gap-4">
-                <span class="whitespace-nowrap text-[46px] font-extrabold leading-tight">{{ dish.goodsName }}</span>
-                <span v-if="dish.spec" class="whitespace-nowrap text-[19px] text-zinc-400">{{ dish.spec }}</span>
+              <div class="flex min-w-0 flex-1 items-baseline gap-3 overflow-hidden">
+                <span class="shrink-0 whitespace-nowrap text-[44px] font-extrabold leading-tight">{{ dish.goodsName }}</span>
+                <span v-if="dish.spec" class="shrink-0 whitespace-nowrap text-[18px] text-zinc-400">{{ dish.spec }}</span>
+                <span
+                  v-if="dish.remark"
+                  class="min-w-0 truncate rounded-md border border-amber-500/30 bg-amber-500/[0.12] px-2.5 py-0.5 text-[22px] font-bold leading-snug text-amber-300"
+                >{{ dish.remark }}</span>
               </div>
-              <div class="flex shrink-0 items-center gap-4">
+              <div class="flex shrink-0 items-center gap-3">
                 <span
                   v-if="dish.added"
-                  class="inline-flex size-11 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 text-[20px] font-extrabold text-amber-400"
+                  class="inline-flex size-10 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 text-[19px] font-extrabold text-amber-400"
                 >加</span>
-                <span class="whitespace-nowrap text-[46px] font-extrabold text-amber-400">{{ dish.quantityText }}</span>
+                <span class="whitespace-nowrap text-[44px] font-extrabold text-amber-400">{{ dish.quantityText }}</span>
               </div>
             </div>
           </div>
 
-          <!-- 备注：整单在前、单菜在后，统一贴在卡底 -->
+          <!-- 整单备注：只有整单备注才贴卡底；单菜备注已内联在菜品行里 -->
           <div
             v-if="activeGroup.remarks.length"
-            class="mx-[34px] mb-4 shrink-0 rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-[18px] py-3"
+            class="mx-[30px] mb-3 shrink-0 rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5"
           >
             <div
               v-for="r in activeGroup.remarks"
               :key="r.key"
               class="flex gap-3 text-[19px] leading-relaxed"
             >
-              <span class="min-w-[92px] shrink-0 font-bold text-amber-400">{{ r.label }}</span>
+              <span class="min-w-[76px] shrink-0 font-bold text-amber-400">整单</span>
               <span class="text-zinc-200">{{ r.text }}</span>
             </div>
           </div>

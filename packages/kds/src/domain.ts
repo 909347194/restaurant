@@ -67,7 +67,7 @@ export interface KdsDishLine {
   orderedAt: string;
 }
 
-/** 卡底备注行：整单备注在前，单菜备注在后 */
+/** 卡底备注行：只放整单备注（单菜备注内联跟在菜名后，不再集中卡底） */
 export interface KdsRemarkLine {
   key: string;
   /** 备注归属标签：整单 / 菜品名 */
@@ -92,7 +92,7 @@ export interface KdsTableGroup {
   portionCount: number;
   /** 整桌全部菜品（按单时间、行号顺序；已上/未上状态由后续出餐时间戳扩展） */
   dishes: KdsDishLine[];
-  /** 卡底备注：整单在前、单菜在后 */
+  /** 卡底备注：仅整单备注（按单时间顺序）；单菜备注见各行 dish.remark */
   remarks: KdsRemarkLine[];
   /** 该桌最早一张单的时间，桌间按它先到先做 */
   oldestAt: string;
@@ -168,11 +168,25 @@ export function groupTicketsByTable(
         remarks.push({ key: `order:${order.id}`, label: "整单", text: orderRemark });
       }
       const liveItems = (order.items ?? []).filter(isLiveItem);
+      // 同一张单内完全相同的行（同菜/同规格/同备注）合并份数；跨单永不合并——
+      // 后下的单是"加菜"，必须另起一行追加在后面并带「加」标记，不能累加成 ×3。
+      const inOrder = new Map<string, KdsDishLine>();
       for (const item of liveItems) {
         const added = orderIdx > 0;
-        dishes.push(toDishLine(item, order, added));
-        if (item.remark?.trim()) {
-          remarks.push({ key: `item:${item.id}`, label: item.goodsName, text: item.remark.trim() });
+        const line = toDishLine(item, order, added);
+        // 称重行不合并（重量各不相同）
+        if (item.pricingType === "WEIGHTED") {
+          dishes.push(line);
+          continue;
+        }
+        const sig = [line.goodsName, line.spec, line.remark ?? "", item.unit ?? ""].join("\u0001");
+        const merged = inOrder.get(sig);
+        if (merged) {
+          merged.portions += line.portions;
+          merged.quantityText = `× ${merged.portions}`;
+        } else {
+          inOrder.set(sig, line);
+          dishes.push(line);
         }
       }
     });

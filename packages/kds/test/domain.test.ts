@@ -252,18 +252,28 @@ describe("菜品平铺：整桌全部列出，不折叠", () => {
           id: "a2", tableNo: "A01", createdAt: "2026-12-24T12:10:00.000Z",
           items: [{ quantity: 2, goodsName: "酸梅汤", remark: "少冰" }],
         }),
+        // 加菜：与首单同菜同规格同备注，也不合并进首单的 ×2，而是另起一行追加并标「加」
+        ticket({
+          id: "a3", tableNo: "A01", createdAt: "2026-12-24T12:12:00.000Z",
+          items: [
+            { quantity: 1, goodsName: "宫保鸡丁", skuName: "大份", modifiersSnapshot: [{ optionName: "微辣" }], remark: "不要花生" },
+            { quantity: 1, goodsName: "酸梅汤", remark: "少冰" },
+            { quantity: 1, goodsName: "酸梅汤", remark: "少冰" },
+          ],
+        }),
       ],
       new Date("2026-12-24T12:15:00.000Z").getTime(),
     );
     const g = groups[0]!;
-    expect(g.dishes.map((d) => d.goodsName)).toEqual(["宫保鸡丁", "米饭", "酸梅汤"]);
-    expect(g.dishes.map((d) => d.added)).toEqual([false, false, true]);
+    expect(g.dishes.map((d) => d.goodsName)).toEqual(["宫保鸡丁", "米饭", "酸梅汤", "宫保鸡丁", "酸梅汤"]);
+    expect(g.dishes.map((d) => d.added)).toEqual([false, false, true, true, true]);
+    expect(g.dishes.map((d) => d.quantityText)).toEqual(["× 2", "× 1", "× 2", "× 1", "× 2"]);
     expect(g.dishes[0]!.spec).toBe("大份 · 微辣");
-    expect(g.dishes[0]!.quantityText).toBe("× 2");
     expect(g.dishes[0]!.remark).toBe("不要花生");
+    expect(g.dishes[3]!.remark).toBe("不要花生");
   });
 
-  it("备注集中在卡底：整单在前、单菜在后，带归属标签", () => {
+  it("单菜备注挂在各自菜品行上；卡底只剩整单备注（按单时间顺序）", () => {
     const groups = groupTicketsByTable(
       [
         ticket({
@@ -280,9 +290,10 @@ describe("菜品平铺：整桌全部列出，不折叠", () => {
       new Date("2026-12-24T12:15:00.000Z").getTime(),
     );
     const g = groups[0]!;
+    expect(g.dishes[0]!.remark).toBe("不要花生（过敏）");
+    expect(g.dishes[1]!.remark).toBeNull();
     expect(g.remarks).toEqual([
       { key: "order:r1", label: "整单", text: "三位，先上凉菜" },
-      { key: "item:r1-i0", label: "宫保鸡丁", text: "不要花生（过敏）" },
       { key: "order:r2", label: "整单", text: "孩子在场不要太油" },
     ]);
   });
