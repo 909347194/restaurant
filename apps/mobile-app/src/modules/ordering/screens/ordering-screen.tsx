@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, BackHandler, Pressable, ScrollView, View } from "react-native";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
@@ -30,7 +30,7 @@ import { TakeoutScreen } from "./takeout-screen";
 type OrderingStage =
   | { kind: "idle" }
   | { kind: "scanning" }
-  | { kind: "dineIn" }
+  | { kind: "dineIn"; initialTableId?: string | null }
   | { kind: "takeout" }
   | { kind: "ordering"; url: string; context: OrderingContext };
 
@@ -160,8 +160,20 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   const queryClient = useQueryClient();
   const webViewRef = useRef<OrderingWebViewHandle>(null);
 
-  const [stage, setStage] = useState<OrderingStage>({ kind: "idle" });
+  // 从门店空闲桌详情「去点单」进入：带 tableId（+ 时间戳强制同参数也能重新触发）直接进选桌，
+  // 并预选好该桌；选桌页只差确认人数/开台，不再让员工从一屏桌子里找。
+  const params = useLocalSearchParams<{ tableId?: string | string[]; t?: string | string[] }>();
+  const presetTableId = Array.isArray(params.tableId) ? params.tableId[0] : params.tableId;
+  const presetStamp = Array.isArray(params.t) ? params.t[0] : params.t;
+  const [stage, setStage] = useState<OrderingStage>(() =>
+    presetTableId ? { kind: "dineIn", initialTableId: presetTableId } : { kind: "idle" },
+  );
   const [scanError, setScanError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!presetTableId) return;
+    setStage({ kind: "dineIn", initialTableId: presetTableId });
+  }, [presetTableId, presetStamp]);
 
   // 子流程（选桌 / 外带快单 / 扫码 / 顾客点单）都是整屏界面：Tab 页里隐藏悬浮底栏，
   // 否则选桌弹层底部的动作行会落进底栏背后、紧贴屏幕底部。
@@ -293,6 +305,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
 
   if (stage.kind === "dineIn" || stage.kind === "takeout") {
     const isDineIn = stage.kind === "dineIn";
+    const presetTableIdForStage = stage.kind === "dineIn" ? (stage.initialTableId ?? null) : null;
     const title = isDineIn ? "堂食点单" : "打包外带";
     if (!storeId) {
       // 没有所属门店的员工（如总部账号）用不了代客点单：明确说清楚，不藏入口也不假装能用
@@ -320,6 +333,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
           {isDineIn ? (
             <DineInSheet
               storeId={storeId}
+              initialTableId={presetTableIdForStage}
               onClose={() => setStage({ kind: "idle" })}
               onTicket={handleEntryTicket}
             />

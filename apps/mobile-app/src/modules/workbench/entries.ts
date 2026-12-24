@@ -1,13 +1,8 @@
 import {
-  Armchair,
   BarChart3,
-  CalendarDays,
-  ClipboardCheck,
   ClipboardList,
   Megaphone,
-  ScanLine,
   Users,
-  Wallet,
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import type { AuthUser } from "@restaurant/shared";
@@ -17,21 +12,21 @@ import type { FeatureKey } from "@/src/core/features/availability";
 import { WORKBENCH_VISIBILITY } from "./visibility";
 
 /**
- * 工作台入口表（App 的"首页导航"唯一事实源）。
+ * 工作台入口表（App 的「管理工具」唯一事实源）。
  *
- * 设计要点：入口本身是数据，不是布局。加一个功能 = 在这里加一行；
- * 权限变化 = 只改 visible 谓词。UI 只负责按 group 渲染，因此以后再分角色工作台
- * （老板版/店长版/后厨版）也不需要复制页面。
- *
- * href 一律指向真实路由；对应功能未接入时由页面自己渲染「待接入」占位，
- * 不做"点进去是空列表"的假入口。
+ * 定位：只放**底栏 /「我」到不了的管理动作**，不做第二套导航。
+ * - 签到打卡、我的排班、工资在「考勤」Tab 与「我」页；
+ * - 门店现场、顾客接待在「门店」Tab；
+ * - 代客点单在中央「点单」Tab；
+ * - 公告有群聊顶部条 + 工作台完整列表（历史公告需要单独入口）。
+ * 移动结账当前未接入：门店现场保持只读，收款 / 结账 / 清台仍在桌面收银台；
+ * 若未来开放，沿 pos:cashier:write 与现有 PayOrderSheet / 收款接口恢复入口，不在当前版本放空入口。
  */
-export type WorkbenchGroup = "today" | "floor" | "me";
+export type WorkbenchGroup = "today" | "me";
 
 export const GROUP_LABELS: Record<WorkbenchGroup, string> = {
-  today: "今日",
-  floor: "店内作业",
-  me: "我的",
+  today: "门店管理",
+  me: "经营与信息",
 };
 
 export interface WorkbenchEntry {
@@ -46,26 +41,6 @@ export interface WorkbenchEntry {
 }
 
 export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
-  {
-    key: "attendance",
-    title: "签到打卡",
-    description: "上班签到、下班签退",
-    icon: ClipboardCheck,
-    href: "/attendance",
-    feature: "attendance",
-    group: "today",
-    visible: WORKBENCH_VISIBILITY.attendance,
-  },
-  {
-    key: "schedule",
-    title: "我的排班",
-    description: "本月班次与休息日",
-    icon: CalendarDays,
-    href: "/schedule",
-    feature: "schedule",
-    group: "today",
-    visible: WORKBENCH_VISIBILITY.schedule,
-  },
   {
     key: "attendanceManage",
     title: "考勤管理",
@@ -93,44 +68,12 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
   {
     key: "announcement",
     title: "公告",
-    description: "门店与总部通知",
+    description: "门店与总部通知（含历史）",
     icon: Megaphone,
     href: "/announcements",
     feature: "announcement",
-    group: "today",
+    group: "me",
     visible: WORKBENCH_VISIBILITY.announcement,
-  },
-  {
-    key: "posTables",
-    title: "门店现场",
-    description: "桌态、在吃时长、未收金额",
-    icon: Armchair,
-    href: "/pos/tables",
-    feature: "posTables",
-    group: "floor",
-    // 总部职能域不做店内作业（总部看全店走门店 Tab / 数据 Tab）
-    visible: WORKBENCH_VISIBILITY.posTables,
-  },
-  {
-    key: "posCheckout",
-    title: "移动结账",
-    description: "收款、清台（需经理线）",
-    icon: Wallet,
-    href: "/pos/tables",
-    feature: "posCheckout",
-    group: "floor",
-    visible: WORKBENCH_VISIBILITY.posCheckout,
-  },
-  {
-    key: "ordering",
-    title: "顾客点单",
-    description: "扫码打开顾客点单页（与桌上 H5 同一界面）",
-    icon: ScanLine,
-    href: "/ordering",
-    feature: "ordering",
-    group: "floor",
-    // 顾客点单 / 代客点单只属于门店视角；总部账号无需点单
-    visible: WORKBENCH_VISIBILITY.ordering,
   },
   {
     key: "salesReport",
@@ -143,19 +86,9 @@ export const WORKBENCH_ENTRIES: readonly WorkbenchEntry[] = [
     // 与后端 report:sales:read 同口径：门店管理层 + 财务/总部（跨店视角）
     visible: WORKBENCH_VISIBILITY.salesReport,
   },
-  {
-    key: "payroll",
-    title: "工资",
-    description: "按月查看应发、扣款与实发（只读）",
-    icon: Wallet,
-    href: "/payroll",
-    feature: "payroll",
-    group: "me",
-    visible: WORKBENCH_VISIBILITY.payroll,
-  },
 ];
 
-const GROUP_ORDER: readonly WorkbenchGroup[] = ["today", "floor", "me"];
+const GROUP_ORDER: readonly WorkbenchGroup[] = ["today", "me"];
 
 export interface WorkbenchSection {
   group: WorkbenchGroup;

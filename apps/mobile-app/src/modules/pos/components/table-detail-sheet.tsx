@@ -7,8 +7,10 @@ import {
   CircleAlert,
   ReceiptText,
   RefreshCw,
+  UtensilsCrossed,
   X,
 } from "lucide-react-native";
+import { router } from "expo-router";
 import type { Order, OrderItem, TableSession } from "@restaurant/shared";
 import {
   ORDER_DINE_TYPE_LABELS,
@@ -250,6 +252,7 @@ export function TableDetailSheet({
   const queryClient = useQueryClient();
   const user = useSessionStore((state) => state.user);
   const canServe = canUsePos(user, "floor");
+  const canGoOrder = canUsePos(user, "floor");
 
   const detailQuery = useQuery({
     queryKey: posKeys.sessionDetail(sessionId ?? "none"),
@@ -347,6 +350,16 @@ export function TableDetailSheet({
     runServe([item.id], true);
   };
 
+  /** 空闲桌「去点单」：关掉详情并打开点单选桌，预选本桌（带时间戳保证重复进入也重新触发） */
+  const handleGoOrder = () => {
+    const tableId = table.id;
+    onClose();
+    router.push({
+      pathname: "/ordering",
+      params: { tableId, t: String(Date.now()) },
+    });
+  };
+
   const zonePrefix = table.zone ? `${table.zone} · ` : "";
   const subtitle = sessionId
     ? detail
@@ -412,6 +425,7 @@ export function TableDetailSheet({
 
           <ScrollView
             className="px-5"
+            style={{ flexShrink: 1 }}
             contentContainerStyle={{ paddingBottom: 16 }}
             showsVerticalScrollIndicator={false}
           >
@@ -465,28 +479,13 @@ export function TableDetailSheet({
                                 已上 {serving.served}/{serving.total} 道
                               </Text>
                             </View>
-                            {serving.pending > 0 && !canWriteServing ? (
-                              <Text className="text-muted-foreground mt-0.5 text-[11px]">
-                                待上 {serving.pending} 道
-                              </Text>
-                            ) : null}
                           </View>
                           {serving.pending > 0 ? (
-                            canWriteServing ? (
-                              <Button
-                                size="sm"
-                                disabled={busy}
-                                onPress={handleServeAll}
-                                accessibilityLabel="全部上齐"
-                              >
-                                <Icon
-                                  as={CheckCircle2}
-                                  size={15}
-                                  className="text-primary-foreground"
-                                />
-                                <Text>{busy ? "保存中…" : "全部上齐"}</Text>
-                              </Button>
-                            ) : null
+                            <View className="bg-primary/10 rounded-full px-2.5 py-1">
+                              <Text className="text-primary text-[11px] font-semibold">
+                                待上 {serving.pending} 道
+                              </Text>
+                            </View>
                           ) : (
                             <View className="flex-row items-center gap-1">
                               <Icon as={CheckCircle2} size={15} className="text-success" />
@@ -573,12 +572,34 @@ export function TableDetailSheet({
                   {zonePrefix}
                   {table.capacity} 座空闲中，暂无已点菜单。
                 </Text>
-                <Text className="text-muted-foreground text-center text-[11px] leading-4">
-                  本页仅查看桌况；如需开台点单，请前往底部「点单」→「堂食点单」。
-                </Text>
+                {canGoOrder ? (
+                  <Button size="lg" className="mt-2 w-full" onPress={handleGoOrder}>
+                    <Icon as={UtensilsCrossed} size={17} className="text-primary-foreground" />
+                    <Text>去点单</Text>
+                  </Button>
+                ) : (
+                  <Text className="text-muted-foreground text-center text-[11px] leading-4">
+                    本页仅查看桌况；如需开台点单，请前往底部「点单」→「堂食点单」。
+                  </Text>
+                )}
               </View>
             )}
           </ScrollView>
+
+          {/* 固定在浮层底部的「全部上齐」：长菜单下逐道上菜时不用滚回顶部 */}
+          {detail && canWriteServing && serving.pending > 0 ? (
+            <View className="border-border/70 bg-card border-t px-5 pt-3">
+              <Button
+                size="lg"
+                disabled={busy}
+                onPress={handleServeAll}
+                accessibilityLabel="全部上齐"
+              >
+                <Icon as={CheckCircle2} size={17} className="text-primary-foreground" />
+                <Text>{busy ? "保存中…" : `全部上齐（待上 ${serving.pending} 道）`}</Text>
+              </Button>
+            </View>
+          ) : null}
         </View>
       </View>
     </Modal>

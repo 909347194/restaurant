@@ -45,6 +45,11 @@ export function tableServingSummaryText(
   }
   if (state === "SERVED") return `已上 ${serving.total}/${serving.total} 道`;
   if (state === "OPENED") return session.orderCount > 0 ? `已点 ${session.orderCount} 单` : "尚未点单";
+  // 待清台：保留出餐口径，让清台前知道菜是否已上齐
+  if (state === "TO_CLEAR") {
+    if (serving.state === "SERVED") return "已上齐 · 待清台";
+    if (serving.state === "SERVING") return `待上 ${serving.pending} 道 · 待清台`;
+  }
   if (session.orderCount > 0) return `已点 ${session.orderCount} 单`;
   return "待清台";
 }

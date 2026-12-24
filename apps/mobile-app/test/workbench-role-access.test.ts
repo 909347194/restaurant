@@ -36,59 +36,30 @@ function userOf(role: RoleCode): AuthUser {
 const keysOf = (role: RoleCode): string[] => visibleWorkbenchKeys(userOf(role));
 
 describe("工作台入口可见性（roles × entries）", () => {
-  it("员工：签到打卡 / 我的排班 / 公告 / 门店现场 / 顾客点单 / 工资；无任何管理入口与经营数据", () => {
-    expect(keysOf(ROLE_CODES.STAFF)).toEqual([
-      "attendance",
-      "schedule",
-      "announcement",
-      "posTables",
-      "ordering",
-      "payroll",
-    ]);
+  it("员工：工作台只保留完整公告列表（其他入口已在底栏/我页，不重复摆）", () => {
+    expect(keysOf(ROLE_CODES.STAFF)).toEqual(["announcement"]);
   });
 
-  it("经理：+ 考勤管理、移动结账、经营数据；不排班（schedule:manage 属店长/厨师长线）", () => {
+  it("经理：考勤管理 + 公告 + 经营数据；不排班（schedule:manage 属店长/厨师长线），不放未接入的移动结账", () => {
     expect(keysOf(ROLE_CODES.MANAGER)).toEqual([
-      "attendance",
-      "schedule",
       "attendanceManage",
       "announcement",
-      "posTables",
-      "posCheckout",
-      "ordering",
       "salesReport",
-      "payroll",
     ]);
   });
 
-  it("厨师长 / 副厨师长：+ 考勤管理、排班与休息安排、经营数据；不收款（无 pos:cashier:write）", () => {
-    const expected = [
-      "attendance",
-      "schedule",
-      "attendanceManage",
-      "shiftRequest",
-      "announcement",
-      "posTables",
-      "ordering",
-      "salesReport",
-      "payroll",
-    ];
+  it("厨师长 / 副厨师长：考勤管理、排班与休息安排、公告、经营数据", () => {
+    const expected = ["attendanceManage", "shiftRequest", "announcement", "salesReport"];
     expect(keysOf(ROLE_CODES.HEAD_CHEF)).toEqual(expected);
     expect(keysOf(ROLE_CODES.DEPUTY_HEAD_CHEF)).toEqual(expected);
   });
 
-  it("店长：门店入口全开（含排班、收款、经营数据）", () => {
+  it("店长：考勤管理、排班与休息安排、公告、经营数据；移动结账暂未接入不显示假入口", () => {
     expect(keysOf(ROLE_CODES.STORE_MANAGER)).toEqual([
-      "attendance",
-      "schedule",
       "attendanceManage",
       "shiftRequest",
       "announcement",
-      "posTables",
-      "posCheckout",
-      "ordering",
       "salesReport",
-      "payroll",
     ]);
   });
 

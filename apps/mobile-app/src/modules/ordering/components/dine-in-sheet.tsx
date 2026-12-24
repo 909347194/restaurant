@@ -21,6 +21,8 @@ import { readableError } from "@/src/modules/pos/lib/format";
 
 export interface DineInSheetProps {
   storeId: string;
+  /** 从门店空闲桌详情「去点单」进入时预选该桌，省掉再找一次桌 */
+  initialTableId?: string | null;
   onClose: () => void;
   /**
    * 换票成功：交给父级拼 WebView 地址（父级做同源校验后打开）。
@@ -97,13 +99,13 @@ interface TableRow {
  * - 桌台按区域分区、手机 2 列 / 宽屏 3 列宫格，状态用「蓝=用餐中 / 灰=空闲 / 橙=待清台」区分；
  * - 选中态只保留深色描边 + 绿色对勾，避免所有桌卡都发绿；底部单独放开台设置与唯一主按钮。
  */
-export function DineInSheet({ storeId, onClose, onTicket }: DineInSheetProps) {
+export function DineInSheet({ storeId, initialTableId, onClose, onTicket }: DineInSheetProps) {
   const insets = useSafeAreaInsets();
   const { isWide, width: windowWidth, height: windowHeight } = useResponsive();
   const user = useSessionStore((state) => state.user);
   /** 前厅写权限：开台 / 重新开台 / 换票都要它；没有就只给提示，不摆开台表单 */
   const canFloor = canUsePos(user, "floor");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialTableId ?? null);
   const [partySize, setPartySize] = useState(2);
   const [remark, setRemark] = useState("");
   const [error, setError] = useState<string | null>(null);

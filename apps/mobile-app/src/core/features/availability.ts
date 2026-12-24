@@ -102,7 +102,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "桌台与桌态",
     app: "ready",
     backend: "ready",
-    note: "「门店」现场大盘 + 桌台详情浮层已上线：大盘读 GET /store/stores/:id/tables 与 GET /table-sessions（30 秒自动刷新）；点桌卡可开台（POST /table-sessions）、看单（GET /table-sessions/:id）、清台（/:id/close）、重新开台（/:id/reopen），权限按 pos:floor:write / pos:cashier:write 门控。",
+    note: "「门店」现场大盘 + 桌台详情浮层已上线（只读查看 + 前厅上菜）：大盘读 GET /store/stores/:id/tables 与 GET /table-sessions，实时推送兜底 60 秒 / 断线 15 秒刷新；点桌卡看桌况、账单与已点菜单，前厅员工可逐道勾选/全部上齐（PATCH /table-sessions/:id/served-items）；空闲桌详情可直接「去点单」并预选该桌。开台/代客点单走「点单」Tab，收款、结账、清台仍在桌面收银台。",
   },
   posOrdering: {
     label: "代客点单",
@@ -123,10 +123,10 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     note: "已上线（2026-12-21，App 原生极简快单，不走 H5）：点单 Tab「打包外带」→ 在售固定价菜品（含规格单选、选项单选/多选与必选校验，与后端 createOrderInTx 同口径）→ 提交 POST /orders（dineType=TAKEOUT、不挂桌会话，后厨打印/日结口径不变）→ 可立即收款（复用 PayOrderSheet）；未收款的外带单在页头「待收款外带单」继续收（GET /orders?status=CREATED 过滤 dineType=TAKEOUT）。已知收窄：称重菜不做（请收银台开单）；无外带取餐号/叫号。",
   },
   posCheckout: {
-    label: "移动结账",
-    app: "ready",
+    label: "移动结账（预留）",
+    app: "pending",
     backend: "ready",
-    note: "桌台详情浮层内已可逐单收款（POST /orders/:id/pay：支付方式 + 现金实收/找零）并在未收清零后结账（POST /table-sessions/:id/settle）。经理 PIN 双人复核分支未接入（后端暂无该接口，仅按 pos:cashier:write 权限门控）。",
+    note: "当前未接入 App：门店现场保持只读，收款 / 结账 / 清台在桌面收银台完成（避免两套账务入口）。后端收款、结账接口与 pos:cashier:write 权限口径已具备；未来开放移动结账时再启用工作台入口与桌台详情收款动作，不在当前版本放空入口。",
   },
   ordering: {
     label: "顾客点单",
