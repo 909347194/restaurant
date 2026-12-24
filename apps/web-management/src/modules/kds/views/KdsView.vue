@@ -129,7 +129,7 @@ onUnmounted(() => realtime?.disconnect());
 </script>
 
 <template>
-  <div class="flex h-screen flex-col overflow-hidden bg-zinc-950">
+  <div class="flex h-screen flex-col overflow-hidden bg-zinc-950" style="height: 100dvh">
 
     <p v-if="!storeId" class="py-24 text-center text-zinc-500">请通过链接 ?storeId= 指定门店</p>
     <p v-else-if="isPending" class="py-24 text-center text-zinc-500">加载工单…</p>

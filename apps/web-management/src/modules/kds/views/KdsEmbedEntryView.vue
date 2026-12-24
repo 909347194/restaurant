@@ -24,6 +24,16 @@ const session = ref<KdsEmbedSession | null>(null);
 const errorMessage = ref("");
 let submitted = false;
 
+function notifyNative(payload: { type: "kds-embed-ready" } | { type: "kds-embed-error"; message: string }): void {
+  try {
+    (
+      window as unknown as { ReactNativeWebView?: { postMessage: (data: string) => void } }
+    ).ReactNativeWebView?.postMessage(JSON.stringify(payload));
+  } catch {
+    // 普通浏览器打开时不存在宿主桥，忽略即可
+  }
+}
+
 async function exchange(): Promise<void> {
   if (phase.value === "exchanging") return;
   phase.value = "exchanging";
@@ -32,12 +42,15 @@ async function exchange(): Promise<void> {
     const result = await exchangeKdsEmbedTicket(ticket);
     session.value = result;
     phase.value = "ready";
+    void router.replace({ path: route.path });
+    notifyNative({ type: "kds-embed-ready" });
   } catch (err) {
     errorMessage.value =
       err instanceof Error && err.message.trim()
         ? err.message.trim()
         : "后厨入口已失效，请返回门店重新进入后厨";
     phase.value = "error";
+    notifyNative({ type: "kds-embed-error", message: errorMessage.value });
   }
 }
 
@@ -45,6 +58,7 @@ onMounted(() => {
   if (!ticket) {
     errorMessage.value = "缺少后厨入口凭证，请返回门店重新进入后厨";
     phase.value = "error";
+    notifyNative({ type: "kds-embed-error", message: errorMessage.value });
     return;
   }
   if (submitted) return;
@@ -57,19 +71,21 @@ onMounted(() => {
       phase.value = "ready";
       // 清掉地址栏里的 ticket；SAME 文档内替换，不触发路由重载
       void router.replace({ path: route.path });
+      notifyNative({ type: "kds-embed-ready" });
     } catch (err) {
       errorMessage.value =
         err instanceof Error && err.message.trim()
           ? err.message.trim()
           : "后厨入口已失效，请返回门店重新进入后厨";
       phase.value = "error";
+      notifyNative({ type: "kds-embed-error", message: errorMessage.value });
     }
   })();
 });
 </script>
 
 <template>
-  <div class="flex h-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
+  <div class="flex h-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100" style="height: 100dvh">
     <div v-if="phase === 'exchanging'" class="flex flex-1 items-center justify-center">
       <p class="text-sm text-zinc-500">正在进入后厨看板…</p>
     </div>

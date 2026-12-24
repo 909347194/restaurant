@@ -13,6 +13,8 @@ export default defineConfig({
     },
   },
   server: {
+    // 真机 App 的 WebView 需要通过局域网 IP 打开 /kds/entry，不能只监听 localhost
+    host: true,
     port: 5173,
     // 开发期代理到本地 api 服务，路径与后端 /api/{API_VERSION} 对齐
     proxy: {

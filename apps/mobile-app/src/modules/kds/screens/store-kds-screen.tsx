@@ -13,13 +13,6 @@ import { buildKdsEntryUrl, isAllowedKdsEntryUrl, kdsApi } from "../api";
 
 /** 看板首屏加载时限（防 WebView 隧道半开/被阻塞时一直转圈） */
 const KDS_LOAD_TIMEOUT_MS = 25_000;
-const MANAGEMENT_ORIGIN = (() => {
-  try {
-    return new URL(env.managementAppUrl).origin;
-  } catch {
-    return "";
-  }
-})();
 
 /**
  * 门店「后厨」列：App 内嵌 Web 后厨看板（免登录只读看板）。
@@ -110,7 +103,8 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
   }
 
   const errorMessage = entryError ?? loadError;
-  const busy = preparing || (!!entry && loading && !loadError);
+  /** 只遮住「尚未换到票」的短阶段；WebView 一旦开始加载，页面自带加载/错误态，避免原生遮罩卡死页面 */
+  const showPreparing = preparing && !entryUrl && !errorMessage;
 
   return (
     <View className="flex-1 bg-[#09090b]">
@@ -119,7 +113,8 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
           key={`kds-${attempt}`}
           source={{ uri: entryUrl }}
           style={{ flex: 1, backgroundColor: "#09090b" }}
-          originWhitelist={MANAGEMENT_ORIGIN ? [MANAGEMENT_ORIGIN] : ["*"]}
+          // 导航白名单由 onShouldStartLoadWithRequest 精确校验；originWhitelist 用通配避免部分 WebView 对带端口精确串不匹配
+          originWhitelist={["*"]}
           onShouldStartLoadWithRequest={(request) => {
             if (isAllowedKdsEntryUrl(request.url, env.managementAppUrl)) return true;
             logger.warn("后厨看板拦截非入口跳转", request.url);
@@ -133,8 +128,30 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
             setLoadError(null);
           }}
           onLoadEnd={() => {
-            committedRef.current = true;
-            setLoading(false);
+            // 仅记录日志：部分 WebView 在 SPA 路由 replaceState 后不回调 onLoadEnd，
+            // 是否就绪以入口页主动 postMessage 的 kds-embed-ready / kds-embed-error 为准
+            logger.debug("后厨看板 WebView onLoadEnd");
+          }}
+          onMessage={(event) => {
+            try {
+              const payload = JSON.parse(event.nativeEvent.data) as {
+                type?: string;
+                message?: string;
+              };
+              if (payload.type === "kds-embed-ready") {
+                committedRef.current = true;
+                setLoading(false);
+                setLoadError(null);
+                logger.debug("后厨看板加载完成");
+              } else if (payload.type === "kds-embed-error") {
+                committedRef.current = true;
+                setLoading(false);
+                setLoadError(payload.message?.trim() || "后厨入口已失效，请返回门店重新进入后厨。");
+                logger.warn("后厨看板入口页报错", payload.message);
+              }
+            } catch {
+              // 忽略非本协议消息
+            }
           }}
           onError={(event) => {
             logger.warn("后厨看板加载失败", event.nativeEvent.url, event.nativeEvent.description);
@@ -153,7 +170,7 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
         />
       ) : null}
 
-      {busy && !errorMessage ? (
+      {showPreparing ? (
         <View className="absolute inset-0 items-center justify-center gap-3 bg-[#09090b]">
           <ActivityIndicator color="#f59e0b" />
           <Text className="text-sm text-zinc-500">正在打开后厨看板…</Text>
