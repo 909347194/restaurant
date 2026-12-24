@@ -5,7 +5,8 @@
  * - 左宽右窄：左侧只展示一桌——桌号、右上角"已等 X 分"（中性灰，仅提示，不催单）、
  *   整桌全部菜品（未上亮色；加菜带「加」标记；已上的留在原位划线，后续出餐时间戳接入即生效）、
  *   单菜备注内联跟在菜名后；卡底只放整单备注；加菜另起一行追加在末尾并带「加」标记（不合并累加）；
- *   右侧是全部待上桌的队列，高亮跟着主卡走。
+ *   内容超出一屏时，左（菜品/整单备注）右（桌台队列）两侧都会自动缓慢上下滚动（悬停暂停），
+ *   后厨电视无人操作也能看全；右侧高亮跟着主卡走。
  * - 轮换：按门店配置的间隔（默认 5 秒）逐桌轮换；大屏上**不显示**秒数、倒计时或进度条——
  *   节奏是后台配置（收银台「后厨第二屏」），不是给后厨看的信息。配置关闭自动轮换时，
  *   固定当前桌，点右侧桌台切换（只切展示，不写任何数据）。
@@ -102,19 +103,105 @@ const pendingPreview = (group: (typeof groups.value)[number]): string =>
     .map((d) => `${d.goodsName} ${d.quantityText}`)
     .join("、") + (group.dishes.length > 2 ? " 等" : "");
 
-/** 菜品行字号：按整桌道数自适应（12 道内保持 44px 大字，桌太大时逐档缩小），并受视口高度约束 (4.2vh) */
-const dishFont = computed(() => {
-  const n = activeGroup.value?.dishes.length ?? 0;
-  if (n <= 12) return 44;
-  if (n <= 15) return 37;
-  if (n <= 18) return 31;
-  if (n <= 22) return 26;
-  return 22;
-});
-const dishListStyle = computed(() => ({ fontSize: `min(${dishFont.value}px, 4.2vh)` }));
+/** 菜品行字号：以 44px 为上限，并受视口高度约束 (4.2vh)；放不下时交给自动滚动，不再压缩字号 */
+const dishListStyle = { fontSize: "min(44px, 4.2vh)" };
+
+/**
+ * 自动缓慢滚动（后厨电视无人操作，左右两侧内容超出一屏就自动看全）：
+ * - 每帧按速度推进 scrollTop，到底/到顶停一会儿再折返，来回巡游；
+ * - 内容放得下时不动；鼠标悬停暂停（桌面端仍可点选）；滚动条隐藏；
+ * - 每次换桌/换内容先从顶部停一小会儿再开始走。
+ */
+function useAutoScroll(
+  target: { value: HTMLElement | null },
+  opts: { speed?: number; pause?: number; startDelay?: number } = {},
+): { reset: () => void } {
+  const speed = opts.speed ?? 24;
+  const pause = opts.pause ?? 1600;
+  const startDelay = opts.startDelay ?? 1200;
+  let raf = 0;
+  let lastTs = 0;
+  let direction: 1 | -1 = 1;
+  let waitUntil = 0;
+  let hovering = false;
+  let detach: (() => void) | null = null;
+  /**
+   * 浮点滚动位置要在 JS 里自己累计：多数屏幕 DPR=1 时 scrollTop 赋值按整像素取整，
+   * 每帧 +0.4px 的小步长会被吃掉、永远挪不动；累计到超过 1px 再写回去就正常了。
+   */
+  let pos = 0;
+
+  const reset = (delay = startDelay) => {
+    direction = 1;
+    pos = 0;
+    waitUntil = performance.now() + delay;
+  };
+
+  const tick = (ts: number) => {
+    raf = requestAnimationFrame(tick);
+    const el = target.value;
+    const dt = Math.min(0.1, Math.max(0, (ts - lastTs) / 1000));
+    lastTs = ts;
+    if (!el) return;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 1) {
+      if (el.scrollTop !== 0) el.scrollTop = 0;
+      direction = 1;
+      pos = 0;
+      return;
+    }
+    // 外部改了滚动位置（点右侧桌台触发的 scrollIntoView、用户拖拽）→ 以真实位置为准继续
+    if (Math.abs(el.scrollTop - pos) > 1.5) pos = el.scrollTop;
+    if (hovering || ts < waitUntil) return;
+    pos += direction * speed * dt;
+    if (pos >= max) {
+      pos = max;
+      direction = -1;
+      waitUntil = ts + pause;
+    } else if (pos <= 0) {
+      pos = 0;
+      direction = 1;
+      waitUntil = ts + pause;
+    }
+    el.scrollTop = pos;
+  };
+
+  watch(
+    target,
+    (el) => {
+      detach?.();
+      detach = null;
+      hovering = false;
+      if (!el) return;
+      const enter = () => { hovering = true; };
+      const leave = () => { hovering = false; };
+      el.addEventListener("pointerenter", enter);
+      el.addEventListener("pointerleave", leave);
+      detach = () => {
+        el.removeEventListener("pointerenter", enter);
+        el.removeEventListener("pointerleave", leave);
+      };
+      reset(400);
+    },
+    { immediate: true },
+  );
+
+  raf = requestAnimationFrame(tick);
+  onUnmounted(() => {
+    cancelAnimationFrame(raf);
+    detach?.();
+  });
+  return { reset };
+}
+
+const dishListRef = ref<HTMLElement | null>(null);
+const remarksRef = ref<HTMLElement | null>(null);
+useAutoScroll(dishListRef, { speed: 24 });
+useAutoScroll(remarksRef, { speed: 18 });
 
 /** 右侧队列：当前桌滚出可视区时自动跟到可见位置（桌多时不会高亮到屏外） */
 const queueList = ref<HTMLElement | null>(null);
+useAutoScroll(queueList, { speed: 16, startDelay: 800 });
 watch(
   [activeIndex, () => groups.value.length],
   () => {
@@ -223,13 +310,14 @@ const labelParts = (label: string): { main: string; sub: string } => {
 
           <!-- 整桌全部菜品：一道不折叠，按点单顺序；单菜备注内联跟在菜名后；加菜追加在后带「加」标记 -->
           <div
-            class="flex min-h-0 flex-1 flex-col px-[30px] py-1"
+            ref="dishListRef"
+            class="flex min-h-0 flex-1 flex-col overflow-y-auto px-[30px] py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             :style="dishListStyle"
           >
             <div
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
-              class="flex min-h-0 flex-1 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
+              class="flex min-h-[1.5em] flex-1 shrink-0 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
             >
               <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span class="shrink-0 whitespace-nowrap font-extrabold leading-tight">{{ dish.goodsName }}</span>
@@ -252,7 +340,8 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <!-- 整单备注：只有整单备注才贴卡底；单菜备注已内联在菜品行里；单子很多时限高滚动不挤占菜品 -->
           <div
             v-if="activeGroup.remarks.length"
-            class="mx-[30px] mb-3 max-h-[168px] shrink-0 overflow-y-auto rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5"
+            ref="remarksRef"
+            class="mx-[30px] mb-3 max-h-[170px] shrink-0 overflow-y-auto rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <div
               v-for="r in activeGroup.remarks"
@@ -273,7 +362,10 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <span v-if="!cfg.autoRotate && groups.length > 1" class="text-[13px] text-zinc-500">点桌台切换</span>
         </div>
 
-        <div ref="queueList" class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto scroll-smooth">
+        <div
+          ref="queueList"
+          class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <div
             v-for="(group, index) in groups"
             :key="group.key"
