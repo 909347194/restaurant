@@ -10,9 +10,10 @@ import { GuestThreadList } from "@/src/modules/guest-chat/components/guest-threa
 import { useGuestChatOverview } from "@/src/modules/guest-chat/hooks/use-guest-chat";
 import { guestChatThreadUnreadBadge } from "@/src/modules/guest-chat/lib/format";
 import { useStoreName } from "@/src/modules/profile/api";
+import { StoreKdsScreen } from "@/src/modules/kds/screens/store-kds-screen";
 import { StoreOverviewScreen } from "./store-overview-screen";
 
-type StoreHubTab = "live" | "guest";
+type StoreHubTab = "live" | "guest" | "kds";
 
 /** 按 userId + storeId 隔离记住上次选择列；切换账号/门店或退出登录不会串列 */
 const rememberedTabs = new Map<string, StoreHubTab>();
@@ -74,9 +75,10 @@ function HubTab({
 /**
  * 门店页（底部「门店」Tab，门店员工/店长视角）。
  *
- * - 顶部等宽两列 Tab：「现场」（经营/桌态大盘）与「顾客」（本店顾客桌台接待）；
+ * - 顶部等宽三列 Tab：「现场」（经营/桌态大盘）、「顾客」（本店顾客桌台接待）、「后厨」（本店 KDS 待上工单只读看板）；
  * - 「首页」仍是同事群，顾客入口不放在首页；
  * - 「顾客」列带接待中未读总数角标；切换列不清未读，进入单桌对话页才标该桌已读；
+ * - 「后厨」与本店后厨大屏同一套数据/分组口径，实时同步；只读，上菜仍在「现场」桌台详情操作；
  * - 上次选择列按 userId + storeId 隔离记忆，退出登录清空；
  * - 底部「门店」Tab 未读角标由 tabs 布局复用同一份 overview 缓存展示。
  */
@@ -126,7 +128,11 @@ export function StoreHubScreen() {
           {storeName}
         </Text>
         <Text className="text-muted-foreground mt-1 text-[12px]">
-          {tab === "live" ? "本店现场 · 桌态与当前菜单" : "顾客接待 · 仅本店在职员工可见"}
+          {tab === "live"
+            ? "本店现场 · 桌态与当前菜单"
+            : tab === "guest"
+              ? "顾客接待 · 仅本店在职员工可见"
+              : "后厨看板 · 待上工单实时同步"}
         </Text>
       </View>
 
@@ -146,13 +152,21 @@ export function StoreHubScreen() {
             totalUnread > 0 ? `顾客接待，${totalUnread} 条未读` : "顾客接待"
           }
         />
+        <HubTab
+          active={tab === "kds"}
+          label="后厨"
+          onPress={() => switchTab("kds")}
+          accessibilityLabel="后厨，本店待上工单看板"
+        />
       </View>
 
       <View className="flex-1">
         {tab === "live" ? (
           <StoreOverviewScreen embedded hideHeader edges={[]} />
-        ) : (
+        ) : tab === "guest" ? (
           <GuestThreadList embedded />
+        ) : (
+          <StoreKdsScreen storeId={storeId} />
         )}
       </View>
     </Screen>
