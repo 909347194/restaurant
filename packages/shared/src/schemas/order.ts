@@ -38,6 +38,8 @@ export const createOrderSchema = z.object({
   tableNo: z.string().trim().max(16).optional(),
   /** 挂接的桌台会话（堂食点单/加菜必传；校验会话 OPEN 且同店） */
   tableSessionId: z.string().uuid("桌台会话 ID 须为 UUID").optional(),
+  /** 顾客/员工下单时选择「等叫」（先别做）；默认 false，桌台已等叫时新单自动继承 */
+  hold: z.boolean().optional(),
   remark: z.string().trim().max(200).optional(),
   /**
    * 提交幂等键（可选，≤64 字符）：同一门店内唯一，重复提交返回原订单（不重复落单/扣库存/出单）。
@@ -108,7 +110,12 @@ export const orderSchema = z.object({
   paidByName: z.string().nullable(),
   receivedAmount: z.number().nullable(),
   changeAmount: z.number().nullable(),
+  /** 最后一个菜品上桌时间；历史订单为空 */
   preparingAt: z.string().nullable(),
+  /** 等叫开始时间：非空且 calledAt 为空=后厨暂不做（等叫）；历史订单为空 */
+  holdAt: z.string().nullable().optional(),
+  /** 叫起时间：等叫订单被叫起后写入，后厨开始制作并从此刻计等待时长 */
+  calledAt: z.string().nullable().optional(),
   completedAt: z.string().nullable(),
   cancelledAt: z.string().nullable(),
   /** 取消原因（取消时由操作人填写；其他状态为 null） */

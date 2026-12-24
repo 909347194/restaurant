@@ -6,8 +6,17 @@ import { orderItemEffectiveQuantity, type KdsRotateOrder } from "../constants/in
 import type { KdsTicket } from "../schemas/kds.js";
 import type { Order, OrderItem } from "../schemas/order.js";
 
-/** 等待分钟数：从顾客下单时间（createdAt）算到当前，钳到 0 —— 只做提示，不催单 */
+/** 是否等叫：已标记等叫且尚未叫起 */
+export function isHeldOrder(order: Pick<Order, "holdAt" | "calledAt">): boolean {
+  return Boolean(order.holdAt) && !order.calledAt;
+}
+
+/** 等待分钟数：普通单从下单时间起算；等叫单不计时，叫起后从叫起时间重新起算 —— 只做提示，不催单 */
 export function waitMinutes(order: Order, now: number = Date.now()): number {
+  if (order.holdAt) {
+    if (!order.calledAt) return 0;
+    return Math.max(0, Math.floor((now - new Date(order.calledAt).getTime()) / 60_000));
+  }
   return Math.max(0, Math.floor((now - new Date(order.createdAt).getTime()) / 60_000));
 }
 
@@ -75,6 +84,8 @@ export interface KdsDishLine {
   added: boolean;
   /** 是否已上桌：员工 App 标记已上后为 true（大屏保留在原位，变灰划线；整桌全上后整桌下屏） */
   served: boolean;
+  /** 是否来自等叫中订单：后厨暂不制作，大屏置灰并标「等叫」 */
+  held: boolean;
   orderedAt: string;
 }
 
@@ -87,9 +98,10 @@ export interface KdsRemarkLine {
 }
 
 /** 后厨桌台状态：等叫 / 待出餐 / 上菜中（已上齐整桌下屏，不在此列） */
-export const KDS_SERVICE_STATES = ["WAITING", "SERVING"] as const;
+export const KDS_SERVICE_STATES = ["HELD", "WAITING", "SERVING"] as const;
 export type KdsServiceState = (typeof KDS_SERVICE_STATES)[number];
 export const KDS_SERVICE_STATE_LABELS: Record<KdsServiceState, string> = {
+  HELD: "等叫",
   WAITING: "待出餐",
   SERVING: "上菜中",
 };
@@ -156,6 +168,7 @@ function toDishLine(item: OrderItem, order: Order, added: boolean): KdsDishLine 
     portions: linePortion(item),
     added,
     served: Boolean(item.servedAt),
+    held: isHeldOrder(order),
     orderedAt: order.createdAt,
   };
 }
@@ -224,8 +237,13 @@ export function groupTicketsByTable(
     if (dishes.length === 0) continue;
 
     const liveRows = sorted.flatMap((order) => (order.items ?? []).filter(isPendingItem));
-    const waited = waitMinutes(first, now);
-    const hasServed = dishes.some((dish) => dish.served);
+    const activeOrders = sorted.filter((order) => !isHeldOrder(order));
+    const activePending = activeOrders.some((order) => (order.items ?? []).some(isPendingItem));
+    const serviceState: KdsServiceState =
+      liveRows.length > 0 && !activePending ? "HELD" : dishes.some((dish) => dish.served) ? "SERVING" : "WAITING";
+    const waitBase = activeOrders[0] ?? first;
+    const waited = activeOrders.length > 0 ? waitMinutes(waitBase, now) : 0;
+    const waitStartAt = activeOrders.length > 0 ? (waitBase.calledAt ?? waitBase.createdAt) : first.createdAt;
 
     groups.push({
       key,
@@ -234,14 +252,14 @@ export function groupTicketsByTable(
         ? first.tableNo
         : `${first.dineType === "TAKEOUT" ? "外带" : "无桌"} ${first.orderNo.slice(-4)}`,
       partySize: first.partySize ?? null,
-      serviceState: hasServed ? "SERVING" : "WAITING",
+      serviceState,
       tickets: sorted,
       ticketCount: sorted.length,
       dishCount: liveRows.length,
       portionCount: liveRows.reduce((sum, item) => sum + linePortion(item), 0),
       dishes,
       remarks,
-      oldestAt: first.createdAt,
+      oldestAt: waitStartAt,
       waitMinutes: waited,
       level: waitLevel(waited),
       hasUnpaid: sorted.some((order) => order.status === "CREATED"),

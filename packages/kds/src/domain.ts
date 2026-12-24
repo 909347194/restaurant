@@ -3,6 +3,7 @@
  * 管理端、桌面第二屏与员工 App 共用同一份，本文件仅保留兼容导出，包内外引用路径不变。
  */
 export {
+  isHeldOrder,
   waitMinutes,
   KDS_WAIT_CAP_MINUTES,
   formatWaitMinutes,

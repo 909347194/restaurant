@@ -24,6 +24,7 @@ import {
   openTableSessionByQrHandler,
   reopenTableSessionHandler,
   setTableSessionItemsServedHandler,
+  setTableSessionKitchenHoldHandler,
   settleTableSessionHandler,
   updateTableSessionHandler,
 } from "./table-session.controller.js";
@@ -69,6 +70,12 @@ tableSessionRouter.patch(
   "/:id/served-items",
   requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
   setTableSessionItemsServedHandler,
+);
+// 整桌等叫 / 叫起：员工最终决定，订单级记录（pos:floor:write）
+tableSessionRouter.patch(
+  "/:id/kitchen-hold",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  setTableSessionKitchenHoldHandler,
 );
 tableSessionRouter.post(
   "/:id/merge",

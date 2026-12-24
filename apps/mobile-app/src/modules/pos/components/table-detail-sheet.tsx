@@ -281,6 +281,21 @@ export function TableDetailSheet({
     },
   });
 
+  /** 整桌等叫 / 叫起：员工最终决定，成功后回填会话并刷新桌卡 */
+  const holdMutation = useMutation({
+    mutationFn: (held: boolean) => {
+      if (!sessionId) throw new Error("桌台会话不存在");
+      return posApi.setKitchenHold(sessionId, { held });
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(posKeys.sessionDetail(updated.id), updated);
+      void queryClient.invalidateQueries({ queryKey: posKeys.sessions(updated.storeId) });
+    },
+    onError: (err) => {
+      Alert.alert("没有更新成功", readableError(err, "等叫状态保存失败，请重试"));
+    },
+  });
+
   if (!table) {
     return (
       <Modal visible={false} transparent>
@@ -298,7 +313,7 @@ export function TableDetailSheet({
   const statusText = TABLE_DISPLAY_STATE_LABELS[tableState];
   const statusTone = STATE_CHIP[tableState];
   const serving = detail?.serving ?? { state: "NONE" as const, total: 0, served: 0, pending: 0 };
-  const busy = serveMutation.isPending;
+  const busy = serveMutation.isPending || holdMutation.isPending;
   const canWriteServing =
     canFloor && detail !== null && detail.status !== "CLOSED" && detail.status !== "ABANDONED";
   // 当前可上菜的有效行（未取消订单 + 未整行退掉 + 尚未上）：作为显式 itemIds 提交
@@ -330,6 +345,29 @@ export function TableDetailSheet({
     confirmServeAll(
       pendingItems.map((item) => item.id),
       `还有 ${serving.pending} 道菜未标记已上。确认后本桌变为「已上齐」，后厨大屏会移除本桌。`,
+    );
+  };
+
+  /** 本桌是否存在未叫起的等叫单（员工据此看到当前整桌等叫态） */
+  const hasHeldOrders = (detail?.orders ?? []).some(
+    (order) => order.status !== "CANCELLED" && Boolean(order.holdAt) && !order.calledAt,
+  );
+
+  const handleToggleHold = () => {
+    if (!canWriteServing || busy || detail?.status !== "OPEN") return;
+    const nextHeld = !hasHeldOrders;
+    Alert.alert(
+      nextHeld ? "确认整桌等叫" : "确认叫起整桌",
+      nextHeld
+        ? "后厨将暂不制作本桌待上菜品；等叫期间新加菜单会继续等叫。"
+        : "叫起后后厨开始制作，KDS 会从叫起时刻重新计算等待时间。",
+      [
+        { text: "取消", style: "cancel" },
+        {
+          text: nextHeld ? "确认等叫" : "确认叫起",
+          onPress: () => holdMutation.mutate(nextHeld),
+        },
+      ],
     );
   };
 
@@ -501,6 +539,30 @@ export function TableDetailSheet({
                             }}
                           />
                         </View>
+                        {canWriteServing && detail?.status === "OPEN" ? (
+                          <View className="border-border/60 mt-3 flex-row items-center justify-between gap-2 border-t pt-2.5">
+                            <Text className="text-muted-foreground flex-1 text-[12px]">
+                              {hasHeldOrders
+                                ? "已等叫，后厨暂不制作待上菜品"
+                                : "默认立即出餐，可先等叫暂缓制作"}
+                            </Text>
+                            <Button
+                              size="sm"
+                              variant={hasHeldOrders ? "default" : "outline"}
+                              disabled={busy}
+                              onPress={handleToggleHold}
+                              accessibilityLabel={hasHeldOrders ? "叫起整桌" : "整桌等叫"}
+                            >
+                              <Text>
+                                {holdMutation.isPending
+                                  ? "保存中…"
+                                  : hasHeldOrders
+                                    ? "叫起整桌"
+                                    : "整桌等叫"}
+                              </Text>
+                            </Button>
+                          </View>
+                        ) : null}
                       </View>
                     ) : null}
 

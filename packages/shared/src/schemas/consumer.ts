@@ -176,6 +176,10 @@ export const consumerOrderSchema = z.object({
   remark: z.string().nullable(),
   createdAt: z.string(),
   paidAt: z.string().nullable(),
+  /** 等叫开始时间：非空且 calledAt 为空=后厨暂不做；历史订单可缺省 */
+  holdAt: z.string().nullable().optional(),
+  /** 叫起时间：员工叫起后写入，后厨开始制作 */
+  calledAt: z.string().nullable().optional(),
   items: z.array(consumerOrderItemSchema),
   adjustments: z.array(consumerOrderAdjustmentSchema),
 });
@@ -447,6 +451,8 @@ export const consumerOpIdQuerySchema = z.object({ opId: opIdSchema });
 export const consumerSubmitOrderSchema = z.object({
   opId: opIdSchema,
   remark: z.string().trim().max(CONSUMER_ORDER_REMARK_MAX_LENGTH).optional(),
+  /** 顾客选择「先别上，等叫」；默认立即出餐，桌台已在等叫时新单自动继承 */
+  hold: z.boolean().optional(),
 });
 export type ConsumerSubmitOrderInput = z.infer<typeof consumerSubmitOrderSchema>;
 

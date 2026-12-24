@@ -27,6 +27,7 @@ import {
   KDS_SERVICE_STATE_LABELS,
   formatWaitMinutes,
   groupTicketsByTable,
+  type KdsServiceState,
   locateAfterRefresh,
   nextRotationIndex,
   orderGroups,
@@ -75,9 +76,22 @@ const activeKey = ref<string | null>(null);
 /** 最近一次定位到的下标：当前桌出队后，落到它后面那张（越界回到第 1 张） */
 const focusIndex = ref(0);
 
-const groups = computed(() =>
+const allGroups = computed(() =>
   orderGroups(groupTicketsByTable(props.tickets, now.value), cfg.value.rotateOrder),
 );
+/** 可出餐桌只参与主区轮换；等叫桌放右侧队列末尾弱化展示，不占轮换与等待计时 */
+const groups = computed(() => allGroups.value.filter((group) => group.serviceState !== "HELD"));
+const heldGroups = computed(() => allGroups.value.filter((group) => group.serviceState === "HELD"));
+const emptyDisplayText = computed(() =>
+  heldGroups.value.length > 0
+    ? `暂无待出 · ${heldGroups.value.length} 桌等叫`
+    : props.emptyText,
+);
+const stateChipClass = (state: KdsServiceState): string => {
+  if (state === "SERVING") return "border-emerald-500/35 bg-emerald-500/10 text-emerald-300";
+  if (state === "HELD") return "border-sky-500/35 bg-sky-500/10 text-sky-300";
+  return "border-amber-500/35 bg-amber-500/10 text-amber-300";
+};
 
 const activeIndex = computed(() => {
   const list = groups.value;
@@ -105,8 +119,10 @@ watch(
 );
 
 /** 右侧队列：未上菜名预览（最多两个 + 等） */
-const pendingPreview = (group: (typeof groups.value)[number]): string => {
-  const pending = group.dishes.filter((d) => !d.served);
+const pendingPreview = (group: (typeof allGroups.value)[number]): string => {
+  const pending = group.dishes.filter(
+    (d) => !d.served && (group.serviceState === "HELD" || !d.held),
+  );
   return (
     pending
       .slice(0, 2)
@@ -360,7 +376,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
           v-if="!activeGroup"
           class="flex flex-1 items-center justify-center rounded-[20px] border border-zinc-800 bg-gradient-to-b from-zinc-900 to-[#121214]"
         >
-          <p class="text-xl text-zinc-600">{{ emptyText }}</p>
+          <p class="text-xl text-zinc-600">{{ emptyDisplayText }}</p>
         </div>
 
         <article
@@ -406,12 +422,12 @@ const labelParts = (label: string): { main: string; sub: string } => {
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
               class="flex min-h-[1.5em] flex-1 shrink-0 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
-              :class="dish.served ? 'opacity-40' : ''"
+              :class="dish.served ? 'opacity-40' : dish.held ? 'opacity-55' : ''"
             >
               <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span
                   class="shrink-0 whitespace-nowrap font-extrabold leading-tight"
-                  :class="dish.served ? 'text-zinc-500 line-through decoration-2 decoration-zinc-500' : ''"
+                  :class="dish.served ? 'text-zinc-500 line-through decoration-2 decoration-zinc-500' : dish.held ? 'text-zinc-400' : ''"
                 >{{ dish.goodsName }}</span>
                 <span v-if="dish.spec" class="shrink-0 whitespace-nowrap text-[0.4em] text-zinc-400">{{ dish.spec }}</span>
                 <span
@@ -421,12 +437,16 @@ const labelParts = (label: string): { main: string; sub: string } => {
               </div>
               <div class="flex shrink-0 items-center gap-[0.3em]">
                 <span
+                  v-if="dish.held"
+                  class="inline-flex h-[0.92em] shrink-0 items-center justify-center rounded-lg border border-sky-500/40 bg-sky-500/10 px-[0.28em] font-extrabold leading-none text-sky-300"
+                ><span class="text-[0.4em]">等叫</span></span>
+                <span
                   v-if="dish.added"
                   class="inline-flex h-[0.92em] w-[0.92em] shrink-0 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/15 font-extrabold leading-none text-amber-400"
                 ><span class="text-[0.44em]">加</span></span>
                 <span
                   class="whitespace-nowrap font-extrabold"
-                  :class="dish.served ? 'text-zinc-500' : 'text-amber-400'"
+                  :class="dish.served ? 'text-zinc-500' : dish.held ? 'text-zinc-400' : 'text-amber-400'"
                 >{{ dish.quantityText }}</span>
               </div>
             </div>
@@ -490,16 +510,45 @@ const labelParts = (label: string): { main: string; sub: string } => {
                 >{{ group.partySize }} 人</span>
                 <span
                   class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight"
-                  :class="group.serviceState === 'SERVING'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                    : 'border-amber-500/35 bg-amber-500/10 text-amber-300'"
+                  :class="stateChipClass(group.serviceState)"
                 >{{ KDS_SERVICE_STATE_LABELS[group.serviceState] }}</span>
               </div>
-              <div v-if="cfg.showWaitTime" class="shrink-0 text-[18px] font-medium text-zinc-500">
+              <div
+                v-if="cfg.showWaitTime && group.serviceState !== 'HELD'"
+                class="shrink-0 text-[18px] font-medium text-zinc-500"
+              >
                 {{ formatWaitMinutes(group.waitMinutes) }}
               </div>
             </div>
             <div class="truncate text-[16px] text-zinc-400">{{ pendingPreview(group) }}</div>
+          </div>
+
+          <!-- 等叫桌：保留提醒但不参与主区轮换，视觉弱化 -->
+          <div
+            v-for="group in heldGroups"
+            :key="`held:${group.key}`"
+            class="relative flex h-[118px] shrink-0 cursor-default flex-col justify-center gap-2 overflow-hidden rounded-[14px] border border-zinc-800/70 bg-[#101012] px-[18px] py-3.5 opacity-75"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-2.5">
+                <div class="shrink-0 text-[32px] font-extrabold leading-none text-zinc-300">
+                  {{ labelParts(group.label).main
+                  }}<span
+                    v-if="labelParts(group.label).sub"
+                    class="ml-2 text-[17px] font-semibold text-zinc-500"
+                  >{{ labelParts(group.label).sub }}</span>
+                </div>
+                <span
+                  v-if="group.partySize"
+                  class="shrink-0 text-[16px] font-medium text-zinc-500"
+                >{{ group.partySize }} 人</span>
+                <span
+                  class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight"
+                  :class="stateChipClass(group.serviceState)"
+                >{{ KDS_SERVICE_STATE_LABELS[group.serviceState] }}</span>
+              </div>
+            </div>
+            <div class="truncate text-[16px] text-zinc-500">{{ pendingPreview(group) }}</div>
           </div>
         </div>
 
@@ -512,7 +561,9 @@ const labelParts = (label: string): { main: string; sub: string } => {
               :class="index === activeIndex ? 'bg-amber-500' : 'bg-zinc-700'"
             />
           </div>
-          <span>第 {{ groups.length ? activeIndex + 1 : 0 }} / {{ groups.length }} 桌</span>
+          <span>
+            第 {{ groups.length ? activeIndex + 1 : 0 }} / {{ groups.length }} 桌<template v-if="heldGroups.length"> · 等叫 {{ heldGroups.length }} 桌</template>
+          </span>
         </div>
       </aside>
     </div>

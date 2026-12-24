@@ -57,6 +57,8 @@ export function toOrder(
     receivedAmount: row.receivedAmount === null ? null : Number(row.receivedAmount),
     changeAmount: row.changeAmount === null ? null : Number(row.changeAmount),
     preparingAt: timestamp(row.preparingAt),
+    holdAt: timestamp(row.holdAt ?? null),
+    calledAt: timestamp(row.calledAt ?? null),
     completedAt: timestamp(row.completedAt),
     cancelledAt: timestamp(row.cancelledAt),
     cancelReason: row.cancelReason ?? null,

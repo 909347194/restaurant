@@ -8,6 +8,7 @@ export {
   qrOpenTableSessionResultSchema,
   tableQrSchema,
   setServedItemsSchema,
+  setKitchenHoldSchema,
   type CreateTableSessionInput,
   type UpdateTableSessionInput,
   type MergeTableSessionInput,
@@ -16,4 +17,5 @@ export {
   type QrOpenTableSessionResult,
   type TableQr,
   type SetServedItemsInput,
+  type SetKitchenHoldInput,
 } from "@restaurant/shared";

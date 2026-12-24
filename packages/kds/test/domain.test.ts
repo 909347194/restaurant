@@ -74,6 +74,17 @@ describe("waitMinutes：等待时长（按下单时间起算）", () => {
     expect(waitMinutes(order, NOW)).toBe(750);
   });
 
+  it("等叫期间不计等待；叫起后从 calledAt 重新计时", () => {
+    const held = { ...orderAt("2026-12-20T10:00:00.000Z", null), holdAt: "2026-12-20T10:05:00.000Z", calledAt: null };
+    expect(waitMinutes(held, NOW)).toBe(0);
+    const called = {
+      ...orderAt("2026-12-20T10:00:00.000Z", null),
+      holdAt: "2026-12-20T10:05:00.000Z",
+      calledAt: "2026-12-20T11:50:00.000Z",
+    };
+    expect(waitMinutes(called, NOW)).toBe(10);
+  });
+
   it("默认参数用当前时间：刚刚创建的单等待为 0", () => {
     const order = orderAt(new Date().toISOString(), null);
     expect(waitMinutes(order)).toBe(0);
@@ -134,6 +145,8 @@ const ticket = (input: {
   status?: Order["status"];
   dineType?: Order["dineType"];
   partySize?: number | null;
+  holdAt?: string | null;
+  calledAt?: string | null;
   remark?: string | null;
   items?: Array<{
     quantity: number;
@@ -153,6 +166,8 @@ const ticket = (input: {
     orderNo: `SO-20261224-${input.id.slice(-4).padStart(4, "0")}`,
     tableNo: input.tableNo ?? null,
     partySize: input.partySize ?? null,
+    holdAt: input.holdAt ?? null,
+    calledAt: input.calledAt ?? null,
     createdAt: input.createdAt,
     status: input.status ?? "PAID",
     dineType: input.dineType ?? "DINE_IN",
@@ -226,6 +241,65 @@ describe("groupTicketsByTable：按桌聚合", () => {
     expect(a02.partySize).toBe(2);
     expect(a02.serviceState).toBe("SERVING");
     expect(takeout.partySize).toBeNull();
+  });
+
+  it("整桌等叫为 HELD，菜行标 held，等待不计；叫起后回到待出餐并重新计时", () => {
+    const held = groupTicketsByTable(
+      [
+        ticket({
+          id: "h1",
+          tableNo: "A01",
+          createdAt: "2026-12-24T10:00:00.000Z",
+          holdAt: "2026-12-24T10:05:00.000Z",
+        }),
+      ],
+      NOW,
+    )[0]!;
+    expect(held.serviceState).toBe("HELD");
+    expect(held.waitMinutes).toBe(0);
+    expect(held.dishes.every((dish) => dish.held)).toBe(true);
+
+    const called = groupTicketsByTable(
+      [
+        ticket({
+          id: "h1",
+          tableNo: "A01",
+          createdAt: "2026-12-24T10:00:00.000Z",
+          holdAt: "2026-12-24T10:05:00.000Z",
+          calledAt: "2026-12-24T12:20:00.000Z",
+        }),
+      ],
+      NOW,
+    )[0]!;
+    expect(called.serviceState).toBe("WAITING");
+    expect(called.waitMinutes).toBe(10);
+    expect(called.dishes.every((dish) => !dish.held)).toBe(true);
+  });
+
+  it("同桌既有已叫起单又有等叫单：桌台仍可出餐，等叫菜单独标 held", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({
+          id: "m1",
+          tableNo: "A01",
+          createdAt: "2026-12-24T12:00:00.000Z",
+          items: [{ quantity: 1, goodsName: "先做的菜" }],
+        }),
+        ticket({
+          id: "m2",
+          tableNo: "A01",
+          createdAt: "2026-12-24T12:05:00.000Z",
+          holdAt: "2026-12-24T12:05:00.000Z",
+          items: [{ quantity: 1, goodsName: "等叫的菜" }],
+        }),
+      ],
+      NOW,
+    );
+    expect(groups[0]!.serviceState).toBe("WAITING");
+    expect(groups[0]!.dishes.map((dish) => [dish.goodsName, dish.held])).toEqual([
+      ["先做的菜", false],
+      ["等叫的菜", true],
+    ]);
   });
 
   it("桌间按最早单时间排序（先到先做），与桌号字母序无关", () => {

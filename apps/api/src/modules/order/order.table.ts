@@ -52,6 +52,10 @@ export const orders = pgTable(
     receivedAmount: numeric("received_amount", { precision: 10, scale: 2 }),
     changeAmount: numeric("change_amount", { precision: 10, scale: 2 }),
     preparingAt: timestamp("preparing_at", { withTimezone: true }),
+    /** 等叫开始时间（迁移 0064）：非空且 calledAt 为空=后厨暂不做 */
+    holdAt: timestamp("hold_at", { withTimezone: true }),
+    /** 叫起时间（迁移 0064）：叫起后写入，KDS 等待时长从此起算 */
+    calledAt: timestamp("called_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     /** 取消原因（仅 CANCELLED 单有值；迁移 0022） */

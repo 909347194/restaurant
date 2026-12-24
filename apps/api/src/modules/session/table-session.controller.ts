@@ -6,6 +6,7 @@ import {
   listTableSessionsQuerySchema,
   mergeTableSessionSchema,
   qrOpenTableSessionSchema,
+  setKitchenHoldSchema,
   setServedItemsSchema,
   updateTableSessionSchema,
 } from "./table-session.schema.js";
@@ -17,6 +18,7 @@ import {
   mergeTableSession,
   reopenTableSession,
   setTableSessionItemsServed,
+  setTableSessionKitchenHold,
   settleTableSession,
   updateTableSession,
 } from "./table-session.service.js";
@@ -88,6 +90,20 @@ export async function setTableSessionItemsServedHandler(req: Request, res: Respo
     await setTableSessionItemsServed(
       String(req.params.id),
       setServedItemsSchema.parse(req.body),
+    ),
+  );
+}
+
+/** 整桌等叫 / 叫起：员工最终决定，订单级记录并实时通知 KDS */
+export async function setTableSessionKitchenHoldHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  success(
+    res,
+    await setTableSessionKitchenHold(
+      String(req.params.id),
+      setKitchenHoldSchema.parse(req.body),
     ),
   );
 }

@@ -19,7 +19,7 @@ import {
   type UpdateOrderStatusInput,
   type VoidOrderItemInput,
 } from "@restaurant/shared";
-import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -356,6 +356,28 @@ export async function createOrderInTx(
       ).length > 0
     : false;
 
+  // 等叫继承：显式选择等叫，或当前桌已有未叫起的等叫单 → 新单继续等叫；叫起后新单恢复立即出餐
+  let holdAt: Date | null = null;
+  if (tableSessionId) {
+    if (input.hold === true) {
+      holdAt = now;
+    } else {
+      const held = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.tableSessionId, tableSessionId),
+            inArray(orders.status, ["CREATED", "PAID", "PREPARING"]),
+            isNotNull(orders.holdAt),
+            isNull(orders.calledAt),
+          ),
+        )
+        .limit(1);
+      if (held.length > 0) holdAt = now;
+    }
+  }
+
   const orderRow = await orderRepo.insertInTx(tx, {
     orderNo: buildOrderNo(now, orderSeq),
     storeId: input.storeId,
@@ -370,6 +392,8 @@ export async function createOrderInTx(
     memberId: actor.memberId ?? null,
     clientPlatform: actor.clientPlatform ?? null,
     clientRequestId: actor.clientRequestId ?? null,
+    holdAt,
+    calledAt: null,
     remark: input.remark ?? null,
   });
 
@@ -1235,6 +1259,50 @@ export async function countUnpaidOrdersInTx(tx: DbTx, sessionId: string): Promis
     .from(orders)
     .where(and(eq(orders.tableSessionId, sessionId), eq(orders.status, "CREATED")));
   return row?.total ?? 0;
+}
+
+/**
+ * 桌台等叫 / 叫起（事务内批量更新订单，订单级记录）：
+ * - held=true：未叫起的待做单标记等叫（已等叫的保留原 holdAt）；已叫起/立即做的单重新等叫；
+ * - held=false：把未叫起的等叫单全部叫起，写入 calledAt（KDS 从此重新计等待）。
+ * 仅作用于 CREATED / PAID / PREPARING（未结账/制作中）订单。
+ */
+export async function setSessionKitchenHoldInTx(
+  tx: DbTx,
+  input: { sessionId: string; held: boolean; now: Date },
+): Promise<Array<Pick<Order, "id" | "storeId" | "status" | "orderNo">>> {
+  const activeStatuses = ["CREATED", "PAID", "PREPARING"];
+  const returning = {
+    id: orders.id,
+    storeId: orders.storeId,
+    status: orders.status,
+    orderNo: orders.orderNo,
+  };
+  const rows = input.held
+    ? await tx
+        .update(orders)
+        .set({ holdAt: input.now, calledAt: null, updatedAt: input.now })
+        .where(
+          and(
+            eq(orders.tableSessionId, input.sessionId),
+            inArray(orders.status, activeStatuses),
+            or(isNull(orders.holdAt), isNotNull(orders.calledAt)),
+          ),
+        )
+        .returning(returning)
+    : await tx
+        .update(orders)
+        .set({ calledAt: input.now, updatedAt: input.now })
+        .where(
+          and(
+            eq(orders.tableSessionId, input.sessionId),
+            inArray(orders.status, activeStatuses),
+            isNotNull(orders.holdAt),
+            isNull(orders.calledAt),
+          ),
+        )
+        .returning(returning);
+  return rows.map((row) => ({ ...row, status: row.status as Order["status"] }));
 }
 
 /**

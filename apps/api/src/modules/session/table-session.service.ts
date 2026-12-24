@@ -11,6 +11,8 @@ import {
   type CreateTableSessionInput,
   type ListTableSessionsQuery,
   type MergeTableSessionInput,
+  type Order,
+  type SetKitchenHoldInput,
   type SetServedItemsInput,
   type TableSession,
   type TableSessionStatus,
@@ -34,6 +36,7 @@ import {
   moveOrdersToSessionInTx,
   pushKdsEvent,
   setSessionItemsServedInTx,
+  setSessionKitchenHoldInTx,
 } from "../order/order.index.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { toTableSession } from "./table-session.mapper.js";
@@ -485,6 +488,63 @@ export async function setTableSessionItemsServed(
   const affected = new Set(affectedOrderIds);
   for (const order of detail.orders ?? []) {
     if (affected.has(order.id)) pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  }
+  return detail;
+}
+
+/**
+ * 整桌等叫 / 叫起（员工最终决定，订单级记录）。
+ * - held=true：未叫起的等叫单保留原 holdAt，其余待做单重新标记等叫；
+ * - held=false：所有等叫单写入 calledAt，KDS 从叫起时刻重新计等待；
+ * - 仅 OPEN 会话可操作；权限 pos:floor:write（路由层），写操作日志并实时通知 KDS。
+ */
+export async function setTableSessionKitchenHold(
+  id: string,
+  input: SetKitchenHoldInput,
+): Promise<TableSession> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  let tableName = id;
+  let affectedOrders: Array<Pick<Order, "id" | "storeId" | "orderNo" | "status">> = [];
+  await db.transaction(async (tx) => {
+    const session = await sessionRepo.lockByIdInTx(tx, id);
+    if (!session) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台会话不存在", 404);
+    assertStoreInScope(scope, session.storeId);
+    if (session.status !== "OPEN") {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `会话当前${statusLabel(session.status)}，不能设置等叫或叫起`,
+        409,
+      );
+    }
+    tableName = (await sessionRepo.tableNameInTx(tx, session.tableId)) ?? id;
+    const changed = await setSessionKitchenHoldInTx(tx, {
+      sessionId: id,
+      held: input.held,
+      now: new Date(),
+    });
+    affectedOrders = changed.map((order) => ({
+      ...order,
+      status: order.status as Order["status"],
+    }));
+    await recordOperationLogTx(tx, {
+      storeId: session.storeId,
+      action: "TABLE_KITCHEN_HOLD",
+      targetType: "TABLE_SESSION",
+      targetId: id,
+      targetLabel: tableName.slice(0, 120),
+      after: { held: input.held, orderIds: affectedOrders.map((order) => order.id) },
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+  });
+
+  const detail = await buildDetail(id);
+  notifyConsumerSession(detail.id, detail.storeId, detail.status);
+  for (const order of affectedOrders) {
+    pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
   }
   return detail;
 }

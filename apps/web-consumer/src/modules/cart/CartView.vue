@@ -37,6 +37,8 @@ const serviceVisible = computed(() => {
 })
 
 const orderRemark = ref('')
+/** 顾客选择「先别上，等叫」：只记在本轮提交上，后厨看到等叫后暂不制作 */
+const holdOrder = ref(false)
 const busyItemIds = ref<Set<string>>(new Set())
 const editingId = ref<string | null>(null)
 const editingRemark = ref('')
@@ -149,12 +151,15 @@ async function submit(): Promise<void> {
   }
   submitting.value = true
   pendingOrderOpId ??= newOpId()
+  const holdSelected = holdOrder.value
   try {
     const result = await consumerApi.submitOrder(token.value, {
       opId: pendingOrderOpId,
       ...(orderRemark.value.trim() ? { remark: orderRemark.value.trim() } : {}),
+      ...(holdSelected ? { hold: true } : {}),
     })
     pendingOrderOpId = null
+    holdOrder.value = false
     submitConfirmOpen.value = false
     queryClient.setQueryData(consumerQueryKeys.session(sessionId), result.session)
     void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) })
@@ -171,7 +176,11 @@ async function submit(): Promise<void> {
       token.value,
     )
     toast(
-      payLater ? '订单已提交，请到前台付款，付款后开始制作' : '下单成功，后厨已收到',
+      payLater
+        ? '订单已提交，请到前台付款，付款后开始制作'
+        : holdSelected
+          ? '下单成功，已选等叫，叫起后再制作'
+          : '下单成功，后厨已收到',
       'success',
     )
     void router.replace({ path: `/s/${sessionId}/orders`, query: { submitted: '1' } })
@@ -397,6 +406,35 @@ function goMenu(): void {
             class="field mt-2.5 resize-none"
           />
         </div>
+
+        <!-- 出餐时机：顾客可要求先别上，员工叫起后后厨才开始制作 -->
+        <div class="card mt-3 p-4">
+          <button
+            type="button"
+            class="flex w-full items-center justify-between gap-3 text-left"
+            role="switch"
+            :aria-checked="holdOrder"
+            aria-label="先别上，等叫"
+            @click="holdOrder = !holdOrder"
+          >
+            <span class="min-w-0 flex-1">
+              <span class="block text-[13px] font-semibold tracking-[0.05em]">先别上，等叫</span>
+              <span class="mt-1 block text-[11px] leading-relaxed text-[var(--c-muted)]">
+                后厨先不制作，等你们叫服务员叫起后再上；等叫期间加菜也会继续等叫
+              </span>
+            </span>
+            <span
+              class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[12px] font-semibold transition-colors"
+              :class="
+                holdOrder
+                  ? 'border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+                  : 'border-[var(--c-border)] text-transparent'
+              "
+            >
+              ✓
+            </span>
+          </button>
+        </div>
       </template>
     </div>
     </div>
@@ -473,6 +511,12 @@ function goMenu(): void {
         </div>
         <p v-if="orderRemark.trim()" class="mt-2 px-0.5 text-[12px] leading-relaxed text-[var(--c-muted)]">
           整单备注：{{ orderRemark.trim() }}
+        </p>
+        <p
+          v-if="holdOrder"
+          class="mt-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-3.5 py-2.5 text-[12px] leading-relaxed text-[var(--c-muted)]"
+        >
+          已选「先别上，等叫」：后厨暂不制作，需要上菜时告诉服务员「可以上菜了」。
         </p>
         <div class="mt-5 grid grid-cols-2 gap-2.5">
           <button class="press btn-secondary" @click="submitConfirmOpen = false">再检查一下</button>

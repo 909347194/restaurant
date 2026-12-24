@@ -191,6 +191,7 @@ export async function submitConsumerOrder(
             items,
             dineType: "DINE_IN",
             tableSessionId: guest.sessionId,
+            hold: input.hold,
             remark: input.remark?.trim() || undefined,
           },
           {

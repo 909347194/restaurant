@@ -82,6 +82,12 @@ export const updateTableSessionSchema = z
   .refine((v) => Object.keys(v).length > 0, { message: "至少修改一项" });
 export type UpdateTableSessionInput = z.infer<typeof updateTableSessionSchema>;
 
+/** 等叫 / 叫起：整桌一键批量作用于未上齐的有效订单 */
+export const setKitchenHoldSchema = z.object({
+  held: z.boolean(),
+});
+export type SetKitchenHoldInput = z.infer<typeof setKitchenHoldSchema>;
+
 /** 并台入参：目标 OPEN 会话吸收本会话全部订单，本会话置 CLOSED */
 export const mergeTableSessionSchema = z.object({
   targetSessionId: z.string().uuid("目标会话 ID 须为 UUID"),

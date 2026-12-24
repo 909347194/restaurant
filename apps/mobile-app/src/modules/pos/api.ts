@@ -10,6 +10,7 @@ import type {
   OrderStatus,
   PageData,
   PayOrderInput,
+  SetKitchenHoldInput,
   SetServedItemsInput,
   StoreGoods,
   TableSession,
@@ -95,6 +96,10 @@ export const posApi = {
    */
   setServedItems: (sessionId: string, input: SetServedItemsInput) =>
     http.patch<TableSession>(`/table-sessions/${sessionId}/served-items`, input),
+
+  /** 整桌等叫 / 叫起：员工最终决定；服务端返回最新会话详情并实时通知 KDS */
+  setKitchenHold: (sessionId: string, input: SetKitchenHoldInput) =>
+    http.patch<TableSession>(`/table-sessions/${sessionId}/kitchen-hold`, input),
 };
 
 export const posKeys = {

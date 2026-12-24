@@ -14,6 +14,7 @@ export {
   moveOrdersToSessionInTx,
   pushKdsEvent,
   setSessionItemsServedInTx,
+  setSessionKitchenHoldInTx,
   updateOrderStatus,
   voidOrderItem,
   type CreateOrderActor,

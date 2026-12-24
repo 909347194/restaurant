@@ -173,6 +173,8 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
       remark: order.remark,
       createdAt: order.createdAt.toISOString(),
       paidAt: order.paidAt ? order.paidAt.toISOString() : null,
+      holdAt: order.holdAt ? order.holdAt.toISOString() : null,
+      calledAt: order.calledAt ? order.calledAt.toISOString() : null,
       items,
       adjustments,
     };

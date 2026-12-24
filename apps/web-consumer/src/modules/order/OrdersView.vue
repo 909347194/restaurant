@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import {
@@ -13,8 +13,10 @@ import {
 import { ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
 import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaurant/shared'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import { toast } from '@/shared/ui/toast'
 import SessionServiceButton from '@/modules/session/SessionServiceButton.vue'
 import { useGuestStore } from '@/stores/guest'
+import { useGuestChatStore } from '@/stores/guest-chat'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
 const route = useRoute()
@@ -23,13 +25,53 @@ const guest = useGuestStore()
 /** 代客点单（App 选桌换票进入）：不显示「呼叫服务员」，结账文案改成门店口径 */
 const staffMode = computed(() => guest.staff)
 const sessionId = String(route.params.sessionId ?? '')
-const { session, sessionQuery } = useConsumerQueries(sessionId)
+const { token, session, sessionQuery } = useConsumerQueries(sessionId)
+const chatStore = useGuestChatStore()
+const calling = ref(false)
+const callSent = ref(false)
 const serviceVisible = computed(() => {
   const status = session.value?.status
   return !staffMode.value && (status === 'OPEN' || status === 'SETTLED')
 })
 
 const orders = computed<ConsumerOrder[]>(() => session.value?.orders ?? [])
+/** 等叫单：员工尚未叫起，后厨暂不制作 */
+function isHeldOrder(order: ConsumerOrder): boolean {
+  return order.status !== 'CANCELLED' && Boolean(order.holdAt) && !order.calledAt
+}
+const heldOrders = computed(() => orders.value.filter(isHeldOrder))
+const chatSnapshot = computed(() => chatStore.snapshot(sessionId))
+const canRequestCall = computed(
+  () =>
+    !staffMode.value &&
+    session.value?.status === 'OPEN' &&
+    heldOrders.value.length > 0 &&
+    chatSnapshot.value.enabled === true &&
+    !chatSnapshot.value.closed,
+)
+
+/** 「可以上菜了」只向服务员发一条叫起请求，不直接驱动后厨；由员工确认后整桌叫起 */
+async function requestCall(): Promise<void> {
+  if (calling.value || callSent.value || !canRequestCall.value) return
+  if (!token.value) {
+    toast('登录状态已失效，请重新扫码', 'error')
+    return
+  }
+  calling.value = true
+  try {
+    const controller = chatStore.ensure(sessionId, () => token.value)
+    const outcome = await controller.sendText('可以上菜了，请帮我们叫起～')
+    if (outcome === 'SENT' || outcome === 'QUEUED') {
+      callSent.value = true
+      toast('已通知服务员，叫起后后厨开始制作', 'success')
+    } else {
+      toast('请求没有发出去，请稍后重试或直接告知服务员', 'error')
+    }
+  } finally {
+    calling.value = false
+  }
+}
+
 const statusCounts = computed(() => countConsumerOrderStatuses(orders.value))
 const payNotice = computed(() =>
   session.value && session.value.totals.unpaidAmount > 0
@@ -173,6 +215,34 @@ onMounted(() => {
         </div>
       </section>
 
+      <!-- 等叫提示：顾客只能发起叫起请求，最终由服务员整桌叫起 -->
+      <section v-if="heldOrders.length > 0 && session.status === 'OPEN'" class="mt-4">
+        <div class="card p-4">
+          <div class="flex items-start gap-3">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-muted)]">
+              <AppIcon name="clock" :size="16" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <p class="text-[14px] font-semibold">本桌有 {{ heldOrders.length }} 轮订单等叫中</p>
+              <p class="mt-1 text-[12px] leading-relaxed text-[var(--c-muted)]">
+                后厨暂不制作。需要上菜时点下方按钮通知服务员，服务员叫起后开始制作。
+              </p>
+            </div>
+          </div>
+          <button
+            v-if="canRequestCall"
+            class="press btn-primary mt-3"
+            :disabled="calling || callSent"
+            @click="requestCall"
+          >
+            {{ calling ? '正在通知服务员…' : callSent ? '已通知服务员，等待叫起' : '可以上菜了' }}
+          </button>
+          <p v-else class="mt-3 text-[12px] text-[var(--c-muted)]">
+            在线沟通暂未开启，请直接告知服务员「可以上菜了」。
+          </p>
+        </div>
+      </section>
+
       <!-- 订单轮次 -->
       <section class="mt-6">
         <div class="mb-3.5 flex items-end justify-between px-1">
@@ -211,6 +281,12 @@ onMounted(() => {
                   加菜
                 </span>
                 <span class="text-[11px] tracking-[0.03em] text-[var(--c-muted)]">{{ timeText(order.createdAt) }}</span>
+                <span
+                  v-if="isHeldOrder(order)"
+                  class="rounded border border-[var(--c-accent)]/45 px-1.5 py-0.5 text-[10px] font-medium tracking-[0.04em] text-[var(--c-accent)]"
+                >
+                  等叫中
+                </span>
               </div>
               <span :class="['status-chip', statusStyle[order.status] ?? 'status-cancelled']">
                 {{ customerOrderStatusLabel(order, session.settings.orderTiming) }}
