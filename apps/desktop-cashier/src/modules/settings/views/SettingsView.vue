@@ -337,6 +337,16 @@ function stepRotateSeconds(delta: number): void {
 function setRotateOrder(order: KdsRotateOrder): void {
   kdsDraft.value.rotateOrder = order;
 }
+/** 草稿是否已是默认值：决定「恢复默认」是否可点（与是否改动过已保存值无关） */
+const kdsAtDefault = computed(() => {
+  const d = kdsDraft.value;
+  return (
+    d.autoRotate === DEFAULT_KDS_CONFIG.autoRotate &&
+    d.rotateSeconds === DEFAULT_KDS_CONFIG.rotateSeconds &&
+    d.rotateOrder === DEFAULT_KDS_CONFIG.rotateOrder &&
+    d.showWaitTime === DEFAULT_KDS_CONFIG.showWaitTime
+  );
+});
 function resetKdsDraft(): void {
   kdsDraft.value = { ...DEFAULT_KDS_CONFIG };
 }
@@ -961,7 +971,7 @@ function addressPlaceholder(transport: PrinterTransport): string {
               <span v-else-if="!kdsDirty" class="text-xs text-muted-foreground">保存后本店大屏即时生效，无需重启</span>
               <button
                 class="h-9 rounded-lg border px-3 text-sm disabled:opacity-50"
-                :disabled="!kdsCanEdit || kdsSaving || !kdsDirty"
+                :disabled="!kdsCanEdit || kdsSaving || kdsAtDefault"
                 @click="resetKdsDraft"
               >恢复默认（5 秒）</button>
               <button
