@@ -24,7 +24,7 @@ import {
   emitToConsumerSession,
   pushPendingToStore,
 } from "../../infra/socket/socket.gateway.js";
-import { createOrderInTx } from "../order/order.index.js";
+import { createOrderInTx, pushKdsEvent } from "../order/order.index.js";
 import { categories, goods, storeGoods } from "../store/store.table.js";
 import { orderRepo } from "../order/order.repo.js";
 import { sessionRepo } from "../session/table-session.repo.js";
@@ -239,6 +239,16 @@ export async function submitConsumerOrder(
 
   // 事务已提交：打印下发 + 推送（Best-Effort，失败不影响已落单）
   if (txResult.kitchenTaskNo) await pushPendingToStore(guest.storeId);
+  // 落单即出后厨单门店：顾客自己下单的未收款工单也要立刻上后厨大屏
+  pushKdsEvent(
+    {
+      id: result.order.orderId,
+      storeId: guest.storeId,
+      status: result.order.status,
+      orderNo: result.order.orderNo,
+    },
+    SOCKET_EVENTS.KDS_TICKET_NEW,
+  );
 
   const tableInfo = await sessionRepo.findWithTable(guest.sessionId);
   const itemCount = result.order.items.reduce((sum, it) => sum + it.quantity, 0);

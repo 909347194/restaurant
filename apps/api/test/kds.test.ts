@@ -74,20 +74,70 @@ async function newPaidOrder(): Promise<string> {
 }
 
 describe("KDS：工单队列", () => {
-  it("只返回 PAID / PREPARING 工单，CREATED 与 COMPLETED 不出现", async () => {
-    const paid = await newPaidOrder();
-    // 一张未收款单（CREATED）
-    const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
-      storeId: storeAId, items: [{ storeGoodsId: storeGoodsAId, quantity: 1 }],
-    });
-    expect(created.status).toBe(201);
-
-    const res = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+  /** 切换门店出单时机（KDS 取数口径随之变化），返回恢复函数 */
+  async function setTiming(timing: "ON_ORDER" | "ON_PAY"): Promise<() => Promise<void>> {
+    const res = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}`)
+      .set(auth(superToken))
+      .send({ kitchenPrintTiming: timing });
     expect(res.status).toBe(200);
-    const ids = (res.body.data as Array<{ id: string }>).map((o) => o.id);
-    expect(ids).toContain(paid);
-    expect(ids).not.toContain(created.body.data.id);
-    for (const o of res.body.data) expect(["PAID", "PREPARING"]).toContain(o.status);
+    return async () => {
+      await request(app)
+        .patch(`/api/v1/store/stores/${storeAId}`)
+        .set(auth(superToken))
+        .send({ kitchenPrintTiming: "ON_ORDER" });
+    };
+  }
+
+  it("收款后出后厨单门店（ON_PAY）：未收款单不上屏，只回 PAID / PREPARING", async () => {
+    const restore = await setTiming("ON_PAY");
+    try {
+      const paid = await newPaidOrder();
+      const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+        storeId: storeAId, items: [{ storeGoodsId: storeGoodsAId, quantity: 1 }],
+      });
+      expect(created.status).toBe(201);
+
+      const res = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+      expect(res.status).toBe(200);
+      const ids = (res.body.data as Array<{ id: string }>).map((o) => o.id);
+      expect(ids).toContain(paid);
+      expect(ids).not.toContain(created.body.data.id);
+      for (const o of res.body.data) expect(["PAID", "PREPARING"]).toContain(o.status);
+    } finally {
+      await restore();
+    }
+  });
+
+  it("落单即出后厨单门店（ON_ORDER）：顾客下单未收款也立刻上屏（纸单与屏幕同步）", async () => {
+    const restore = await setTiming("ON_ORDER");
+    try {
+      const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+        storeId: storeAId, tableNo: "K02", items: [{ storeGoodsId: storeGoodsAId, quantity: 2 }],
+      });
+      expect(created.status).toBe(201);
+      const orderId = created.body.data.id as string;
+
+      const res = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+      expect(res.status).toBe(200);
+      const ticket = (res.body.data as Array<{ id: string; status: string; items: Array<{ quantity: number }> }>)
+        .find((o) => o.id === orderId);
+      // 后厨已经在做这张单，屏幕必须能看到（含菜品快照），否则等于瞎做
+      expect(ticket).toBeTruthy();
+      expect(ticket!.status).toBe("CREATED");
+      expect(ticket!.items[0]!.quantity).toBe(2);
+
+      // 收款后状态变 PAID，仍在队列里（同一个工单不重复上屏）
+      const paid = await request(app).post(`/api/v1/orders/${orderId}/pay`).set(auth(superToken)).send({
+        paymentMethod: "CASH", receivedAmount: 100,
+      });
+      expect(paid.status).toBe(200);
+      const after = await request(app).get(`/api/v1/kds/tickets?storeId=${storeAId}`).set(auth(superToken));
+      const rows = (after.body.data as Array<{ id: string }>).filter((o) => o.id === orderId);
+      expect(rows).toHaveLength(1);
+    } finally {
+      await restore();
+    }
   });
 
   it("工单读订单行快照：改名改价后仍显示下单时的菜名与单价", async () => {

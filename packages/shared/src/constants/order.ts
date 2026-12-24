@@ -67,8 +67,13 @@ export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[
   CANCELLED: [],
 };
 
-/** 后厨大屏关注的状态：已收款待接单 + 制作中 */
-export const KDS_TICKET_STATUSES = ["PAID", "PREPARING"] as const;
+/**
+ * 后厨大屏关注的状态。
+ * - PAID / PREPARING：收款后下单链路（先付后吃）的工单；
+ * - CREATED：落单即出后厨单（先吃后付）门店的工单——后厨纸单已经出了，屏幕必须同步，
+ *   具体是否纳入由 kds.service 按门店 kitchenPrintTiming 决定。
+ */
+export const KDS_TICKET_STATUSES = ["CREATED", "PAID", "PREPARING"] as const;
 export type KdsTicketStatus = (typeof KDS_TICKET_STATUSES)[number];
 
 /** 订单行有效数量：原数量 - 已退（划菜）数量；称重行 quantity 恒为 1，整行退后为 0 */

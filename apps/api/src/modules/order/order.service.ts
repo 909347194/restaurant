@@ -468,7 +468,10 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   // 事务已提交 → 有在线打印客户端则实时下发（Best-Effort，失败不影响已落单）
   if (result.kitchenTaskNo || result.tableTaskNo) await pushPendingToStore(input.storeId);
   const items = await orderRepo.listItems(result.orderRow.id);
-  return toOrder(result.orderRow, items);
+  const created = toOrder(result.orderRow, items);
+  // 落单即出后厨单门店：未收款也要让大屏同步（先吃后付，后厨已经开始做）
+  pushKdsEvent(created, SOCKET_EVENTS.KDS_TICKET_NEW);
+  return created;
 }
 
 /** 订单列表（数据范围内）；详情通过 getOrder 单独取 */
@@ -677,11 +680,18 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
  * 把工单摘要推送到门店 Room（KDS 实时接单/状态流转）。
  * 推送是 Best-Effort：网关未初始化或广播异常都不能回滚已提交的业务事务。
  */
-function pushKdsEvent(
-  order: Order,
+export function pushKdsEvent(
+  order: Pick<Order, "id" | "storeId" | "status" | "orderNo">,
   event: typeof SOCKET_EVENTS.KDS_TICKET_NEW | typeof SOCKET_EVENTS.KDS_TICKET_CHANGED,
 ): void {
-  if (order.status !== "PAID" && order.status !== "PREPARING" && order.status !== "COMPLETED")
+  // CREATED 也推：落单即出后厨单门店的工单在未收款时已进后厨，大屏必须同步；
+  // 先付后吃门店的 CREATED 单在服务端取数时已被排除，客户端收到事件只是白刷一次。
+  if (
+    order.status !== "CREATED" &&
+    order.status !== "PAID" &&
+    order.status !== "PREPARING" &&
+    order.status !== "COMPLETED"
+  )
     return;
   try {
     emitToStore(order.storeId, event, {
