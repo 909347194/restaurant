@@ -29,6 +29,7 @@ import { LoadingState } from "@/src/core/ui/loading";
 import { formatMoney } from "@/src/shared/format/money";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { canUsePos } from "@/src/core/permissions/access";
+import { requestOrderingForTable } from "@/src/modules/ordering/lib/table-intent";
 import { posApi, posKeys } from "../api";
 import { formatClock, formatDuration, readableError, shortOrderNo } from "../lib/format";
 import {
@@ -251,8 +252,8 @@ export function TableDetailSheet({
   const { isWide } = useResponsive();
   const queryClient = useQueryClient();
   const user = useSessionStore((state) => state.user);
-  const canServe = canUsePos(user, "floor");
-  const canGoOrder = canUsePos(user, "floor");
+  /** 前厅权限：上菜与从空闲桌进入代客点单共用 */
+  const canFloor = canUsePos(user, "floor");
 
   const detailQuery = useQuery({
     queryKey: posKeys.sessionDetail(sessionId ?? "none"),
@@ -299,7 +300,7 @@ export function TableDetailSheet({
   const serving = detail?.serving ?? { state: "NONE" as const, total: 0, served: 0, pending: 0 };
   const busy = serveMutation.isPending;
   const canWriteServing =
-    canServe && detail !== null && detail.status !== "CLOSED" && detail.status !== "ABANDONED";
+    canFloor && detail !== null && detail.status !== "CLOSED" && detail.status !== "ABANDONED";
   // 当前可上菜的有效行（未取消订单 + 未整行退掉 + 尚未上）：作为显式 itemIds 提交
   const pendingItems = (detail?.orders ?? []).flatMap((order) =>
     order.status === "CANCELLED"
@@ -350,14 +351,11 @@ export function TableDetailSheet({
     runServe([item.id], true);
   };
 
-  /** 空闲桌「去点单」：关掉详情并打开点单选桌，预选本桌（带时间戳保证重复进入也重新触发） */
+  /** 空闲桌「去点单」：写入一次性预选意图，关掉详情并打开点单选桌（点单页消费后立刻清空） */
   const handleGoOrder = () => {
-    const tableId = table.id;
+    requestOrderingForTable(table.id);
     onClose();
-    router.push({
-      pathname: "/ordering",
-      params: { tableId, t: String(Date.now()) },
-    });
+    router.push("/ordering");
   };
 
   const zonePrefix = table.zone ? `${table.zone} · ` : "";
@@ -572,7 +570,7 @@ export function TableDetailSheet({
                   {zonePrefix}
                   {table.capacity} 座空闲中，暂无已点菜单。
                 </Text>
-                {canGoOrder ? (
+                {canFloor ? (
                   <Button size="lg" className="mt-2 w-full" onPress={handleGoOrder}>
                     <Icon as={UtensilsCrossed} size={17} className="text-primary-foreground" />
                     <Text>去点单</Text>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, BackHandler, Pressable, ScrollView, View } from "react-native";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
@@ -25,6 +25,10 @@ import { DineInSheet } from "../components/dine-in-sheet";
 import { OrderingWebView, type OrderingWebViewHandle } from "../components/ordering-webview";
 import { QrScanner } from "../components/qr-scanner";
 import { buildStaffEntryUrl, resolveOrderingUrl } from "../lib/scan-payload";
+import {
+  consumeOrderingTableIntent,
+  peekOrderingTableIntent,
+} from "../lib/table-intent";
 import { TakeoutScreen } from "./takeout-screen";
 
 type OrderingStage =
@@ -160,25 +164,38 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   const queryClient = useQueryClient();
   const webViewRef = useRef<OrderingWebViewHandle>(null);
 
-  // 从门店空闲桌详情「去点单」进入：带 tableId（+ 时间戳强制同参数也能重新触发）直接进选桌，
-  // 并预选好该桌；选桌页只差确认人数/开台，不再让员工从一屏桌子里找。
-  const params = useLocalSearchParams<{ tableId?: string | string[]; t?: string | string[] }>();
-  const presetTableId = Array.isArray(params.tableId) ? params.tableId[0] : params.tableId;
-  const presetStamp = Array.isArray(params.t) ? params.t[0] : params.t;
-  const [stage, setStage] = useState<OrderingStage>(() =>
-    presetTableId ? { kind: "dineIn", initialTableId: presetTableId } : { kind: "idle" },
-  );
+  // 从门店空闲桌详情「去点单」：读取一次性预选意图直进选桌并预选该桌；
+  // 首次挂载用 peek 避免先闪一下点单首屏，真正清空交给下面获得焦点时的 consume。
+  const [stage, setStage] = useState<OrderingStage>(() => {
+    const tableId = peekOrderingTableIntent();
+    return tableId ? { kind: "dineIn", initialTableId: tableId } : { kind: "idle" };
+  });
   const [scanError, setScanError] = useState<string | null>(null);
+  /** 从门店桌台「去点单」进来：退出选桌/点单时直接返回门店现场，不再停在点单首屏 */
+  const fromStoreTableRef = useRef(false);
 
-  useEffect(() => {
-    if (!presetTableId) return;
-    setStage({ kind: "dineIn", initialTableId: presetTableId });
-  }, [presetTableId, presetStamp]);
+  useFocusEffect(
+    useCallback(() => {
+      const tableId = consumeOrderingTableIntent();
+      if (tableId) {
+        fromStoreTableRef.current = true;
+        setStage({ kind: "dineIn", initialTableId: tableId });
+      }
+    }, []),
+  );
 
   // 子流程（选桌 / 外带快单 / 扫码 / 顾客点单）都是整屏界面：Tab 页里隐藏悬浮底栏，
   // 否则选桌弹层底部的动作行会落进底栏背后、紧贴屏幕底部。
   // 栈路由 `/ordering`（工作台入口）本身没有底栏，不需要也不该去动底栏状态。
   useHideTabBar(embedded && stage.kind !== "idle");
+
+  /** 退出堂食选桌：门店桌台直达的返回门店现场；从点单首屏正常进入的回点单首屏 */
+  const closeDineIn = useCallback(() => {
+    const goBack = fromStoreTableRef.current && router.canGoBack();
+    fromStoreTableRef.current = false;
+    setStage({ kind: "idle" });
+    if (goBack) router.back();
+  }, []);
 
   /** 顶栏返回：Tab 页回点单首屏；栈页（工作台进入）回上一页，退无可退回首页 */
   const backToEntry = useCallback(() => {
@@ -235,6 +252,8 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
             closeScanner();
             return true;
           case "dineIn":
+            closeDineIn();
+            return true;
           case "takeout":
             setStage({ kind: "idle" });
             return true;
@@ -247,7 +266,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
         }
       });
       return () => subscription.remove();
-    }, [closeScanner, leaveOrdering, stage.kind]),
+    }, [closeDineIn, closeScanner, leaveOrdering, stage.kind]),
   );
 
   const handleScanned = useCallback((raw: string) => {
@@ -325,7 +344,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
         <OrderingTopBar
           title={title}
           meta={isDineIn ? "选桌 · 服务员代客点单" : "快速开打包单 · 直接下后厨"}
-          onBack={() => setStage({ kind: "idle" })}
+          onBack={isDineIn ? closeDineIn : () => setStage({ kind: "idle" })}
           onScan={isDineIn ? openScanner : undefined}
           scanLabel="扫码"
         />
@@ -334,7 +353,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
             <DineInSheet
               storeId={storeId}
               initialTableId={presetTableIdForStage}
-              onClose={() => setStage({ kind: "idle" })}
+              onClose={closeDineIn}
               onTicket={handleEntryTicket}
             />
           ) : (
@@ -416,6 +435,7 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
                 accessibilityLabel={card.title}
                 onPress={() => {
                   setScanError(null);
+                  fromStoreTableRef.current = false;
                   setStage({ kind: card.key === "dineIn" ? "dineIn" : "takeout" });
                 }}
                 className="bg-card active:opacity-85 border-border/70 flex-row items-center gap-3.5 rounded-3xl border p-4"
