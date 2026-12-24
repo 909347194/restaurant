@@ -5,6 +5,7 @@
 import {
   orderItemEffectiveQuantity,
   type KdsRotateOrder,
+  type KdsTicket,
   type Order,
   type OrderItem,
 } from "@restaurant/shared";
@@ -89,6 +90,14 @@ export interface KdsRemarkLine {
   text: string;
 }
 
+/** 后厨桌台状态：等叫 / 待出餐 / 上菜中（已上齐整桌下屏，不在此列） */
+export const KDS_SERVICE_STATES = ["WAITING", "SERVING"] as const;
+export type KdsServiceState = (typeof KDS_SERVICE_STATES)[number];
+export const KDS_SERVICE_STATE_LABELS: Record<KdsServiceState, string> = {
+  WAITING: "待出餐",
+  SERVING: "上菜中",
+};
+
 /** 一桌的待做工单聚合。后厨按桌上菜：同桌多张单必须落在同一块。 */
 export interface KdsTableGroup {
   /** 分组键：有桌号用桌号，外带/无桌用单号（外带单各自独立成组） */
@@ -97,8 +106,12 @@ export interface KdsTableGroup {
   tableNo: string | null;
   /** 牌面大标题：A01 / 外带 0006 */
   label: string;
+  /** 当前桌人数（来自桌台会话；外带/无会话为空） */
+  partySize: number | null;
+  /** 后厨桌台状态（按已上/待上派生） */
+  serviceState: KdsServiceState;
   /** 桌内工单，按 createdAt 升序（同桌上菜顺序） */
-  tickets: Order[];
+  tickets: KdsTicket[];
   ticketCount: number;
   /** 待做菜品行数（整行退掉的行不计） */
   dishCount: number;
@@ -156,10 +169,10 @@ function toDishLine(item: OrderItem, order: Order, added: boolean): KdsDishLine 
  * 其他轮换顺序由 orderGroups() 按门店配置再排。
  */
 export function groupTicketsByTable(
-  tickets: readonly Order[],
+  tickets: readonly KdsTicket[],
   now: number = Date.now(),
 ): KdsTableGroup[] {
-  const buckets = new Map<string, Order[]>();
+  const buckets = new Map<string, KdsTicket[]>();
 
   for (const ticket of tickets) {
     const key = ticket.tableNo ? `table:${ticket.tableNo}` : `order:${ticket.id}`;
@@ -216,6 +229,7 @@ export function groupTicketsByTable(
 
     const liveRows = sorted.flatMap((order) => (order.items ?? []).filter(isPendingItem));
     const waited = waitMinutes(first, now);
+    const hasServed = dishes.some((dish) => dish.served);
 
     groups.push({
       key,
@@ -223,6 +237,8 @@ export function groupTicketsByTable(
       label: first.tableNo
         ? first.tableNo
         : `${first.dineType === "TAKEOUT" ? "外带" : "无桌"} ${first.orderNo.slice(-4)}`,
+      partySize: first.partySize ?? null,
+      serviceState: hasServed ? "SERVING" : "WAITING",
       tickets: sorted,
       ticketCount: sorted.length,
       dishCount: liveRows.length,

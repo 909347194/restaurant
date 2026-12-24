@@ -17,13 +17,14 @@ import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import {
   DEFAULT_KDS_CONFIG,
   type KdsConfig,
-  type Order,
+  type KdsTicket,
 } from "@restaurant/shared";
 import {
   KDS_REMARK_SCROLL_SPEED,
   KDS_SCROLL_BOTTOM_PAUSE_MS,
   KDS_SCROLL_DEFAULT_SPEED,
   KDS_SCROLL_START_DELAY_MS,
+  KDS_SERVICE_STATE_LABELS,
   formatWaitMinutes,
   groupTicketsByTable,
   locateAfterRefresh,
@@ -34,7 +35,7 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    tickets: readonly Order[];
+    tickets: readonly KdsTicket[];
     /** 门店级大屏展示配置（自动轮换 / 停留秒数 / 轮换顺序 / 是否显示等待时长） */
     config?: Partial<KdsConfig>;
     storeName?: string;
@@ -474,15 +475,27 @@ const labelParts = (label: string): { main: string; sub: string } => {
               v-if="index === activeIndex"
               class="absolute inset-y-0 left-0 w-1 bg-amber-500"
             />
-            <div class="flex items-baseline justify-between">
-              <div class="text-[32px] font-extrabold leading-none">
-                {{ labelParts(group.label).main
-                }}<span
-                  v-if="labelParts(group.label).sub"
-                  class="ml-2 text-[17px] font-semibold text-zinc-400"
-                >{{ labelParts(group.label).sub }}</span>
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-2.5">
+                <div class="shrink-0 text-[32px] font-extrabold leading-none">
+                  {{ labelParts(group.label).main
+                  }}<span
+                    v-if="labelParts(group.label).sub"
+                    class="ml-2 text-[17px] font-semibold text-zinc-400"
+                  >{{ labelParts(group.label).sub }}</span>
+                </div>
+                <span
+                  v-if="group.partySize"
+                  class="shrink-0 text-[16px] font-medium text-zinc-400"
+                >{{ group.partySize }} 人</span>
+                <span
+                  class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight"
+                  :class="group.serviceState === 'SERVING'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/35 bg-amber-500/10 text-amber-300'"
+                >{{ KDS_SERVICE_STATE_LABELS[group.serviceState] }}</span>
               </div>
-              <div v-if="cfg.showWaitTime" class="text-[18px] font-medium text-zinc-500">
+              <div v-if="cfg.showWaitTime" class="shrink-0 text-[18px] font-medium text-zinc-500">
                 {{ formatWaitMinutes(group.waitMinutes) }}
               </div>
             </div>

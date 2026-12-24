@@ -3,7 +3,7 @@
  * 这些函数两端共用，一旦漂移会导致 web 与桌面第二屏显示不一致，故集中锁定行为。
  */
 import { describe, expect, it } from "vitest";
-import type { Order } from "@restaurant/shared";
+import type { KdsTicket, Order } from "@restaurant/shared";
 import {
   KDS_WAIT_LATE_MINUTES,
   KDS_WAIT_WARN_MINUTES,
@@ -133,6 +133,7 @@ const ticket = (input: {
   createdAt: string;
   status?: Order["status"];
   dineType?: Order["dineType"];
+  partySize?: number | null;
   remark?: string | null;
   items?: Array<{
     quantity: number;
@@ -146,11 +147,12 @@ const ticket = (input: {
     unit?: string;
     servedAt?: string | null;
   }>;
-}): Order =>
+}): KdsTicket =>
   ({
     id: input.id,
     orderNo: `SO-20261224-${input.id.slice(-4).padStart(4, "0")}`,
     tableNo: input.tableNo ?? null,
+    partySize: input.partySize ?? null,
     createdAt: input.createdAt,
     status: input.status ?? "PAID",
     dineType: input.dineType ?? "DINE_IN",
@@ -168,7 +170,7 @@ const ticket = (input: {
       unit: it.unit ?? "份",
       servedAt: it.servedAt ?? null,
     })),
-  }) as unknown as Order;
+  }) as unknown as KdsTicket;
 
 describe("waitLevel：等待分级", () => {
   it("按 5 / 10 分钟两档切分", () => {
@@ -196,6 +198,34 @@ describe("groupTicketsByTable：按桌聚合", () => {
     expect(groups[0]!.label).toBe("A01");
     expect(groups[0]!.ticketCount).toBe(2);
     expect(groups[0]!.tickets.map((t) => t.id)).toEqual(["o1", "o2"]);
+  });
+
+  it("带出桌台人数；未上菜为待出餐，部分已上为上菜中；外带无人数", () => {
+    const groups = groupTicketsByTable(
+      [
+        ticket({ id: "p1", tableNo: "A01", partySize: 4, createdAt: "2026-12-24T12:10:00.000Z" }),
+        ticket({
+          id: "p2",
+          tableNo: "A02",
+          partySize: 2,
+          createdAt: "2026-12-24T12:12:00.000Z",
+          items: [
+            { quantity: 1, servedAt: "2026-12-24T12:20:00.000Z" },
+            { quantity: 1 },
+          ],
+        }),
+        ticket({ id: "p3", dineType: "TAKEOUT", createdAt: "2026-12-24T12:13:00.000Z" }),
+      ],
+      NOW,
+    );
+    const a01 = groups.find((g) => g.label === "A01")!;
+    const a02 = groups.find((g) => g.label === "A02")!;
+    const takeout = groups.find((g) => g.tableNo === null)!;
+    expect(a01.partySize).toBe(4);
+    expect(a01.serviceState).toBe("WAITING");
+    expect(a02.partySize).toBe(2);
+    expect(a02.serviceState).toBe("SERVING");
+    expect(takeout.partySize).toBeNull();
   });
 
   it("桌间按最早单时间排序（先到先做），与桌号字母序无关", () => {

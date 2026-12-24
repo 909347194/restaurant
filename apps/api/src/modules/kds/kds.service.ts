@@ -2,25 +2,20 @@
  * KDS 业务逻辑：按门店拉待做工单，读订单行快照。
  * 不引入新领域表——KDS 是订单数据的消费视图。设计见 docs/design/2026-12-19-KDS后厨设计.md。
  */
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import {
   DEFAULT_KDS_CONFIG,
   type KdsConfig,
+  type KdsTicket,
   type KdsTicketStatus,
   type KdsRotateOrder,
-  type Order,
-  type OrderItem,
 } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
+import { tableSessions } from "../session/table-session.table.js";
 import { stores } from "../store/store.table.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { toOrder, toOrderItem } from "../order/order.mapper.js";
 import { orderRepo } from "../order/order.repo.js";
-
-/** 工单：订单头 + 订单行快照（复用 Order schema，前端直接消费） */
-export interface KdsTicket extends Order {
-  items: OrderItem[];
-}
 
 /**
  * 工单列表：门店必填且须在数据范围内；按门店出单时机决定取哪些状态。
@@ -48,11 +43,26 @@ export async function listTickets(input: {
   const rows = await orderRepo.listByStatuses(input.storeId, statuses);
   if (rows.length === 0) return [];
 
+  const sessionIds = [
+    ...new Set(rows.map((row) => row.tableSessionId).filter((id): id is string => Boolean(id))),
+  ];
+  const sessionRows = sessionIds.length
+    ? await db
+        .select({ id: tableSessions.id, partySize: tableSessions.partySize })
+        .from(tableSessions)
+        .where(inArray(tableSessions.id, sessionIds))
+    : [];
+  const partySizeBySession = new Map(sessionRows.map((row) => [row.id, row.partySize]));
+
   const itemsMap = await orderRepo.listItemsByOrderIds(rows.map((r) => r.id));
   return rows.map((row) => {
     const base = toOrder(row);
     // 返回该单全部行快照（含 servedAt）：大屏保留已上菜并置灰划线，不隐藏；整单全上时查询层已排除
-    return { ...base, items: (itemsMap.get(row.id) ?? []).map(toOrderItem) };
+    return {
+      ...base,
+      partySize: row.tableSessionId ? (partySizeBySession.get(row.tableSessionId) ?? null) : null,
+      items: (itemsMap.get(row.id) ?? []).map(toOrderItem),
+    };
   });
 }
 

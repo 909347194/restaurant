@@ -172,6 +172,7 @@ export async function updateTableSession(
   requireWritable(scope);
 
   let moved = false;
+  let partySizeChanged = false;
   await db.transaction(async (tx) => {
     const session = await sessionRepo.lockByIdInTx(tx, id);
     if (!session) throw new BusinessError(ERROR_CODES.NOT_FOUND, "桌台会话不存在", 404);
@@ -189,7 +190,10 @@ export async function updateTableSession(
       partySize?: number;
       remark?: string | null;
     } = {};
-    if (input.partySize !== undefined) patch.partySize = input.partySize;
+    if (input.partySize !== undefined) {
+      patch.partySize = input.partySize;
+      partySizeChanged = input.partySize !== session.partySize;
+    }
     if (input.remark !== undefined) patch.remark = input.remark.trim() ? input.remark.trim() : null;
 
     if (input.tableId !== undefined && input.tableId !== session.tableId) {
@@ -224,8 +228,8 @@ export async function updateTableSession(
 
   const detail = await buildDetail(id);
   notifyConsumerSession(detail.id, detail.storeId, detail.status);
-  // 桌号变更后 KDS 立即重取（否则大屏继续显示旧桌号直到轮询）；提交后再读，确保拿到新桌号
-  if (moved) {
+  // 桌号或人数变更后 KDS 立即重取（否则大屏继续显示旧桌号/旧人数直到轮询）；提交后再读，确保拿到新值
+  if (moved || partySizeChanged) {
     for (const order of await listOrdersBySession(id)) {
       pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
     }

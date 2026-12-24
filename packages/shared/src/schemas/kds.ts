@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { orderSchema } from "./order.js";
 import {
   DEFAULT_KDS_ROTATE_SECONDS,
   KDS_ROTATE_ORDERS,
@@ -32,6 +33,12 @@ export const DEFAULT_KDS_CONFIG: KdsConfig = {
   rotateOrder: "FIFO",
   showWaitTime: true,
 };
+
+/** KDS 工单输出：在订单契约上补充桌台人数，供后厨右侧队列展示 */
+export const kdsTicketSchema = orderSchema.extend({
+  partySize: z.number().int().positive().nullable().optional(),
+});
+export type KdsTicket = z.infer<typeof kdsTicketSchema>;
 
 /** KDS 配置查询：门店必填 */
 export const kdsConfigQuerySchema = z.object({
