@@ -262,6 +262,72 @@ export function nextRotationIndex(current: number, total: number): number {
   return (Math.max(current, 0) + 1) % total;
 }
 
+/** 左侧菜品/备注自动滚动默认节奏（px/s），与轮换停留共同使用 */
+export const KDS_SCROLL_DEFAULT_SPEED = 24;
+export const KDS_REMARK_SCROLL_SPEED = 18;
+/** 内容放不下时，轮换至少等滚动到底并停留一段时间；极端长单设置可读上限 */
+export const KDS_SCROLL_START_DELAY_MS = 400;
+export const KDS_SCROLL_BOTTOM_PAUSE_MS = 1600;
+export const KDS_ROTATION_SAFETY_MS = 400;
+export const KDS_ROTATION_MAX_DWELL_MS = 24_000;
+export const KDS_SCROLL_MAX_SPEED = 56;
+
+export interface KdsRotationPlanInput {
+  /** 左侧内容溢出高度（scrollHeight - clientHeight），<=1 视为无需滚动 */
+  scrollDistance: number;
+  /** 门店配置的基础停留时长（毫秒），作为每桌最短停留 */
+  baseDwellMs: number;
+  startDelayMs?: number;
+  bottomPauseMs?: number;
+  safetyMs?: number;
+  normalSpeedPxPerSec?: number;
+  maxSpeedPxPerSec?: number;
+  maxDwellMs?: number;
+}
+
+export interface KdsRotationPlan {
+  /** 本桌实际停留时长：至少 baseDwellMs；内容溢出时保证滚到底再留看尾行的时间 */
+  dwellMs: number;
+  /** 本桌滚动速度：正常 24px/s；极端长单在可读上限内自适应提速 */
+  speedPxPerSec: number;
+}
+
+/**
+ * 内容感知轮换计划：
+ * - 内容放得下 → 按门店配置停留；
+ * - 内容超出一屏 → 按滚动距离延长停留，覆盖「启动延迟 + 滚到底 + 底部停留 + 安全余量」；
+ * - 停留不超过可读上限（默认 24s）；超过时仅对本桌自适应提速，最高 56px/s，避免全局加快。
+ */
+export function planKdsRotation(input: KdsRotationPlanInput): KdsRotationPlan {
+  const baseDwellMs = Math.max(0, input.baseDwellMs);
+  const startDelayMs = Math.max(0, input.startDelayMs ?? KDS_SCROLL_START_DELAY_MS);
+  const bottomPauseMs = Math.max(0, input.bottomPauseMs ?? KDS_SCROLL_BOTTOM_PAUSE_MS);
+  const safetyMs = Math.max(0, input.safetyMs ?? KDS_ROTATION_SAFETY_MS);
+  const normalSpeed = Math.max(1, input.normalSpeedPxPerSec ?? KDS_SCROLL_DEFAULT_SPEED);
+  const maxSpeed = Math.max(normalSpeed, input.maxSpeedPxPerSec ?? KDS_SCROLL_MAX_SPEED);
+  const maxDwellMs = Math.max(baseDwellMs, input.maxDwellMs ?? KDS_ROTATION_MAX_DWELL_MS);
+
+  const distance = Math.max(0, input.scrollDistance);
+  if (distance <= 1) {
+    return { dwellMs: baseDwellMs, speedPxPerSec: normalSpeed };
+  }
+
+  const overheadMs = startDelayMs + bottomPauseMs + safetyMs;
+  const naturalDwellMs = overheadMs + (distance / normalSpeed) * 1000;
+  if (naturalDwellMs <= maxDwellMs) {
+    return {
+      dwellMs: Math.max(baseDwellMs, Math.ceil(naturalDwellMs)),
+      speedPxPerSec: normalSpeed,
+    };
+  }
+
+  // 超过上限：在可读速度范围内只给这一桌提速，仍然先保证滚到底 + 尾部停留
+  const scrollBudgetMs = Math.max(1, maxDwellMs - overheadMs);
+  const neededSpeed = (distance / scrollBudgetMs) * 1000;
+  const speedPxPerSec = Math.min(maxSpeed, Math.max(normalSpeed, neededSpeed));
+  return { dwellMs: maxDwellMs, speedPxPerSec };
+}
+
 /**
  * 数据刷新后定位当前展示桌：
  * 1) 当前桌仍在队列里 → 留在原桌（不因别的桌进出而跳走）；

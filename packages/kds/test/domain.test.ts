@@ -7,6 +7,8 @@ import type { Order } from "@restaurant/shared";
 import {
   KDS_WAIT_LATE_MINUTES,
   KDS_WAIT_WARN_MINUTES,
+  KDS_SCROLL_DEFAULT_SPEED,
+  KDS_SCROLL_MAX_SPEED,
   describeItemSpec,
   eventMatchesStore,
   formatItemQuantity,
@@ -16,6 +18,7 @@ import {
   mapKdsEvent,
   nextRotationIndex,
   orderGroups,
+  planKdsRotation,
   ticketTone,
   waitLevel,
   waitMinutes,
@@ -396,6 +399,42 @@ describe("isLiveItem：整行退掉的行不上屏", () => {
   it("计数行退满为 0 时隐藏，未退满仍显示", () => {
     expect(isLiveItem({ quantity: 2, voidedQuantity: 2 } as never)).toBe(false);
     expect(isLiveItem({ quantity: 2, voidedQuantity: 1 } as never)).toBe(true);
+  });
+});
+
+describe("planKdsRotation：内容感知停留与极端长单提速", () => {
+  const baseDwellMs = 5_000;
+
+  it("内容放得下：完全按门店配置停留，不改变滚动速度", () => {
+    const plan = planKdsRotation({ scrollDistance: 0, baseDwellMs });
+    expect(plan).toEqual({ dwellMs: baseDwellMs, speedPxPerSec: KDS_SCROLL_DEFAULT_SPEED });
+  });
+
+  it("内容不足两行：停留延长到滚动到底 + 底部停留 + 安全余量", () => {
+    const plan = planKdsRotation({ scrollDistance: 200, baseDwellMs });
+    // 400 + 1600 + 400 + 200/24*1000 = 10733.33...
+    expect(plan.dwellMs).toBe(10_734);
+    expect(plan.speedPxPerSec).toBe(KDS_SCROLL_DEFAULT_SPEED);
+    expect(plan.dwellMs).toBeGreaterThan(baseDwellMs);
+  });
+
+  it("门店配置停留大于基础时长时，不会被缩短", () => {
+    const plan = planKdsRotation({ scrollDistance: 200, baseDwellMs: 20_000 });
+    expect(plan.dwellMs).toBe(20_000);
+    expect(plan.speedPxPerSec).toBe(KDS_SCROLL_DEFAULT_SPEED);
+  });
+
+  it("极端长单：停留封顶，仅本单在可读上限内自适应提速", () => {
+    const plan = planKdsRotation({ scrollDistance: 1_000, baseDwellMs });
+    expect(plan.dwellMs).toBe(24_000);
+    expect(plan.speedPxPerSec).toBeGreaterThan(KDS_SCROLL_DEFAULT_SPEED);
+    expect(plan.speedPxPerSec).toBeLessThanOrEqual(KDS_SCROLL_MAX_SPEED);
+  });
+
+  it("异常超长单：速度不超过可读上限", () => {
+    const plan = planKdsRotation({ scrollDistance: 10_000, baseDwellMs });
+    expect(plan.dwellMs).toBe(24_000);
+    expect(plan.speedPxPerSec).toBe(KDS_SCROLL_MAX_SPEED);
   });
 });
 

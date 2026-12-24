@@ -20,10 +20,15 @@ import {
   type Order,
 } from "@restaurant/shared";
 import {
+  KDS_REMARK_SCROLL_SPEED,
+  KDS_SCROLL_BOTTOM_PAUSE_MS,
+  KDS_SCROLL_DEFAULT_SPEED,
+  KDS_SCROLL_START_DELAY_MS,
   groupTicketsByTable,
   locateAfterRefresh,
   nextRotationIndex,
   orderGroups,
+  planKdsRotation,
 } from "../domain.js";
 
 const props = withDefaults(
@@ -120,10 +125,10 @@ const dishListStyle = { fontSize: "min(44px, 4.2vh)" };
 function useAutoScroll(
   target: { value: HTMLElement | null },
   opts: { speed?: number; pause?: number; startDelay?: number } = {},
-): { reset: () => void } {
-  const speed = opts.speed ?? 24;
-  const pause = opts.pause ?? 1600;
-  const startDelay = opts.startDelay ?? 1200;
+): { reset: (delay?: number) => void; setSpeed: (next: number) => void } {
+  let speed = opts.speed ?? KDS_SCROLL_DEFAULT_SPEED;
+  const pause = opts.pause ?? KDS_SCROLL_BOTTOM_PAUSE_MS;
+  const startDelay = opts.startDelay ?? KDS_SCROLL_START_DELAY_MS;
   let raf = 0;
   let lastTs = 0;
   let direction: 1 | -1 = 1;
@@ -140,6 +145,10 @@ function useAutoScroll(
     direction = 1;
     pos = 0;
     waitUntil = performance.now() + delay;
+  };
+
+  const setSpeed = (next: number) => {
+    if (Number.isFinite(next) && next > 0) speed = next;
   };
 
   const tick = (ts: number) => {
@@ -186,7 +195,7 @@ function useAutoScroll(
         el.removeEventListener("pointerenter", enter);
         el.removeEventListener("pointerleave", leave);
       };
-      reset(400);
+      reset(startDelay);
     },
     { immediate: true },
   );
@@ -196,13 +205,13 @@ function useAutoScroll(
     cancelAnimationFrame(raf);
     detach?.();
   });
-  return { reset };
+  return { reset, setSpeed };
 }
 
 const dishListRef = ref<HTMLElement | null>(null);
 const remarksRef = ref<HTMLElement | null>(null);
-useAutoScroll(dishListRef, { speed: 24 });
-useAutoScroll(remarksRef, { speed: 18 });
+const dishScroll = useAutoScroll(dishListRef, { speed: KDS_SCROLL_DEFAULT_SPEED });
+const remarksScroll = useAutoScroll(remarksRef, { speed: KDS_REMARK_SCROLL_SPEED });
 
 /** 右侧队列：当前桌滚出可视区时自动跟到可见位置（桌多时不会高亮到屏外） */
 const queueList = ref<HTMLElement | null>(null);
@@ -219,41 +228,113 @@ watch(
   { immediate: true },
 );
 
-// ---------- 轮换 ----------
-let rotateTimer: ReturnType<typeof setInterval> | null = null;
+// ---------- 内容感知轮换：左侧内容滚到底再切桌 ----------
+let rotateTimer: ReturnType<typeof setTimeout> | null = null;
+let currentDwellMs = Math.max(0, cfg.value.rotateSeconds) * 1000;
+let disposed = false;
 
 function stopRotate(): void {
   if (rotateTimer !== null) {
-    clearInterval(rotateTimer);
+    clearTimeout(rotateTimer);
     rotateTimer = null;
   }
 }
 
-function startRotate(): void {
+function scheduleRotate(delayMs: number = currentDwellMs): void {
   stopRotate();
-  if (!cfg.value.autoRotate) return;
-  rotateTimer = setInterval(() => {
+  if (disposed || !cfg.value.autoRotate || groups.value.length <= 1) return;
+  rotateTimer = setTimeout(() => {
+    rotateTimer = null;
+    if (disposed) return;
     const total = groups.value.length;
-    if (total <= 1) return;
+    if (!cfg.value.autoRotate || total <= 1) return;
     const next = nextRotationIndex(activeIndex.value, total);
     focusIndex.value = next;
     activeKey.value = groups.value[next]?.key ?? null;
-  }, cfg.value.rotateSeconds * 1000);
+  }, Math.max(0, delayMs));
 }
 
-// 间隔秒数或开关变化（含保存配置后的实时推送）→ 重置计时器，立即按新节奏走
+/**
+ * 左侧菜品区与整单备注区各自可能超出一屏；两者都要至少滚到底并留出尾行阅读时间。
+ * 内容放得下时不额外延长；极端长单只给当前桌在可读速度上限内自适应提速。
+ */
+function refreshRotationPlan(resetScroll = true): void {
+  void nextTick(() => {
+    if (disposed) return;
+    const baseDwellMs = Math.max(0, cfg.value.rotateSeconds) * 1000;
+    const dishEl = dishListRef.value;
+    const remarkEl = remarksRef.value;
+    const dishDistance = dishEl ? Math.max(0, dishEl.scrollHeight - dishEl.clientHeight) : 0;
+    const remarkDistance = remarkEl ? Math.max(0, remarkEl.scrollHeight - remarkEl.clientHeight) : 0;
+    const dishPlan = planKdsRotation({
+      scrollDistance: dishDistance,
+      baseDwellMs,
+      normalSpeedPxPerSec: KDS_SCROLL_DEFAULT_SPEED,
+    });
+    const remarkPlan = planKdsRotation({
+      scrollDistance: remarkDistance,
+      baseDwellMs,
+      normalSpeedPxPerSec: KDS_REMARK_SCROLL_SPEED,
+    });
+    currentDwellMs = Math.max(dishPlan.dwellMs, remarkPlan.dwellMs);
+    dishScroll.setSpeed(dishPlan.speedPxPerSec);
+    remarksScroll.setSpeed(remarkPlan.speedPxPerSec);
+    if (resetScroll) {
+      dishScroll.reset(KDS_SCROLL_START_DELAY_MS);
+      remarksScroll.reset(KDS_SCROLL_START_DELAY_MS);
+    }
+    scheduleRotate(currentDwellMs);
+  });
+}
+
+/** 当前桌的菜品/整单备注发生变化（切桌、加菜、退菜）才重新量高；15 秒时钟刷新不重置滚动 */
+const activeContentSignature = computed(() => {
+  const group = activeGroup.value;
+  if (!group) return "";
+  return [
+    group.dishes
+      .map((dish) => `${dish.key}:${dish.goodsName}:${dish.spec}:${dish.remark ?? ""}`)
+      .join("\u0001"),
+    group.remarks.map((remark) => `${remark.key}:${remark.text}`).join("\u0002"),
+  ].join("\u0003");
+});
+
 watch(
-  () => [cfg.value.autoRotate, cfg.value.rotateSeconds],
-  () => startRotate(),
-  { immediate: true },
+  [() => activeGroup.value?.key ?? null, activeContentSignature],
+  () => refreshRotationPlan(true),
+  { immediate: true, flush: "post" },
 );
-onUnmounted(stopRotate);
+
+// 间隔秒数或开关变化（含保存配置后的实时推送）→ 按新节奏重新排计时
+watch(
+  () => [cfg.value.autoRotate, cfg.value.rotateSeconds] as const,
+  () => refreshRotationPlan(false),
+  { immediate: true, flush: "post" },
+);
+
+// 队列从 1 桌变为多桌时补上计时；从多桌变回 1 桌时停止轮换
+watch(
+  () => groups.value.length,
+  (total) => {
+    if (total <= 1) {
+      stopRotate();
+    } else if (rotateTimer === null) {
+      scheduleRotate(currentDwellMs);
+    }
+  },
+);
+
+onUnmounted(() => {
+  disposed = true;
+  stopRotate();
+});
 
 /** 点右侧桌台：切到该桌（只切展示，不写数据），并重新计时 */
 function focusGroup(index: number, key: string): void {
+  const same = activeKey.value === key;
   focusIndex.value = index;
   activeKey.value = key;
-  startRotate();
+  if (same) scheduleRotate(currentDwellMs);
 }
 
 /** 外带组标题过长（"外带 0008"），拆成主标题 + 副号 */
