@@ -131,8 +131,8 @@ const pendingPreview = (group: (typeof allGroups.value)[number]): string => {
   );
 };
 
-/** 菜品行字号：以 44px 为上限，并受视口高度约束 (4.2vh)；放不下时交给自动滚动，不再压缩字号 */
-const dishListStyle = { fontSize: "min(44px, 4.2vh)" };
+/** 菜品行字号：桌面大屏 44px 上限并受视口高度约束；竖屏手机按屏宽收敛，避免一屏只能看几道菜 */
+const dishListStyle = { fontSize: "var(--kds-dish-size)" };
 
 /**
  * 自动缓慢滚动（后厨电视无人操作，左右两侧内容超出一屏就自动看全）：
@@ -152,6 +152,7 @@ function useAutoScroll(
   let direction: 1 | -1 = 1;
   let waitUntil = 0;
   let hovering = false;
+  let resumeTimer: ReturnType<typeof setTimeout> | null = null;
   let detach: (() => void) | null = null;
   /**
    * 浮点滚动位置要在 JS 里自己累计：多数屏幕 DPR=1 时 scrollTop 赋值按整像素取整，
@@ -207,11 +208,36 @@ function useAutoScroll(
       if (!el) return;
       const enter = () => { hovering = true; };
       const leave = () => { hovering = false; };
+      const touchStart = () => {
+        if (resumeTimer !== null) {
+          clearTimeout(resumeTimer);
+          resumeTimer = null;
+        }
+        hovering = true;
+      };
+      // 触屏抬手后保留一段静置时间，避免与惯性滚动/阅读争抢同时立刻恢复自动滚动
+      const touchEnd = () => {
+        if (resumeTimer !== null) clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(() => {
+          resumeTimer = null;
+          hovering = false;
+        }, 2_500);
+      };
       el.addEventListener("pointerenter", enter);
       el.addEventListener("pointerleave", leave);
+      el.addEventListener("touchstart", touchStart, { passive: true });
+      el.addEventListener("touchend", touchEnd, { passive: true });
+      el.addEventListener("touchcancel", touchEnd, { passive: true });
       detach = () => {
+        if (resumeTimer !== null) {
+          clearTimeout(resumeTimer);
+          resumeTimer = null;
+        }
         el.removeEventListener("pointerenter", enter);
         el.removeEventListener("pointerleave", leave);
+        el.removeEventListener("touchstart", touchStart);
+        el.removeEventListener("touchend", touchEnd);
+        el.removeEventListener("touchcancel", touchEnd);
       };
       reset(startDelay);
     },
@@ -248,8 +274,19 @@ watch(
 
 // ---------- 内容感知轮换：左侧内容滚到底再切桌 ----------
 let rotateTimer: ReturnType<typeof setTimeout> | null = null;
+let touchHoldTimer: ReturnType<typeof setTimeout> | null = null;
 let currentDwellMs = Math.max(0, cfg.value.rotateSeconds) * 1000;
 let disposed = false;
+
+/** 触屏浏览时暂停自动切桌，抬手一段时间后再恢复轮换，避免员工刚滑到一半就被换走 */
+function handleBoardTouchStart(): void {
+  stopRotate();
+  if (touchHoldTimer !== null) clearTimeout(touchHoldTimer);
+  touchHoldTimer = setTimeout(() => {
+    touchHoldTimer = null;
+    if (!disposed) scheduleRotate(currentDwellMs);
+  }, 12_000);
+}
 
 function stopRotate(): void {
   if (rotateTimer !== null) {
@@ -345,6 +382,10 @@ watch(
 onUnmounted(() => {
   disposed = true;
   stopRotate();
+  if (touchHoldTimer !== null) {
+    clearTimeout(touchHoldTimer);
+    touchHoldTimer = null;
+  }
 });
 
 /** 点右侧桌台：切到该桌（只切展示，不写数据），并重新计时 */
@@ -363,7 +404,10 @@ const labelParts = (label: string): { main: string; sub: string } => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 w-full flex-1 flex-col bg-[#09090b] text-zinc-100 tabular-nums">
+  <div
+    class="flex h-full min-h-0 w-full flex-1 flex-col bg-[#09090b] text-zinc-100 tabular-nums"
+    @touchstart.passive="handleBoardTouchStart"
+  >
     <!-- 顶部只保留一个北京时间时钟，其余空间全部让给菜品 -->
     <div class="flex h-[46px] shrink-0 items-center justify-end border-b border-zinc-800 px-7 max-lg:h-[38px] max-lg:px-4">
       <span class="text-[19px] font-medium tracking-wide text-zinc-400 tabular-nums max-lg:text-[13px]">北京时间 {{ beijingTime }}</span>
@@ -371,7 +415,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
 
     <div class="flex min-h-0 flex-1 gap-5 px-8 py-5 max-lg:flex-col max-lg:gap-2 max-lg:px-3 max-lg:py-2.5">
       <!-- ============ 左宽：当前一桌的全部菜 ============ -->
-      <main class="relative flex min-w-0 flex-1">
+      <main class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:w-full max-lg:flex-col">
         <div
           v-if="!activeGroup"
           class="flex flex-1 items-center justify-center rounded-[20px] border border-zinc-800 bg-gradient-to-b from-zinc-900 to-[#121214]"
@@ -382,7 +426,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
         <article
           v-else
           :key="activeGroup.key"
-          class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214] max-lg:rounded-2xl"
+          class="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214] max-lg:rounded-2xl"
         >
           <!-- 桌头：紧凑一行（桌号 + 结账态），时间仍只在右上角一行中性灰小字 -->
           <div class="flex shrink-0 items-center justify-between gap-6 border-b border-zinc-800 px-[30px] pb-3 pt-3.5 max-lg:gap-2 max-lg:px-4 max-lg:pb-2 max-lg:pt-2.5">
@@ -415,7 +459,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <!-- 整桌全部菜品：一道不折叠，按点单顺序；单菜备注内联跟在菜名后；加菜追加在后带「加」标记 -->
           <div
             ref="dishListRef"
-            class="flex min-h-0 flex-1 flex-col overflow-y-auto px-[30px] py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-lg:px-4 max-lg:py-0.5"
+            class="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-[30px] py-1 [--kds-dish-size:min(44px,4.2vh)] [scrollbar-width:none] [touch-action:pan-y] [-webkit-overflow-scrolling:touch] [&::-webkit-scrollbar]:hidden max-lg:px-4 max-lg:py-0.5 max-lg:[--kds-dish-size:clamp(22px,7.2vw,34px)]"
             :style="dishListStyle"
           >
             <div
@@ -456,7 +500,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <div
             v-if="activeGroup.remarks.length"
             ref="remarksRef"
-            class="mx-[30px] mb-3 max-h-[170px] shrink-0 overflow-y-auto rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-lg:mx-4 max-lg:mb-2 max-lg:max-h-[96px] max-lg:px-3 max-lg:py-1.5"
+            class="mx-[30px] mb-3 max-h-[170px] shrink-0 overflow-y-auto overscroll-contain rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5 [scrollbar-width:none] [touch-action:pan-y] [-webkit-overflow-scrolling:touch] [&::-webkit-scrollbar]:hidden max-lg:mx-4 max-lg:mb-2 max-lg:max-h-[96px] max-lg:px-3 max-lg:py-1.5"
           >
             <div
               v-for="r in activeGroup.remarks"
@@ -479,7 +523,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
 
         <div
           ref="queueList"
-          class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-lg:flex-none max-lg:flex-row max-lg:gap-2 max-lg:overflow-x-auto max-lg:overflow-y-hidden max-lg:px-0.5 max-lg:py-0.5"
+          class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto overscroll-contain [scrollbar-width:none] [touch-action:pan-y] [-webkit-overflow-scrolling:touch] [&::-webkit-scrollbar]:hidden max-lg:flex-none max-lg:flex-row max-lg:gap-2 max-lg:overflow-x-auto max-lg:overflow-y-hidden max-lg:[touch-action:pan-x] max-lg:px-0.5 max-lg:py-0.5"
         >
           <div
             v-for="(group, index) in groups"
@@ -515,7 +559,7 @@ const labelParts = (label: string): { main: string; sub: string } => {
               </div>
               <div
                 v-if="cfg.showWaitTime && group.serviceState !== 'HELD'"
-                class="shrink-0 text-[18px] font-medium text-zinc-500 max-lg:text-[12px]"
+                class="shrink-0 text-[18px] font-medium text-zinc-500 max-lg:hidden"
               >
                 {{ formatWaitMinutes(group.waitMinutes) }}
               </div>
