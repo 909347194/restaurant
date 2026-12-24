@@ -151,12 +151,14 @@ const env = {
   EXPO_PUBLIC_API_URL: `http://${lan.address}:3000/api/v1`,
   EXPO_PUBLIC_SOCKET_URL: `http://${lan.address}:3000`,
   EXPO_PUBLIC_CONSUMER_APP_URL: `http://${lan.address}:5175`,
+  EXPO_PUBLIC_MANAGEMENT_APP_URL: `http://${lan.address}:5173`,
 };
 
 const envLocal = [
   `EXPO_PUBLIC_API_URL=${env.EXPO_PUBLIC_API_URL}`,
   `EXPO_PUBLIC_SOCKET_URL=${env.EXPO_PUBLIC_SOCKET_URL}`,
   `EXPO_PUBLIC_CONSUMER_APP_URL=${env.EXPO_PUBLIC_CONSUMER_APP_URL}`,
+  `EXPO_PUBLIC_MANAGEMENT_APP_URL=${env.EXPO_PUBLIC_MANAGEMENT_APP_URL}`,
   `REACT_NATIVE_PACKAGER_HOSTNAME=${lan.address}`,
   "",
 ].join("\n");

@@ -10,10 +10,38 @@
 import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
-import { getKdsConfigHandler, listTicketsHandler } from "./kds.controller.js";
+import { authenticateKdsOrEmbed } from "./kds-embed.auth.js";
+import {
+  exchangeKdsEmbedTicketHandler,
+  getKdsConfigHandler,
+  issueKdsEmbedTicketHandler,
+  listTicketsHandler,
+} from "./kds.controller.js";
 
 export const kdsRouter: Router = Router();
-kdsRouter.use(authenticate, requirePasswordChanged);
 
-kdsRouter.get("/tickets", requirePermission(PERMISSIONS.KDS_ACCESS), listTicketsHandler);
-kdsRouter.get("/config", requirePermission(PERMISSIONS.KDS_ACCESS), getKdsConfigHandler);
+// 公开兑换入口：唯一一个不挂员工鉴权的 KDS 接口（票据一次性 + IP 限流，见 service）
+kdsRouter.post("/embed-session", exchangeKdsEmbedTicketHandler);
+
+// App 申请内嵌看板换票：必须员工登录 + 已改密 + KDS 功能权限（门店范围在 service 校验）
+kdsRouter.post(
+  "/embed-ticket",
+  authenticate,
+  requirePasswordChanged,
+  requirePermission(PERMISSIONS.KDS_ACCESS),
+  issueKdsEmbedTicketHandler,
+);
+
+// 只读查询：员工登录态或 App 内嵌看板只读令牌（后者仅 KDS_ACCESS + 锁本店）
+kdsRouter.get(
+  "/tickets",
+  authenticateKdsOrEmbed,
+  requirePermission(PERMISSIONS.KDS_ACCESS),
+  listTicketsHandler,
+);
+kdsRouter.get(
+  "/config",
+  authenticateKdsOrEmbed,
+  requirePermission(PERMISSIONS.KDS_ACCESS),
+  getKdsConfigHandler,
+);

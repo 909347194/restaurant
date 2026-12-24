@@ -23,3 +23,11 @@ export const KDS_ROTATE_SECONDS_MIN = 2;
 export const KDS_ROTATE_SECONDS_MAX = 30;
 export const DEFAULT_KDS_ROTATE_SECONDS = 5;
 export const KDS_ROTATE_SECONDS_PRESETS = [3, 5, 8, 10] as const;
+
+/**
+ * App 内嵌后厨看板（web-management `/kds/entry`）的换票/会话时限：
+ * - 换票 120 秒、一次性（与代客点单同一安全口径）；
+ * - 换出的看板令牌只读、锁本店，按一个班次（8 小时）有效，避免页面上开一整天突然失效。
+ */
+export const KDS_EMBED_TICKET_TTL_SECONDS = 120;
+export const KDS_EMBED_TOKEN_TTL_SECONDS = 8 * 60 * 60;

@@ -26,6 +26,7 @@ import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import {
   emitToConsumerSession,
+  emitToKdsStore,
   emitToStore,
   pushPendingToStore,
 } from "../../infra/socket/socket.gateway.js";
@@ -730,7 +731,7 @@ export function pushKdsEvent(
   // 各状态都推：CREATED 让落单即出后厨单的大屏及时上屏；CANCELLED（含全部退菜）
   // 让大屏立刻重取并下屏，不再等轮询。取数层会按门店出单时机与有效未上菜行自行过滤。
   try {
-    emitToStore(order.storeId, event, {
+    emitToKdsStore(order.storeId, event, {
       storeId: order.storeId,
       orderId: order.id,
       orderNo: order.orderNo,

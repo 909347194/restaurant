@@ -44,6 +44,8 @@ const DEV_API_BASE_URL = "http://127.0.0.1:3000/api/v1";
  * 也用它；App 的同源校验按 host 字面量比较，写成 127.0.0.1 会把本机桌码判成"外站码"。
  */
 const DEV_CONSUMER_APP_URL = "http://localhost:5175";
+/** 本机跑 web-management 时的默认地址（门店「后厨」列内嵌 KDS 免登录入口） */
+const DEV_MANAGEMENT_APP_URL = "http://localhost:5173";
 
 const meta = VARIANT_META[APP_VARIANT];
 
@@ -103,9 +105,26 @@ function resolveConsumerAppUrl(): string {
   return DEV_CONSUMER_APP_URL;
 }
 
+/**
+ * 解析管理端（web-management）地址：门店「后厨」列用 WebView 打开 `/kds/entry` 免登录看板。
+ * 与点单页同规则：只有 development 有本机默认值，preview / production 缺失即抛错。
+ */
+function resolveManagementAppUrl(): string {
+  const raw = process.env.EXPO_PUBLIC_MANAGEMENT_APP_URL?.trim();
+  if (raw) return raw.replace(/\/+$/, "");
+  if (APP_VARIANT !== "development") {
+    throw new Error(
+      `APP_VARIANT=${APP_VARIANT} 缺少 EXPO_PUBLIC_MANAGEMENT_APP_URL：门店后厨看板需要管理端地址。` +
+        "请在 EAS 构建环境变量或本地 .env.local 中提供（例：https://admin.<域名>）。",
+    );
+  }
+  return DEV_MANAGEMENT_APP_URL;
+}
+
 const apiBaseUrl = resolveApiBaseUrl();
 const socketUrl = resolveSocketUrl(apiBaseUrl);
 const consumerAppUrl = resolveConsumerAppUrl();
+const managementAppUrl = resolveManagementAppUrl();
 
 /** EAS 项目 ID 由 `eas init` 生成后经 EAS 环境变量注入，不进仓库；未配置时不写空字段 */
 const easProjectId = process.env.EAS_PROJECT_ID?.trim() || undefined;
@@ -246,6 +265,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     apiBaseUrl,
     socketUrl,
     consumerAppUrl,
+    managementAppUrl,
     appVariant: APP_VARIANT,
     ...(easProjectId ? { eas: { projectId: easProjectId } } : {}),
   },

@@ -18,6 +18,7 @@ import { Redis } from "ioredis";
 import {
   SOCKET_CLIENT_EVENTS,
   SOCKET_EVENTS,
+  kdsStoreRoom,
   printAckPayloadSchema,
   printClientRoom,
   registerPrintClientSchema,
@@ -32,6 +33,7 @@ import {
 } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
 import { verifyGuestToken } from "../../core/auth/guest-jwt.js";
+import { verifyKdsEmbedToken } from "../../core/auth/kds-embed-jwt.js";
 import { als, type RequestContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { getAuthState } from "../../modules/employee/employee.service.js";
@@ -192,6 +194,20 @@ export function initSocket(httpServer: HttpServer): SocketServer {
         return;
       }
 
+      // App 内嵌后厨看板只读令牌（独立 typ + 专属 Room）：只收 KDS 事件，不注册任何员工写事件
+      const kdsEmbedClaims = verifyKdsEmbedToken(token);
+      if (kdsEmbedClaims) {
+        const state = await getAuthState(kdsEmbedClaims.sub);
+        if (!state || state.status !== "ACTIVE" || state.tokenVersion !== kdsEmbedClaims.ver) {
+          next(new Error("UNAUTHORIZED: 凭证已失效"));
+          return;
+        }
+        socket.data.kdsEmbedStoreId = kdsEmbedClaims.storeId;
+        await socket.join(kdsStoreRoom(kdsEmbedClaims.storeId));
+        next();
+        return;
+      }
+
       const payload = verifyAccessToken(token);
       if (!payload) {
         next(new Error("UNAUTHORIZED: 凭证无效或过期"));
@@ -242,6 +258,13 @@ export function initSocket(httpServer: HttpServer): SocketServer {
         storeId: guestIdentity.storeId,
         sessionId: guestIdentity.sessionId,
       });
+      return;
+    }
+
+    const kdsEmbedStoreId = socket.data.kdsEmbedStoreId as string | undefined;
+    if (kdsEmbedStoreId) {
+      // 只读看板连接：不挂 JOIN_STORE / 打印 / 群语音等任何员工端事件，只被动接收 KDS 专属 Room 广播
+      socket.emit(SOCKET_EVENTS.READY, { kdsEmbed: true, storeId: kdsEmbedStoreId });
       return;
     }
 
@@ -440,6 +463,15 @@ export function emitToStore(storeId: string, event: string, payload: unknown): v
   io.to(storeRoom(storeId)).emit(event, payload);
 }
 
+/**
+ * 向门店员工 Room + KDS 只读专属 Room 同时广播（Socket.IO 自动按连接去重）。
+ * 仅用于 KDS 工单/配置事件：内嵌看板连接不在员工 Room，自然不会收到群语音/打印提示等无关广播。
+ */
+export function emitToKdsStore(storeId: string, event: string, payload: unknown): void {
+  if (!io) return;
+  io.to(storeRoom(storeId)).to(kdsStoreRoom(storeId)).emit(event, payload);
+}
+
 /** 向某个桌会话的全体顾客推送事件（购物车/订单/会话状态） */
 export function emitToConsumerSession(sessionId: string, event: string, payload: unknown): void {
   if (!io) return;
@@ -488,7 +520,7 @@ export function emitConsumerStoreUpdated(storeId: string): void {
  */
 export function emitKdsConfigChanged(storeId: string): void {
   if (!io) return;
-  io.to(storeRoom(storeId)).emit(SOCKET_EVENTS.KDS_CONFIG_CHANGED, {
+  emitToKdsStore(storeId, SOCKET_EVENTS.KDS_CONFIG_CHANGED, {
     storeId,
     at: new Date().toISOString(),
   });

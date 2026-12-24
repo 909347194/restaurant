@@ -15,6 +15,8 @@ const extraSchema = z.object({
   socketUrl: z.string().url("socketUrl 必须是完整 URL"),
   /** 顾客点单页地址（web-consumer H5 根地址，不含 /scan；点单模式 WebView 只加载这一域名） */
   consumerAppUrl: z.string().url("consumerAppUrl 必须是完整 URL"),
+  /** 管理端地址（web-management 根地址；门店后厨列内嵌免登录 KDS 看板用，WebView 只加载 /kds/entry） */
+  managementAppUrl: z.string().url("managementAppUrl 必须是完整 URL"),
   appVariant: z.enum(["development", "preview", "production"]),
 });
 

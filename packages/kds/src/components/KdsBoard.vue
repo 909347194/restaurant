@@ -240,7 +240,7 @@ watch(
     void nextTick(() => {
       queueList.value
         ?.querySelector<HTMLElement>('[data-active="true"]')
-        ?.scrollIntoView({ block: "nearest" });
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
   },
   { immediate: true },
@@ -365,37 +365,37 @@ const labelParts = (label: string): { main: string; sub: string } => {
 <template>
   <div class="flex h-full min-h-0 w-full flex-1 flex-col bg-[#09090b] text-zinc-100 tabular-nums">
     <!-- 顶部只保留一个北京时间时钟，其余空间全部让给菜品 -->
-    <div class="flex h-[46px] shrink-0 items-center justify-end border-b border-zinc-800 px-7">
-      <span class="text-[19px] font-medium tracking-wide text-zinc-400 tabular-nums">北京时间 {{ beijingTime }}</span>
+    <div class="flex h-[46px] shrink-0 items-center justify-end border-b border-zinc-800 px-7 max-lg:h-[38px] max-lg:px-4">
+      <span class="text-[19px] font-medium tracking-wide text-zinc-400 tabular-nums max-lg:text-[13px]">北京时间 {{ beijingTime }}</span>
     </div>
 
-    <div class="flex min-h-0 flex-1 gap-5 px-8 py-5">
+    <div class="flex min-h-0 flex-1 gap-5 px-8 py-5 max-lg:flex-col max-lg:gap-2 max-lg:px-3 max-lg:py-2.5">
       <!-- ============ 左宽：当前一桌的全部菜 ============ -->
       <main class="relative flex min-w-0 flex-1">
         <div
           v-if="!activeGroup"
           class="flex flex-1 items-center justify-center rounded-[20px] border border-zinc-800 bg-gradient-to-b from-zinc-900 to-[#121214]"
         >
-          <p class="text-xl text-zinc-600">{{ emptyDisplayText }}</p>
+          <p class="text-xl text-zinc-600 max-lg:text-base">{{ emptyDisplayText }}</p>
         </div>
 
         <article
           v-else
           :key="activeGroup.key"
-          class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214]"
+          class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214] max-lg:rounded-2xl"
         >
           <!-- 桌头：紧凑一行（桌号 + 结账态），时间仍只在右上角一行中性灰小字 -->
-          <div class="flex shrink-0 items-center justify-between gap-6 border-b border-zinc-800 px-[30px] pb-3 pt-3.5">
-            <div class="flex min-w-0 items-center gap-4">
-              <div class="shrink-0 text-[64px] font-black leading-[0.88] tracking-tight">
+          <div class="flex shrink-0 items-center justify-between gap-6 border-b border-zinc-800 px-[30px] pb-3 pt-3.5 max-lg:gap-2 max-lg:px-4 max-lg:pb-2 max-lg:pt-2.5">
+            <div class="flex min-w-0 items-center gap-4 max-lg:gap-2">
+              <div class="shrink-0 text-[64px] font-black leading-[0.88] tracking-tight max-lg:text-[40px]">
                 {{ labelParts(activeGroup.label).main
                 }}<span
                   v-if="labelParts(activeGroup.label).sub"
-                  class="ml-2.5 text-[30px] font-bold text-zinc-400"
+                  class="ml-2.5 text-[30px] font-bold text-zinc-400 max-lg:ml-1.5 max-lg:text-[19px]"
                 >{{ labelParts(activeGroup.label).sub }}</span>
               </div>
               <span
-                class="shrink-0 rounded-md border px-2.5 py-0.5 text-[13px] font-semibold"
+                class="shrink-0 rounded-md border px-2.5 py-0.5 text-[13px] font-semibold max-lg:px-1.5 max-lg:text-[11px]"
                 :class="activeGroup.hasUnpaid
                   ? 'border-amber-500/45 text-amber-400'
                   : 'border-zinc-700 text-zinc-400'"
@@ -403,9 +403,9 @@ const labelParts = (label: string): { main: string; sub: string } => {
             </div>
             <div
               v-if="cfg.showWaitTime"
-              class="flex shrink-0 items-center gap-2 text-[19px] font-medium text-zinc-500"
+              class="flex shrink-0 items-center gap-2 text-[19px] font-medium text-zinc-500 max-lg:gap-1 max-lg:text-[13px]"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-5 opacity-75">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-5 opacity-75 max-lg:size-4">
                 <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 1.9" />
               </svg>
               <span>已等 {{ formatWaitMinutes(activeGroup.waitMinutes) }}</span>
@@ -415,13 +415,13 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <!-- 整桌全部菜品：一道不折叠，按点单顺序；单菜备注内联跟在菜名后；加菜追加在后带「加」标记 -->
           <div
             ref="dishListRef"
-            class="flex min-h-0 flex-1 flex-col overflow-y-auto px-[30px] py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            class="flex min-h-0 flex-1 flex-col overflow-y-auto px-[30px] py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-lg:px-4 max-lg:py-0.5"
             :style="dishListStyle"
           >
             <div
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
-              class="flex min-h-[1.5em] flex-1 shrink-0 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0"
+              class="flex min-h-[1.5em] flex-1 shrink-0 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0 max-lg:gap-3"
               :class="dish.served ? 'opacity-40' : dish.held ? 'opacity-55' : ''"
             >
               <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -456,14 +456,14 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <div
             v-if="activeGroup.remarks.length"
             ref="remarksRef"
-            class="mx-[30px] mb-3 max-h-[170px] shrink-0 overflow-y-auto rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            class="mx-[30px] mb-3 max-h-[170px] shrink-0 overflow-y-auto rounded-[9px] border-l-4 border-amber-500/65 bg-amber-500/[0.065] px-4 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-lg:mx-4 max-lg:mb-2 max-lg:max-h-[96px] max-lg:px-3 max-lg:py-1.5"
           >
             <div
               v-for="r in activeGroup.remarks"
               :key="r.key"
-              class="flex gap-3 text-[19px] leading-relaxed"
+              class="flex gap-3 text-[19px] leading-relaxed max-lg:gap-2 max-lg:text-[13px] max-lg:leading-snug"
             >
-              <span class="min-w-[76px] shrink-0 font-bold text-amber-400">整单</span>
+              <span class="min-w-[76px] shrink-0 font-bold text-amber-400 max-lg:min-w-[44px]">整单</span>
               <span class="min-w-0 break-words text-zinc-200">{{ r.text }}</span>
             </div>
           </div>
@@ -471,21 +471,21 @@ const labelParts = (label: string): { main: string; sub: string } => {
       </main>
 
       <!-- ============ 右窄：全部待上桌的队列 ============ -->
-      <aside class="flex min-h-0 w-[520px] shrink-0 flex-col gap-[11px]">
-        <div class="flex shrink-0 items-baseline justify-between px-1">
+      <aside class="flex min-h-0 w-[520px] shrink-0 flex-col gap-[11px] max-lg:order-first max-lg:w-full max-lg:gap-1.5">
+        <div class="flex shrink-0 items-baseline justify-between px-1 max-lg:hidden">
           <span class="text-[16px] tracking-[0.1em] text-zinc-400">待 上 桌 台</span>
           <span v-if="!cfg.autoRotate && groups.length > 1" class="text-[13px] text-zinc-500">点桌台切换</span>
         </div>
 
         <div
           ref="queueList"
-          class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          class="flex min-h-0 flex-1 flex-col gap-[11px] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-lg:flex-none max-lg:flex-row max-lg:gap-2 max-lg:overflow-x-auto max-lg:overflow-y-hidden max-lg:px-0.5 max-lg:py-0.5"
         >
           <div
             v-for="(group, index) in groups"
             :key="group.key"
             :data-active="index === activeIndex"
-            class="relative flex h-[118px] shrink-0 cursor-pointer flex-col justify-center gap-2 overflow-hidden rounded-[14px] border px-[18px] py-3.5 transition-colors"
+            class="relative flex h-[118px] shrink-0 cursor-pointer flex-col justify-center gap-2 overflow-hidden rounded-[14px] border px-[18px] py-3.5 transition-colors max-lg:h-auto max-lg:w-[182px] max-lg:min-w-0 max-lg:max-w-none max-lg:justify-center max-lg:gap-1 max-lg:rounded-xl max-lg:px-3 max-lg:py-2"
             :class="index === activeIndex
               ? 'border-amber-500 bg-amber-500/10 shadow-[0_0_0_1px_rgba(245,158,11,0.25)]'
               : 'border-zinc-800 bg-[#131316] hover:border-zinc-700'"
@@ -493,66 +493,66 @@ const labelParts = (label: string): { main: string; sub: string } => {
           >
             <span
               v-if="index === activeIndex"
-              class="absolute inset-y-0 left-0 w-1 bg-amber-500"
+              class="absolute inset-y-0 left-0 w-1 bg-amber-500 max-lg:inset-x-0 max-lg:inset-y-auto max-lg:bottom-0 max-lg:h-[3px] max-lg:w-auto"
             />
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex min-w-0 items-center gap-2.5">
-                <div class="shrink-0 text-[32px] font-extrabold leading-none">
+            <div class="flex items-center justify-between gap-3 max-lg:gap-2">
+              <div class="flex min-w-0 items-center gap-2.5 max-lg:gap-1.5">
+                <div class="shrink-0 text-[32px] font-extrabold leading-none max-lg:text-[22px]">
                   {{ labelParts(group.label).main
                   }}<span
                     v-if="labelParts(group.label).sub"
-                    class="ml-2 text-[17px] font-semibold text-zinc-400"
+                    class="ml-2 text-[17px] font-semibold text-zinc-400 max-lg:ml-1 max-lg:text-[13px]"
                   >{{ labelParts(group.label).sub }}</span>
                 </div>
                 <span
                   v-if="group.partySize"
-                  class="shrink-0 text-[16px] font-medium text-zinc-400"
+                  class="shrink-0 text-[16px] font-medium text-zinc-400 max-lg:text-[12px]"
                 >{{ group.partySize }} 人</span>
                 <span
-                  class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight"
+                  class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight max-lg:px-1.5 max-lg:text-[10px]"
                   :class="stateChipClass(group.serviceState)"
                 >{{ KDS_SERVICE_STATE_LABELS[group.serviceState] }}</span>
               </div>
               <div
                 v-if="cfg.showWaitTime && group.serviceState !== 'HELD'"
-                class="shrink-0 text-[18px] font-medium text-zinc-500"
+                class="shrink-0 text-[18px] font-medium text-zinc-500 max-lg:text-[12px]"
               >
                 {{ formatWaitMinutes(group.waitMinutes) }}
               </div>
             </div>
-            <div class="truncate text-[16px] text-zinc-400">{{ pendingPreview(group) }}</div>
+            <div class="truncate text-[16px] text-zinc-400 max-lg:text-[12px] max-lg:leading-4">{{ pendingPreview(group) }}</div>
           </div>
 
           <!-- 等叫桌：保留提醒但不参与主区轮换，视觉弱化 -->
           <div
             v-for="group in heldGroups"
             :key="`held:${group.key}`"
-            class="relative flex h-[118px] shrink-0 cursor-default flex-col justify-center gap-2 overflow-hidden rounded-[14px] border border-zinc-800/70 bg-[#101012] px-[18px] py-3.5 opacity-75"
+            class="relative flex h-[118px] shrink-0 cursor-default flex-col justify-center gap-2 overflow-hidden rounded-[14px] border border-zinc-800/70 bg-[#101012] px-[18px] py-3.5 opacity-75 max-lg:h-auto max-lg:w-[182px] max-lg:min-w-0 max-lg:justify-center max-lg:gap-1 max-lg:rounded-xl max-lg:px-3 max-lg:py-2"
           >
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex min-w-0 items-center gap-2.5">
-                <div class="shrink-0 text-[32px] font-extrabold leading-none text-zinc-300">
+            <div class="flex items-center justify-between gap-3 max-lg:gap-2">
+              <div class="flex min-w-0 items-center gap-2.5 max-lg:gap-1.5">
+                <div class="shrink-0 text-[32px] font-extrabold leading-none text-zinc-300 max-lg:text-[22px]">
                   {{ labelParts(group.label).main
                   }}<span
                     v-if="labelParts(group.label).sub"
-                    class="ml-2 text-[17px] font-semibold text-zinc-500"
+                    class="ml-2 text-[17px] font-semibold text-zinc-500 max-lg:ml-1 max-lg:text-[13px]"
                   >{{ labelParts(group.label).sub }}</span>
                 </div>
                 <span
                   v-if="group.partySize"
-                  class="shrink-0 text-[16px] font-medium text-zinc-500"
+                  class="shrink-0 text-[16px] font-medium text-zinc-500 max-lg:text-[12px]"
                 >{{ group.partySize }} 人</span>
                 <span
-                  class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight"
+                  class="shrink-0 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight max-lg:px-1.5 max-lg:text-[10px]"
                   :class="stateChipClass(group.serviceState)"
                 >{{ KDS_SERVICE_STATE_LABELS[group.serviceState] }}</span>
               </div>
             </div>
-            <div class="truncate text-[16px] text-zinc-500">{{ pendingPreview(group) }}</div>
+            <div class="truncate text-[16px] text-zinc-500 max-lg:text-[12px] max-lg:leading-4">{{ pendingPreview(group) }}</div>
           </div>
         </div>
 
-        <div class="flex shrink-0 items-center justify-between border-t border-zinc-800 px-1 py-2.5 text-[13px] text-zinc-500">
+        <div class="flex shrink-0 items-center justify-between border-t border-zinc-800 px-1 py-2.5 text-[13px] text-zinc-500 max-lg:hidden">
           <div class="flex items-center gap-1.5">
             <span
               v-for="(group, index) in groups"

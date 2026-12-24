@@ -12,7 +12,7 @@ React Native 0.88 + Expo SDK 58（托管工作流）+ expo-router + NativeWind v
 pnpm install
 
 cd apps/mobile-app
-cp .env.example .env.local     # 按需改 EXPO_PUBLIC_API_URL / EXPO_PUBLIC_SOCKET_URL / EXPO_PUBLIC_CONSUMER_APP_URL
+cp .env.example .env.local     # 按需改 EXPO_PUBLIC_API_URL / EXPO_PUBLIC_SOCKET_URL / EXPO_PUBLIC_CONSUMER_APP_URL / EXPO_PUBLIC_MANAGEMENT_APP_URL
 pnpm start                     # Expo dev server（扫码进 Expo Go 或 dev client）
 pnpm start:lan                 # 真机局域网：自动识别当前 WLAN IP，写入 .env.local 并启动
 
@@ -70,6 +70,7 @@ npx @react-native-reusables/cli@latest doctor            # 体检：Root Layout 
 
 - **应用标识**集中在 `app.config.ts` 顶部的 `APP_IDENTITY`（`bundleId: com.restaurant.mobileapp` / `slug` / `scheme`）。生产包名一经建应用永不再改。
 - **API 地址**：development 默认 `http://127.0.0.1:3000/api/v1`；**preview / production 必须提供 `EXPO_PUBLIC_API_URL`**（且以 `/api/v1` 结尾），否则构建当场失败——配置里不内置占位域名。EAS 上通过 `eas env:create` 按环境注入；`EXPO_PUBLIC_SOCKET_URL` 可省略，会从 API 地址推导。
+- **管理端地址**：`EXPO_PUBLIC_MANAGEMENT_APP_URL` 指向 web-management 根地址（dev 默认 `http://localhost:5173`；preview / production 缺失即抛错）。门店「后厨」列通过 WebView 打开 `<管理端>/kds/entry?ticket=…`，由 App 申请一次性换票、Web 兑换本店只读 KDS 会话，不走管理端登录；真机/局域网联调时需填手机可访问的地址（如 `http://<电脑局域网 IP>:5173`，或与 API 一致的隧道域名），不能只写 `localhost`。
 - **点单页地址**：`EXPO_PUBLIC_CONSUMER_APP_URL` 指向 web-consumer 根地址（dev 默认 `http://localhost:5175`，**须与 API 的 `CONSUMER_APP_BASE_URL` 同源**——后端签发的桌码 `scanUrl` 用它，写成 `127.0.0.1` 会被同源校验判成外站码）；preview / production 缺失同样抛错。顾客点单模式是 web-consumer 的 WebView 壳（原生扫码 → 同源校验 → 加载点单页），App 内不复制第二套点单 UI，详见设计文档 §9；部署前提见 §9.6，跨端联动见 §13。
 - **`EAS_PROJECT_ID`**：`eas init` 后经环境变量注入，不进仓库。
 - 运行时配置统一从 `Constants.expoConfig.extra` 读，由 `src/core/config/env.ts` 用 Zod 校验；`process.env` 在 RN 里只有 `EXPO_PUBLIC_*` 静态字面量会被内联，别用它做动态判断。

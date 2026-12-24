@@ -77,6 +77,15 @@ export function storeRoom(storeId: string): string {
   return `${SOCKET_ROOM_PREFIX}${storeId}`;
 }
 
+/**
+ * KDS 只读专属 Room：App 内嵌后厨看板（只读会话）只加入这里，
+ * 不加入门店员工 Room——门店 Room 还会广播群语音/打印提示等，KDS 看板不需要也不该收到。
+ */
+export const KDS_STORE_ROOM_PREFIX = "kds-store:";
+export function kdsStoreRoom(storeId: string): string {
+  return `${KDS_STORE_ROOM_PREFIX}${storeId}`;
+}
+
 /** 打印客户端 Room 前缀：按常开电脑标识精确路由，避免同店多机重复出单 */
 export const PRINT_CLIENT_ROOM_PREFIX = "print-client:";
 export function printClientRoom(clientId: string): string {

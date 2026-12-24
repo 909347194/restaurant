@@ -344,3 +344,118 @@ describe("KDS：大屏展示配置（门店级）", () => {
     expect(missing.status).toBe(400);
   });
 });
+
+describe("KDS：App 内嵌看板免登录换票", () => {
+  function decodeJwt(token: string): Record<string, unknown> {
+    return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as Record<
+      string,
+      unknown
+    >;
+  }
+
+  async function issueTicket(storeId = storeAId, token = superToken) {
+    return request(app)
+      .post("/api/v1/kds/embed-ticket")
+      .set(auth(token))
+      .send({ storeId });
+  }
+
+  async function exchange(ticket: string) {
+    return request(app).post("/api/v1/kds/embed-session").send({ ticket });
+  }
+
+  it("签发票据 → 公开兑换只读看板令牌 → 只能读本店 KDS", async () => {
+    const issued = await issueTicket();
+    expect(issued.status).toBe(200);
+    expect(issued.body.data.storeId).toBe(storeAId);
+    expect(issued.body.data.entryPath).toMatch(/^\/kds\/entry\?ticket=/);
+    expect(typeof issued.body.data.ticket).toBe("string");
+
+    const exchanged = await exchange(issued.body.data.ticket as string);
+    expect(exchanged.status).toBe(200);
+    const session = exchanged.body.data as {
+      token: string;
+      storeId: string;
+      storeName: string;
+      expiresAt: string;
+    };
+    expect(session.storeId).toBe(storeAId);
+    expect(session.storeName).toBe("KDS测试A店");
+    const claims = decodeJwt(session.token);
+    expect(claims.typ).toBe("kds_embed");
+    expect(claims.storeId).toBe(storeAId);
+
+    const tickets = await request(app)
+      .get(`/api/v1/kds/tickets?storeId=${storeAId}`)
+      .set(auth(session.token));
+    expect(tickets.status).toBe(200);
+    expect(Array.isArray(tickets.body.data)).toBe(true);
+
+    const config = await request(app)
+      .get(`/api/v1/kds/config?storeId=${storeAId}`)
+      .set(auth(session.token));
+    expect(config.status).toBe(200);
+    expect(config.body.data).toHaveProperty("rotateSeconds");
+
+    // 锁定门店：即便签票人是超管，内嵌令牌也不能读其他门店
+    const other = await request(app)
+      .get(`/api/v1/kds/tickets?storeId=${storeBId}`)
+      .set(auth(session.token));
+    expect(other.status).toBe(403);
+
+    // 令牌隔离：看板令牌不能调用员工/管理端接口
+    const me = await request(app).get("/api/v1/auth/me").set(auth(session.token));
+    expect(me.status).toBe(401);
+  });
+
+  it("换票一次性：重复兑换、伪造、缺票均拒绝", async () => {
+    const issued = await issueTicket();
+    expect(issued.status).toBe(200);
+    const first = await exchange(issued.body.data.ticket as string);
+    expect(first.status).toBe(200);
+
+    const replay = await exchange(issued.body.data.ticket as string);
+    expect(replay.status).toBe(401);
+
+    const forged = await exchange("not-a-real-ticket");
+    expect(forged.status).toBe(401);
+
+    const missing = await request(app).post("/api/v1/kds/embed-session").send({});
+    expect(missing.status).toBe(400);
+  });
+
+  it("签票要求员工登录与 KDS 权限；越权门店拒绝", async () => {
+    const anonymous = await request(app)
+      .post("/api/v1/kds/embed-ticket")
+      .send({ storeId: storeAId });
+    expect(anonymous.status).toBe(401);
+
+    // 门店员工只能为本店签票（getAuthState/数据范围兜底）
+    const created = await request(app)
+      .post("/api/v1/employees")
+      .set(auth(superToken))
+      .send({
+        name: "KDS门店员工",
+        phone: `136${String(Date.now()).slice(-8)}`,
+        roles: [ROLE_CODES.STAFF],
+        storeId: storeAId,
+        hireDate: "2026-01-01",
+        monthlySalary: 5000,
+        initialPassword: "Init@123456",
+      });
+    expect(created.status).toBe(201);
+    const employeeNo = created.body.data.employeeNo as string;
+    const firstLogin = await login(employeeNo, "Init@123456");
+    await request(app)
+      .post("/api/v1/auth/change-password")
+      .set(auth(firstLogin))
+      .send({ oldPassword: "Init@123456", newPassword: "Active@123456" });
+    const staffToken = await login(employeeNo, "Active@123456");
+
+    const own = await issueTicket(storeAId, staffToken);
+    expect(own.status).toBe(200);
+
+    const cross = await issueTicket(storeBId, staffToken);
+    expect(cross.status).toBe(403);
+  });
+});

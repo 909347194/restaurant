@@ -5,11 +5,14 @@
 import { eq, inArray } from "drizzle-orm";
 import {
   DEFAULT_KDS_CONFIG,
+  ERROR_CODES,
   type KdsConfig,
   type KdsTicket,
   type KdsTicketStatus,
   type KdsRotateOrder,
 } from "@restaurant/shared";
+import { getContext } from "../../core/context/als.js";
+import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
 import { tableSessions } from "../session/table-session.table.js";
 import { stores } from "../store/store.table.js";
@@ -31,6 +34,7 @@ export async function listTickets(input: {
   storeId: string;
   statuses?: readonly KdsTicketStatus[];
 }): Promise<KdsTicket[]> {
+  assertNotEmbedOtherStore(input.storeId);
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, input.storeId);
 
@@ -71,6 +75,7 @@ export async function listTickets(input: {
  * 门店行缺失时回退默认值（自动轮换 5 秒 / 先到先做 / 显示等待时长），不让大屏因配置读不到而空白。
  */
 export async function getKdsConfig(input: { storeId: string }): Promise<KdsConfig> {
+  assertNotEmbedOtherStore(input.storeId);
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, input.storeId);
 
@@ -91,6 +96,17 @@ export async function getKdsConfig(input: { storeId: string }): Promise<KdsConfi
     rotateOrder: row.rotateOrder as KdsRotateOrder,
     showWaitTime: row.showWaitTime,
   };
+}
+
+/**
+ * 内嵌看板令牌锁死单一门店：即使员工所属组织节点下有多家门店，也只能读票据绑定的那家。
+ * 普通员工/管理端请求没有 kdsEmbedStoreId，直接放行。
+ */
+function assertNotEmbedOtherStore(storeId: string): void {
+  const lockedStoreId = getContext().kdsEmbedStoreId;
+  if (lockedStoreId && storeId !== lockedStoreId) {
+    throw new BusinessError(ERROR_CODES.FORBIDDEN, "后厨看板仅可查看当前门店", 403);
+  }
 }
 
 /** 门店出单时机是否为「落单即出后厨单」；门店不存在时按先付后吃保守处理 */

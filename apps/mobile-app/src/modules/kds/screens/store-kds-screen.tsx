@@ -1,327 +1,183 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  DEFAULT_KDS_CONFIG,
-  KDS_SERVICE_STATE_LABELS,
-  SOCKET_EVENTS,
-  formatWaitMinutes,
-  groupTicketsByTable,
-  orderGroups,
-  type KdsConfig,
-  type KdsTableGroup,
-} from "@restaurant/shared";
+import { ActivityIndicator, View } from "react-native";
+import { WebView } from "react-native-webview";
+import type { KdsEmbedTicket } from "@restaurant/shared";
+import { RefreshCw, TriangleAlert } from "lucide-react-native";
 
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { useRealtimeStatus } from "@/src/core/realtime/use-realtime-status";
-import { useStaffSocketEvents } from "@/src/core/realtime/use-staff-socket-events";
-import { InlineError } from "@/src/core/ui/inline-error";
-import { LoadingState } from "@/src/core/ui/loading";
-import { appRefreshControl } from "@/src/core/ui/refresh-control";
-import { kdsApi, kdsKeys } from "../api";
+import { env, logger } from "@/src/core/config/env";
+import { readableError } from "@/src/modules/pos/lib/format";
+import { buildKdsEntryUrl, isAllowedKdsEntryUrl, kdsApi } from "../api";
 
-/** 后厨看板关心的门店事件：工单新增/变更与门店展示配置变更 */
-const KDS_LIVE_EVENTS = [
-  SOCKET_EVENTS.KDS_TICKET_NEW,
-  SOCKET_EVENTS.KDS_TICKET_CHANGED,
-  SOCKET_EVENTS.KDS_CONFIG_CHANGED,
-] as const;
-
-/** 工单等待时长每 15 秒重算一次（与 KDS 大屏同口径，不跑秒） */
-const NOW_TICK_MS = 15_000;
-const CONNECTED_FALLBACK_MS = 60_000;
-const DISCONNECTED_FALLBACK_MS = 15_000;
-const LIVE_SYNC_DEBOUNCE_MS = 300;
-
-/** 「外带 0006」拆成主标题 + 副号；桌号原样展示 */
-function splitGroupLabel(label: string): { main: string; sub: string } {
-  const matched = label.match(/^外带\s+(\S+)$/);
-  return matched ? { main: "外带", sub: matched[1]! } : { main: label, sub: "" };
-}
-
-function GroupCard({
-  group,
-  showWaitTime,
-}: {
-  group: KdsTableGroup;
-  showWaitTime: boolean;
-}) {
-  const { main, sub } = splitGroupLabel(group.label);
-  return (
-    <View className="bg-card border-border/70 mb-3 rounded-2xl border p-4">
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          <Text
-            className="text-foreground shrink text-[20px] font-bold tracking-tight"
-            numberOfLines={1}
-          >
-            {main}
-          </Text>
-          {sub ? (
-            <Text className="text-muted-foreground text-[13px] font-semibold">{sub}</Text>
-          ) : null}
-          {group.partySize ? (
-            <Text className="text-muted-foreground shrink-0 text-[12px] font-medium">
-              {group.partySize} 人
-            </Text>
-          ) : null}
-          <View
-            className={
-              group.serviceState === "SERVING"
-                ? "border-primary/35 bg-primary/10 shrink-0 rounded-md border px-1.5 py-0.5"
-                : "border-warning/35 bg-warning/10 shrink-0 rounded-md border px-1.5 py-0.5"
-            }
-          >
-            <Text
-              className={
-                group.serviceState === "SERVING"
-                  ? "text-primary text-[10px] font-semibold"
-                  : "text-warning text-[10px] font-semibold"
-              }
-            >
-              {KDS_SERVICE_STATE_LABELS[group.serviceState]}
-            </Text>
-          </View>
-          {group.hasUnpaid ? (
-            <View className="border-warning/40 bg-warning/10 shrink-0 rounded-md border px-1.5 py-0.5">
-              <Text className="text-warning text-[10px] font-semibold">未结账</Text>
-            </View>
-          ) : null}
-        </View>
-        {showWaitTime ? (
-          <Text className="text-muted-foreground shrink-0 text-[12px]">
-            已等 {formatWaitMinutes(group.waitMinutes)}
-          </Text>
-        ) : null}
-      </View>
-
-      <View className="mt-2">
-        {group.dishes.map((dish, index) => (
-          <View
-            key={dish.key}
-            className={
-              index > 0
-                ? "border-border/60 flex-row items-start justify-between gap-3 border-t py-2"
-                : "flex-row items-start justify-between gap-3 py-2"
-            }
-          >
-            <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-2 gap-y-1">
-              <Text
-                className={
-                  dish.served
-                    ? "text-muted-foreground text-[16px] font-semibold line-through"
-                    : "text-foreground text-[16px] font-semibold"
-                }
-              >
-                {dish.goodsName}
-              </Text>
-              {dish.spec ? (
-                <Text className="text-muted-foreground text-[12px]">{dish.spec}</Text>
-              ) : null}
-              {dish.remark ? (
-                <Text className="text-warning bg-warning/10 rounded px-1.5 py-0.5 text-[11px] font-medium">
-                  {dish.remark}
-                </Text>
-              ) : null}
-            </View>
-            <View className="shrink-0 flex-row items-center gap-1.5">
-              {dish.added ? (
-                <View className="border-warning/40 bg-warning/15 h-5 w-5 items-center justify-center rounded-md border">
-                  <Text className="text-warning text-[10px] font-extrabold">加</Text>
-                </View>
-              ) : null}
-              <Text
-                className={
-                  dish.served
-                    ? "text-muted-foreground text-[15px] font-bold line-through"
-                    : "text-warning text-[15px] font-bold"
-                }
-              >
-                {dish.quantityText}
-              </Text>
-            </View>
-          </View>
-        ))}
-      </View>
-
-      {group.remarks.length > 0 ? (
-        <View className="border-warning/50 bg-warning/5 mt-2 gap-1 rounded-xl border-l-4 px-3 py-2">
-          {group.remarks.map((remark) => (
-            <View key={remark.key} className="flex-row gap-2">
-              <Text className="text-warning shrink-0 text-[11px] font-bold">整单</Text>
-              <Text className="text-foreground min-w-0 flex-1 text-[13px] leading-5">
-                {remark.text}
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-    </View>
-  );
-}
+/** 看板首屏加载时限（防 WebView 隧道半开/被阻塞时一直转圈） */
+const KDS_LOAD_TIMEOUT_MS = 25_000;
+const MANAGEMENT_ORIGIN = (() => {
+  try {
+    return new URL(env.managementAppUrl).origin;
+  } catch {
+    return "";
+  }
+})();
 
 /**
- * 门店页「后厨」列：本店待上工单看板（只读）。
+ * 门店「后厨」列：App 内嵌 Web 后厨看板（免登录只读看板）。
  *
- * 设计取舍：
- * - 复用后端 /kds/tickets + /kds/config 与 @restaurant/kds/domain 的按桌聚合、排序、已上菜口径，
- *   与后厨大屏 / 收银台第二屏看到的是同一份事实，不另算一套；
- * - 不做 WebView 套壳：Web 管理端 KDS 需要后台登录态，App 无管理端 Cookie，且大屏横向轮播在手机上
- *   不如纵向桌卡实用；这里按手机形态把全部待上桌按配置顺序纵向铺开，滚动即可看全；
- * - 实时以 KDS 工单事件驱动（300ms 合并刷新），在线 60 秒兜底、断线 15 秒；重连立即补偿一次同步；
- * - 只读，不提供划单/出餐按钮——上菜仍由前厅在「现场」桌台详情里操作，避免两套写入口。
+ * 边界与安全：
+ * 1. 换票：只用员工登录态向 `/kds/embed-ticket` 申请一次性 ticket（120 秒），员工令牌不进 WebView；
+ * 2. WebView 只允许管理端 `/kds/entry`（同源 + 路径白名单），站内后台页与外部链接一律拦下；
+ * 3. 看板由 Web 端渲染（与后厨大屏同一套视觉与交互，竖屏响应式），实时更新由内嵌只读令牌的 Socket 负责；
+ * 4. 内部没有任何写操作，上菜仍在「现场」桌台详情完成；
+ * 5. 失败/超时重试时重新申请一张新票并重建 WebView，不复用可能已被兑换的旧票；
+ * 6. 不启用 WebView 侧滑返回历史（看板无站内跳转），避免和 App 页面侧滑返回手势冲突。
  */
 export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
-  const queryClient = useQueryClient();
-  const realtimeStatus = useRealtimeStatus();
-  const [now, setNow] = useState(() => Date.now());
-  const fallbackMs = realtimeStatus === "connected" ? CONNECTED_FALLBACK_MS : DISCONNECTED_FALLBACK_MS;
+  const committedRef = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  const [entry, setEntry] = useState<KdsEmbedTicket | null>(null);
+  const [preparing, setPreparing] = useState(true);
+  const [entryError, setEntryError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const ticketsQuery = useQuery({
-    queryKey: kdsKeys.tickets(storeId ?? "none"),
-    queryFn: () => kdsApi.tickets(storeId as string),
-    enabled: Boolean(storeId),
-    staleTime: 10_000,
-    refetchInterval: fallbackMs,
-  });
-
-  const configQuery = useQuery({
-    queryKey: kdsKeys.config(storeId ?? "none"),
-    queryFn: () => kdsApi.config(storeId as string),
-    enabled: Boolean(storeId),
-    staleTime: 5 * 60_000,
-    refetchInterval: 5 * 60_000,
-  });
-
+  // 换票：每次进入后厨列 / 重试都重新申请一次性票；切列卸载后旧 WebView 一并销毁
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
-    return () => clearInterval(timer);
-  }, []);
+    if (!storeId) {
+      setEntry(null);
+      setPreparing(false);
+      setEntryError("未绑定门店，暂时无法查看后厨看板。");
+      return undefined;
+    }
+    let alive = true;
+    committedRef.current = false;
+    setEntry(null);
+    setPreparing(true);
+    setEntryError(null);
+    setLoading(true);
+    setLoadError(null);
 
-  const liveSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingLiveRef = useRef({ tickets: false, config: false });
-  const handleLiveEvent = useCallback(
-    (event: string, payload: unknown) => {
-      const targetStoreId = (payload as { storeId?: string } | null)?.storeId;
-      if (!storeId || (targetStoreId && targetStoreId !== storeId)) return;
-      if (event === SOCKET_EVENTS.KDS_CONFIG_CHANGED) pendingLiveRef.current.config = true;
-      else pendingLiveRef.current.tickets = true;
-      if (liveSyncTimer.current) return;
-      liveSyncTimer.current = setTimeout(() => {
-        liveSyncTimer.current = null;
-        const pending = pendingLiveRef.current;
-        pendingLiveRef.current = { tickets: false, config: false };
-        if (pending.tickets) {
-          void queryClient.invalidateQueries({ queryKey: kdsKeys.tickets(storeId) });
-        }
-        if (pending.config) {
-          void queryClient.invalidateQueries({ queryKey: kdsKeys.config(storeId) });
-        }
-      }, LIVE_SYNC_DEBOUNCE_MS);
-    },
-    [queryClient, storeId],
-  );
+    void kdsApi
+      .embedTicket(storeId)
+      .then((ticket) => {
+        if (!alive) return;
+        setEntry(ticket);
+        setPreparing(false);
+      })
+      .catch((error: unknown) => {
+        if (!alive) return;
+        logger.warn("后厨看板换票失败", error);
+        setEntryError(readableError(error, "后厨看板入口获取失败，请稍后重试。"));
+        setPreparing(false);
+      });
 
-  useEffect(
-    () => () => {
-      if (liveSyncTimer.current) clearTimeout(liveSyncTimer.current);
-      liveSyncTimer.current = null;
-    },
-    [],
-  );
-
-  useStaffSocketEvents(KDS_LIVE_EVENTS, handleLiveEvent, Boolean(storeId));
-
-  const resyncRef = useRef(() => {
-    void queryClient.invalidateQueries({ queryKey: kdsKeys.tickets(storeId ?? "none") });
-    void queryClient.invalidateQueries({ queryKey: kdsKeys.config(storeId ?? "none") });
-  });
-  useEffect(() => {
-    resyncRef.current = () => {
-      void queryClient.invalidateQueries({ queryKey: kdsKeys.tickets(storeId ?? "none") });
-      void queryClient.invalidateQueries({ queryKey: kdsKeys.config(storeId ?? "none") });
+    return () => {
+      alive = false;
     };
-  }, [queryClient, storeId]);
+  }, [storeId, attempt]);
 
-  // 断线期间可能漏掉工单事件：重连成功立即补偿一次（首次建连交给查询首拉）
-  const prevStatusRef = useRef(realtimeStatus);
-  const everConnectedRef = useRef(realtimeStatus === "connected");
+  // 加载看门狗：拿到入口地址后若长时间未完成加载，落回原生错误页
   useEffect(() => {
-    const prev = prevStatusRef.current;
-    prevStatusRef.current = realtimeStatus;
-    if (realtimeStatus !== "connected") return;
-    if (everConnectedRef.current && prev !== "connected") resyncRef.current();
-    everConnectedRef.current = true;
-  }, [realtimeStatus]);
+    if (!entry || !loading || loadError) return undefined;
+    const timer = setTimeout(() => {
+      setLoading(false);
+      setLoadError("后厨看板加载超时，请检查网络后重试。");
+    }, KDS_LOAD_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [entry, loading, loadError, attempt]);
 
-  const config: KdsConfig = useMemo(
-    () => ({ ...DEFAULT_KDS_CONFIG, ...(configQuery.data ?? {}) }),
-    [configQuery.data],
+  const entryUrl = useMemo(
+    () => (entry ? buildKdsEntryUrl(env.managementAppUrl, entry.entryPath) : null),
+    [entry],
   );
 
-  const groups = useMemo(
-    () => orderGroups(groupTicketsByTable(ticketsQuery.data ?? [], now), config.rotateOrder),
-    [config.rotateOrder, now, ticketsQuery.data],
-  );
-  const pendingPortions = useMemo(
-    () => groups.reduce((sum, group) => sum + group.portionCount, 0),
-    [groups],
-  );
-
-  const refetchTickets = ticketsQuery.refetch;
-  const refetchConfig = configQuery.refetch;
-  const refreshAll = useCallback(() => {
-    setNow(Date.now());
-    void Promise.all([refetchTickets(), refetchConfig()]);
-  }, [refetchConfig, refetchTickets]);
+  const retry = useCallback(() => {
+    // 先卸掉旧 WebView 再递增 attempt：旧票可能已被兑换/过期，不能原样重放
+    setEntry(null);
+    setPreparing(true);
+    setEntryError(null);
+    setLoading(true);
+    setLoadError(null);
+    setAttempt((value) => value + 1);
+  }, []);
 
   if (!storeId) {
     return (
-      <View className="flex-1 items-center justify-center px-6">
-        <Text variant="muted">当前账号未绑定门店，看不到后厨看板</Text>
+      <View className="flex-1 items-center justify-center bg-[#09090b] px-6">
+        <Text className="text-center text-sm text-zinc-500">未绑定门店，暂时无法查看后厨看板</Text>
       </View>
     );
   }
 
-  const loadError = ticketsQuery.error ?? configQuery.error;
-  const initialLoading = ticketsQuery.isPending && !ticketsQuery.data;
+  const errorMessage = entryError ?? loadError;
+  const busy = preparing || (!!entry && loading && !loadError);
 
   return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 112, paddingTop: 8 }}
-      refreshControl={appRefreshControl(ticketsQuery.isRefetching, refreshAll)}
-      showsVerticalScrollIndicator={false}
-    >
-      <View className="mb-2 flex-row items-center justify-between px-1">
-        <View className="flex-row items-center gap-1.5">
-          <View className="bg-primary h-1.5 w-1.5 rounded-full" />
-          <Text className="text-muted-foreground text-[12px]">
-            {groups.length > 0
-              ? `待上 ${groups.length} 桌 · ${pendingPortions} 份`
-              : "后厨待上工单"}
-          </Text>
-        </View>
-        <Text className="text-muted-foreground text-[12px]">与后厨大屏同步</Text>
-      </View>
+    <View className="flex-1 bg-[#09090b]">
+      {entryUrl ? (
+        <WebView<Record<never, never>>
+          key={`kds-${attempt}`}
+          source={{ uri: entryUrl }}
+          style={{ flex: 1, backgroundColor: "#09090b" }}
+          originWhitelist={MANAGEMENT_ORIGIN ? [MANAGEMENT_ORIGIN] : ["*"]}
+          onShouldStartLoadWithRequest={(request) => {
+            if (isAllowedKdsEntryUrl(request.url, env.managementAppUrl)) return true;
+            logger.warn("后厨看板拦截非入口跳转", request.url);
+            return false;
+          }}
+          onLoadStart={(event) => {
+            // 入口页兑换成功后会 history.replaceState 清掉 ticket；若触发同文档导航不重新进入 loading
+            if (committedRef.current) return;
+            logger.debug("后厨看板开始加载", event.nativeEvent.url);
+            setLoading(true);
+            setLoadError(null);
+          }}
+          onLoadEnd={() => {
+            committedRef.current = true;
+            setLoading(false);
+          }}
+          onError={(event) => {
+            logger.warn("后厨看板加载失败", event.nativeEvent.url, event.nativeEvent.description);
+            setLoading(false);
+            setLoadError("后厨看板加载失败，请检查网络后重试。");
+          }}
+          onHttpError={(event) => {
+            logger.warn("后厨看板 HTTP 错误", event.nativeEvent.statusCode, event.nativeEvent.url);
+            setLoading(false);
+            setLoadError(`后厨看板加载失败（HTTP ${event.nativeEvent.statusCode}），请稍后重试。`);
+          }}
+          javaScriptEnabled
+          setSupportMultipleWindows={false}
+          allowsBackForwardNavigationGestures={false}
+          pullToRefreshEnabled={false}
+        />
+      ) : null}
 
-      {loadError && !ticketsQuery.data ? (
-        <InlineError message={loadError.message} className="mb-3 mt-0" />
+      {busy && !errorMessage ? (
+        <View className="absolute inset-0 items-center justify-center gap-3 bg-[#09090b]">
+          <ActivityIndicator color="#f59e0b" />
+          <Text className="text-sm text-zinc-500">正在打开后厨看板…</Text>
+        </View>
       ) : null}
-      {initialLoading ? <LoadingState label="加载后厨工单…" /> : null}
-      {!initialLoading && !loadError && groups.length === 0 ? (
-        <View className="border-border/70 bg-card mt-2 items-center justify-center rounded-2xl border px-6 py-14">
-          <Text className="text-muted-foreground text-[13px]">暂无待上</Text>
-          <Text className="text-muted-foreground/80 mt-1 text-[12px]">
-            顾客下单或加菜后会立刻出现在这里
+
+      {errorMessage ? (
+        <View className="absolute inset-0 items-center justify-center gap-3 bg-[#09090b] px-6">
+          <View className="h-12 w-12 items-center justify-center rounded-full bg-red-500/10">
+            <Icon as={TriangleAlert} size={22} className="text-red-400" />
+          </View>
+          <Text className="text-center font-semibold text-zinc-100">后厨看板打不开</Text>
+          <Text className="text-center text-sm leading-5 text-zinc-500">{errorMessage}</Text>
+          <View className="mt-2 flex-row gap-2">
+            <Button size="sm" onPress={retry}>
+              <Icon as={RefreshCw} size={15} className="text-primary-foreground" />
+              <Text>重试</Text>
+            </Button>
+          </View>
+          <Text className="text-center text-xs text-zinc-600">
+            切回「现场」仍可继续上菜，或稍后重试
           </Text>
         </View>
       ) : null}
-      {!initialLoading
-        ? groups.map((group) => (
-            <GroupCard key={group.key} group={group} showWaitTime={config.showWaitTime} />
-          ))
-        : null}
-    </ScrollView>
+    </View>
   );
 }

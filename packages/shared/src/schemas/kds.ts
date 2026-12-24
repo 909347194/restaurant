@@ -45,3 +45,38 @@ export const kdsConfigQuerySchema = z.object({
   storeId: z.string().uuid("门店 ID 须为 UUID"),
 });
 export type KdsConfigQuery = z.infer<typeof kdsConfigQuerySchema>;
+
+/** App 申请内嵌后厨看板换票（storeId 须在当前员工数据范围内） */
+export const kdsEmbedTicketRequestSchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+});
+export type KdsEmbedTicketRequest = z.infer<typeof kdsEmbedTicketRequestSchema>;
+
+/**
+ * 内嵌看板换票结果：
+ * App 拿 ticket 拼 `{managementAppUrl}/kds/entry?ticket=…` 交给 WebView，
+ * Web 兑换出只读 KDS 会话后展示；员工令牌永远不进 WebView。
+ */
+export const kdsEmbedTicketSchema = z.object({
+  storeId: z.string(),
+  ticket: z.string(),
+  expiresAt: z.string(),
+  /** 管理端站内相对路径：`/kds/entry?ticket=…` */
+  entryPath: z.string(),
+});
+export type KdsEmbedTicket = z.infer<typeof kdsEmbedTicketSchema>;
+
+/** 内嵌看板公开兑换入参（ticket 一次性、120 秒） */
+export const kdsEmbedSessionExchangeSchema = z.object({
+  ticket: z.string().min(1, "缺少换票凭证"),
+});
+export type KdsEmbedSessionExchangeInput = z.infer<typeof kdsEmbedSessionExchangeSchema>;
+
+/** 内嵌看板只读会话：token 仅能访问本店 KDS 只读接口与实时事件 */
+export const kdsEmbedSessionSchema = z.object({
+  token: z.string(),
+  expiresAt: z.string(),
+  storeId: z.string(),
+  storeName: z.string(),
+});
+export type KdsEmbedSession = z.infer<typeof kdsEmbedSessionSchema>;

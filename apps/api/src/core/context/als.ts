@@ -23,6 +23,11 @@ export interface RequestContext {
   mustChangePassword?: boolean;
   /** access token 来源标记（桌面端会话 = desktop-workbench；web 登录令牌无此字段） */
   tokenSource?: AccessTokenSource;
+  /**
+   * App 内嵌后厨看板令牌锁定的门店（kds 模块 authenticateKdsOrEmbed 注入）。
+   * 有值时必须严格等于请求的 storeId，避免门店组织子树被误当成可看多店。
+   */
+  kdsEmbedStoreId?: string;
   /** 顾客游客身份（consumer 模块 authenticateGuest 注入；与员工 userId 互斥） */
   guestId?: string;
   guestSessionId?: string;

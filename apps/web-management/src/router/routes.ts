@@ -343,6 +343,13 @@ export const routes: RouteRecordRaw[] = [
     ],
   },
   {
+    // App 内嵌后厨看板公共入口：一次性票换只读会话，无需管理端登录（不改 /kds 的登录态与权限）
+    path: "/kds/entry",
+    name: "kds-embed",
+    component: () => import("@/modules/kds/views/KdsEmbedEntryView.vue"),
+    meta: { title: "后厨看板", requiresAuth: false, hidden: true },
+  },
+  {
     // 后厨大屏 KDS：独立布局路由区，不显示后台菜单，共用请求层与 Socket.IO 封装
     path: "/kds",
     component: () => import("@/layouts/KdsLayout.vue"),
