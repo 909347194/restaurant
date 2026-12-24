@@ -11,9 +11,11 @@ import {
   customerOrderStatusLabel,
   formatMoney,
   groupConsumerMenu,
+  isPartySizeInputInvalid,
   needsOptionSheet,
   newOpId,
   orderTimingNotice,
+  parsePartySizeInput,
   resolveTemplate,
   sessionOrderBlockReason,
 } from "@restaurant/consumer-core";
@@ -62,14 +64,8 @@ export default function MenuPage() {
   const [partySaving, setPartySaving] = useState(false);
   const partySavingRef = useRef(false);
   const menuViewedRef = useRef(false);
-  const effectivePartyDraft = (() => {
-    if (!useCustomParty) return partyDraft;
-    const value = Number(partyCustom);
-    if (!Number.isInteger(value) || value < 1 || value > TABLE_SESSION_PARTY_SIZE_MAX) return null;
-    return value;
-  })();
-  const partyCustomInvalid =
-    useCustomParty && partyCustom.trim() !== "" && effectivePartyDraft === null;
+  const effectivePartyDraft = useCustomParty ? parsePartySizeInput(partyCustom) : partyDraft;
+  const partyCustomInvalid = useCustomParty && isPartySizeInputInvalid(partyCustom);
 
   const manualLockUntilRef = useRef(0);
   const lastSpyAtRef = useRef(0);

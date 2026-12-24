@@ -12,8 +12,10 @@ import {
   menuItemFromPrice,
   missingRequiredOptionGroup,
   needsOptionSheet,
+  isPartySizeInputInvalid,
   newOpId,
   orderStatusLabel,
+  parsePartySizeInput,
   previewUnitPrice,
   qrResolveErrorCopy,
   reconcileOptionSelection,
@@ -372,5 +374,25 @@ describe("两壳共用的业务规则", () => {
     const closed = { status: "CLOSED" as const, settings: { acceptingOrders: true } };
     expect(sessionOrderBlockReason(closed, "compact")).toBe("本次用餐已结束");
     expect(sessionOrderBlockReason(closed, "detail")).toBe("本次用餐已结束，请重新扫码");
+  });
+
+  it("其他人数输入：兼容 number/string、拒绝空白/小数/越界", () => {
+    expect(parsePartySizeInput("15")).toBe(15);
+    expect(parsePartySizeInput(15)).toBe(15);
+    expect(parsePartySizeInput(" 21 ")).toBe(21);
+    expect(parsePartySizeInput("")).toBeNull();
+    expect(parsePartySizeInput(null)).toBeNull();
+    expect(parsePartySizeInput("0")).toBeNull();
+    expect(parsePartySizeInput("100")).toBeNull();
+    expect(parsePartySizeInput("1.5")).toBeNull();
+    expect(parsePartySizeInput(2.5)).toBeNull();
+    expect(parsePartySizeInput("abc")).toBeNull();
+    expect(parsePartySizeInput("1e2")).toBeNull();
+    expect(isPartySizeInputInvalid("")).toBe(false);
+    expect(isPartySizeInputInvalid("  ")).toBe(false);
+    expect(isPartySizeInputInvalid(15)).toBe(false);
+    expect(isPartySizeInputInvalid("15")).toBe(false);
+    expect(isPartySizeInputInvalid("1.5")).toBe(true);
+    expect(isPartySizeInputInvalid("abc")).toBe(true);
   });
 });

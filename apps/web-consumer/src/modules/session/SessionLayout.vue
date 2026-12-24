@@ -8,7 +8,9 @@ import {
   consumerErrorMessage,
   consumerQueryKeys,
   consumerRealtimeNotice,
+  isPartySizeInputInvalid,
   orderTimingNotice,
+  parsePartySizeInput,
   type ConsumerRealtimeScope,
   type RealtimeConnection,
 } from '@restaurant/consumer-core'
@@ -76,16 +78,12 @@ const useCustomParty = ref(false)
 const partySaving = ref(false)
 let partySavingInFlight = false
 const quickPartySizes = [1, 2, 3, 4, 5, 6, 8, 10, 12]
-const effectivePartyDraft = computed(() => {
-  if (!useCustomParty.value) return partySizeDraft.value
-  const n = Number(partyCustom.value)
-  if (!Number.isInteger(n) || n < 1 || n > TABLE_SESSION_PARTY_SIZE_MAX) return null
-  return n
-})
-const partyCustomInvalid = computed(() => {
-  if (!useCustomParty.value || !partyCustom.value.trim()) return false
-  return effectivePartyDraft.value === null
-})
+const effectivePartyDraft = computed(() =>
+  useCustomParty.value ? parsePartySizeInput(partyCustom.value) : partySizeDraft.value,
+)
+const partyCustomInvalid = computed(
+  () => useCustomParty.value && isPartySizeInputInvalid(partyCustom.value),
+)
 
 function openPartyEdit(): void {
   if (!session.value || session.value.status !== 'OPEN') return

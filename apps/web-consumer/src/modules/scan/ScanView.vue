@@ -3,7 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CONSUMER_DEFAULT_PARTY_SIZE, ERROR_CODES, TABLE_SESSION_PARTY_SIZE_MAX } from '@restaurant/shared/constants'
 import type { ConsumerQrResolveResult, ConsumerStorePublic, ConsumerTablePublic } from '@restaurant/shared'
-import { ConsumerApiError, qrResolveErrorCopy } from '@restaurant/consumer-core'
+import {
+  ConsumerApiError,
+  isPartySizeInputInvalid,
+  parsePartySizeInput,
+  qrResolveErrorCopy,
+} from '@restaurant/consumer-core'
 import { consumerApi, track } from '@/shared/api'
 import { applyTheme } from '@/shared/theme'
 import { useGuestStore } from '@/stores/guest'
@@ -40,16 +45,12 @@ let resolveInFlight = false
 const lastPartySize = ref<number | undefined>(undefined)
 
 const quickPartySizes = [1, 2, 3, 4, 5, 6, 8, 10, 12]
-const effectivePartySize = computed(() => {
-  if (!useCustomParty.value) return partySize.value
-  const n = Number(customParty.value)
-  if (!Number.isInteger(n) || n < 1 || n > TABLE_SESSION_PARTY_SIZE_MAX) return null
-  return n
-})
-const customPartyInvalid = computed(() => {
-  if (!useCustomParty.value || !customParty.value.trim()) return false
-  return effectivePartySize.value === null
-})
+const effectivePartySize = computed(() =>
+  useCustomParty.value ? parsePartySizeInput(customParty.value) : partySize.value,
+)
+const customPartyInvalid = computed(
+  () => useCustomParty.value && isPartySizeInputInvalid(customParty.value),
+)
 
 function applyResolved(result: Extract<ConsumerQrResolveResult, { needPartySize: false }>): void {
   applyTheme(result.session.store)

@@ -4,6 +4,8 @@ import {
   CONSUMER_SESSION_STATUS_LABELS,
   CONSUMER_WAITING_PAY_LABEL,
   ERROR_CODES,
+  TABLE_SESSION_PARTY_SIZE_MAX,
+  TABLE_SESSION_PARTY_SIZE_MIN,
 } from "@restaurant/shared/constants";
 import { resolveTopCategoryId, topLevelCategories } from "@restaurant/shared";
 import type {
@@ -16,6 +18,26 @@ import type {
   ConsumerOrder,
   ConsumerSession,
 } from "@restaurant/shared";
+
+/**
+ * 解析「其他人数」输入（兼容 input type=number 把 v-model 自动转成 number 的情况）：
+ * 只接受纯数字整数且在 1–99；空白/小数/负数/超上限/非数字返回 null。
+ */
+export function parsePartySizeInput(raw: unknown): number | null {
+  const text = String(raw ?? "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < TABLE_SESSION_PARTY_SIZE_MIN || n > TABLE_SESSION_PARTY_SIZE_MAX) {
+    return null;
+  }
+  return n;
+}
+
+/** 是否展示「其他人数」输入错误态：还没输入时不标红，输入了但不合法才标红 */
+export function isPartySizeInputInvalid(raw: unknown): boolean {
+  const text = String(raw ?? "").trim();
+  return text !== "" && parsePartySizeInput(raw) === null;
+}
 
 export function formatMoney(value: number): string {
   return `¥${(Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2)}`;

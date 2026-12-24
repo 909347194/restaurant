@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 
 import { Text, View } from "@tarojs/components";
 import Taro, { useRouter } from "@tarojs/taro";
-import { ConsumerApiError, qrResolveErrorCopy } from "@restaurant/consumer-core";
+import {
+  ConsumerApiError,
+  isPartySizeInputInvalid,
+  parsePartySizeInput,
+  qrResolveErrorCopy,
+} from "@restaurant/consumer-core";
 import {
   CONSUMER_DEFAULT_PARTY_SIZE,
   TABLE_SESSION_PARTY_SIZE_MAX,
@@ -67,16 +72,8 @@ export default function ScanPage() {
 
   const { themeClass, themeStyle } = useStoreTheme(previewStore ?? "CLASSIC");
 
-  const customPartyNumber = (() => {
-    const value = Number(customParty);
-    if (!Number.isInteger(value) || value < 1 || value > TABLE_SESSION_PARTY_SIZE_MAX) {
-      return null;
-    }
-    return value;
-  })();
-  const effectivePartySize = useCustomParty ? customPartyNumber : partySize;
-  const customPartyInvalid =
-    useCustomParty && customParty.trim() !== "" && customPartyNumber === null;
+  const effectivePartySize = useCustomParty ? parsePartySizeInput(customParty) : partySize;
+  const customPartyInvalid = useCustomParty && isPartySizeInputInvalid(customParty);
 
   const applyStoreTheme = useCallback((_store: ConsumerStorePublic) => {
     themeAdapter.apply({
