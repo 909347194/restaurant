@@ -36,12 +36,14 @@ kdsRouter.post(
 kdsRouter.get(
   "/tickets",
   authenticateKdsOrEmbed,
+  requirePasswordChanged,
   requirePermission(PERMISSIONS.KDS_ACCESS),
   listTicketsHandler,
 );
 kdsRouter.get(
   "/config",
   authenticateKdsOrEmbed,
+  requirePasswordChanged,
   requirePermission(PERMISSIONS.KDS_ACCESS),
   getKdsConfigHandler,
 );
