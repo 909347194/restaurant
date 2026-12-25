@@ -14,7 +14,7 @@ import { useStoreContext } from '@/modules/store/store-context'
 import { storeApi } from '@/modules/store/api/store.api'
 import { printApi } from '../api/print.api'
 import PrintCopyDialog from '../components/PrintCopyDialog.vue'
-import { mapRoutingRulesByPrinterCode } from '../copy-plan'
+import { mapRoutingRulesByPrinterCode, routingCopyBlockReason } from '../copy-plan'
 
 const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 const currentStore = computed(() => storeList.value.find((s) => s.id === storeId.value) ?? null)
@@ -181,6 +181,7 @@ function savedRules(): PrintRoutingRuleInput[] {
  * 因此按设备编码把来源店 printerId 映射成目标店同码设备；缺失/停用的在回执里说明。
  */
 async function copyRoutingTo(targetStoreId: string): Promise<{ skipped: string[]; note?: string }> {
+  if (targetStoreId === storeId.value) return { skipped: [], note: '目标店即当前门店，已跳过' }
   const rules = savedRules()
   const targetPrinters = await printApi.printers({ storeId: targetStoreId, kind: 'KITCHEN', pageSize: 100 })
   const plan = mapRoutingRulesByPrinterCode({
@@ -202,6 +203,9 @@ async function copyRoutingTo(targetStoreId: string): Promise<{ skipped: string[]
       goodsNames: new Map(goodsList.value.map((sg) => [sg.goodsId, sg.goods?.name ?? sg.goodsId])),
     },
   })
+  // 一条都映射不出来时不写入：整店覆盖语义下 rules: [] 会清空目标店原有配置
+  const blocked = routingCopyBlockReason(plan)
+  if (blocked) throw new Error(blocked)
   await printApi.saveRouting({ storeId: targetStoreId, rules: plan.rules })
   return {
     skipped: plan.skipped.map((item) => `${item.label}：${item.reason}`),

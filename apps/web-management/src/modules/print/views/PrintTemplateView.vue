@@ -127,7 +127,8 @@ async function save(): Promise<void> {
 const copyOpen = ref(false)
 
 /** 单店复制：把本店已保存的打印内容配置整店覆盖写到目标店（份数/开关/文案全套） */
-async function copyToStore(targetStoreId: string): Promise<void> {
+async function copyToStore(targetStoreId: string): Promise<{ note?: string } | void> {
+  if (targetStoreId === storeId.value) return { note: '目标店即当前门店，已跳过' }
   const saved = savedSnapshot.value
   await printApi.saveContentSettings({
     storeId: targetStoreId,

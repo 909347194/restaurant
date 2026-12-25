@@ -5,6 +5,7 @@
  * - `unit="pct"`（默认）：相对变化，+12.4% / -3.2%；上期 ≤ 0 时显示「—」（无基期）；
  * - `unit="pp"`：比率类指标的百分点差，+1.2pp / -0.8pp（35.2% → 36.4% 是 +1.2pp）；
  * - `inverse`：下降才是好事（成本率、退款率），用于交换涨跌配色；
+ * - `pending`：上期还在请求时显示「…」，不能用「—」冒充「没有基期」；
  * - 悬停 title 给出上期数值与上期区间，避免「%」脱离基期被误读。
  */
 import { computed } from 'vue'
@@ -28,6 +29,8 @@ const props = withDefaults(
     previousText?: string
     /** 上期区间，如「2026-11-25 ~ 2026-12-24」 */
     range?: string
+    /** 上期请求中：显示「…」而不是「—」 */
+    pending?: boolean
   }>(),
   { unit: 'pct', inverse: false, label: '环比上期' },
 )
@@ -38,11 +41,13 @@ const value = computed<number | null>(() => {
   return props.unit === 'pp' ? deltaPoint(props.current, previous) : deltaPct(props.current, previous)
 })
 
-const text = computed(() =>
-  props.unit === 'pp' ? formatDeltaPoint(value.value) : formatDeltaPct(value.value),
-)
+const text = computed(() => {
+  if (props.pending) return '…'
+  return props.unit === 'pp' ? formatDeltaPoint(value.value) : formatDeltaPct(value.value)
+})
 
 const tone = computed(() => {
+  if (props.pending) return 'none'
   const direction = deltaTone(value.value)
   if (direction === 'up' || direction === 'down') {
     const good = props.inverse ? direction === 'down' : direction === 'up'
@@ -53,6 +58,7 @@ const tone = computed(() => {
 
 const title = computed(() => {
   const base = props.range ? `${props.label}（${props.range}）` : props.label
+  if (props.pending) return `${base}：正在获取上期数据`
   if (props.previous === null || props.previous === undefined) return `${base}：无对比期数据`
   const previous = props.previousText ?? String(props.previous)
   if (value.value === null) return `${base}：上期 ${previous}，上期无有效基期，不计算环比率`

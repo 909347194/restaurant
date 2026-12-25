@@ -8,12 +8,29 @@
  * 约定：
  * - 只列当前账号数据范围内的其他门店（storeList 已由后端 resolveStoreScope 收口）；
  * - 复制以「本店已保存的配置」为准（未保存修改不复制，父页面负责禁用入口并提示）；
- * - 逐店结果分「成功 / 部分成功（跳过 N 条规则）/ 失败（原因）」，失败不阻断后续门店。
+ * - 逐店结果分「成功 / 部分成功（跳过 N 条规则）/ 失败（原因）」，失败不阻断后续门店；
+ * - 回执与汇总文案由 `copy-plan.ts` 的纯函数产出，这里只负责渲染与执行顺序；
+ * - 用 reka-ui Dialog（与 ConfirmDialog 一致）：焦点陷阱、ESC、aria 由组件库保证；
+ *   执行中拒绝关闭，避免「以为取消了、其实已经写了一半门店」。
  */
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import {
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+} from 'reka-ui'
+import {
+  copyErrorToRow,
+  copyOutcomeToRow,
+  summarizeCopyRows,
+  type CopyOutcome,
+  type CopyRowState,
+} from '../copy-plan'
 
-type CopyOutcome = { skipped?: string[]; note?: string }
 type CopyFn = (targetStoreId: string) => Promise<CopyOutcome | void>
 
 const props = defineProps<{
@@ -29,10 +46,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:open': [value: boolean]; done: [] }>()
 
-type RowState = 'idle' | 'running' | 'ok' | 'partial' | 'fail'
-
 interface ResultRow {
-  state: RowState
+  state: CopyRowState
   message: string
 }
 
@@ -58,6 +73,11 @@ watch(
   },
 )
 
+function onOpenChange(value: boolean): void {
+  if (running.value) return
+  emit('update:open', value)
+}
+
 function toggle(id: string): void {
   if (running.value) return
   selected.value = selected.value.includes(id)
@@ -77,44 +97,28 @@ async function run(): Promise<void> {
   for (const storeId of selected.value) {
     results.value = { ...results.value, [storeId]: { state: 'running', message: '写入中…' } }
     try {
-      const outcome = await props.copy(storeId)
-      const skipped = outcome?.skipped ?? []
-      results.value = {
-        ...results.value,
-        [storeId]: skipped.length
-          ? { state: 'partial', message: `已写入，跳过 ${skipped.length} 条：${skipped.slice(0, 2).join('；')}${skipped.length > 2 ? '…' : ''}` }
-          : { state: 'ok', message: outcome?.note ?? '已复制' },
-      }
+      results.value = { ...results.value, [storeId]: copyOutcomeToRow(await props.copy(storeId)) }
     } catch (err) {
-      results.value = {
-        ...results.value,
-        [storeId]: {
-          state: 'fail',
-          message: err instanceof Error ? err.message : '复制失败，请重试',
-        },
-      }
+      results.value = { ...results.value, [storeId]: copyErrorToRow(err) }
     }
   }
   running.value = false
 
-  const rows = Object.values(results.value)
-  const ok = rows.filter((r) => r.state === 'ok').length
-  const partial = rows.filter((r) => r.state === 'partial').length
-  const fail = rows.filter((r) => r.state === 'fail').length
-  if (fail === 0 && partial === 0) toast.success(`已复制到 ${ok} 家门店`)
-  else if (fail === 0) toast.warning(`${ok} 家门店完整复制，${partial} 家部分复制（见回执）`)
-  else toast.error(`${ok + partial} 家已写入，${fail} 家失败（见回执）`)
+  const summary = summarizeCopyRows(Object.values(results.value))
+  if (summary?.tone === 'success') toast.success(summary.message)
+  else if (summary?.tone === 'warning') toast.warning(summary.message)
+  else if (summary) toast.error(summary.message)
   emit('done')
 }
 
-function stateClass(state: RowState): string {
+function stateClass(state: CopyRowState): string {
   if (state === 'ok') return 'bg-emerald-50 text-emerald-700'
   if (state === 'partial') return 'bg-amber-50 text-amber-700'
   if (state === 'fail') return 'bg-red-50 text-red-700'
   if (state === 'running') return 'bg-sky-50 text-sky-700'
   return 'bg-muted text-muted-foreground'
 }
-function stateLabel(state: RowState): string {
+function stateLabel(state: CopyRowState): string {
   if (state === 'ok') return '成功'
   if (state === 'partial') return '部分'
   if (state === 'fail') return '失败'
@@ -124,64 +128,88 @@ function stateLabel(state: RowState): string {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-    <div class="flex max-h-[80vh] w-[520px] flex-col rounded-xl border bg-card p-6 shadow-lg">
-      <h2 class="mb-2 text-lg font-semibold">{{ title }}</h2>
-      <p class="mb-4 text-xs text-muted-foreground">{{ description }}</p>
+  <DialogRoot :open="props.open" @update:open="onOpenChange">
+    <DialogPortal>
+      <DialogOverlay class="fixed inset-0 z-50 bg-black/40" />
+      <DialogContent
+        class="fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(94vw,540px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-card p-6 shadow-lg focus:outline-none"
+      >
+        <DialogTitle class="mb-2 text-lg font-semibold">{{ props.title }}</DialogTitle>
+        <DialogDescription class="mb-4 text-xs text-muted-foreground">
+          {{ props.description }}
+        </DialogDescription>
 
-      <div class="mb-2 flex items-center justify-between text-sm">
-        <span class="font-medium">选择目标门店（{{ selectedCount }}/{{ candidates.length }}）</span>
-        <button type="button" class="text-xs text-primary hover:underline" :disabled="running" @click="toggleAll">
-          {{ allSelected ? '清空' : '全选' }}
-        </button>
-      </div>
+        <div class="mb-2 flex items-center justify-between text-sm">
+          <span class="font-medium">选择目标门店（{{ selectedCount }}/{{ candidates.length }}）</span>
+          <button
+            type="button"
+            class="text-xs text-primary hover:underline disabled:opacity-50"
+            :disabled="running"
+            @click="toggleAll"
+          >
+            {{ allSelected ? '清空' : '全选' }}
+          </button>
+        </div>
 
-      <div class="min-h-0 flex-1 overflow-y-auto rounded-md border">
-        <p v-if="candidates.length === 0" class="p-6 text-center text-sm text-muted-foreground">
-          当前账号数据范围内没有其他门店可复制
-        </p>
-        <ul v-else class="divide-y">
-          <li v-for="store in candidates" :key="store.id" class="flex items-start gap-2 px-3 py-2 text-sm">
-            <input
-              type="checkbox"
-              class="mt-0.5"
-              :checked="selected.includes(store.id)"
-              :disabled="running"
-              @change="toggle(store.id)"
-            />
-            <div class="min-w-0 flex-1">
-              <div class="truncate">{{ store.name }}</div>
-              <div
-                v-if="results[store.id]"
-                class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground"
-              >
-                <span class="rounded px-1.5 py-0.5" :class="stateClass(results[store.id]!.state)">
-                  {{ stateLabel(results[store.id]!.state) }}
-                </span>
-                <span class="break-all">{{ results[store.id]!.message }}</span>
+        <div class="min-h-0 flex-1 overflow-y-auto rounded-md border">
+          <p v-if="candidates.length === 0" class="p-6 text-center text-sm text-muted-foreground">
+            当前账号数据范围内没有其他门店可复制
+          </p>
+          <ul v-else class="divide-y">
+            <li
+              v-for="store in candidates"
+              :key="store.id"
+              class="flex items-start gap-2 px-3 py-2 text-sm"
+            >
+              <input
+                :id="`copy-store-${store.id}`"
+                type="checkbox"
+                class="mt-0.5"
+                :checked="selected.includes(store.id)"
+                :disabled="running"
+                @change="toggle(store.id)"
+              />
+              <div class="min-w-0 flex-1">
+                <label :for="`copy-store-${store.id}`" class="block cursor-pointer truncate">
+                  {{ store.name }}
+                </label>
+                <div
+                  v-if="results[store.id]"
+                  class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  <span class="rounded px-1.5 py-0.5" :class="stateClass(results[store.id]!.state)">
+                    {{ stateLabel(results[store.id]!.state) }}
+                  </span>
+                  <span class="break-all">{{ results[store.id]!.message }}</span>
+                </div>
               </div>
-            </div>
-          </li>
-        </ul>
-      </div>
+            </li>
+          </ul>
+        </div>
 
-      <p class="mt-3 text-xs text-muted-foreground">
-        按「整店覆盖」写入：目标店原有配置会被本店当前配置替换（不是合并）；逐店独立提交，单店失败不影响其他门店。
-      </p>
+        <p class="mt-3 text-xs text-muted-foreground">
+          按「整店覆盖」写入：目标店原有配置会被本店当前配置替换（不是合并）；逐店独立提交，单店失败不影响其他门店。
+        </p>
 
-      <div class="mt-4 flex justify-end gap-2">
-        <button type="button" class="h-9 rounded-md border px-4 text-sm" :disabled="running" @click="emit('update:open', false)">
-          {{ Object.keys(results).length > 0 ? '关闭' : '取消' }}
-        </button>
-        <button
-          type="button"
-          class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
-          :disabled="running || selectedCount === 0"
-          @click="run"
-        >
-          {{ running ? '复制中…' : `复制到 ${selectedCount || ''} 家门店` }}
-        </button>
-      </div>
-    </div>
-  </div>
+        <div class="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            class="h-9 rounded-md border px-4 text-sm disabled:opacity-50"
+            :disabled="running"
+            @click="emit('update:open', false)"
+          >
+            {{ Object.keys(results).length > 0 ? '关闭' : '取消' }}
+          </button>
+          <button
+            type="button"
+            class="h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
+            :disabled="running || selectedCount === 0"
+            @click="run"
+          >
+            {{ running ? '复制中…' : `复制到 ${selectedCount || ''} 家门店` }}
+          </button>
+        </div>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>

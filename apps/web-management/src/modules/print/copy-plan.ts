@@ -88,3 +88,89 @@ export function mapRoutingRulesByPrinterCode(input: {
 
   return { rules, skipped, disabledPrinterCodes: [...disabled].sort() }
 }
+
+/**
+ * 写入前的拦截条件：**一条规则都映射不出来时必须中止**。
+ *
+ * 后端 `/print/routing` 是整店覆盖语义，写 `rules: []` = 清空该店全部分厨规则。
+ * 目标店还没配同码设备（新店最常见）时，所有规则都会跳过——此时若照常 PUT，
+ * 会把目标店原有配置静默清空，还回执「已写入」。所以这里返回中止原因，由调用方抛错、不发起写入。
+ */
+export function routingCopyBlockReason(plan: RoutingCopyPlan): string | null {
+  if (plan.rules.length > 0) return null
+  if (plan.skipped.length === 0) return '本店没有可复制的分厨规则'
+  const detail = plan.skipped
+    .slice(0, 2)
+    .map((item) => `${item.label}（${item.reason}）`)
+    .join('；')
+  const more = plan.skipped.length > 2 ? `…等 ${plan.skipped.length} 条` : ''
+  return `目标店没有可映射的后厨设备：${detail}${more}。已跳过写入，未改动该店原有分厨配置`
+}
+
+// ---------- 复制弹窗的逐店结果与汇总（纯函数，弹窗只负责渲染） ----------
+
+/** 单店复制执行器的返回：跳过清单 + 附加提示（如设备停用） */
+export interface CopyOutcome {
+  skipped?: string[]
+  note?: string
+}
+
+export type CopyRowState = 'idle' | 'running' | 'ok' | 'partial' | 'fail'
+
+export interface CopyRow {
+  state: CopyRowState
+  message: string
+}
+
+/** 单店结果 → 回执行（跳过 1 条也算「部分」，避免「成功」掩盖规则丢失） */
+export function copyOutcomeToRow(outcome: CopyOutcome | void | null | undefined): CopyRow {
+  const skipped = outcome?.skipped ?? []
+  if (skipped.length === 0) return { state: 'ok', message: outcome?.note ?? '已复制' }
+  const head = skipped.slice(0, 2).join('；')
+  const more = skipped.length > 2 ? '…' : ''
+  // 有 note（例如目标店设备停用）时附在后面，别让提示互相覆盖
+  const note = outcome?.note ? `；${outcome.note}` : ''
+  return { state: 'partial', message: `已写入，跳过 ${skipped.length} 条：${head}${more}${note}` }
+}
+
+/** 单店失败 → 回执行（优先用 Error.message，否则给通用文案） */
+export function copyErrorToRow(error: unknown): CopyRow {
+  const message =
+    error instanceof Error && error.message ? error.message : '复制失败，请重试'
+  return { state: 'fail', message }
+}
+
+export interface CopySummary {
+  ok: number
+  partial: number
+  fail: number
+  tone: 'success' | 'warning' | 'error'
+  message: string
+}
+
+/** 汇总回执 → 一次 toast 文案（全部成功 / 有部分 / 有失败三种口径） */
+export function summarizeCopyRows(rows: readonly CopyRow[]): CopySummary | null {
+  const ok = rows.filter((r) => r.state === 'ok').length
+  const partial = rows.filter((r) => r.state === 'partial').length
+  const fail = rows.filter((r) => r.state === 'fail').length
+  if (ok + partial + fail === 0) return null
+  if (fail === 0 && partial === 0) {
+    return { ok, partial, fail, tone: 'success', message: `已复制到 ${ok} 家门店` }
+  }
+  if (fail === 0) {
+    return {
+      ok,
+      partial,
+      fail,
+      tone: 'warning',
+      message: `${ok} 家门店完整复制，${partial} 家部分复制（见回执）`,
+    }
+  }
+  return {
+    ok,
+    partial,
+    fail,
+    tone: 'error',
+    message: `${ok + partial} 家已写入，${fail} 家失败（见回执）`,
+  }
+}

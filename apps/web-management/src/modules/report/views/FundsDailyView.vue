@@ -52,7 +52,7 @@ const data = computed<FundsDailyReport | null>(() => report.value ?? null)
 
 /** 环比：同筛选条件再取「上一等长周期」（单日 → 前一天）。上期无数据/≤0 时徽标显示「—」。 */
 const prevRange = computed(() => previousRange(startDate.value, endDate.value))
-const { data: prevReport } = useQuery({
+const { data: prevReport, isPending: prevPending } = useQuery({
   queryKey: computed(() => [
     'funds-daily-report-prev',
     prevRange.value?.startDate ?? '',
@@ -279,35 +279,35 @@ async function onExport() {
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">已收款订单</CardTitle></CardHeader>
           <CardContent>
             <p class="text-2xl font-semibold">{{ num(data.summary.orderCount) }}</p>
-            <DeltaBadge :current="data.summary.orderCount" :previous="prev?.summary.orderCount" :previous-text="prev ? num(prev.summary.orderCount) : undefined" :range="prevRangeLabel" />
+            <DeltaBadge :current="data.summary.orderCount" :previous="prev?.summary.orderCount" :previous-text="prev ? num(prev.summary.orderCount) : undefined" :range="prevRangeLabel" :pending="prevPending" />
           </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">原始销售额</CardTitle></CardHeader>
           <CardContent>
             <p class="text-2xl font-semibold">{{ money(data.summary.grossAmount) }}</p>
-            <DeltaBadge :current="data.summary.grossAmount" :previous="prev?.summary.grossAmount" :previous-text="prev ? money(prev.summary.grossAmount) : undefined" :range="prevRangeLabel" />
+            <DeltaBadge :current="data.summary.grossAmount" :previous="prev?.summary.grossAmount" :previous-text="prev ? money(prev.summary.grossAmount) : undefined" :range="prevRangeLabel" :pending="prevPending" />
           </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">退款/退菜</CardTitle></CardHeader>
           <CardContent>
             <p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.refundAmount) }}</p>
-            <DeltaBadge :current="data.summary.refundAmount" :previous="prev?.summary.refundAmount" :previous-text="prev ? money(prev.summary.refundAmount) : undefined" :range="prevRangeLabel" inverse />
+            <DeltaBadge :current="data.summary.refundAmount" :previous="prev?.summary.refundAmount" :previous-text="prev ? money(prev.summary.refundAmount) : undefined" :range="prevRangeLabel" inverse :pending="prevPending" />
           </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">折扣</CardTitle></CardHeader>
           <CardContent>
             <p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.discountAmount) }}</p>
-            <DeltaBadge :current="data.summary.discountAmount" :previous="prev?.summary.discountAmount" :previous-text="prev ? money(prev.summary.discountAmount) : undefined" :range="prevRangeLabel" inverse />
+            <DeltaBadge :current="data.summary.discountAmount" :previous="prev?.summary.discountAmount" :previous-text="prev ? money(prev.summary.discountAmount) : undefined" :range="prevRangeLabel" inverse :pending="prevPending" />
           </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">净销售额</CardTitle></CardHeader>
           <CardContent>
             <p class="text-2xl font-semibold text-primary">{{ money(data.summary.netAmount) }}</p>
-            <DeltaBadge :current="data.summary.netAmount" :previous="prev?.summary.netAmount" :previous-text="prev ? money(prev.summary.netAmount) : undefined" :range="prevRangeLabel" />
+            <DeltaBadge :current="data.summary.netAmount" :previous="prev?.summary.netAmount" :previous-text="prev ? money(prev.summary.netAmount) : undefined" :range="prevRangeLabel" :pending="prevPending" />
           </CardContent>
         </Card>
         <Card>
