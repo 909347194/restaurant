@@ -29,11 +29,11 @@ import { guestChatThreadUnreadBadge } from "@/src/modules/guest-chat/lib/format"
 /**
  * 底部 Tab —— 由 `core/navigation/tabs.ts` 的规格表驱动，按角色域渲染两种视角：
  *
- * 门店员工 / 店长（5 格：首页 / 门店 / 点单（中央凸起）/ 考勤 / 我），布局节奏参考抖音：
+ * 门店员工 / 店长（5 格：首页 / 门店 / 点单（中央实心圆）/ 考勤 / 我），布局节奏参考抖音：
  * - 首页 = 门店对讲频道：上班第一件事是"店里现在什么情况"，打开 App 直接能说话；
  * - 门店 = 现场大盘：空桌 / 在吃 / 待清 / 未收，一眼看清（巡场用，不是第二套收银台）；
  * - 点单 = 顾客点单页（与顾客扫桌码同一套 H5）：店里最高频的重复动作，放中央最好按；
- *   凸起的圆按钮承担抖音"＋"的视觉重心，但它是一个**真实目的地**，不是弹窗；
+ *   实心圆按钮承担抖音"＋"的视觉重心，但它是一个**真实目的地**，不是弹窗；圆按钮收在胶囊栏内，不向外突出；
  * - 考勤 = 打卡 / 工资两列：员工问的是同一件事"我的班和钱"；
  * - 我 = 身份、门店、账号安全、退出。
  *
@@ -124,7 +124,7 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
             }
           };
 
-          // 中央「点单」（仅门店视角）：凸出栏外的实心圆，选中时换一圈亮边（抖音的视觉重心）
+          // 中央「点单」（仅门店视角）：收在栏内的实心圆，选中时换一圈亮边（保留视觉重心但不突出胶囊）
           if (spec.placement === "center") {
             return (
               <Pressable
@@ -133,26 +133,25 @@ function FloatingTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarP
                 accessibilityLabel={label}
                 accessibilityState={{ selected: focused }}
                 onPress={onPress}
-                className="h-14 w-[76px] items-center justify-center"
+                className="h-14 w-[76px] items-center justify-center gap-0.5"
               >
                 <View
-                  style={[
-                    styles.raisedShadow,
-                    { shadowColor: palette.shadow },
-                    focused ? { borderColor: palette.active } : { borderColor: palette.background },
-                  ]}
-                  className="bg-primary -mt-6 h-[54px] w-[54px] items-center justify-center rounded-full border-2"
+                  style={{
+                    shadowColor: palette.shadow,
+                    borderColor: focused ? palette.active : palette.background,
+                  }}
+                  className="bg-primary h-9 w-9 items-center justify-center rounded-full border-2"
                 >
                   <Icon
                     as={IconComponent}
-                    size={28}
+                    size={22}
                     strokeWidth={2.6}
                     className="text-primary-foreground"
                   />
                 </View>
                 <Text
                   className={cn(
-                    "mt-0.5 text-[10px]",
+                    "text-[10px]",
                     focused ? "text-primary font-semibold" : "text-muted-foreground font-medium",
                   )}
                 >
@@ -218,12 +217,6 @@ const styles = StyleSheet.create({
     ...Platform.select({
       ios: { shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
       android: { elevation: 10 },
-    }),
-  },
-  raisedShadow: {
-    ...Platform.select({
-      ios: { shadowOpacity: 0.22, shadowRadius: 12, shadowOffset: { width: 0, height: 6 } },
-      android: { elevation: 12 },
     }),
   },
 });
