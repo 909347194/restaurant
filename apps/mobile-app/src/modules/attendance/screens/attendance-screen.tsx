@@ -124,6 +124,8 @@ export function AttendanceScreen() {
     null,
   );
   const [notice, setNotice] = useState<string | null>(null);
+  /** 仅下拉手势触发的刷新才显示顶部指示器；进入页面 / 回前台静默同步不冒下拉动效 */
+  const [refreshing, setRefreshing] = useState(false);
 
   const today = useMemo(() => todayString(), []);
   const [month, setMonth] = useState(() => currentMonthKey());
@@ -242,6 +244,12 @@ export function AttendanceScreen() {
     void refetchRecords();
     void refetchSchedule();
   }, [refetchRecords, refetchSchedule, refetchToday]);
+  const pullRefresh = useCallback(() => {
+    setRefreshing(true);
+    void Promise.all([refetchToday(), refetchRecords(), refetchSchedule()]).finally(() =>
+      setRefreshing(false),
+    );
+  }, [refetchRecords, refetchSchedule, refetchToday]);
   useRefreshOnFocus(refreshAll, authenticated);
 
   /** 某天在月历上的标记：优先真实记录；没记录但有排班的过去日期标「缺」 */
@@ -316,7 +324,7 @@ export function AttendanceScreen() {
         className="flex-1 bg-background"
         contentContainerStyle={{ flexGrow: 1, paddingBottom: 112 }}
         showsVerticalScrollIndicator={false}
-        refreshControl={appRefreshControl(todayQuery.isRefetching || recordsQuery.isRefetching, refreshAll)}
+        refreshControl={appRefreshControl(refreshing, pullRefresh)}
       >
         <View className="px-4 pb-8 pt-2">
           {/* 顶部两列切换：白卡上浮表示选中 */}
