@@ -33,6 +33,13 @@ describe('打印模板页：打印内容配置', () => {
     expect(view).toContain('后厨单预览')
   })
 
+  it('无门店空态：!storeId 优先于 isPending，避免禁用查询让页面永久「加载中…」', () => {
+    expect(view).toContain('v-if="!storeId"')
+    expect(view).toContain('暂无门店，请先在「组织与门店」新建门店后再配置打印模板')
+    // 空态分支必须排在 isPending 之前（同一 v-if 链），否则永远命中加载中
+    expect(view.indexOf('v-if="!storeId"')).toBeLessThan(view.indexOf('v-else-if="isPending"'))
+  })
+
   it('独立单据开关：加菜单 / 退菜单 / 预结单三个开关随配置保存', () => {
     expect(view).toContain('addTicketEnabled')
     expect(view).toContain('voidTicketEnabled')

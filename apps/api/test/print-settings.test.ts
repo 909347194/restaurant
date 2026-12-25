@@ -103,13 +103,18 @@ const SAVED = {
   tableTicketEnabled: true,
 };
 
-async function enqueue(storeId: string, bizType: string, bizNo: string): Promise<void> {
+async function enqueue(
+  storeId: string,
+  bizType: string,
+  bizNo: string,
+  payload: Record<string, unknown> = {},
+): Promise<void> {
   await db.transaction(async (tx) => {
     await enqueueBizTaskTx(tx as never, {
       storeId,
       bizType,
       bizNo,
-      payload: { orderNo: bizNo },
+      payload: { orderNo: bizNo, ...payload },
       operatorName: "测试员",
     });
   });
@@ -243,6 +248,20 @@ describe("打印内容配置：入队快照与打印份数", () => {
     const refunds = await tasksOf("BIZ-RF-1");
     expect(refunds).toHaveLength(1);
     expect(refunds[0]!.payload.printSettings).toMatchObject(SAVED);
+  });
+
+  it("结账单多份时只有第一份带开钱箱（openDrawer），其余份置 false", async () => {
+    await enqueue(storeAId, PRINT_BIZ_TYPE.RECEIPT, "BIZ-R-DRAWER", { openDrawer: true });
+    const rows = await tasksOf("BIZ-R-DRAWER");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.payload.openDrawer).toBe(true);
+    expect(rows[1]!.payload.openDrawer).toBe(false);
+
+    // 非现金结账（openDrawer 缺省/false）不凭空添字段
+    await enqueue(storeAId, PRINT_BIZ_TYPE.RECEIPT, "BIZ-R-NODRAWER", { openDrawer: false });
+    const plain = await tasksOf("BIZ-R-NODRAWER");
+    expect(plain).toHaveLength(2);
+    expect(plain.every((r) => r.payload.openDrawer === false)).toBe(true);
   });
 
   it("未配置门店用默认值、默认各 1 份", async () => {

@@ -217,7 +217,13 @@ async function save(): Promise<void> {
       再启用至少一台「后厨厨单」设备。
     </div>
 
-    <div v-if="routingPending || categoriesPending" class="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground">
+    <div
+      v-if="!storeId"
+      class="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground"
+    >
+      暂无门店，请先在「组织与门店」新建门店后再配置分厨路由
+    </div>
+    <div v-else-if="routingPending || categoriesPending" class="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground">
       加载中…
     </div>
     <div v-else-if="routingError" class="rounded-lg border bg-card p-8 text-center text-sm text-destructive">

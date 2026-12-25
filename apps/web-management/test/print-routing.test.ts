@@ -33,6 +33,12 @@ describe('分厨路由页：分类 / 单品 → 后厨档口打印机', () => {
     expect(view).toContain('不受本页影响')
   })
 
+  it('无门店空态：!storeId 优先于 pending，避免禁用查询让页面永久「加载中…」', () => {
+    expect(view).toContain('v-if="!storeId"')
+    expect(view).toContain('暂无门店，请先在「组织与门店」新建门店后再配置分厨路由')
+    expect(view.indexOf('v-if="!storeId"')).toBeLessThan(view.indexOf('v-else-if="routingPending'))
+  })
+
   it('入口：设备页、工作台可直达分厨路由', () => {
     expect(printers).toContain(":to=\"{ name: 'print-routing' }\"")
     expect(read('modules/dashboard/views/StoreWorkbench.vue')).toContain("name: 'print-routing'")

@@ -5,8 +5,7 @@
  * - 金额：只做即时预览，最终以后端按行快照计算为准（退剩余数量时取整、无尾差）；
  * - 原因必填（2-200 字），与后端校验一致，同时写入操作日志/售后记录留痕。
  */
-import { computed, ref, watch } from "vue";
-import { toast } from "vue-sonner";
+import { computed, nextTick, ref, watch } from "vue";
 import { orderNetAmount, type Order, type OrderItem } from "@restaurant/shared";
 import { formatMoney, roundMoney } from "@/shared/utils/money";
 import { returnedAmountByItem, returnedQuantityByItem, type ItemOpMode } from "../order-item-ops";
@@ -29,6 +28,9 @@ const emit = defineEmits<{
 
 const quantity = ref(1);
 const reason = ref("");
+/** 原因校验的内联错误：失败时定位到输入框，不再只靠一闪而过的 toast */
+const reasonError = ref("");
+const reasonInput = ref<HTMLInputElement | null>(null);
 
 watch(
   () => props.open,
@@ -36,8 +38,13 @@ watch(
     if (!open) return;
     quantity.value = 1;
     reason.value = "";
+    reasonError.value = "";
   },
 );
+
+watch(reason, () => {
+  if (reasonError.value) reasonError.value = "";
+});
 
 const isWeighted = computed(() => props.item?.pricingType === "WEIGHTED");
 const needsWholeLine = computed(() => isWeighted.value || props.returnable <= 1);
@@ -99,9 +106,12 @@ function setAll() {
 function confirm() {
   const text = reason.value.trim();
   if (text.length < 2) {
-    toast.warning("请填写退菜原因（至少 2 个字）");
+    reasonError.value =
+      text.length === 0 ? "请填写退菜原因（2-200 字）" : "退菜原因至少 2 个字";
+    void nextTick(() => reasonInput.value?.focus());
     return;
   }
+  reasonError.value = "";
   emit("confirm", { quantity: clampedQty.value, reason: text });
 }
 
@@ -178,17 +188,35 @@ const description = computed(() => {
       </p>
 
       <div>
-        <label class="mb-1.5 block text-sm font-medium" :for="isVoid ? 'void-reason' : 'return-reason'">退菜原因</label>
+        <label class="mb-1.5 block text-sm font-medium" :for="isVoid ? 'void-reason' : 'return-reason'">
+          退菜原因
+          <span class="ml-0.5 text-destructive" aria-hidden="true">*</span>
+          <span class="sr-only">（必填）</span>
+        </label>
         <input
           :id="isVoid ? 'void-reason' : 'return-reason'"
+          ref="reasonInput"
           v-model="reason"
           type="text"
           maxlength="200"
+          required
+          :aria-required="true"
+          :aria-invalid="Boolean(reasonError)"
+          :aria-describedby="reasonError ? (isVoid ? 'void-reason-error' : 'return-reason-error') : undefined"
           :placeholder="isVoid ? '如：客人临时不要了 / 点错菜（2-200 字）' : '如：菜品质量问题 / 上错菜（2-200 字）'"
           class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
+          :class="reasonError ? 'border-destructive focus-visible:border-destructive' : ''"
           :disabled="props.submitting"
           @keydown.enter.prevent="confirm"
         />
+        <p
+          v-if="reasonError"
+          :id="isVoid ? 'void-reason-error' : 'return-reason-error'"
+          class="mt-1 text-xs text-destructive"
+          role="alert"
+        >
+          {{ reasonError }}
+        </p>
       </div>
     </div>
   </ConfirmDialog>

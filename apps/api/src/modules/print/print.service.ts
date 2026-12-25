@@ -735,6 +735,11 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
   let firstTaskNo: string | null = null;
   for (const group of groups) {
     for (let copy = 0; copy < copies; copy++) {
+      // 开钱箱只挂第一联：结账单多份任务都带 openDrawer 会让钱箱被弹多次（「咔」两声）
+      const payload =
+        copy === 0 || group.payload.openDrawer !== true
+          ? group.payload
+          : { ...group.payload, openDrawer: false };
       const taskNo = await nextTaskNo(tx);
       const [created] = await tx
         .insert(printTasks)
@@ -745,7 +750,7 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
           bizType,
           bizNo: input.bizNo,
           templateId: route.templateId,
-          payload: group.payload,
+          payload,
           status: PRINT_TASK_STATUS.PENDING,
           operatorId: input.operatorId ?? null,
           operatorName: input.operatorName ?? null,

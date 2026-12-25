@@ -183,7 +183,10 @@ const kitchenPreview = computed(() => {
       </label>
     </div>
 
-    <div v-if="isPending" class="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground">加载中…</div>
+    <div v-if="!storeId" class="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground">
+      暂无门店，请先在「组织与门店」新建门店后再配置打印模板
+    </div>
+    <div v-else-if="isPending" class="rounded-lg border bg-card p-8 text-center text-sm text-muted-foreground">加载中…</div>
     <div v-else-if="isError" class="rounded-lg border bg-card p-8 text-center text-sm text-destructive">
       读取失败：{{ error instanceof Error ? error.message : '请稍后重试' }}
       <button type="button" class="ml-2 underline" @click="refetch()">重试</button>
