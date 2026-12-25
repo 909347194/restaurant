@@ -135,6 +135,12 @@ export const uploadStoreChatImageBinaryQuerySchema = z.object({
 });
 export type UploadStoreChatImageBinaryQuery = z.infer<typeof uploadStoreChatImageBinaryQuerySchema>;
 
+/** 允许换行/制表符，其余 ASCII 控制字符视为非法 */
+function hasIllegalControlChar(value: string): boolean {
+  // eslint-disable-next-line no-control-regex -- 消息协议需要显式识别并拒绝控制字符
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
+}
+
 /** 发消息：clientMsgId 用于弱网重试幂等（同人同店同 clientMsgId 只落一条） */
 export const sendStoreChatMessageSchema = z.object({
   storeId: z.string().uuid("门店 ID 须为 UUID"),
@@ -143,10 +149,7 @@ export const sendStoreChatMessageSchema = z.object({
     .trim()
     .min(1, "消息不能为空")
     .max(STORE_CHAT_CONTENT_MAX, `消息最长 ${STORE_CHAT_CONTENT_MAX} 字`)
-    .refine(
-      (value) => !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value),
-      "消息包含非法字符",
-    ),
+    .refine((value) => !hasIllegalControlChar(value), "消息包含非法字符"),
   clientMsgId: z.string().min(8, "clientMsgId 至少 8 位").max(64),
 });
 export type SendStoreChatMessageInput = z.infer<typeof sendStoreChatMessageSchema>;

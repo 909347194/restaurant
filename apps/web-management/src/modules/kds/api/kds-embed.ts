@@ -43,6 +43,7 @@ export async function exchangeKdsEmbedTicket(ticket: string): Promise<KdsEmbedSe
     if (error instanceof Error && !axios.isAxiosError(error)) throw error;
     throw new Error(
       messageFromAxiosError(error, "后厨入口已失效，请返回门店重新进入后厨"),
+      { cause: error },
     );
   }
 }
@@ -78,7 +79,7 @@ export function createKdsEmbedHttpAdapter(token: string): HttpAdapter {
         const message = messageFromAxiosError(error, "加载失败，请稍后重试");
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         if (status === 401 || status === 403) throw new KdsEmbedAuthError(message);
-        throw new Error(message);
+        throw new Error(message, { cause: error });
       }
     },
   };

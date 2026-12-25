@@ -112,6 +112,12 @@ const guestChatSendBaseSchema = z.object({
   clientMsgId: z.string().min(1).max(GUEST_CHAT_CLIENT_MSG_ID_MAX),
 });
 
+/** 允许换行/制表符，其余 ASCII 控制字符视为非法 */
+function hasIllegalControlChar(value: string): boolean {
+  // eslint-disable-next-line no-control-regex -- 消息协议需要显式识别并拒绝控制字符
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
+}
+
 function refineGuestChatSend(
   input: { kind: "TEXT" | "IMAGE"; content?: string; mediaId?: string },
   ctx: z.RefinementCtx,
@@ -120,7 +126,7 @@ function refineGuestChatSend(
     const text = (input.content ?? "").trim();
     if (text.length < 1) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message: "消息内容不能为空" });
-    } else if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+    } else if (hasIllegalControlChar(text)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message: "消息包含非法字符" });
     } else if (text.length > GUEST_CHAT_CONTENT_MAX) {
       ctx.addIssue({

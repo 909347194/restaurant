@@ -704,8 +704,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
   function flushPending(): Promise<number> {
     if (disposed || closed || !online) return Promise.resolve(0);
     if (flushPromise) return flushPromise;
-    let task: Promise<number>;
-    task = (async () => {
+    const task: Promise<number> = (async () => {
       let sent = 0;
       const ids: string[] = [];
       for (const b of bubbles) {
