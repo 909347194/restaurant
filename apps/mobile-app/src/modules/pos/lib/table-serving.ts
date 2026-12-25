@@ -3,7 +3,7 @@
  * 物理占用由桌会话状态决定，出餐进度由会话 serving（后端按订单行实时派生）决定。
  * 不存桌台状态字段——加菜/退菜/取消后状态自动回流，不会出现双写不一致。
  */
-import type { TableSession } from "@restaurant/shared";
+import type { Order, OrderItem, TableSession, TableServingSummary } from "@restaurant/shared";
 
 export type TableDisplayState = "IDLE" | "OPENED" | "HELD" | "SERVING" | "SERVED" | "TO_CLEAR";
 
@@ -59,4 +59,76 @@ export function tableServingSummaryText(
   }
   if (session.orderCount > 0) return `已点 ${session.orderCount} 单`;
   return "待清台";
+}
+
+/** 有效行数量（整行退掉为 0，不计入出餐） */
+export function effectiveQuantity(item: Pick<OrderItem, "quantity" | "voidedQuantity">): number {
+  return Math.max(0, item.quantity - (item.voidedQuantity ?? 0));
+}
+
+/**
+ * 菜品行分三组（保持原顺序）：待上 → 已上 → 已退。
+ *
+ * 上菜时最该看到的是「还没上的」，已上的沉到下面还能撤销，退掉的垫底只作留痕；
+ * 不再让员工在已上/未上之间来回扫描找下一道。
+ */
+export function groupServingRows<T extends Pick<OrderItem, "quantity" | "voidedQuantity" | "servedAt">>(
+  items: readonly T[],
+): { pending: T[]; served: T[]; voided: T[] } {
+  const pending: T[] = [];
+  const served: T[] = [];
+  const voided: T[] = [];
+  for (const item of items) {
+    if (effectiveQuantity(item) === 0) voided.push(item);
+    else if (item.servedAt) served.push(item);
+    else pending.push(item);
+  }
+  return { pending, served, voided };
+}
+
+/** 本地乐观改这一批行的上菜状态（不动订单状态机；时间戳/操作人只用于展示） */
+export function patchItemsServed(
+  orders: readonly Order[],
+  itemIds: readonly string[],
+  served: boolean,
+  servedByName: string | null,
+  now = new Date(),
+): Order[] {
+  const target = new Set(itemIds);
+  const servedAt = served ? now.toISOString() : null;
+  return orders.map((order) => {
+    if (!order.items?.some((item) => target.has(item.id))) return order;
+    return {
+      ...order,
+      items: order.items.map((item) =>
+        target.has(item.id)
+          ? { ...item, servedAt, servedByName: served ? servedByName : null }
+          : item,
+      ),
+    };
+  });
+}
+
+/**
+ * 本地重算出餐汇总（口径与后端 `aggregateServingBySessions` 一致：按有效行计数，取消单不计）。
+ * 仅用于乐观显示，服务端返回后以服务端为准；等叫态在没有新信息时沿用上一次的 state。
+ */
+export function mergeServing(
+  prev: TableServingSummary,
+  orders: readonly Order[],
+): TableServingSummary {
+  let total = 0;
+  let served = 0;
+  for (const order of orders) {
+    if (order.status === "CANCELLED") continue;
+    for (const item of order.items ?? []) {
+      if (effectiveQuantity(item) === 0) continue;
+      total += 1;
+      if (item.servedAt) served += 1;
+    }
+  }
+  const pending = Math.max(0, total - served);
+  const state: TableServingSummary["state"] =
+    total === 0 ? "NONE" : pending === 0 ? "SERVED" : prev.state === "HELD" ? "HELD" : "SERVING";
+  return { state, total, served, pending };
 }

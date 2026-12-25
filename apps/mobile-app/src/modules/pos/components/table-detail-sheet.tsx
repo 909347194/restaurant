@@ -1,12 +1,13 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Modal, Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Armchair,
-  Check,
   CheckCircle2,
   CircleAlert,
   ReceiptText,
   RefreshCw,
+  Undo2,
   UtensilsCrossed,
   X,
 } from "lucide-react-native";
@@ -34,9 +35,13 @@ import { posApi, posKeys } from "../api";
 import { formatClock, formatDuration, readableError, shortOrderNo } from "../lib/format";
 import {
   deriveTableDisplayState,
+  mergeServing,
+  patchItemsServed,
   TABLE_DISPLAY_STATE_LABELS,
   type TableDisplayState,
 } from "../lib/table-serving";
+import { serveMarkedTap, serveUndoTap } from "../lib/serve-feedback";
+import { ServingItemList } from "./serving-item-list";
 
 export interface SelectedTable {
   id: string;
@@ -73,17 +78,19 @@ const STATE_CHIP: Record<TableDisplayState, string> = {
   TO_CLEAR: "bg-warning/15 text-warning",
 };
 
-/** 单张订单卡片：展示行快照（规格/选项/备注/退菜划掉）与收款状态；可上菜时逐菜勾选 */
+/** 单张订单卡片：单头（尾号/状态/金额/收款）+ 菜品行（上菜交互在 ServingItemList 里） */
 function OrderBlock({
   order,
   canServe,
-  busy,
-  onToggleItem,
+  savingIds,
+  onServe,
+  onUndoServe,
 }: {
   order: Order;
   canServe: boolean;
-  busy: boolean;
-  onToggleItem: (item: OrderItem) => void;
+  savingIds: ReadonlySet<string>;
+  onServe: (item: OrderItem) => void;
+  onUndoServe: (item: OrderItem) => void;
 }) {
   const items = order.items ?? [];
   const tone = ORDER_STATUS_TONE[order.status] ?? "bg-muted text-muted-foreground";
@@ -128,95 +135,15 @@ function OrderBlock({
       </View>
 
       {items.length > 0 ? (
-        <View className="border-border/60 mt-2.5 gap-0.5 border-t pt-2">
-          {items.map((item) => {
-            const voidedQty = item.voidedQuantity ?? 0;
-            const effQty = Math.max(0, item.quantity - voidedQty);
-            const effAmount = Math.max(
-              0,
-              Math.round((item.lineAmount - (item.voidedAmount ?? 0)) * 100) / 100,
-            );
-            const voidedOut = effQty === 0;
-            const served = Boolean(item.servedAt);
-            const interactive = canServe && !voidedOut;
-            const qtyText =
-              item.weight === null || item.weight === undefined
-                ? `×${effQty}`
-                : `${item.weight}${item.unit}`;
-            const modifiers = item.modifiersSnapshot ?? [];
-            const row = (
-              <>
-                {voidedOut ? (
-                  <View className="mt-0.5 h-5 w-5" />
-                ) : (
-                  <View
-                    className={`mt-0.5 h-5 w-5 items-center justify-center rounded-full border ${
-                      served
-                        ? "bg-success border-success"
-                        : interactive
-                          ? "border-border bg-background"
-                          : "border-border/60 bg-muted/40"
-                    }`}
-                  >
-                    {served ? <Icon as={Check} size={13} className="text-white" /> : null}
-                  </View>
-                )}
-                <View className="flex-1">
-                  <Text
-                    className={`text-[13px] ${
-                      voidedOut
-                        ? "text-muted-foreground line-through"
-                        : served
-                          ? "text-muted-foreground"
-                          : "text-foreground"
-                    }`}
-                  >
-                    {item.goodsName}
-                    {item.skuName ? ` · ${item.skuName}` : ""}
-                  </Text>
-                  {modifiers.length > 0 ? (
-                    <Text className="text-muted-foreground text-[11px]">
-                      {modifiers.map((m) => m.optionName).join("、")}
-                    </Text>
-                  ) : null}
-                  {item.remark ? (
-                    <Text className="text-muted-foreground text-[11px]">备注：{item.remark}</Text>
-                  ) : null}
-                </View>
-                <Text className="text-muted-foreground text-[12px]">{qtyText}</Text>
-                <Text
-                  className={`w-16 text-right text-[12px] ${
-                    voidedOut
-                      ? "text-muted-foreground line-through"
-                      : served
-                        ? "text-muted-foreground"
-                        : "text-foreground"
-                  }`}
-                >
-                  {formatMoney(effAmount)}
-                </Text>
-              </>
-            );
-            return interactive ? (
-              <Pressable
-                key={item.id}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: served, disabled: busy }}
-                accessibilityLabel={`${item.goodsName} ${served ? "已上，点按撤销" : "未上，点按标记已上"}`}
-                disabled={busy}
-                onPress={() => onToggleItem(item)}
-                className={`flex-row items-start gap-2 rounded-lg py-1 active:bg-muted/50 ${
-                  busy ? "opacity-60" : ""
-                }`}
-              >
-                {row}
-              </Pressable>
-            ) : (
-              <View key={item.id} className="flex-row items-start gap-2 py-1">
-                {row}
-              </View>
-            );
-          })}
+        <View className="border-border/60 mt-2.5 border-t pt-1">
+          <ServingItemList
+            items={items}
+            canServe={canServe}
+            cancelled={order.status === "CANCELLED"}
+            savingIds={savingIds}
+            onServe={onServe}
+            onUndoServe={onUndoServe}
+          />
         </View>
       ) : null}
 
@@ -248,7 +175,9 @@ function OrderBlock({
  * 桌台详情浮层（门店 Tab）。
  *
  * 查看桌况 / 账单 / 已点菜单，并允许门店前厅员工（pos:floor:write）标记/撤销菜品已上：
- * - 逐道点菜行勾选；全部勾选到最后一道，或直接点「全部上齐」，都先弹确认；
+ * - 未上的菜行整行可点（56dp 高，右侧另有「上菜」块），点完立即乐观生效 + 触感 + 6 秒撤销条；
+ * - 已上的菜行不可点，只有右侧「撤销」小按钮能改，避免手滑把上过的菜点回未上；
+ * - 点到最后一道未上的菜，或直接点「全部上齐」，都先弹确认（后厨大屏会移除本桌）；
  * - 桌台出餐状态由后端按订单行实时派生（下单即出餐中，全上齐即已上齐，加菜自动回出餐中）；
  * - 开台、收款、结账、清台、重新开台仍不在本页——开台点单走底部「点单」Tab，收银清台在桌面收银台。
  */
@@ -277,18 +206,93 @@ export function TableDetailSheet({
 
   const detail: TableSession | null = sessionId ? (detailQuery.data ?? null) : null;
 
-  /** 标记/撤销上菜：服务端返回最新桌台详情，直接回填并让门店列表重新取数 */
+  /** 正在保存的行：只禁用被点的那一行，连续上多道菜不会被整表卡住 */
+  const savingRef = useRef<Set<string>>(new Set());
+  const lastDetailRef = useRef<TableSession | null>(null);
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** 上菜后 6 秒内可一键撤销（误触的主要兜底，比让员工在长菜单里找回那一行靠谱） */
+  const [undo, setUndo] = useState<{ itemIds: string[]; label: string } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const markSaving = useCallback((ids: string[], on: boolean) => {
+    for (const id of ids) {
+      if (on) savingRef.current.add(id);
+      else savingRef.current.delete(id);
+    }
+    setSavingIds(new Set(savingRef.current));
+  }, []);
+
+  const clearUndo = useCallback(() => {
+    if (undoTimer.current) {
+      clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+    }
+    setUndo(null);
+  }, []);
+
+  const showUndo = useCallback((action: { itemIds: string[]; label: string }) => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo(action);
+    undoTimer.current = setTimeout(() => {
+      undoTimer.current = null;
+      setUndo(null);
+    }, 6_000);
+  }, []);
+
+  useEffect(() => {
+    // 换桌/关浮层：清掉上一桌的保存态与撤销条，避免把动作落到别的桌上
+    savingRef.current.clear();
+    setSavingIds(new Set());
+    clearUndo();
+    lastDetailRef.current = null;
+  }, [sessionId, clearUndo]);
+
+  useEffect(() => () => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+  }, []);
+
+  /**
+   * 标记/撤销上菜：先本地乐观改这一行（点完立刻见效，不等网络），
+   * 再逐行提交（不同行可并发）；失败时以服务端为准重新拉取，不整体回滚，
+   * 避免并发点按时把别的行的结果一起冲掉。
+   */
   const serveMutation = useMutation({
     mutationFn: (input: { itemIds: string[]; served: boolean }) => {
       if (!sessionId) throw new Error("桌台会话不存在");
       return posApi.setServedItems(sessionId, input);
     },
+    onMutate: (input) => {
+      markSaving(input.itemIds, true);
+      const key = posKeys.sessionDetail(sessionId ?? "none");
+      const prev = queryClient.getQueryData<TableSession>(key);
+      if (prev) {
+        const orders = patchItemsServed(
+          prev.orders ?? [],
+          input.itemIds,
+          input.served,
+          user?.name ?? null,
+        );
+        queryClient.setQueryData<TableSession>(key, {
+          ...prev,
+          orders,
+          serving: mergeServing(prev.serving, orders),
+        });
+      }
+    },
     onSuccess: (updated) => {
-      queryClient.setQueryData(posKeys.sessionDetail(updated.id), updated);
+      lastDetailRef.current = updated;
       void queryClient.invalidateQueries({ queryKey: posKeys.sessions(updated.storeId) });
     },
     onError: (err) => {
+      void queryClient.invalidateQueries({ queryKey: posKeys.sessionDetail(sessionId ?? "none") });
       Alert.alert("没有更新成功", readableError(err, "上菜状态保存失败，请重试"));
+    },
+    onSettled: (_updated, error, input) => {
+      markSaving(input.itemIds, false);
+      // 全部在途请求都结束且最后一次成功：用服务端最新详情收口（含审计字段）
+      if (!error && savingRef.current.size === 0 && lastDetailRef.current?.id === sessionId) {
+        queryClient.setQueryData(posKeys.sessionDetail(sessionId), lastDetailRef.current);
+      }
     },
   });
 
@@ -324,7 +328,8 @@ export function TableDetailSheet({
   const statusText = TABLE_DISPLAY_STATE_LABELS[tableState];
   const statusTone = STATE_CHIP[tableState];
   const serving = detail?.serving ?? { state: "NONE" as const, total: 0, served: 0, pending: 0 };
-  const busy = serveMutation.isPending || holdMutation.isPending;
+  /** 整桌等叫按钮的忙碌态（上菜不再整表禁用，按行独立） */
+  const busy = holdMutation.isPending;
   const canWriteServing =
     canFloor && detail !== null && detail.status !== "CLOSED" && detail.status !== "ABANDONED";
   // 当前可上菜的有效行（未取消订单 + 未整行退掉 + 尚未上）：作为显式 itemIds 提交
@@ -337,26 +342,41 @@ export function TableDetailSheet({
         ),
   );
 
-  const runServe = (itemIds: string[], served: boolean) => {
-    if (busy || itemIds.length === 0) return;
+  /** 提交一次上菜/撤销：先给触感，再乐观更新，服务端返回后收口；上菜保留 6 秒撤销入口 */
+  const runServe = (itemIds: string[], served: boolean, label?: string) => {
+    if (!canWriteServing || itemIds.length === 0) return;
+    if (served) serveMarkedTap();
+    else {
+      serveUndoTap();
+      clearUndo();
+    }
     serveMutation.mutate({ itemIds, served });
+    if (served && label) showUndo({ itemIds, label });
   };
 
-  /** 全部上齐（直接点按钮，或逐道勾到最后一道）：必须确认，避免误清后厨大屏 */
-  const confirmServeAll = (itemIds: string[], message: string) => {
-    if (busy || itemIds.length === 0) return;
+  /** 全部上齐（直接点按钮，或逐道点到最后一道）：必须确认，避免误清后厨大屏 */
+  const confirmServeAll = (itemIds: string[], message: string, label: string) => {
+    if (!canWriteServing || itemIds.length === 0) return;
     Alert.alert("确认全部上齐", message, [
       { text: "取消", style: "cancel" },
-      { text: "确认全部上齐", onPress: () => runServe(itemIds, true) },
+      { text: "确认全部上齐", onPress: () => runServe(itemIds, true, label) },
     ]);
   };
 
   const handleServeAll = () => {
-    if (!canWriteServing || busy || pendingItems.length === 0) return;
+    if (!canWriteServing || pendingItems.length === 0) return;
     confirmServeAll(
       pendingItems.map((item) => item.id),
       `还有 ${serving.pending} 道菜未标记已上。确认后本桌变为「已上齐」，后厨大屏会移除本桌。`,
+      `全部 ${pendingItems.length} 道菜`,
     );
+  };
+
+  /** 撤销上一次上菜（撤销条）：把那次提交的行走反向操作，后厨大屏重新显示 */
+  const handleUndoLastServe = () => {
+    if (!undo) return;
+    runServe(undo.itemIds, false);
+    clearUndo();
   };
 
   /** 本桌是否存在「仍有待上菜」的等叫单（全部上齐的等叫单不需要员工再叫起） */
@@ -386,22 +406,33 @@ export function TableDetailSheet({
     );
   };
 
-  const handleToggleItem = (item: OrderItem) => {
-    if (!canWriteServing || busy) return;
-    if (item.servedAt) {
-      // 撤销已上：立即生效，后厨大屏重新显示这道菜
-      runServe([item.id], false);
-      return;
-    }
+  const itemLabel = (item: OrderItem) => {
+    const qty =
+      item.weight === null || item.weight === undefined
+        ? `×${Math.max(0, item.quantity - (item.voidedQuantity ?? 0))}`
+        : `${item.weight}${item.unit}`;
+    return `${item.goodsName} ${qty}`;
+  };
+
+  /** 点一行 = 标记这一行已上（只有未上的行可点，方向单一，不会把已上的菜点回未上） */
+  const handleServeItem = (item: OrderItem) => {
+    if (!canWriteServing || savingIds.has(item.id)) return;
     if (serving.pending <= 1) {
-      // 勾选的是最后一道未上的菜：等同「全部上齐」，同样先确认
+      // 最后一道未上的菜：等同「全部上齐」，仍先确认（后厨大屏会随即移除本桌）
       confirmServeAll(
         [item.id],
         `「${item.goodsName}」是最后一道未上的菜。确认后本桌变为「已上齐」，后厨大屏会移除本桌。`,
+        `${itemLabel(item)}（最后一道）`,
       );
       return;
     }
-    runServe([item.id], true);
+    runServe([item.id], true, itemLabel(item));
+  };
+
+  /** 撤销已上：刻意的小按钮，点完照常给撤销条兜底 */
+  const handleUndoServeItem = (item: OrderItem) => {
+    if (!canWriteServing || savingIds.has(item.id)) return;
+    runServe([item.id], false);
   };
 
   /** 空闲桌「去点单」：写入一次性预选意图，关掉详情并打开点单选桌（点单页消费后立刻清空） */
@@ -645,8 +676,9 @@ export function TableDetailSheet({
                             key={order.id}
                             order={order}
                             canServe={canWriteServing && order.status !== "CANCELLED"}
-                            busy={busy}
-                            onToggleItem={handleToggleItem}
+                            savingIds={savingIds}
+                            onServe={handleServeItem}
+                            onUndoServe={handleUndoServeItem}
                           />
                         ))}
                       </View>
@@ -678,18 +710,45 @@ export function TableDetailSheet({
             )}
           </ScrollView>
 
-          {/* 固定在浮层底部的「全部上齐」：长菜单下逐道上菜时不用滚回顶部 */}
-          {detail && canWriteServing && serving.pending > 0 ? (
-            <View className="border-border/70 bg-card border-t px-5 pt-3">
-              <Button
-                size="lg"
-                disabled={busy}
-                onPress={handleServeAll}
-                accessibilityLabel="全部上齐"
-              >
-                <Icon as={CheckCircle2} size={17} className="text-primary-foreground" />
-                <Text>{busy ? "保存中…" : `全部上齐（待上 ${serving.pending} 道）`}</Text>
-              </Button>
+          {/* 底部：撤销条（6 秒）+「全部上齐」；长菜单逐道上菜时不用滚回顶部 */}
+          {detail && canWriteServing && (undo || serving.pending > 0) ? (
+            <View className="border-border/70 bg-card gap-2 border-t px-5 pt-3">
+              {undo ? (
+                <View
+                  accessibilityLiveRegion="polite"
+                  className="border-success/25 bg-success/10 flex-row items-center gap-2 rounded-2xl border px-3 py-1.5"
+                >
+                  <Icon as={CheckCircle2} size={15} className="text-success" />
+                  <Text numberOfLines={1} className="text-foreground flex-1 text-[12px]">
+                    已上 {undo.label}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`撤销上菜：${undo.label}`}
+                    onPress={handleUndoLastServe}
+                    className="border-border bg-card h-9 min-w-[56px] flex-row items-center justify-center gap-1 rounded-lg border px-2.5 active:opacity-80"
+                  >
+                    <Icon as={Undo2} size={13} className="text-foreground" />
+                    <Text className="text-foreground text-[12px] font-semibold">撤销</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {serving.pending > 0 ? (
+                <Button
+                  size="lg"
+                  disabled={savingIds.size > 0}
+                  onPress={handleServeAll}
+                  accessibilityLabel="全部上齐"
+                >
+                  <Icon as={CheckCircle2} size={17} className="text-primary-foreground" />
+                  <Text>
+                    {savingIds.size > 0
+                      ? "保存中…"
+                      : `全部上齐（待上 ${serving.pending} 道）`}
+                  </Text>
+                </Button>
+              ) : null}
             </View>
           ) : null}
         </View>
