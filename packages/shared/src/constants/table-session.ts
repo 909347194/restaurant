@@ -23,12 +23,19 @@ export const TABLE_SESSION_STATUS_LABELS: Record<TableSessionStatus, string> = {
   ABANDONED: "已放弃",
 };
 
-/** 桌台出餐状态（由订单行 served_at 实时派生，不落库）：无有效菜 / 有未上菜 / 全部已上 */
-export const TABLE_SERVING_STATES = ["NONE", "SERVING", "SERVED"] as const;
+/**
+ * 桌台出餐状态（由订单行 served_at 与订单等叫态实时派生，不落库）：
+ * - NONE：无有效菜；
+ * - HELD：还有待上菜，但全部来自等叫中订单（后厨暂不制作）；
+ * - SERVING：还有未叫起的待上菜（含部分已上）；
+ * - SERVED：全部有效菜已上。
+ */
+export const TABLE_SERVING_STATES = ["NONE", "HELD", "SERVING", "SERVED"] as const;
 export type TableServingState = (typeof TABLE_SERVING_STATES)[number];
 
 export const TABLE_SERVING_STATE_LABELS: Record<TableServingState, string> = {
   NONE: "未点单",
+  HELD: "等叫",
   SERVING: "出餐中",
   SERVED: "已上齐",
 };

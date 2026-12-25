@@ -47,6 +47,17 @@ describe("桌台出餐展示态（由会话 serving 实时派生）", () => {
     expect(tableServingSummaryText(added)).toBe("待上 1 道 · 已上 2/3");
   });
 
+  it("整桌等叫显示等叫；待清台的等叫桌仍以待清台优先并保留等叫口径", () => {
+    const held = sessionOf({ state: "HELD", total: 3, served: 0 });
+    expect(deriveTableDisplayState(held)).toBe("HELD");
+    expect(TABLE_DISPLAY_STATE_LABELS.HELD).toBe("等叫");
+    expect(tableServingSummaryText(held)).toBe("等叫中 · 待上 3 道");
+
+    const heldToClear = sessionOf({ status: "SETTLED", state: "HELD", total: 3, served: 1 });
+    expect(deriveTableDisplayState(heldToClear)).toBe("TO_CLEAR");
+    expect(tableServingSummaryText(heldToClear)).toBe("等叫 2 道 · 待清台");
+  });
+
   it("待清台优先于出餐状态（SETTLED 是占用态），摘要仍保留出餐口径", () => {
     const toClear = sessionOf({ status: "SETTLED", state: "SETTLED" as never, total: 2, served: 1 });
     expect(deriveTableDisplayState(toClear)).toBe("TO_CLEAR");

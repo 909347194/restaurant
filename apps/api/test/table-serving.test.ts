@@ -240,6 +240,69 @@ describe("桌台出餐闭环", () => {
     expect(afterCancel.body.data.serving).toEqual({ state: "SERVED", total: 3, served: 3, pending: 0 });
   });
 
+  it("整桌等叫时 serving 为 HELD；叫起恢复出餐中；混合等叫单仍按出餐中", async () => {
+    const tableId = await newTable(storeAId, "S06");
+    const sessionId = await openTable(tableId);
+    const order1 = await orderFor(sessionId, [
+      { storeGoodsId: goods1Id, quantity: 1 },
+      { storeGoodsId: goods2Id, quantity: 1 },
+    ]);
+
+    const hold = (held: boolean) =>
+      request(app)
+        .patch(`/api/v1/table-sessions/${sessionId}/kitchen-hold`)
+        .set(auth(staffA))
+        .send({ held });
+
+    const held = await hold(true);
+    expect(held.status).toBe(200);
+    expect(held.body.data.serving).toEqual({ state: "HELD", total: 2, served: 0, pending: 2 });
+
+    const list = await request(app)
+      .get(`/api/v1/table-sessions?storeId=${storeAId}`)
+      .set(auth(staffA));
+    const row = (list.body.data as Array<{ id: string; serving: unknown }>).find(
+      (s) => s.id === sessionId,
+    );
+    expect(row?.serving).toEqual({ state: "HELD", total: 2, served: 0, pending: 2 });
+
+    // 等叫期间 KDS 仍能看到该桌菜品（带等叫态，由大屏置灰并展示）
+    const kdsHeld = await kdsTickets();
+    const heldTicket = kdsHeld.find((t) => t.id === order1.id);
+    expect(heldTicket?.items).toHaveLength(2);
+
+    // 等叫期间先上了一道，剩余待上菜仍全部等叫 → 仍是 HELD，不是出餐中
+    const oneServed = await serve(sessionId, [order1.items[0]!.id]);
+    expect(oneServed.body.data.serving).toEqual({ state: "HELD", total: 2, served: 1, pending: 1 });
+
+    // 叫起后恢复出餐中
+    const called = await hold(false);
+    expect(called.body.data.serving).toEqual({ state: "SERVING", total: 2, served: 1, pending: 1 });
+
+    // 叫起后又加一张显式等叫单：仍有非等叫待上菜（order1 第 2 道）→ 整桌是出餐中
+    const addHeld = await request(app)
+      .post("/api/v1/orders")
+      .set(auth(staffA))
+      .send({
+        storeId: storeAId,
+        dineType: "DINE_IN",
+        tableSessionId: sessionId,
+        hold: true,
+        items: [{ storeGoodsId: goods1Id, quantity: 1 }],
+      });
+    expect(addHeld.status).toBe(201);
+    const mixed = await request(app).get(`/api/v1/table-sessions/${sessionId}`).set(auth(staffA));
+    expect(mixed.body.data.serving).toEqual({ state: "SERVING", total: 3, served: 1, pending: 2 });
+
+    // 非等叫那道也上齐后，只剩等叫待上菜 → 回到 HELD
+    const activeDone = await serve(sessionId, [order1.items[1]!.id]);
+    expect(activeDone.body.data.serving).toEqual({ state: "HELD", total: 3, served: 2, pending: 1 });
+
+    // 再叫起 → 最后一道恢复出餐中
+    const calledAgain = await hold(false);
+    expect(calledAgain.body.data.serving).toEqual({ state: "SERVING", total: 3, served: 2, pending: 1 });
+  });
+
   it("校验与权限：财务/跨店 403；他桌菜品整体拒绝；空列表 400", async () => {
     const tableId = await newTable(storeAId, "S02");
     const sessionId = await openTable(tableId);

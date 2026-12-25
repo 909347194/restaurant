@@ -5,11 +5,12 @@
  */
 import type { TableSession } from "@restaurant/shared";
 
-export type TableDisplayState = "IDLE" | "OPENED" | "SERVING" | "SERVED" | "TO_CLEAR";
+export type TableDisplayState = "IDLE" | "OPENED" | "HELD" | "SERVING" | "SERVED" | "TO_CLEAR";
 
 export const TABLE_DISPLAY_STATE_LABELS: Record<TableDisplayState, string> = {
   IDLE: "空闲",
   OPENED: "已开台",
+  HELD: "等叫",
   SERVING: "出餐中",
   SERVED: "已上齐",
   TO_CLEAR: "待清台",
@@ -23,6 +24,8 @@ export function deriveTableDisplayState(
   if (session.status === "SETTLED") return "TO_CLEAR";
   if (session.status !== "OPEN") return "IDLE";
   switch (session.serving?.state) {
+    case "HELD":
+      return "HELD";
     case "SERVING":
       return "SERVING";
     case "SERVED":
@@ -38,6 +41,9 @@ export function tableServingSummaryText(
 ): string {
   const state = deriveTableDisplayState(session);
   const serving = session.serving;
+  if (state === "HELD") {
+    return `等叫中 · 待上 ${serving.pending} 道`;
+  }
   if (state === "SERVING") {
     return serving.pending > 0
       ? `待上 ${serving.pending} 道 · 已上 ${serving.served}/${serving.total}`
@@ -48,6 +54,7 @@ export function tableServingSummaryText(
   // 待清台：保留出餐口径，让清台前知道菜是否已上齐
   if (state === "TO_CLEAR") {
     if (serving.state === "SERVED") return "已上齐 · 待清台";
+    if (serving.state === "HELD") return `等叫 ${serving.pending} 道 · 待清台`;
     if (serving.state === "SERVING") return `待上 ${serving.pending} 道 · 待清台`;
   }
   if (session.orderCount > 0) return `已点 ${session.orderCount} 单`;

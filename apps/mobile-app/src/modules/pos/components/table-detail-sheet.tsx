@@ -67,6 +67,7 @@ const ORDER_STATUS_TONE: Record<string, string> = {
 const STATE_CHIP: Record<TableDisplayState, string> = {
   IDLE: "bg-muted text-muted-foreground",
   OPENED: "bg-info/10 text-info",
+  HELD: "bg-sky-500/10 text-sky-500",
   SERVING: "bg-primary/10 text-primary",
   SERVED: "bg-success/10 text-success",
   TO_CLEAR: "bg-warning/15 text-warning",
@@ -88,6 +89,11 @@ function OrderBlock({
   const tone = ORDER_STATUS_TONE[order.status] ?? "bg-muted text-muted-foreground";
   const showPaymentTrail =
     order.status === "PAID" || order.status === "PREPARING" || order.status === "COMPLETED";
+  // 只在这张单仍有未上的有效等叫菜时展示「等叫」，全部上齐后不再误标
+  const heldPending = Boolean(order.holdAt) && !order.calledAt && items.some(
+    (item) =>
+      Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
+  );
 
   return (
     <View className="border-border/70 bg-card rounded-2xl border p-3.5">
@@ -100,6 +106,11 @@ function OrderBlock({
             <Text className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>
               {ORDER_STATUS_LABELS[order.status] ?? order.status}
             </Text>
+            {heldPending ? (
+              <Text className="rounded-md bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-500">
+                等叫
+              </Text>
+            ) : null}
             {order.dineType === "TAKEOUT" ? (
               <Text className="text-muted-foreground text-[10px]">
                 {ORDER_DINE_TYPE_LABELS.TAKEOUT}
@@ -348,13 +359,17 @@ export function TableDetailSheet({
     );
   };
 
-  /** 本桌是否存在未叫起的等叫单（员工据此看到当前整桌等叫态） */
-  const hasHeldOrders = (detail?.orders ?? []).some(
-    (order) => order.status !== "CANCELLED" && Boolean(order.holdAt) && !order.calledAt,
-  );
+  /** 本桌是否存在「仍有待上菜」的等叫单（全部上齐的等叫单不需要员工再叫起） */
+  const hasHeldOrders = (detail?.orders ?? []).some((order) => {
+    if (order.status === "CANCELLED" || !order.holdAt || order.calledAt) return false;
+    return (order.items ?? []).some(
+      (item) =>
+        Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
+    );
+  });
 
   const handleToggleHold = () => {
-    if (!canWriteServing || busy || detail?.status !== "OPEN") return;
+    if (!canWriteServing || busy || detail?.status !== "OPEN" || serving.pending <= 0) return;
     const nextHeld = !hasHeldOrders;
     Alert.alert(
       nextHeld ? "确认整桌等叫" : "确认叫起整桌",
@@ -511,15 +526,30 @@ export function TableDetailSheet({
                               <Text className="text-foreground text-[13px] font-semibold">
                                 出餐进度
                               </Text>
+                              {hasHeldOrders ? (
+                                <Text className="rounded-md bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-500">
+                                  {serving.state === "HELD" ? "等叫中" : "含等叫单"}
+                                </Text>
+                              ) : null}
                               <Text className="text-muted-foreground text-[12px]">
                                 已上 {serving.served}/{serving.total} 道
                               </Text>
                             </View>
                           </View>
                           {serving.pending > 0 ? (
-                            <View className="bg-primary/10 rounded-full px-2.5 py-1">
-                              <Text className="text-primary text-[11px] font-semibold">
-                                待上 {serving.pending} 道
+                            <View
+                              className={`rounded-full px-2.5 py-1 ${
+                                serving.state === "HELD" ? "bg-sky-500/10" : "bg-primary/10"
+                              }`}
+                            >
+                              <Text
+                                className={`text-[11px] font-semibold ${
+                                  serving.state === "HELD" ? "text-sky-500" : "text-primary"
+                                }`}
+                              >
+                                {serving.state === "HELD"
+                                  ? `等叫 · 待上 ${serving.pending} 道`
+                                  : `待上 ${serving.pending} 道`}
                               </Text>
                             </View>
                           ) : (
@@ -533,17 +563,19 @@ export function TableDetailSheet({
                         </View>
                         <View className="bg-muted mt-2.5 h-1.5 overflow-hidden rounded-full">
                           <View
-                            className="bg-primary h-full rounded-full"
+                            className={`h-full rounded-full ${
+                              serving.state === "HELD" ? "bg-sky-500" : "bg-primary"
+                            }`}
                             style={{
                               width: `${serving.total > 0 ? Math.round((serving.served / serving.total) * 100) : 0}%`,
                             }}
                           />
                         </View>
-                        {canWriteServing && detail?.status === "OPEN" ? (
+                        {canWriteServing && detail?.status === "OPEN" && serving.pending > 0 ? (
                           <View className="border-border/60 mt-3 flex-row items-center justify-between gap-2 border-t pt-2.5">
                             <Text className="text-muted-foreground flex-1 text-[12px]">
                               {hasHeldOrders
-                                ? "已等叫，后厨暂不制作待上菜品"
+                                ? "含等叫单，后厨暂不制作等叫菜品"
                                 : "默认立即出餐，可先等叫暂缓制作"}
                             </Text>
                             <Button

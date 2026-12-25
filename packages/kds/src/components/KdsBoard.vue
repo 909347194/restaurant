@@ -84,7 +84,7 @@ const groups = computed(() => allGroups.value.filter((group) => group.serviceSta
 const heldGroups = computed(() => allGroups.value.filter((group) => group.serviceState === "HELD"));
 const emptyDisplayText = computed(() =>
   heldGroups.value.length > 0
-    ? `暂无待出 · ${heldGroups.value.length} 桌等叫`
+    ? `暂无待出 · ${heldGroups.value.length} 桌等叫（点下方桌台查看菜品）`
     : props.emptyText,
 );
 const stateChipClass = (state: KdsServiceState): string => {
@@ -92,6 +92,13 @@ const stateChipClass = (state: KdsServiceState): string => {
   if (state === "HELD") return "border-sky-500/35 bg-sky-500/10 text-sky-300";
   return "border-amber-500/35 bg-amber-500/10 text-amber-300";
 };
+
+/** 正在主区查看的等叫桌；等叫桌不参与自动轮换，但员工可点开查看全部菜品 */
+const viewingHeldKey = ref<string | null>(null);
+const viewingHeldGroup = computed(
+  () => heldGroups.value.find((group) => group.key === viewingHeldKey.value) ?? null,
+);
+const viewingHeld = computed(() => viewingHeldGroup.value !== null);
 
 const activeIndex = computed(() => {
   const list = groups.value;
@@ -104,7 +111,9 @@ const activeIndex = computed(() => {
   return located;
 });
 
-const activeGroup = computed(() => groups.value[activeIndex.value] ?? null);
+const activeGroup = computed(
+  () => viewingHeldGroup.value ?? groups.value[activeIndex.value] ?? null,
+);
 
 /** 数据刷新后把高亮钉在当前桌：还在就留原位，出队了就顺延到下一张 */
 watch(
@@ -261,11 +270,14 @@ const remarksScroll = useAutoScroll(remarksRef, { speed: KDS_REMARK_SCROLL_SPEED
 const queueList = ref<HTMLElement | null>(null);
 useAutoScroll(queueList, { speed: 16, startDelay: 800 });
 watch(
-  [activeIndex, () => groups.value.length],
+  [activeIndex, () => groups.value.length, viewingHeldKey],
   () => {
     void nextTick(() => {
+      const selector = viewingHeldKey.value
+        ? '[data-held-active="true"]'
+        : '[data-active="true"]';
       queueList.value
-        ?.querySelector<HTMLElement>('[data-active="true"]')
+        ?.querySelector<HTMLElement>(selector)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
   },
@@ -297,7 +309,8 @@ function stopRotate(): void {
 
 function scheduleRotate(delayMs: number = currentDwellMs): void {
   stopRotate();
-  if (disposed || !cfg.value.autoRotate || groups.value.length <= 1) return;
+  // 正在查看等叫桌时暂停自动轮换，避免员工刚点开就被切走
+  if (disposed || viewingHeldKey.value || !cfg.value.autoRotate || groups.value.length <= 1) return;
   rotateTimer = setTimeout(() => {
     rotateTimer = null;
     if (disposed) return;
@@ -367,6 +380,23 @@ watch(
   { immediate: true, flush: "post" },
 );
 
+/** 等叫桌从队列消失（被叫起进入正常队列 / 上齐 / 撤单）时退出等叫查看；被叫起则直接接着看这桌 */
+watch(
+  heldGroups,
+  (list) => {
+    const key = viewingHeldKey.value;
+    if (!key || list.some((group) => group.key === key)) return;
+    viewingHeldKey.value = null;
+    const idx = groups.value.findIndex((group) => group.key === key);
+    if (idx >= 0) {
+      focusIndex.value = idx;
+      activeKey.value = key;
+    }
+    refreshRotationPlan(true);
+  },
+  { immediate: false },
+);
+
 // 队列从 1 桌变为多桌时补上计时；从多桌变回 1 桌时停止轮换
 watch(
   () => groups.value.length,
@@ -390,10 +420,23 @@ onUnmounted(() => {
 
 /** 点右侧桌台：切到该桌（只切展示，不写数据），并重新计时 */
 function focusGroup(index: number, key: string): void {
+  const wasViewingHeld = viewingHeldKey.value !== null;
+  viewingHeldKey.value = null;
   const same = activeKey.value === key;
   focusIndex.value = index;
   activeKey.value = key;
-  if (same) scheduleRotate(currentDwellMs);
+  if (same && !wasViewingHeld) scheduleRotate(currentDwellMs);
+}
+
+/** 点等叫桌：在主区查看该桌全部菜品；再点一次收起并恢复轮换 */
+function focusHeldGroup(key: string): void {
+  if (viewingHeldKey.value === key) {
+    viewingHeldKey.value = null;
+    refreshRotationPlan(true);
+    return;
+  }
+  viewingHeldKey.value = key;
+  stopRotate();
 }
 
 /** 外带组标题过长（"外带 0008"），拆成主标题 + 副号 */
@@ -426,7 +469,10 @@ const labelParts = (label: string): { main: string; sub: string } => {
         <article
           v-else
           :key="activeGroup.key"
-          class="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-[20px] border border-zinc-700 bg-gradient-to-b from-[#1a1a1d] to-[#121214] max-lg:rounded-2xl"
+          class="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-[20px] border bg-gradient-to-b max-lg:rounded-2xl"
+          :class="viewingHeld
+            ? 'border-sky-500/50 from-[#0c1a22] to-[#101216]'
+            : 'border-zinc-700 from-[#1a1a1d] to-[#121214]'"
         >
           <!-- 桌头：紧凑一行（桌号 + 结账态），时间仍只在右上角一行中性灰小字 -->
           <div class="flex shrink-0 items-center justify-between gap-6 border-b border-zinc-800 px-[30px] pb-3 pt-3.5 max-lg:gap-2 max-lg:px-4 max-lg:pb-2 max-lg:pt-2.5">
@@ -444,9 +490,13 @@ const labelParts = (label: string): { main: string; sub: string } => {
                   ? 'border-amber-500/45 text-amber-400'
                   : 'border-zinc-700 text-zinc-400'"
               >{{ activeGroup.hasUnpaid ? "未结账" : "已结账" }}</span>
+              <span
+                v-if="viewingHeld"
+                class="shrink-0 rounded-md border border-sky-500/45 bg-sky-500/10 px-2.5 py-0.5 text-[13px] font-semibold text-sky-300 max-lg:px-1.5 max-lg:text-[11px]"
+              >等叫</span>
             </div>
             <div
-              v-if="cfg.showWaitTime"
+              v-if="cfg.showWaitTime && !viewingHeld"
               class="flex shrink-0 items-center gap-2 text-[19px] font-medium text-zinc-500 max-lg:gap-1 max-lg:text-[13px]"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="size-5 opacity-75 max-lg:size-4">
@@ -466,12 +516,12 @@ const labelParts = (label: string): { main: string; sub: string } => {
               v-for="dish in activeGroup.dishes"
               :key="dish.key"
               class="flex min-h-[1.5em] flex-1 shrink-0 items-center justify-between gap-5 border-b border-zinc-800/70 last:border-b-0 max-lg:gap-3"
-              :class="dish.served ? 'opacity-40' : dish.held ? 'opacity-55' : ''"
+              :class="dish.served ? 'opacity-40' : dish.held ? (viewingHeld ? 'opacity-90' : 'opacity-55') : ''"
             >
               <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span
                   class="shrink-0 whitespace-nowrap font-extrabold leading-tight"
-                  :class="dish.served ? 'text-zinc-500 line-through decoration-2 decoration-zinc-500' : dish.held ? 'text-zinc-400' : ''"
+                  :class="dish.served ? 'text-zinc-500 line-through decoration-2 decoration-zinc-500' : dish.held ? (viewingHeld ? 'text-sky-100' : 'text-zinc-400') : ''"
                 >{{ dish.goodsName }}</span>
                 <span v-if="dish.spec" class="shrink-0 whitespace-nowrap text-[0.4em] text-zinc-400">{{ dish.spec }}</span>
                 <span
@@ -528,15 +578,15 @@ const labelParts = (label: string): { main: string; sub: string } => {
           <div
             v-for="(group, index) in groups"
             :key="group.key"
-            :data-active="index === activeIndex"
+            :data-active="index === activeIndex && !viewingHeld ? 'true' : 'false'"
             class="relative flex h-[118px] shrink-0 cursor-pointer flex-col justify-center gap-2 overflow-hidden rounded-[14px] border px-[18px] py-3.5 transition-colors max-lg:h-auto max-lg:w-[182px] max-lg:min-w-0 max-lg:max-w-none max-lg:justify-center max-lg:gap-1 max-lg:rounded-xl max-lg:px-3 max-lg:py-2"
-            :class="index === activeIndex
+            :class="index === activeIndex && !viewingHeld
               ? 'border-amber-500 bg-amber-500/10 shadow-[0_0_0_1px_rgba(245,158,11,0.25)]'
               : 'border-zinc-800 bg-[#131316] hover:border-zinc-700'"
             @click="focusGroup(index, group.key)"
           >
             <span
-              v-if="index === activeIndex"
+              v-if="index === activeIndex && !viewingHeld"
               class="absolute inset-y-0 left-0 w-1 bg-amber-500 max-lg:inset-x-0 max-lg:inset-y-auto max-lg:bottom-0 max-lg:h-[3px] max-lg:w-auto"
             />
             <div class="flex items-center justify-between gap-3 max-lg:gap-2">
@@ -567,12 +617,21 @@ const labelParts = (label: string): { main: string; sub: string } => {
             <div class="truncate text-[16px] text-zinc-400 max-lg:text-[12px] max-lg:leading-4">{{ pendingPreview(group) }}</div>
           </div>
 
-          <!-- 等叫桌：保留提醒但不参与主区轮换，视觉弱化 -->
+          <!-- 等叫桌：不参与主区自动轮换，但点按可在主区查看全部菜品 -->
           <div
             v-for="group in heldGroups"
             :key="`held:${group.key}`"
-            class="relative flex h-[118px] shrink-0 cursor-default flex-col justify-center gap-2 overflow-hidden rounded-[14px] border border-zinc-800/70 bg-[#101012] px-[18px] py-3.5 opacity-75 max-lg:h-auto max-lg:w-[182px] max-lg:min-w-0 max-lg:justify-center max-lg:gap-1 max-lg:rounded-xl max-lg:px-3 max-lg:py-2"
+            :data-held-active="viewingHeldKey === group.key ? 'true' : 'false'"
+            class="relative flex h-[118px] shrink-0 cursor-pointer flex-col justify-center gap-2 overflow-hidden rounded-[14px] border px-[18px] py-3.5 transition-colors max-lg:h-auto max-lg:w-[182px] max-lg:min-w-0 max-lg:justify-center max-lg:gap-1 max-lg:rounded-xl max-lg:px-3 max-lg:py-2"
+            :class="viewingHeldKey === group.key
+              ? 'border-sky-400 bg-sky-500/10 shadow-[0_0_0_1px_rgba(56,189,248,0.25)]'
+              : 'border-zinc-800/70 bg-[#101012] opacity-75 hover:border-zinc-700'"
+            @click="focusHeldGroup(group.key)"
           >
+            <span
+              v-if="viewingHeldKey === group.key"
+              class="absolute inset-y-0 left-0 w-1 bg-sky-400 max-lg:inset-x-0 max-lg:inset-y-auto max-lg:bottom-0 max-lg:h-[3px] max-lg:w-auto"
+            />
             <div class="flex items-center justify-between gap-3 max-lg:gap-2">
               <div class="flex min-w-0 items-center gap-2.5 max-lg:gap-1.5">
                 <div class="shrink-0 text-[32px] font-extrabold leading-none text-zinc-300 max-lg:text-[22px]">
@@ -605,7 +664,10 @@ const labelParts = (label: string): { main: string; sub: string } => {
               :class="index === activeIndex ? 'bg-amber-500' : 'bg-zinc-700'"
             />
           </div>
-          <span>
+          <span v-if="viewingHeld">
+            查看等叫桌 · 不参与轮换<template v-if="groups.length"> · 待出 {{ groups.length }} 桌</template>
+          </span>
+          <span v-else>
             第 {{ groups.length ? activeIndex + 1 : 0 }} / {{ groups.length }} 桌<template v-if="heldGroups.length"> · 等叫 {{ heldGroups.length }} 桌</template>
           </span>
         </div>

@@ -175,19 +175,21 @@ export const orderRepo = {
   },
 
   /**
-   * 按会话聚合出餐进度（有效菜行数/已上行数）：
+   * 按会话聚合出餐进度（有效菜行数/已上行数/待上且等叫中的行数）：
    * 只统计未取消订单且未整行退掉的行；一行算一道。独立查询避免与金额聚合 JOIN 放大。
    */
   async aggregateServingBySessions(
     sessionIds: string[],
-  ): Promise<Map<string, { total: number; served: number }>> {
-    const map = new Map<string, { total: number; served: number }>();
+  ): Promise<Map<string, { total: number; served: number; heldPending: number }>> {
+    const map = new Map<string, { total: number; served: number; heldPending: number }>();
     if (sessionIds.length === 0) return map;
     const rows = await db
       .select({
         sessionId: orders.tableSessionId,
         total: sql<number>`count(*) filter (where ${orderItems.voidedQuantity} < ${orderItems.quantity})::int`,
         served: sql<number>`count(*) filter (where ${orderItems.voidedQuantity} < ${orderItems.quantity} and ${orderItems.servedAt} is not null)::int`,
+        // 待上菜里来自「已等叫且未叫起」订单的行数：全部待上菜都等叫时，桌态是等叫而不是出餐中
+        heldPending: sql<number>`count(*) filter (where ${orderItems.voidedQuantity} < ${orderItems.quantity} and ${orderItems.servedAt} is null and ${orders.holdAt} is not null and ${orders.calledAt} is null)::int`,
       })
       .from(orders)
       .innerJoin(orderItems, eq(orderItems.orderId, orders.id))
@@ -195,7 +197,11 @@ export const orderRepo = {
       .groupBy(orders.tableSessionId);
     for (const row of rows) {
       if (!row.sessionId) continue;
-      map.set(row.sessionId, { total: Number(row.total), served: Number(row.served) });
+      map.set(row.sessionId, {
+        total: Number(row.total),
+        served: Number(row.served),
+        heldPending: Number(row.heldPending),
+      });
     }
     return map;
   },

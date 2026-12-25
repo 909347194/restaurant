@@ -1194,10 +1194,13 @@ const EMPTY_AGGREGATE: SessionOrderAggregate = {
   serving: { state: "NONE", total: 0, served: 0, pending: 0 },
 };
 
-function toServingSummary(total: number, served: number): TableServingSummary {
+function toServingSummary(total: number, served: number, heldPending = 0): TableServingSummary {
   const pending = Math.max(0, total - served);
+  // 待上菜全部来自等叫中的订单 → HELD（等叫），与 KDS 的桌台状态口径一致
+  const state =
+    total <= 0 ? "NONE" : pending <= 0 ? "SERVED" : heldPending >= pending ? "HELD" : "SERVING";
   return {
-    state: total <= 0 ? "NONE" : pending > 0 ? "SERVING" : "SERVED",
+    state,
     total,
     served: Math.min(served, total),
     pending,
@@ -1219,7 +1222,7 @@ export async function aggregateOrdersBySessions(
     const sv = serving.get(id);
     result.set(id, {
       ...(base ?? { orderCount: 0, totalAmount: 0, paidAmount: 0, unpaidAmount: 0, unpaidCount: 0 }),
-      serving: toServingSummary(sv?.total ?? 0, sv?.served ?? 0),
+      serving: toServingSummary(sv?.total ?? 0, sv?.served ?? 0, sv?.heldPending ?? 0),
     });
   }
   return result;

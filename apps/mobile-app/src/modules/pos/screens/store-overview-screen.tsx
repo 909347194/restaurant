@@ -38,6 +38,7 @@ const STORE_LIVE_EVENTS = [
 const TABLE_CARD: Record<TableDisplayState, string> = {
   IDLE: "border-border/70 bg-card",
   OPENED: "border-primary/25 bg-primary/5",
+  HELD: "border-sky-500/40 bg-sky-500/5",
   SERVING: "border-primary/40 bg-primary/5",
   SERVED: "border-info/35 bg-info/5",
   TO_CLEAR: "border-warning/40 bg-warning/10",
@@ -46,17 +47,19 @@ const TABLE_CARD: Record<TableDisplayState, string> = {
 const TABLE_DOT: Record<TableDisplayState, string> = {
   IDLE: "#B8BFC9",
   OPENED: "#089151",
+  HELD: "#0EA5E9",
   SERVING: "#089151",
   SERVED: "#2F7FA3",
   TO_CLEAR: "#C76005",
 };
 
-/** 桌卡右上角主状态：出餐中额外带待上道数，一眼知道还差几道 */
+/** 桌卡右上角主状态：出餐中/等叫都带待上道数，一眼知道还差几道 */
 function tableStateChipText(
   state: TableDisplayState,
   session: Pick<TableSession, "serving"> | undefined | null,
 ): string {
   if (state === "SERVING" && session) return `出餐中 · 待上 ${session.serving.pending}`;
+  if (state === "HELD" && session) return `等叫 · 待上 ${session.serving.pending}`;
   return TABLE_DISPLAY_STATE_LABELS[state];
 }
 
@@ -406,7 +409,11 @@ export function StoreOverviewScreen({
                             />
                             <Text
                               className={`text-[10px] font-medium ${
-                                state === "TO_CLEAR" ? "text-warning" : "text-muted-foreground"
+                                state === "TO_CLEAR"
+                                  ? "text-warning"
+                                  : state === "HELD"
+                                    ? "text-sky-500"
+                                    : "text-muted-foreground"
                               }`}
                             >
                               {stateChip}
@@ -449,8 +456,8 @@ export function StoreOverviewScreen({
           <View className="bg-muted/70 mt-5 rounded-2xl p-4">
             <Text className="text-muted-foreground text-[12px] leading-5">
               {hq
-                ? "总部只读视角：桌态与收银台是同一份数据（回到页面自动更新，停留时每 15 秒静默刷新），点桌卡可查看该桌已点菜单与账单明细；开台、收款、结账等由门店完成。"
-                : "本页用于查看经营信息与该桌已点菜单：点桌卡可看桌况、账单汇总与菜品明细；开台点单请走底部「点单」Tab，收款、结账、清台在门店桌面收银台完成。桌态与出餐进度自动更新（下单进入出餐中，上齐后待清台），停留时每 15 秒静默刷新。"}
+                ? "总部只读视角：桌态与收银台是同一份数据（回到页面自动更新，停留时自动静默刷新），点桌卡可查看该桌已点菜单与账单明细；开台、收款、结账等由门店完成。"
+                : "本页用于查看经营信息与该桌已点菜单：点桌卡可看桌况、账单汇总与菜品明细；开台点单请走底部「点单」Tab，收款、结账、清台在门店桌面收银台完成。桌态与出餐进度自动更新：下单进入出餐中，整桌等叫显示等叫，叫起后恢复出餐中，全部上齐后变为已上齐。"}
             </Text>
           </View>
         </View>
