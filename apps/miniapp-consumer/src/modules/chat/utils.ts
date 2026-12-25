@@ -4,8 +4,6 @@ import type { GuestChatReplyPreview } from "@restaurant/shared";
 /** 相邻消息间隔超过 5 分钟插一条时间分隔 */
 const TIME_GAP_MS = 5 * 60_000;
 
-export const CHAT_QUICK_CHIPS = ["麻烦加壶水", "帮忙拿点纸巾", "可以结账了吗", "有菜还没上"];
-
 export type ChatRow =
   | { type: "time"; key: string; label: string }
   | { type: "msg"; key: string; bubble: GuestChatBubble };

@@ -39,6 +39,13 @@ describe("顾客视角体验辅助函数", () => {
     expect(
       consumerRealtimeNotice(SOCKET_EVENTS.CONSUMER_SESSION_UPDATED, cartPayload, "guest-a"),
     ).toBe("同桌刚更新了本桌信息");
+    expect(
+      consumerRealtimeNotice(
+        SOCKET_EVENTS.CONSUMER_SESSION_UPDATED,
+        { ...cartPayload, reason: "CALL_UP" },
+        "guest-a",
+      ),
+    ).toBe("同桌刚通知后厨开始上菜");
 
     // 员工触发的订单状态更新（无 actorGuestId）不误报成同桌操作
     expect(

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type {
-  GuestChatBubble,
-  GuestChatSendOutcome,
-  GuestChatSnapshot,
+import {
+  CONSUMER_CHAT_QUICK_CHIPS,
+  appendQuickChatDraft,
+  type GuestChatBubble,
+  type GuestChatSendOutcome,
+  type GuestChatSnapshot,
 } from '@restaurant/consumer-core'
 import { GUEST_CHAT_CONTENT_MAX } from '@restaurant/shared/constants'
 import { backToMenu } from '@/shared/navigation'
@@ -41,8 +43,6 @@ const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const previewSrc = ref<string | null>(null)
 const draft = ref('')
 let draftBoundSession: string | null = null
-
-const quickChips = ['麻烦加壶水', '帮忙拿点纸巾', '可以结账了吗', '有菜还没上']
 
 const chatState = computed(() => snapshot.value.state)
 const storeName = computed(
@@ -208,9 +208,15 @@ async function onRetry(clientMsgId: string): Promise<void> {
   reportOutcome(outcome, '重发')
 }
 
+/** 快捷输入只追加到草稿并聚焦，不直接发送；用户可继续编辑 */
 function pickQuick(chip: string): void {
-  draft.value = chip
-  composerRef.value?.setText(chip)
+  const next = appendQuickChatDraft(draft.value, chip, GUEST_CHAT_CONTENT_MAX)
+  if (next === draft.value) {
+    if (!draft.value.includes(chip)) toast('已达到字数上限，请精简后再添加', 'error')
+    return
+  }
+  draft.value = next
+  composerRef.value?.setText(next)
 }
 
 function goBack(): void {
@@ -362,7 +368,7 @@ watch(
             没有更早的消息了
           </p>
 
-          <!-- 空状态：说明 + 快捷语（点了填入输入框，可再改再发） -->
+          <!-- 空状态：说明（快捷输入固定在输入框上方） -->
           <div
             v-if="snapshot.bubbles.length === 0 && snapshot.enabled !== false && !snapshot.closed"
             class="py-8 text-center"
@@ -377,16 +383,6 @@ watch(
             <p class="mt-1.5 text-[12.5px] leading-relaxed text-[var(--c-muted)]">
               加餐具、催菜、结账或其它问题，都可以直接问；服务员看到会回复，同桌伙伴也能看到对话。
             </p>
-            <div class="mt-4 flex flex-wrap justify-center gap-2">
-              <button
-                v-for="chip in quickChips"
-                :key="chip"
-                class="press rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 text-[12.5px] text-[var(--c-fg)]"
-                @click="pickQuick(chip)"
-              >
-                {{ chip }}
-              </button>
-            </div>
           </div>
 
           <template v-for="row in rows" :key="row.key">
@@ -418,6 +414,22 @@ watch(
       class="shrink-0 border-t border-[var(--c-border)] bg-[var(--c-bg)] px-4 pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom))]"
     >
       <div class="mx-auto w-full max-w-[720px]">
+        <!-- 输入框上方快捷语：点击只填入草稿，不直接发送 -->
+        <div
+          class="no-scrollbar -mx-1 mb-2 flex gap-2 overflow-x-auto px-1 pb-0.5"
+          aria-label="快捷输入"
+        >
+          <button
+            v-for="chip in CONSUMER_CHAT_QUICK_CHIPS"
+            :key="chip"
+            type="button"
+            class="press shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 text-[12.5px] text-[var(--c-fg)] disabled:opacity-50"
+            :disabled="snapshot.enabled === false || snapshot.closed"
+            @click="pickQuick(chip)"
+          >
+            {{ chip }}
+          </button>
+        </div>
         <ChatComposer
           ref="composerRef"
           v-model="draft"

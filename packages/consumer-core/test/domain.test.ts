@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  CONSUMER_CALL_UP_MESSAGE,
+  CONSUMER_CALL_UP_LATER_LABEL,
+  CONSUMER_CALL_UP_NOW_LABEL,
   CONSUMER_HOLD_LATER_LABEL,
-  callUpRequestClientMsgId,
   canSubmitCart,
   cartItemSummary,
   countConsumerOrderStatuses,
@@ -30,6 +30,7 @@ import {
   sessionStatusLabel,
   toggleOptionId,
 } from "../src/domain.js";
+import { appendQuickChatDraft } from "../src/guest-chat.js";
 import {
   ERROR_CODES,
   type ConsumerCart,
@@ -106,7 +107,7 @@ describe("金额与状态", () => {
   });
 });
 
-describe("稍后上菜与通知上菜", () => {
+describe("稍后上菜与起菜", () => {
   const base = { status: "CREATED" as const, unpaidAmount: 0, holdAt: "2026-12-25T10:00:00.000Z" };
 
   it("只有进行中且已选稍后上菜、尚未叫起的订单属于等叫中", () => {
@@ -143,17 +144,21 @@ describe("稍后上菜与通知上菜", () => {
     expect(customerOrderStatusLabel({ status: "CREATED", unpaidAmount: 88 }, "ON_PAY")).toBe("待前台付款");
     // 等叫优先展示「稍后上菜」，付款提示仍在订单卡内单独显示
     expect(customerOrderStatusLabel({ ...base, unpaidAmount: 88 }, "ON_PAY")).toBe(CONSUMER_HOLD_LATER_LABEL);
-    expect(CONSUMER_CALL_UP_MESSAGE).not.toContain("叫起");
+    expect(CONSUMER_CALL_UP_LATER_LABEL).toBe("先等会再出餐");
+    expect(CONSUMER_CALL_UP_NOW_LABEL).toBe("立即出餐");
   });
 
-  it("通知上菜使用同一批等叫轮次的固定幂等键：与顺序无关、换轮次会变化", () => {
-    const a = callUpRequestClientMsgId([{ orderId: "o1" }, { orderId: "o2" }]);
-    const b = callUpRequestClientMsgId([{ orderId: "o2" }, { orderId: "o1" }]);
-    const c = callUpRequestClientMsgId([{ orderId: "o1" }]);
-    expect(a).toBe(b);
-    expect(a).not.toBe(c);
-    expect(a).toMatch(/^callup-[0-9a-f]{16}$/);
-    expect(a.length).toBeLessThanOrEqual(64);
+  it("快捷输入追加到草稿：保留已有内容、避免重复、超限不改动", () => {
+    expect(appendQuickChatDraft("", "麻烦加壶水")).toBe("麻烦加壶水");
+    expect(appendQuickChatDraft("   ", "麻烦加壶水")).toBe("麻烦加壶水");
+    expect(appendQuickChatDraft("麻烦加壶水", "帮忙拿点纸巾")).toBe(
+      "麻烦加壶水，帮忙拿点纸巾",
+    );
+    expect(appendQuickChatDraft("麻烦加壶水，", "帮忙拿点纸巾")).toBe(
+      "麻烦加壶水，帮忙拿点纸巾",
+    );
+    expect(appendQuickChatDraft("麻烦加壶水", "麻烦加壶水")).toBe("麻烦加壶水");
+    expect(appendQuickChatDraft("ab", "麻烦加壶水", 5)).toBe("ab");
   });
 });
 

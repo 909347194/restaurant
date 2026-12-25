@@ -3,7 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, Text, View } from "@tarojs/components";
 import Taro, { useDidShow } from "@tarojs/taro";
 
-import type { GuestChatSendOutcome } from "@restaurant/consumer-core";
+import {
+  CONSUMER_CHAT_QUICK_CHIPS,
+  appendQuickChatDraft,
+  type GuestChatSendOutcome,
+} from "@restaurant/consumer-core";
 import { GUEST_CHAT_CONTENT_MAX } from "@restaurant/shared/constants";
 
 import { useGuestSession, useSessionQueries } from "@/modules/session/use-session-queries";
@@ -19,7 +23,7 @@ import type { MiniProgramChatImageFile } from "@/platform/media";
 
 import { ChatBubble } from "./components/chat-bubble";
 import { ChatComposer } from "./components/chat-composer";
-import { CHAT_QUICK_CHIPS, buildChatRows, chatAnchorId } from "./utils";
+import { buildChatRows, chatAnchorId } from "./utils";
 
 /**
  * 顾客桌台聊天（小程序）：
@@ -170,6 +174,19 @@ export default function ChatPage() {
       useGuestChatStore.getState().getController(sessionId)?.saveDraft(value);
     },
     [sessionId],
+  );
+
+  /** 快捷输入只追加到草稿，不直接发送；用户可继续编辑 */
+  const pickQuick = useCallback(
+    (chip: string) => {
+      const next = appendQuickChatDraft(draftRef.current, chip, GUEST_CHAT_CONTENT_MAX);
+      if (next === draftRef.current) {
+        if (!draftRef.current.includes(chip)) toast("已达到字数上限，请精简后再添加");
+        return;
+      }
+      updateDraft(next);
+    },
+    [updateDraft],
   );
 
   useEffect(() => {
@@ -421,7 +438,7 @@ export default function ChatPage() {
                 </Text>
               ) : null}
 
-              {/* 空状态：说明 + 快捷语（点了填入输入框，可再改再发） */}
+              {/* 空状态：说明（快捷输入固定在输入框上方） */}
               {showEmpty ? (
                 <View className="flex flex-col items-center px-4 py-12 text-center">
                   <View className="flex h-16 w-16 items-center justify-center rounded-[32rpx] bg-[var(--c-primary-weak)] text-[var(--c-primary)]">
@@ -436,17 +453,6 @@ export default function ChatPage() {
                   <Text className="mt-1.5 block text-[25rpx] leading-relaxed text-[var(--c-muted)]">
                     门店员工看到会回复；同桌伙伴能看到对话，别发无关信息。
                   </Text>
-                  <View className="mt-4 flex flex-row flex-wrap justify-center gap-2">
-                    {CHAT_QUICK_CHIPS.map((chip) => (
-                      <View
-                        key={chip}
-                        className="c-press rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5"
-                        onClick={() => updateDraft(chip)}
-                      >
-                        <Text className="text-[25rpx] text-[var(--c-text)]">{chip}</Text>
-                      </View>
-                    ))}
-                  </View>
                 </View>
               ) : null}
 
@@ -479,6 +485,20 @@ export default function ChatPage() {
           className="shrink-0 border-t border-[var(--c-border)] bg-[var(--c-bg)] px-4 pt-2.5"
           style={{ paddingBottom: "calc(20rpx + env(safe-area-inset-bottom))" }}
         >
+          {/* 输入框上方快捷语：点击只填入草稿，不直接发送 */}
+          <ScrollView scrollX className="mb-2 w-full whitespace-nowrap">
+            <View className="inline-flex flex-row gap-2 pb-1">
+              {CONSUMER_CHAT_QUICK_CHIPS.map((chip) => (
+                <View
+                  key={chip}
+                  className="c-press shrink-0 rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5"
+                  onClick={() => pickQuick(chip)}
+                >
+                  <Text className="whitespace-nowrap text-[25rpx] text-[var(--c-text)]">{chip}</Text>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
           <ChatComposer
             value={draft}
             onChange={updateDraft}

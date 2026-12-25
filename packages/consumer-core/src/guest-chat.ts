@@ -24,6 +24,34 @@ import { ConsumerApiError } from "./errors.js";
  */
 export type GuestChatDelivery = "QUEUED" | "SENDING" | "SENT" | "FAILED";
 
+/** 顾客聊天输入框上方的快捷语：H5 与小程序共用（点击只填入草稿，不自动发送） */
+export const CONSUMER_CHAT_QUICK_CHIPS = [
+  "麻烦加壶水",
+  "帮忙拿点纸巾",
+  "可以结账了吗",
+  "有菜还没上",
+] as const;
+
+/**
+ * 快捷语追加到当前草稿：
+ * - 已有内容用中文逗号连接，保留用户已输入的文字；末尾已有标点或空白则不重复加逗号；
+ * - 同一句已存在时不重复追加；
+ * - 拼接后超过 maxLength 时返回原草稿，由页面提示字数上限。
+ */
+export function appendQuickChatDraft(
+  current: string,
+  chip: string,
+  maxLength: number = GUEST_CHAT_CONTENT_MAX,
+): string {
+  const text = chip.trim();
+  if (!text) return current;
+  if (current.includes(text)) return current;
+  if (!current.trim()) return text.slice(0, maxLength);
+  const separator = /[，,。！？!?\s]$/.test(current) ? "" : "，";
+  const next = `${current}${separator}${text}`;
+  return next.length > maxLength ? current : next;
+}
+
 /** 失败原因：用于区分网络/限流/媒体/服务端错误，决定文案与是否自动重发 */
 export type GuestChatFailureReason =
   | "NETWORK"
