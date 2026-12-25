@@ -27,7 +27,7 @@ export function consumerRealtimeNotice(
     case SOCKET_EVENTS.CONSUMER_ORDER_UPDATED:
       return "同桌刚提交了一笔订单";
     case SOCKET_EVENTS.CONSUMER_SESSION_UPDATED:
-      return "同桌刚更新了本桌信息";
+      return p.reason === "CALL_UP" ? "同桌刚通知后厨开始上菜" : "同桌刚更新了本桌信息";
     default:
       return null;
   }

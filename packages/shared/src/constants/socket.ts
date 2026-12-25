@@ -140,6 +140,8 @@ export interface ConsumerSessionEventPayload {
   sessionId: string;
   status: "OPEN" | "SETTLED" | "CLOSED" | "ABANDONED";
   actorGuestId?: string | null;
+  /** 变更来源：顾客自助起菜（同桌提示用） */
+  reason?: "CALL_UP";
 }
 
 /** 顾客端：订单状态变更载荷 */

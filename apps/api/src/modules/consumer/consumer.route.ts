@@ -35,6 +35,7 @@ import {
   trackConsumerEventsHandler,
   updateConsumerPartySizeHandler,
   updateConsumerCartItemHandler,
+  callUpConsumerOrdersHandler,
 } from "./consumer.controller.js";
 
 export const consumerRouter: Router = Router();
@@ -97,6 +98,10 @@ const analyticsRateLimiter = createConsumerRateLimiter("consumer-events", 120, (
 const loginRateLimiter = createConsumerRateLimiter("consumer-auth", 20, (req) =>
   consumerIpRateLimitKey("consumer-auth", req),
 );
+/** 顾客起菜限流：按游客令牌每分钟 30 次，避免重复点击/异常脚本频繁推 KDS */
+const callUpRateLimiter = createConsumerRateLimiter("consumer-call-up", 30, (req) =>
+  consumerRateLimitKey("consumer-call-up", req),
+);
 
 consumerRouter.post("/qr/resolve", qrResolveRateLimiter, resolveConsumerQrHandler);
 // 员工换票兑换：公开 + 限流（防暴力试 ticket），必须在 authenticateGuest 之前
@@ -118,6 +123,7 @@ consumerRouter.use("/chat", guestChatConsumerRouter);
 
 consumerRouter.get("/session", getConsumerSessionHandler);
 consumerRouter.patch("/session/party-size", updateConsumerPartySizeHandler);
+consumerRouter.post("/session/call-up", callUpRateLimiter, callUpConsumerOrdersHandler);
 consumerRouter.get("/menu", getConsumerMenuHandler);
 
 consumerRouter.get("/cart", getConsumerCartHandler);

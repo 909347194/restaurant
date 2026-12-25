@@ -373,4 +373,126 @@ describe("桌台出餐闭环", () => {
     expect(moved.status).toBe(200);
     expect(moved.body.data.orders[0].tableNo).toBe("S05");
   });
+
+  it("顾客自助起菜：直接释放本桌等叫并同步 App/KDS；幂等且不串桌", async () => {
+    const enabled = await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(superToken))
+      .send({ orderingEnabled: true });
+    expect(enabled.status).toBe(200);
+
+    const tableId = await newTable(storeAId, "S08");
+    const sessionId = await openTable(tableId);
+    const heldOrder = await orderFor(
+      sessionId,
+      [{ storeGoodsId: goods1Id, quantity: 1 }],
+      staffA,
+      true,
+    );
+    expect(heldOrder.holdAt).toBeTruthy();
+    expect(heldOrder.calledAt ?? null).toBeNull();
+
+    const qr = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${tableId}`)
+      .set(auth(superToken));
+    expect(qr.status).toBe(200);
+    const resolved = await request(app).post("/api/v1/consumer/qr/resolve").send({
+      storeId: storeAId,
+      tableId,
+      signature: qr.body.data.signature as string,
+      partySize: 2,
+    });
+    expect(resolved.status).toBe(200);
+    const guestToken = resolved.body.data.guestToken as string;
+
+    const before = await request(app).get("/api/v1/consumer/session").set(auth(guestToken));
+    expect(before.status).toBe(200);
+    expect(before.body.data.orders[0]).toMatchObject({
+      orderId: heldOrder.id,
+      holdAt: heldOrder.holdAt,
+      calledAt: null,
+    });
+
+    const called = await request(app)
+      .post("/api/v1/consumer/session/call-up")
+      .set(auth(guestToken));
+    expect(called.status).toBe(200);
+    const calledOrder = called.body.data.orders.find(
+      (order: { orderId: string }) => order.orderId === heldOrder.id,
+    );
+    expect(calledOrder.calledAt).toBeTruthy();
+    expect(calledOrder.holdAt).toBe(heldOrder.holdAt);
+
+    // App 现场桌台详情同步为出餐中
+    const staffDetail = await request(app).get(`/api/v1/table-sessions/${sessionId}`).set(auth(staffA));
+    expect(staffDetail.status).toBe(200);
+    expect(staffDetail.body.data.serving.state).toBe("SERVING");
+
+    // KDS 工单同步带 calledAt（大屏不再按等叫置灰）
+    const tickets = await kdsTickets();
+    const ticket = tickets.find((t) => t.id === heldOrder.id) as
+      | { calledAt?: string | null; holdAt?: string | null }
+      | undefined;
+    expect(ticket?.holdAt).toBe(heldOrder.holdAt);
+    expect(ticket?.calledAt).toBe(calledOrder.calledAt);
+
+    // 幂等：再次起菜不覆盖原 calledAt；员工令牌不可调用顾客自助接口
+    const again = await request(app)
+      .post("/api/v1/consumer/session/call-up")
+      .set(auth(guestToken));
+    expect(again.status).toBe(200);
+    expect(
+      again.body.data.orders.find(
+        (order: { orderId: string }) => order.orderId === heldOrder.id,
+      ).calledAt,
+    ).toBe(calledOrder.calledAt);
+    const asStaff = await request(app)
+      .post("/api/v1/consumer/session/call-up")
+      .set(auth(staffA));
+    expect(asStaff.status).toBe(401);
+
+    // 另一桌游客只能操作自己的会话，不会误释放本桌
+    const otherTable = await newTable(storeAId, "S09");
+    const otherSession = await openTable(otherTable);
+    const otherHeld = await orderFor(
+      otherSession,
+      [{ storeGoodsId: goods2Id, quantity: 1 }],
+      staffA,
+      true,
+    );
+    const otherQr = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${otherTable}`)
+      .set(auth(superToken));
+    const otherResolved = await request(app).post("/api/v1/consumer/qr/resolve").send({
+      storeId: storeAId,
+      tableId: otherTable,
+      signature: otherQr.body.data.signature as string,
+      partySize: 2,
+    });
+    expect(otherResolved.status).toBe(200);
+    const otherToken = otherResolved.body.data.guestToken as string;
+    // 另一桌游客只能操作自己的会话：起菜只释放另一桌，不改动本桌已写入的 calledAt
+    const otherCalled = await request(app)
+      .post("/api/v1/consumer/session/call-up")
+      .set(auth(otherToken));
+    expect(otherCalled.status).toBe(200);
+    expect(otherCalled.body.data.id).toBe(otherSession);
+    expect(
+      otherCalled.body.data.orders.find(
+        (order: { orderId: string }) => order.orderId === otherHeld.id,
+      ).calledAt,
+    ).toBeTruthy();
+    const otherStaffDetail = await request(app)
+      .get(`/api/v1/table-sessions/${otherSession}`)
+      .set(auth(staffA));
+    expect(otherStaffDetail.body.data.serving.state).toBe("SERVING");
+    const firstAfterOther = await request(app)
+      .get("/api/v1/consumer/session")
+      .set(auth(guestToken));
+    expect(
+      firstAfterOther.body.data.orders.find(
+        (order: { orderId: string }) => order.orderId === heldOrder.id,
+      ).calledAt,
+    ).toBe(calledOrder.calledAt);
+  });
 });

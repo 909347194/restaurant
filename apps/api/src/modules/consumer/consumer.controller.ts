@@ -34,6 +34,7 @@ import {
   updateConsumerCartItem,
 } from "./consumer-cart.service.js";
 import { submitConsumerOrder } from "./consumer-order.service.js";
+import { callUpConsumerOrders } from "./consumer-serving.service.js";
 import { exchangeConsumerEntryTicket } from "./consumer-entry.service.js";
 import {
   trackConsumerEvents,
@@ -139,6 +140,11 @@ export async function submitConsumerOrderHandler(req: Request, res: Response): P
 /** 同桌修改用餐人数（OPEN 会话；广播给同桌刷新） */
 export async function updateConsumerPartySizeHandler(req: Request, res: Response): Promise<void> {
   success(res, await updateConsumerPartySize(consumerSessionPartySizeUpdateSchema.parse(req.body)));
+}
+
+/** 顾客自助起菜：把本桌未叫起的等叫单改为立即制作，同步顾客端、App 与 KDS */
+export async function callUpConsumerOrdersHandler(_req: Request, res: Response): Promise<void> {
+  success(res, await callUpConsumerOrders());
 }
 
 /** 最小埋点事件上报（公开限流；携带游客令牌时由服务端关联门店/会话上下文） */

@@ -46,8 +46,9 @@ export function formatMoney(value: number): string {
 /** 顾客端「上菜安排」文案：不使用「等叫 / 叫起」等后厨术语 */
 export const CONSUMER_HOLD_NOW_LABEL = "现在上菜";
 export const CONSUMER_HOLD_LATER_LABEL = "稍后上菜";
-/** 顾客通知服务员开始上菜的固定消息（配合确定性 clientMsgId 跨刷新/跨设备识别已通知） */
-export const CONSUMER_CALL_UP_MESSAGE = "可以上菜了，请帮我们安排本桌开始制作～";
+/** 顾客订单页起菜确认层的两个选择：留在稍后上菜 / 直接让后厨开始制作 */
+export const CONSUMER_CALL_UP_LATER_LABEL = "先等会再出餐";
+export const CONSUMER_CALL_UP_NOW_LABEL = "立即出餐";
 
 type OrderHoldFields = {
   status: ConsumerOrder["status"];
@@ -75,30 +76,6 @@ export function isCalledUpAwaitingKitchen(order: OrderHoldFields): boolean {
     Boolean(order.holdAt) &&
     Boolean(order.calledAt)
   );
-}
-
-function hash32(text: string, seed: number): number {
-  let hash = seed >>> 0;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-/**
- * 本轮「通知服务员开始上菜」的固定 clientMsgId：
- * - 同一批等叫轮次在刷新、换设备、同桌多人同时点击时得到同一个 key，由聊天后端幂等去重；
- * - 新增等叫轮次后 key 变化，需要重新通知一次。
- */
-export function callUpRequestClientMsgId(orders: ReadonlyArray<Pick<ConsumerOrder, "orderId">>): string {
-  const ids = orders
-    .map((order) => order.orderId)
-    .sort()
-    .join("|");
-  const h1 = hash32(ids, 2166136261).toString(16).padStart(8, "0");
-  const h2 = hash32(ids, 0x9e3779b9).toString(16).padStart(8, "0");
-  return `callup-${h1}${h2}`;
 }
 
 export function orderStatusLabel(status: ConsumerOrder["status"]): string {

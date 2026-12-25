@@ -53,6 +53,11 @@ export interface ConsumerApi {
     token: string,
     input: ConsumerSessionPartySizeUpdateInput,
   ): Promise<ConsumerSession>;
+  /**
+   * 顾客自助起菜：把本桌「稍后上菜」的未叫起订单改为立即制作（不再依赖服务聊天）。
+   * 幂等；服务端同步通知顾客端、员工 App 现场与 KDS。
+   */
+  callUpOrders(token: string): Promise<ConsumerSession>;
   getMenu(token: string): Promise<ConsumerMenu>;
   getCart(token: string): Promise<ConsumerCart>;
   addCartItem(token: string, input: ConsumerCartAddInput): Promise<ConsumerCart>;
@@ -139,6 +144,10 @@ export function createConsumerApi(http: HttpAdapter, options?: ConsumerApiOption
     updatePartySize(token, input) {
       auth(token, "guest");
       return http.patch<ConsumerSession>(`${CONSUMER_API_PREFIX}/session/party-size`, input);
+    },
+    callUpOrders(token) {
+      auth(token, "guest");
+      return http.post<ConsumerSession>(`${CONSUMER_API_PREFIX}/session/call-up`);
     },
     getMenu(token) {
       auth(token, "guest");

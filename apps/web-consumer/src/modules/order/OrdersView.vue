@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useQueryClient } from '@tanstack/vue-query'
 import { backToMenu } from '@/shared/navigation'
 import {
-  CONSUMER_CALL_UP_MESSAGE,
-  callUpRequestClientMsgId,
+  CONSUMER_CALL_UP_LATER_LABEL,
+  CONSUMER_CALL_UP_NOW_LABEL,
+  consumerErrorMessage,
+  consumerQueryKeys,
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
   formatMoney,
@@ -20,19 +23,19 @@ import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaur
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import { toast } from '@/shared/ui/toast'
+import { consumerApi } from '@/shared/api'
 import SessionServiceButton from '@/modules/session/SessionServiceButton.vue'
 import { useGuestStore } from '@/stores/guest'
-import { useGuestChatStore } from '@/stores/guest-chat'
 import { useConsumerQueries } from '@/modules/session/useSession'
 
 const route = useRoute()
 const router = useRouter()
+const queryClient = useQueryClient()
 const guest = useGuestStore()
-/** 代客点单（App 选桌换票进入）：不显示「呼叫服务员」，结账文案改成门店口径 */
+/** 代客点单（App 选桌换票进入）：不显示顾客专属起菜/呼叫入口，结账文案改成门店口径 */
 const staffMode = computed(() => guest.staff)
 const sessionId = String(route.params.sessionId ?? '')
 const { token, session, sessionQuery } = useConsumerQueries(sessionId)
-const chatStore = useGuestChatStore()
 const calling = ref(false)
 const callConfirmOpen = ref(false)
 const serviceVisible = computed(() => {
@@ -41,67 +44,40 @@ const serviceVisible = computed(() => {
 })
 
 const orders = computed<ConsumerOrder[]>(() => session.value?.orders ?? [])
-/** 稍后上菜中：后厨暂不制作，等待顾客通知服务员、员工确认后叫起 */
+/** 稍后上菜中：后厨暂不制作，顾客可直接起菜，服务端同步 App 与 KDS */
 const heldOrders = computed(() => heldOrdersOf(orders.value))
-const chatSnapshot = computed(() => chatStore.snapshot(sessionId))
-/** 同一批等叫轮次共用固定 clientMsgId：刷新/换设备/同桌多人点击都能识别为同一条通知 */
-const callKey = computed(() => (heldOrders.value.length > 0 ? callUpRequestClientMsgId(heldOrders.value) : ''))
-const callBubble = computed(() =>
-  callKey.value
-    ? chatSnapshot.value.bubbles.find(
-        (bubble) => bubble.clientMsgId === callKey.value && bubble.senderType === 'GUEST',
-      )
-    : undefined,
-)
-const callSent = computed(() => callBubble.value?.delivery === 'SENT')
-const callQueued = computed(
-  () => callBubble.value?.delivery === 'QUEUED' || callBubble.value?.delivery === 'SENDING',
-)
-const callFailed = computed(() => callBubble.value?.delivery === 'FAILED')
-const chatReady = computed(
-  () =>
-    chatSnapshot.value.phase === 'ready' &&
-    chatSnapshot.value.enabled === true &&
-    !chatSnapshot.value.closed,
-)
-const chatPreparing = computed(
-  () =>
-    chatSnapshot.value.phase === 'idle' ||
-    chatSnapshot.value.phase === 'loading' ||
-    (chatSnapshot.value.phase === 'ready' && chatSnapshot.value.enabled === null),
-)
 const canRequestCall = computed(
+  () => !staffMode.value && session.value?.status === 'OPEN' && heldOrders.value.length > 0,
+)
+/** 先付款后制作门店仍有未付等叫单：起菜后需先付款才会出餐，确认层明确说明 */
+const callNeedsPayment = computed(
   () =>
-    !staffMode.value &&
-    session.value?.status === 'OPEN' &&
-    heldOrders.value.length > 0 &&
-    chatReady.value &&
-    !callSent.value &&
-    !callQueued.value,
+    session.value?.settings.orderTiming === 'ON_PAY' &&
+    heldOrders.value.some((order) => order.unpaidAmount > 0),
 )
 
-/** 通知服务员开始上菜：只发一条固定消息，由员工在门店端确认叫起后才开始制作 */
+/** 顾客自助起菜：直接让后厨开始制作，并同步到 App 现场与 KDS（不再依赖服务聊天） */
 async function requestCall(): Promise<void> {
   if (calling.value || !canRequestCall.value) return
-  if (!token.value) {
+  if (!token.value || !session.value) {
     toast('登录状态已失效，请重新扫码', 'error')
     return
   }
-  const key = callKey.value
-  if (!key) return
   calling.value = true
   try {
-    const controller = chatStore.ensure(sessionId, () => token.value)
-    const outcome = await controller.sendText(CONSUMER_CALL_UP_MESSAGE, { clientMsgId: key })
-    if (outcome === 'SENT' || outcome === 'QUEUED') {
-      callConfirmOpen.value = false
-      toast(
-        outcome === 'SENT' ? '已通知服务员，确认后开始制作' : '当前离线，联网后会自动通知服务员',
-        'success',
-      )
-    } else {
-      toast('通知没有发出去，请稍后重试或直接告知服务员', 'error')
-    }
+    const next = await consumerApi.callUpOrders(token.value)
+    queryClient.setQueryData(consumerQueryKeys.session(sessionId), next)
+    callConfirmOpen.value = false
+    const waitingPay =
+      next.settings.orderTiming === 'ON_PAY' &&
+      next.orders.some((order) => isCalledUpAwaitingKitchen(order) && order.unpaidAmount > 0)
+    toast(
+      waitingPay ? '已解除稍后上菜，请到前台付款后开始制作' : '已通知后厨，立即开始制作',
+      'success',
+    )
+  } catch (err) {
+    toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
+    void sessionQuery.refetch()
   } finally {
     calling.value = false
   }
@@ -260,7 +236,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- 稍后上菜提示：顾客通知服务员，员工确认叫起后才开始制作 -->
+      <!-- 稍后上菜提示：顾客可直接起菜，后厨立即开始制作并同步到 App 与 KDS -->
       <section v-if="heldOrders.length > 0 && session.status === 'OPEN'" class="mt-4">
         <div class="card overflow-hidden">
           <div class="flex items-start gap-3 p-4">
@@ -272,33 +248,13 @@ onMounted(() => {
             <div class="min-w-0 flex-1">
               <p class="text-[14px] font-semibold">有 {{ heldOrders.length }} 轮菜品稍后上菜</p>
               <p class="mt-1 text-[12px] leading-relaxed text-[var(--c-muted)]">
-                后厨还没开始做。人齐了或想上菜时，通知服务员确认后开始制作。
+                后厨还没开始做。人齐了或想上菜时，直接点「可以上菜了」，后厨会立即开始制作。
               </p>
             </div>
           </div>
           <div class="border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3">
-            <div
-              v-if="callSent"
-              class="flex items-center gap-2 text-[12px] font-medium text-[var(--c-primary)]"
-            >
-              <span
-                class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[10px] leading-none text-[var(--c-on-primary)]"
-              >
-                ✓
-              </span>
-              <span>已通知服务员 · 等待确认</span>
-            </div>
-            <div
-              v-else-if="callQueued"
-              class="flex items-center gap-2 text-[12px] font-medium text-[var(--c-muted)]"
-            >
-              <span
-                class="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--c-border)] border-t-[var(--c-primary)]"
-              />
-              <span>正在通知服务员…</span>
-            </div>
             <button
-              v-else-if="canRequestCall"
+              v-if="canRequestCall"
               class="press btn-primary"
               :disabled="calling"
               @click="callConfirmOpen = true"
@@ -307,13 +263,10 @@ onMounted(() => {
                 v-if="calling"
                 class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
               />
-              {{ calling ? '正在通知…' : callFailed ? '重新通知服务员' : '通知服务员开始上菜' }}
+              {{ calling ? '正在通知后厨…' : '可以上菜了' }}
             </button>
-            <p v-else-if="chatPreparing" class="text-center text-[12px] text-[var(--c-muted)]">
-              正在准备通知入口…
-            </p>
-            <p v-else class="text-[12px] leading-relaxed text-[var(--c-muted)]">
-              在线通知暂不可用，请直接告知服务员「可以上菜了」。
+            <p v-else-if="staffMode" class="text-[12px] leading-relaxed text-[var(--c-muted)]">
+              代客点单中，请在 App 桌台详情叫起整桌。
             </p>
           </div>
         </div>
@@ -451,7 +404,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 通知上菜前确认：一旦发出员工会开始整桌叫起，避免误触 -->
+    <!-- 起菜前确认：明确区分「继续稍后上菜」与「立即出餐」，避免误触 -->
     <BottomSheet
       :open="callConfirmOpen"
       title="现在开始上菜？"
@@ -459,18 +412,25 @@ onMounted(() => {
     >
       <div class="px-5 pb-5 pt-3">
         <p class="text-[14px] leading-[1.8] text-[var(--c-muted)]">
-          将通知服务员把本桌 {{ heldOrders.length }} 轮稍后上菜的菜品开始制作。如果还在等人，可以先不通知。
+          <template v-if="callNeedsPayment">
+            本店为先付款后制作。点击「{{ CONSUMER_CALL_UP_NOW_LABEL }}」会解除本桌
+            {{ heldOrders.length }} 轮菜品的稍后上菜；请先到前台付款，付款后后厨立即开始制作。
+          </template>
+          <template v-else>
+            点击「{{ CONSUMER_CALL_UP_NOW_LABEL }}」后，后厨会立即开始制作本桌
+            {{ heldOrders.length }} 轮菜品，并同步到后厨大屏和服务员端。
+          </template>
         </p>
         <div class="mt-5 grid grid-cols-2 gap-2.5">
           <button class="press btn-secondary" :disabled="calling" @click="callConfirmOpen = false">
-            再等等
+            {{ CONSUMER_CALL_UP_LATER_LABEL }}
           </button>
           <button class="press btn-primary" :disabled="calling" @click="requestCall">
             <span
               v-if="calling"
               class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
             />
-            {{ calling ? '正在通知…' : '通知服务员' }}
+            {{ calling ? '正在出餐…' : CONSUMER_CALL_UP_NOW_LABEL }}
           </button>
         </div>
       </div>
