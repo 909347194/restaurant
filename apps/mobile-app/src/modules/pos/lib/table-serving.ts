@@ -132,3 +132,8 @@ export function mergeServing(
     total === 0 ? "NONE" : pending === 0 ? "SERVED" : prev.state === "HELD" ? "HELD" : "SERVING";
   return { state, total, served, pending };
 }
+
+/** 单张订单（外带单）的出餐汇总：口径同桌台汇总，按有效行计数 */
+export function singleOrderServing(order: Order | null | undefined): TableServingSummary {
+  return mergeServing({ state: "NONE", total: 0, served: 0, pending: 0 }, order ? [order] : []);
+}

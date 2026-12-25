@@ -5,6 +5,7 @@ import {
   createOrderSchema,
   listOrdersQuerySchema,
   payOrderSchema,
+  setServedItemsSchema,
   updateOrderStatusSchema,
   voidOrderItemSchema,
 } from "./order.schema.js";
@@ -14,6 +15,7 @@ import {
   listOrders,
   payOrder,
   printOrderPrecheck,
+  setOrderItemsServed,
   updateOrderStatus,
   voidOrderItem,
 } from "./order.service.js";
@@ -50,6 +52,14 @@ export async function voidOrderItemHandler(req: Request, res: Response): Promise
       String(req.params.itemId),
       voidOrderItemSchema.parse(req.body),
     ),
+  );
+}
+
+/** 外带单标记/撤销菜品已上（App 现场外带详情） */
+export async function setOrderItemsServedHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await setOrderItemsServed(String(req.params.id), setServedItemsSchema.parse(req.body)),
   );
 }
 

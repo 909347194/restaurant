@@ -30,6 +30,9 @@ import {
   groupTakeoutMenu,
   hasCustomization,
   isTakeoutOrder,
+  normalizeItemRemark,
+  setLineRemark,
+  TAKEOUT_ITEM_REMARK_MAX,
   takeoutLineKey,
   takeoutMenuables,
   type TakeoutLine,
@@ -64,6 +67,9 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
   const [pickError, setPickError] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [remark, setRemark] = useState("");
+  /** 正在编辑单菜备注的行 key（一次只编辑一行）与草稿 */
+  const [editingRemarkKey, setEditingRemarkKey] = useState<string | null>(null);
+  const [itemRemarkDraft, setItemRemarkDraft] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   /** 刚提交成功的外带单（成功浮层展示单号/应收，可直接收款） */
   const [lastOrder, setLastOrder] = useState<Order | null>(null);
@@ -165,9 +171,12 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
       setSubmitError(null);
       setCart([]);
       setRemark("");
+      setEditingRemarkKey(null);
+      setItemRemarkDraft("");
       setCartOpen(false);
       setLastOrder(order);
       void queryClient.invalidateQueries({ queryKey: posKeys.orders(storeId, "CREATED") });
+      void queryClient.invalidateQueries({ queryKey: posKeys.takeoutOrders(storeId) });
     },
     onError: (err) => setSubmitError(readableError(err, "提交外带单失败，请重试")),
   });
@@ -249,13 +258,9 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
                 <Text className="text-foreground mb-2 text-[14px] font-bold">{section.title}</Text>
                 <View className="gap-2">
                   {section.items.map((item) => (
-                    <Pressable
+                    <View
                       key={item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${item.goods?.name ?? "菜品"}，${formatMoney(item.price)}`}
-                      disabled={pickingId !== null}
-                      onPress={() => void handlePick(item)}
-                      className="border-border/70 bg-card flex-row items-center gap-3 rounded-2xl border p-3.5 active:opacity-85"
+                      className="border-border/70 bg-card flex-row items-center gap-3 rounded-2xl border p-3.5"
                     >
                       <View className="flex-1">
                         <Text className="text-foreground text-[15px] font-semibold">
@@ -266,10 +271,21 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
                           {pickingId === item.id ? " · 读取规格中…" : ""}
                         </Text>
                       </View>
-                      <View className="bg-primary h-9 w-9 items-center justify-center rounded-full">
-                        <Icon as={Plus} size={18} className="text-primary-foreground" />
-                      </View>
-                    </Pressable>
+                      {/* 只有加号才算选中：菜行本身不响应点击，避免滑列表/看菜单时误加菜 */}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`将${item.goods?.name ?? "菜品"}加入外带车`}
+                        accessibilityState={{ disabled: pickingId !== null }}
+                        disabled={pickingId !== null}
+                        hitSlop={8}
+                        onPress={() => void handlePick(item)}
+                        className={`bg-primary h-11 w-11 items-center justify-center rounded-full active:opacity-80 ${
+                          pickingId !== null ? "opacity-50" : ""
+                        }`}
+                      >
+                        <Icon as={Plus} size={20} className="text-primary-foreground" />
+                      </Pressable>
+                    </View>
                   ))}
                 </View>
               </View>
@@ -320,7 +336,14 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
           <Pressable
             className="absolute inset-0 bg-black/40"
             accessibilityLabel="关闭外带车"
-            onPress={submitMutation.isPending ? undefined : () => setCartOpen(false)}
+            onPress={
+              submitMutation.isPending
+                ? undefined
+                : () => {
+                    setEditingRemarkKey(null);
+                    setCartOpen(false);
+                  }
+            }
           />
           <View
             className="bg-card rounded-t-3xl px-5 pt-5"
@@ -342,7 +365,10 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
                 accessibilityRole="button"
                 accessibilityLabel="关闭外带车"
                 disabled={submitMutation.isPending}
-                onPress={() => setCartOpen(false)}
+                onPress={() => {
+                  setEditingRemarkKey(null);
+                  setCartOpen(false);
+                }}
                 className="bg-muted h-9 w-9 items-center justify-center rounded-full active:opacity-80"
               >
                 <Icon as={X} size={18} className="text-foreground" />
@@ -351,51 +377,126 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
 
             <ScrollView
               className="mt-3"
-              style={{ maxHeight: 260 }}
+              style={{ maxHeight: 360 }}
               showsVerticalScrollIndicator={false}
             >
               <View className="gap-2">
-                {cart.map((line) => (
-                  <View
-                    key={line.key}
-                    className="border-border/70 bg-background flex-row items-center gap-3 rounded-2xl border p-3"
-                  >
-                    <View className="flex-1">
-                      <Text className="text-foreground text-[14px] font-semibold">
-                        {line.goodsName}
-                      </Text>
-                      <Text className="text-muted-foreground mt-0.5 text-[12px]">
-                        {line.specText ? `${line.specText} · ` : ""}
-                        {formatMoney(line.unitPrice)}
-                      </Text>
+                {cart.map((line) => {
+                  const editing = editingRemarkKey === line.key;
+                  return (
+                    <View
+                      key={line.key}
+                      className="border-border/70 bg-background gap-2 rounded-2xl border p-3"
+                    >
+                      <View className="flex-row items-center gap-3">
+                        <View className="flex-1">
+                          <Text className="text-foreground text-[14px] font-semibold">
+                            {line.goodsName}
+                          </Text>
+                          <Text className="text-muted-foreground mt-0.5 text-[12px]">
+                            {line.specText ? `${line.specText} · ` : ""}
+                            {formatMoney(line.unitPrice)}
+                          </Text>
+                          {line.remark ? (
+                            <Text className="text-warning mt-0.5 text-[11px]">
+                              备注：{line.remark}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${line.remark ? "改" : "加"}${line.goodsName}的备注`}
+                          disabled={submitMutation.isPending}
+                          hitSlop={6}
+                          onPress={() => {
+                            if (editing) {
+                              setEditingRemarkKey(null);
+                              return;
+                            }
+                            setEditingRemarkKey(line.key);
+                            setItemRemarkDraft(line.remark ?? "");
+                          }}
+                          className="bg-muted h-8 items-center justify-center rounded-full px-2.5 active:opacity-80"
+                        >
+                          <Text className="text-foreground text-[11px] font-medium">
+                            {line.remark ? "改备注" : "＋备注"}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`减少${line.goodsName}`}
+                          disabled={submitMutation.isPending}
+                          hitSlop={4}
+                          onPress={() => {
+                            setCart((prev) => changeQuantity(prev, line.key, -1));
+                            if (editing) setEditingRemarkKey(null);
+                          }}
+                          className="bg-muted h-8 w-8 items-center justify-center rounded-full active:opacity-80"
+                        >
+                          <Icon
+                            as={line.quantity <= 1 ? Trash2 : Minus}
+                            size={15}
+                            className="text-foreground"
+                          />
+                        </Pressable>
+                        <Text className="text-foreground w-6 text-center text-[15px] font-bold">
+                          {line.quantity}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`增加${line.goodsName}`}
+                          disabled={submitMutation.isPending}
+                          hitSlop={4}
+                          onPress={() => setCart((prev) => changeQuantity(prev, line.key, 1))}
+                          className="bg-primary h-8 w-8 items-center justify-center rounded-full active:opacity-80"
+                        >
+                          <Icon as={Plus} size={15} className="text-primary-foreground" />
+                        </Pressable>
+                      </View>
+
+                      {editing ? (
+                        <View className="border-border/60 border-t pt-2">
+                          <Input
+                            value={itemRemarkDraft}
+                            onChangeText={(text) =>
+                              setItemRemarkDraft(text.slice(0, TAKEOUT_ITEM_REMARK_MAX))
+                            }
+                            placeholder="只对这一道菜，例如：不要葱、少辣"
+                            accessibilityLabel={`${line.goodsName}的单菜备注`}
+                            maxLength={TAKEOUT_ITEM_REMARK_MAX}
+                            editable={!submitMutation.isPending}
+                            autoFocus
+                          />
+                          <View className="mt-2 flex-row justify-end gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={submitMutation.isPending}
+                              onPress={() => {
+                                setEditingRemarkKey(null);
+                                setItemRemarkDraft("");
+                              }}
+                            >
+                              <Text>取消</Text>
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={submitMutation.isPending}
+                              onPress={() => {
+                                const next = normalizeItemRemark(itemRemarkDraft);
+                                setCart((prev) => setLineRemark(prev, line.key, next));
+                                setEditingRemarkKey(null);
+                                setItemRemarkDraft("");
+                              }}
+                            >
+                              <Text>保存备注</Text>
+                            </Button>
+                          </View>
+                        </View>
+                      ) : null}
                     </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`减少${line.goodsName}`}
-                      disabled={submitMutation.isPending}
-                      onPress={() => setCart((prev) => changeQuantity(prev, line.key, -1))}
-                      className="bg-muted h-8 w-8 items-center justify-center rounded-full active:opacity-80"
-                    >
-                      <Icon
-                        as={line.quantity <= 1 ? Trash2 : Minus}
-                        size={15}
-                        className="text-foreground"
-                      />
-                    </Pressable>
-                    <Text className="text-foreground w-6 text-center text-[15px] font-bold">
-                      {line.quantity}
-                    </Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`增加${line.goodsName}`}
-                      disabled={submitMutation.isPending}
-                      onPress={() => setCart((prev) => changeQuantity(prev, line.key, 1))}
-                      className="bg-primary h-8 w-8 items-center justify-center rounded-full active:opacity-80"
-                    >
-                      <Icon as={Plus} size={15} className="text-primary-foreground" />
-                    </Pressable>
-                  </View>
-                ))}
+                  );
+                })}
               </View>
             </ScrollView>
 
@@ -480,6 +581,7 @@ export function TakeoutScreen({ storeId }: { storeId: string }) {
             setPayTarget(null);
             setLastOrder((prev) => (prev?.id === paid.id ? null : prev));
             void queryClient.invalidateQueries({ queryKey: posKeys.orders(storeId, "CREATED") });
+            void queryClient.invalidateQueries({ queryKey: posKeys.takeoutOrders(storeId) });
           }}
         />
       ) : null}

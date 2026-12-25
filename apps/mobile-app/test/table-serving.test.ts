@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { TableSession } from "@restaurant/shared";
+import type { Order, TableSession } from "@restaurant/shared";
 
 import {
   deriveTableDisplayState,
+  singleOrderServing,
   TABLE_DISPLAY_STATE_LABELS,
   tableServingSummaryText,
 } from "@/src/modules/pos/lib/table-serving";
@@ -69,5 +70,56 @@ describe("桌台出餐展示态（由会话 serving 实时派生）", () => {
 
     const servingToClear = sessionOf({ status: "SETTLED", state: "SERVING", total: 2, served: 1 });
     expect(tableServingSummaryText(servingToClear)).toBe("待上 1 道 · 待清台");
+  });
+});
+
+describe("外带单单据出餐汇总（singleOrderServing）", () => {
+  const orderOf = (input: {
+    status?: Order["status"];
+    items: Array<{ quantity: number; voidedQuantity?: number; servedAt?: string | null }>;
+  }): Order =>
+    ({
+      status: input.status ?? "PAID",
+      items: input.items.map((item, index) => ({
+        id: `item-${index + 1}`,
+        quantity: item.quantity,
+        voidedQuantity: item.voidedQuantity ?? 0,
+        servedAt: item.servedAt ?? null,
+      })),
+    }) as Order;
+
+  it("按有效行计数，全退/取消单不计入", () => {
+    expect(singleOrderServing(null)).toEqual({ state: "NONE", total: 0, served: 0, pending: 0 });
+    const partial = orderOf({
+      items: [
+        { quantity: 1, servedAt: "2026-12-25T10:00:00.000Z" },
+        { quantity: 2 },
+        { quantity: 1, voidedQuantity: 1 },
+      ],
+    });
+    expect(singleOrderServing(partial)).toEqual({
+      state: "SERVING",
+      total: 2,
+      served: 1,
+      pending: 1,
+    });
+
+    const cancelled = orderOf({ status: "CANCELLED", items: [{ quantity: 1 }] });
+    expect(singleOrderServing(cancelled)).toEqual({
+      state: "NONE",
+      total: 0,
+      served: 0,
+      pending: 0,
+    });
+  });
+
+  it("最后一道也标已上 → SERVED", () => {
+    const done = orderOf({
+      items: [
+        { quantity: 1, servedAt: "2026-12-25T10:00:00.000Z" },
+        { quantity: 1, servedAt: "2026-12-25T10:05:00.000Z" },
+      ],
+    });
+    expect(singleOrderServing(done)).toEqual({ state: "SERVED", total: 2, served: 2, pending: 0 });
   });
 });

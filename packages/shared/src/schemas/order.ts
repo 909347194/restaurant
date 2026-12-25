@@ -130,6 +130,8 @@ export type Order = z.infer<typeof orderSchema>;
 export const listOrdersQuerySchema = pageQuerySchema.extend({
   storeId: z.string().uuid().optional(),
   status: z.enum(ORDER_STATUSES).optional(),
+  /** 按用餐方式过滤：门店现场只看外带单时传 TAKEOUT，不传=全部 */
+  dineType: z.enum(ORDER_DINE_TYPES).optional(),
   keyword: z.string().trim().max(64).optional(),
 });
 export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;

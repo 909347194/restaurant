@@ -11,7 +11,9 @@ import {
   groupTakeoutMenu,
   hasCustomization,
   isTakeoutOrder,
+  normalizeItemRemark,
   selectionError,
+  setLineRemark,
   specText,
   takeoutLineKey,
   takeoutMenuables,
@@ -125,6 +127,45 @@ describe("外带车组合键与合并", () => {
     expect(takeoutLineKey({ storeGoodsId: "a" })).not.toBe(
       takeoutLineKey({ storeGoodsId: "a", skuId: "s" }),
     );
+    // 备注不同不能合并；空白/首尾空格归一后同样算同一条
+    expect(takeoutLineKey({ storeGoodsId: "a", remark: "少辣" })).not.toBe(
+      takeoutLineKey({ storeGoodsId: "a", remark: "少冰" }),
+    );
+    expect(takeoutLineKey({ storeGoodsId: "a", remark: " 少辣 " })).toBe(
+      takeoutLineKey({ storeGoodsId: "a", remark: "少辣" }),
+    );
+    expect(takeoutLineKey({ storeGoodsId: "a", remark: "   " })).toBe(
+      takeoutLineKey({ storeGoodsId: "a" }),
+    );
+  });
+
+  it("normalizeItemRemark 去首尾空白并截断到 100 字", () => {
+    expect(normalizeItemRemark("  少辣  ")).toBe("少辣");
+    expect(normalizeItemRemark(null)).toBe("");
+    expect(normalizeItemRemark("辣".repeat(120))).toHaveLength(100);
+  });
+
+  it("setLineRemark 改备注后重算 key，与已有同备注行合并；去备注恢复原行", () => {
+    const base = line({ key: takeoutLineKey({ storeGoodsId: "sg-1" }), quantity: 1 });
+    const withRemark = setLineRemark([base], base.key, " 少辣 ");
+    expect(withRemark).toHaveLength(1);
+    expect(withRemark[0]!.remark).toBe("少辣");
+    expect(withRemark[0]!.key).toBe(takeoutLineKey({ storeGoodsId: "sg-1", remark: "少辣" }));
+
+    // 另有一行同菜同备注（数量 2），把第一行备注改成一样 → 合并为数量 3
+    const second = line({
+      key: takeoutLineKey({ storeGoodsId: "sg-1", remark: "少辣" }),
+      remark: "少辣",
+      quantity: 2,
+    });
+    const merged = setLineRemark([base, second], base.key, "少辣");
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.quantity).toBe(3);
+
+    // 改回空备注 → 回到无备注的 key
+    const cleared = setLineRemark(withRemark, withRemark[0]!.key, "   ");
+    expect(cleared[0]!.remark).toBeUndefined();
+    expect(cleared[0]!.key).toBe(takeoutLineKey({ storeGoodsId: "sg-1" }));
   });
 
   it("addLine 合并同 key 数量，异 key 追加", () => {
@@ -236,6 +277,26 @@ describe("下单载荷与菜单过滤", () => {
       items: [{ storeGoodsId: "sg-1", quantity: 1, skuId: "sku-1", optionIds: ["opt-1"] }],
       remark: "少辣",
     });
+
+    // 单菜备注落到对应 item.remark；空白备注不传字段
+    const perItem = buildTakeoutOrderInput("store-1", [
+      line({ remark: "  不要香菜 " }),
+      line({
+        key: takeoutLineKey({ storeGoodsId: "sg-2", remark: "少冰" }),
+        storeGoodsId: "sg-2",
+        remark: "少冰",
+      }),
+      line({
+        key: takeoutLineKey({ storeGoodsId: "sg-3" }),
+        storeGoodsId: "sg-3",
+        remark: "   ",
+      }),
+    ]);
+    expect(perItem.items).toEqual([
+      { storeGoodsId: "sg-1", quantity: 1, remark: "不要香菜" },
+      { storeGoodsId: "sg-2", quantity: 1, remark: "少冰" },
+      { storeGoodsId: "sg-3", quantity: 1 },
+    ]);
   });
 
   it("待收款外带单按 dineType 过滤", () => {

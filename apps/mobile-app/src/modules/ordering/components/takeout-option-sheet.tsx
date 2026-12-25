@@ -8,12 +8,15 @@ import type { GoodsSku, OptionGroup, StoreGoods } from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { formatMoney } from "@/src/shared/format/money";
 import {
+  normalizeItemRemark,
   selectionError,
   specText,
+  TAKEOUT_ITEM_REMARK_MAX,
   takeoutLineKey,
   takeoutUnitPrice,
   type TakeoutLine,
@@ -48,6 +51,7 @@ export function TakeoutOptionSheet({
   const goodsName = item.goods?.name ?? "菜品";
   const [skuId, setSkuId] = useState<string>(() => skus[0]?.id ?? "");
   const [picked, setPicked] = useState<string[]>([]);
+  const [remark, setRemark] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const selectedSku = useMemo(() => skus.find((sku) => sku.id === skuId) ?? null, [skus, skuId]);
@@ -78,13 +82,20 @@ export function TakeoutOptionSheet({
       return;
     }
     const optionIds = [...picked].sort();
+    const itemRemark = normalizeItemRemark(remark);
     onConfirm({
-      key: takeoutLineKey({ storeGoodsId: item.id, skuId: selectedSku?.id, optionIds }),
+      key: takeoutLineKey({
+        storeGoodsId: item.id,
+        skuId: selectedSku?.id,
+        optionIds,
+        remark: itemRemark,
+      }),
       storeGoodsId: item.id,
       goodsName,
       specText: specText(selectedSku, groups, optionIds),
       unitPrice,
       quantity: 1,
+      ...(itemRemark ? { remark: itemRemark } : {}),
       ...(selectedSku ? { skuId: selectedSku.id } : {}),
       ...(optionIds.length > 0 ? { optionIds } : {}),
     });
@@ -204,6 +215,18 @@ export function TakeoutOptionSheet({
               </View>
             </View>
           ))}
+
+          <View className="mt-4">
+            <Text className="text-foreground text-[13px] font-semibold">这道菜的备注（选填）</Text>
+            <Input
+              className="mt-2"
+              value={remark}
+              onChangeText={(text) => setRemark(text.slice(0, TAKEOUT_ITEM_REMARK_MAX))}
+              placeholder="例如：不要香菜、少冰"
+              accessibilityLabel="这道菜的备注"
+              maxLength={TAKEOUT_ITEM_REMARK_MAX}
+            />
+          </View>
         </ScrollView>
 
         {error ? <InlineError message={error} /> : null}

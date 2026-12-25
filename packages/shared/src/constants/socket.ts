@@ -37,6 +37,11 @@ export const SOCKET_EVENTS = Object.freeze({
    * 员工端现场大盘据此失效桌态与桌会话查询，替代固定轮询；仅本店员工 Room，无跨店泄露。
    */
   STORE_SESSION_UPDATED: "store:session:updated",
+  /**
+   * 门店员工端：本店外带单新增/收款/制作/取消/上菜变更 → store:{storeId}。
+   * 外带单不挂桌会话，走 STORE_SESSION_UPDATED 语义不合；门店现场「外带」区据此即时刷新。
+   */
+  STORE_TAKEOUT_UPDATED: "store:takeout:updated",
   /** 门店员工端：门店群新消息（广播给同店在线员工，对讲机式即时群聊） */
   STORE_CHAT_MESSAGE: "store:chat:message",
   /** 门店员工端：门店群语音对讲（瞬时广播，不落库；刷新/重进即消失） */

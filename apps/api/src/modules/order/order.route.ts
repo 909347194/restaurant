@@ -8,6 +8,7 @@ import {
   listOrdersHandler,
   payOrderHandler,
   printPrecheckHandler,
+  setOrderItemsServedHandler,
   updateOrderStatusHandler,
   voidOrderItemHandler,
 } from "./order.controller.js";
@@ -24,6 +25,12 @@ orderRouter.post("/:id/pay", payOrderHandler);
 // 预结单（未收款对账单）：与收款同线，收银写权限；不打支付信息、不开钱箱
 orderRouter.post("/:id/precheck-print", requirePermission(PERMISSIONS.POS_CASHIER_WRITE), printPrecheckHandler);
 orderRouter.patch("/:id/status", updateOrderStatusHandler);
+// 外带单上菜标记/撤销：前厅现场作业，与桌台上菜同一权限；服务层限定仅 TAKEOUT
+orderRouter.patch(
+  "/:id/served-items",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
+  setOrderItemsServedHandler,
+);
 // 未收款订单行级退菜（划菜）：前厅操作（pos:floor:write：门店管理层 + 员工），后端另校验仅 CREATED 单可划
 orderRouter.post(
   "/:id/items/:itemId/void",

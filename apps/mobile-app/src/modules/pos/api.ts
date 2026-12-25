@@ -7,6 +7,7 @@ import type {
   ListTableSessionsQuery,
   OptionGroup,
   Order,
+  ORDER_DINE_TYPES,
   OrderStatus,
   PageData,
   PayOrderInput,
@@ -61,11 +62,24 @@ export const posApi = {
     http.get<OptionGroup[]>(`/store/goods/${goodsId}/option-groups`),
 
   /**
-   * 订单列表（按门店 + 状态分页）：外带「待收款外带单」用它取 CREATED 单，
-   * 再按 dineType === "TAKEOUT" 过滤——员工订单列表没有 dineType 查询参数，App 只消费不改契约。
+   * 订单列表（按门店 + 状态 + 用餐方式分页）：
+   * - 外带页「待收款外带单」取 status=CREATED 再按 isTakeoutOrder 过滤；
+   * - 门店现场「外带」区传 dineType=TAKEOUT，避免把全店单量拉回来再筛。
    */
-  orders: (query: { storeId: string; status?: OrderStatus; page?: number; pageSize?: number }) =>
-    http.get<PageData<Order>>("/orders", { params: encodeQuery({ ...query }) }),
+  orders: (query: {
+    storeId: string;
+    status?: OrderStatus;
+    dineType?: (typeof ORDER_DINE_TYPES)[number];
+    page?: number;
+    pageSize?: number;
+  }) => http.get<PageData<Order>>("/orders", { params: encodeQuery({ ...query }) }),
+
+  /** 订单详情（含行快照）：现场外带区点开某一张外带单看菜品/备注/上菜 */
+  orderDetail: (id: string) => http.get<Order>(`/orders/${id}`),
+
+  /** 外带单标记/撤销菜品已上（显式 itemIds；仅 TAKEOUT 单可用，服务端返回最新订单详情） */
+  setOrderItemsServed: (orderId: string, input: SetServedItemsInput) =>
+    http.patch<Order>(`/orders/${orderId}/served-items`, input),
 
   /** 落单：堂食传 tableSessionId 挂会话；外带（dineType=TAKEOUT）不传会话，金额由服务端按快照计算 */
   createOrder: (input: CreateOrderInput) => http.post<Order>("/orders", input),
@@ -113,4 +127,6 @@ export const posKeys = {
   goodsOptionGroups: (goodsId: string) => [...posKeys.all, "option-groups", goodsId] as const,
   orders: (storeId: string, status: OrderStatus | "ALL") =>
     [...posKeys.all, "orders", storeId, status] as const,
+  takeoutOrders: (storeId: string) => [...posKeys.all, "takeout-orders", storeId] as const,
+  orderDetail: (id: string) => [...posKeys.all, "order-detail", id] as const,
 };

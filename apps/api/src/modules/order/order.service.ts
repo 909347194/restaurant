@@ -16,6 +16,7 @@ import {
   type OrderSource,
   type OrderStatus,
   type PayOrderInput,
+  type SetServedItemsInput,
   type UpdateOrderStatusInput,
   type VoidOrderItemInput,
 } from "@restaurant/shared";
@@ -501,6 +502,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   if (kitchenTiming !== "ON_PAY") pushKdsEvent(created, SOCKET_EVENTS.KDS_TICKET_NEW);
   // 桌台挂接订单即进入「出餐中」：通知其他员工端现场页即时重算桌卡与详情
   notifyStoreSessionChanged(created);
+  notifyStoreTakeoutChanged(created);
   return created;
 }
 
@@ -707,6 +709,7 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
     paidTiming === "ON_PAY" ? SOCKET_EVENTS.KDS_TICKET_NEW : SOCKET_EVENTS.KDS_TICKET_CHANGED,
   );
   notifyConsumerOrder(order);
+  notifyStoreTakeoutChanged(order);
   return order;
 }
 
@@ -753,6 +756,26 @@ function notifyStoreSessionChanged(order: Pick<Order, "storeId" | "tableSessionI
       storeId: order.storeId,
       sessionId: order.tableSessionId,
       status: "OPEN",
+    });
+  } catch {
+    // Best-Effort：推送失败不影响已提交的业务，客户端仍有轮询兜底
+  }
+}
+
+/**
+ * 外带单变更（落单/收款/状态流转/退菜/上菜）：外带不挂桌会话，单独用 STORE_TAKEOUT_UPDATED
+ * 通知本店员工端，App 门店「现场」的外带区即时刷新，不把 null sessionId 塞进桌会话事件。
+ */
+function notifyStoreTakeoutChanged(
+  order: Pick<Order, "id" | "orderNo" | "storeId" | "tableSessionId" | "dineType" | "status">,
+): void {
+  if (order.tableSessionId || order.dineType !== "TAKEOUT") return;
+  try {
+    emitToStore(order.storeId, SOCKET_EVENTS.STORE_TAKEOUT_UPDATED, {
+      storeId: order.storeId,
+      orderId: order.id,
+      orderNo: order.orderNo,
+      status: order.status,
     });
   } catch {
     // Best-Effort：推送失败不影响已提交的业务，客户端仍有轮询兜底
@@ -853,6 +876,7 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   // 事务已提交 → 广播状态变更给同店所有 KDS 大屏（多屏同步接单/完成）。
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
   notifyStoreSessionChanged(order);
+  notifyStoreTakeoutChanged(order);
   notifyConsumerOrder(order);
   return order;
 }
@@ -1038,6 +1062,7 @@ export async function voidOrderItem(
   // 划菜/全部退菜会改变桌台「待上」集合与 KDS：同步通知后厨大屏与员工端桌卡
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
   notifyStoreSessionChanged(order);
+  notifyStoreTakeoutChanged(order);
   notifyConsumerOrder(order);
   return order;
 }
@@ -1110,6 +1135,87 @@ export async function printOrderPrecheck(id: string): Promise<{ taskNo: string }
   }
   await pushPendingToStore(orderRow.storeId);
   return { taskNo };
+}
+
+/**
+ * 外带单标记/撤销菜品已上（App 门店现场「外带」详情用）。
+ * 外带单不挂桌会话，不能走 session 级接口；口径与桌台上菜一致：
+ * - 仅外带单（dineType=TAKEOUT）；堂食单请走桌台会话接口以保持会话详情/桌态一致；
+ * - 仅 CREATED / PAID / PREPARING 可改（已完成/已取消不允许）；
+ * - 显式 itemIds 必须全部属于该单且未被整行退掉；并发加菜的新行不会被误标；
+ * - 提交后推 KDS 变更与门店外带区刷新，返回最新订单详情（含行快照）。
+ */
+export async function setOrderItemsServed(
+  orderId: string,
+  input: SetServedItemsInput,
+): Promise<Order> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+  const uniqueIds = [...new Set(input.itemIds)];
+  if (uniqueIds.length === 0) {
+    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "请选择要标记的菜品", 400);
+  }
+
+  await db.transaction(async (tx) => {
+    const locked = await orderRepo.lockByIdInTx(tx, orderId);
+    if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+    assertStoreInScope(scope, locked.storeId);
+    if (locked.dineType !== "TAKEOUT") {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "堂食订单请在桌台详情标记上菜",
+        400,
+      );
+    }
+    if (!["CREATED", "PAID", "PREPARING"].includes(locked.status as string)) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        "订单当前状态不能修改上菜状态",
+        409,
+      );
+    }
+    const rows = await tx
+      .select({
+        id: orderItems.id,
+        quantity: orderItems.quantity,
+        voidedQuantity: orderItems.voidedQuantity,
+      })
+      .from(orderItems)
+      .where(and(eq(orderItems.orderId, orderId), inArray(orderItems.id, uniqueIds)));
+    if (rows.length !== uniqueIds.length) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "部分菜品不属于该外带单或已不存在，请刷新后重试",
+        400,
+      );
+    }
+    for (const row of rows) {
+      if (row.voidedQuantity >= row.quantity) {
+        throw new BusinessError(ERROR_CODES.CONFLICT, "已退掉的菜不能标记上菜", 409);
+      }
+    }
+    if (input.served) {
+      await tx
+        .update(orderItems)
+        .set({
+          servedAt: new Date(),
+          servedBy: operator.id,
+          servedByName: operator.name,
+        })
+        .where(and(inArray(orderItems.id, uniqueIds), isNull(orderItems.servedAt)));
+    } else {
+      await tx
+        .update(orderItems)
+        .set({ servedAt: null, servedBy: null, servedByName: null })
+        .where(and(inArray(orderItems.id, uniqueIds), isNotNull(orderItems.servedAt)));
+    }
+  });
+
+  const updated = await getOrder(orderId);
+  pushKdsEvent(updated, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  notifyStoreTakeoutChanged(updated);
+  return updated;
 }
 
 /**

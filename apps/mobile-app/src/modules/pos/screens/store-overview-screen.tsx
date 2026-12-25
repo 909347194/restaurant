@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { SOCKET_EVENTS, type TableSession } from "@restaurant/shared";
-import { Armchair, ChevronLeft, Users } from "lucide-react-native";
+import {
+  ORDER_STATUS_LABELS,
+  SOCKET_EVENTS,
+  type Order,
+  type TableSession,
+} from "@restaurant/shared";
+import { Armchair, ChevronLeft, Package, Users } from "lucide-react-native";
 import { router } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
@@ -21,7 +26,9 @@ import { canUsePos, isHeadquarters } from "@/src/core/permissions/access";
 import { useStoreName } from "@/src/modules/profile/api";
 import { posApi, posKeys } from "../api";
 import { TableDetailSheet, type SelectedTable } from "../components/table-detail-sheet";
-import { formatDuration } from "../lib/format";
+import { TakeoutDetailSheet } from "../components/takeout-detail-sheet";
+import { formatClock, formatDuration, shortOrderNo } from "../lib/format";
+import { formatMoney } from "@/src/shared/format/money";
 import {
   deriveTableDisplayState,
   TABLE_DISPLAY_STATE_LABELS,
@@ -32,8 +39,16 @@ import {
 /** 现场大盘关心的门店事件：桌会话状态变更 + 顾客自助新下单（都会改变桌态或该桌已点菜单） */
 const STORE_LIVE_EVENTS = [
   SOCKET_EVENTS.STORE_SESSION_UPDATED,
+  SOCKET_EVENTS.STORE_TAKEOUT_UPDATED,
   SOCKET_EVENTS.CONSUMER_ORDER_CREATED,
 ] as const;
+
+/** 现场外带区只展示「还在流转」的单：已收款待制作/制作中/待收款；完成与取消自动移出 */
+const TAKEOUT_ACTIVE_STATUSES: ReadonlySet<Order["status"]> = new Set([
+  "CREATED",
+  "PAID",
+  "PREPARING",
+]);
 
 const TABLE_CARD: Record<TableDisplayState, string> = {
   IDLE: "border-border/70 bg-card",
@@ -103,6 +118,7 @@ export function StoreOverviewScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [selectedTakeoutId, setSelectedTakeoutId] = useState<string | null>(null);
 
   /**
    * 实时优先、轮询兜底：实时通道在线时桌态由推送驱动，轮询退成 60s 兜底；
@@ -126,16 +142,27 @@ export function StoreOverviewScreen({
     refetchInterval: realtimeStatus === "connected" ? 60_000 : 15_000,
   });
 
+  // 外带单（不占桌台，之前现场看不到）：按 dineType 过滤取近期外带单，再筛出仍在流转的
+  const takeoutQuery = useQuery({
+    queryKey: posKeys.takeoutOrders(storeId ?? "none"),
+    queryFn: () => posApi.orders({ storeId: storeId as string, dineType: "TAKEOUT", pageSize: 100 }),
+    enabled: allowed,
+    staleTime: 10_000,
+    refetchInterval: realtimeStatus === "connected" ? 60_000 : 15_000,
+  });
+
   /**
    * 回到本页（切回门店 Tab / 从点单或桌台浮层返回）立即静默同步一次：
    * 在点单页刚开台、刚下过单，回来不该再等下一个轮询周期。首次挂载交给 useQuery 自己拉，不重复请求。
    */
   const refetchTables = tablesQuery.refetch;
   const refetchSessions = sessionsQuery.refetch;
+  const refetchTakeout = takeoutQuery.refetch;
   const syncTableState = useCallback(() => {
     void refetchTables();
     void refetchSessions();
-  }, [refetchSessions, refetchTables]);
+    void refetchTakeout();
+  }, [refetchSessions, refetchTables, refetchTakeout]);
   // 回到门店页（切回 Tab / 从点单或桌台浮层返回）立即静默同步；首次挂载交给查询自己拉
   useRefreshOnFocus(syncTableState, allowed);
 
@@ -149,8 +176,11 @@ export function StoreOverviewScreen({
       void syncTableState();
       // 正开着的桌台详情浮层（账单汇总 + 已点菜单）一并失效，避免浮层停在旧菜单上
       void queryClient.invalidateQueries({ queryKey: posKeys.sessionDetail(selectedTableId ?? "none") });
+      if (selectedTakeoutId) {
+        void queryClient.invalidateQueries({ queryKey: posKeys.orderDetail(selectedTakeoutId) });
+      }
     }, 400);
-  }, [queryClient, selectedTableId, syncTableState]);
+  }, [queryClient, selectedTableId, selectedTakeoutId, syncTableState]);
 
   useEffect(
     () => () => {
@@ -246,18 +276,29 @@ export function StoreOverviewScreen({
     ? (metrics.byTable.get(selectedTableId)?.id ?? null)
     : null;
 
+  const takeoutActive = useMemo(
+    () =>
+      (takeoutQuery.data?.list ?? [])
+        .filter((order) => order.dineType === "TAKEOUT" && TAKEOUT_ACTIVE_STATUSES.has(order.status))
+        // 先来先做：最早下单的排最前
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()),
+    [takeoutQuery.data],
+  );
+
   const tableStateOf = (session: TableSession | undefined): TableDisplayState =>
     deriveTableDisplayState(session);
 
   const refreshAll = () => {
     setRefreshing(true);
     setNow(Date.now());
-    void Promise.all([tablesQuery.refetch(), sessionsQuery.refetch()]).finally(() =>
-      setRefreshing(false),
-    );
+    void Promise.all([
+      tablesQuery.refetch(),
+      sessionsQuery.refetch(),
+      takeoutQuery.refetch(),
+    ]).finally(() => setRefreshing(false));
   };
 
-  const loadError = tablesQuery.error ?? sessionsQuery.error;
+  const loadError = tablesQuery.error ?? sessionsQuery.error ?? takeoutQuery.error;
   const totalTables = metrics.tables.length;
 
   if (!allowed) {
@@ -329,6 +370,7 @@ export function StoreOverviewScreen({
                 <Text className="text-muted-foreground text-[12px]">
                   {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人 · 共{" "}
                   {totalTables} 张桌台
+                  {takeoutActive.length > 0 ? ` · 外带 ${takeoutActive.length} 单` : ""}
                 </Text>
               </View>
             </View>
@@ -362,6 +404,72 @@ export function StoreOverviewScreen({
               </View>
             ))}
           </View>
+
+          {/* 外带单：不占桌台，但同样在出餐；独立成区让现场能看见、能点进详情上菜/收款 */}
+          {takeoutActive.length > 0 ? (
+            <View className="mt-5">
+              <View className="mb-2 flex-row items-center gap-2 px-1">
+                <View className="h-3.5 w-1 rounded-full bg-amber-500" />
+                <Icon as={Package} size={13} className="text-foreground" />
+                <Text className="text-foreground text-[13px] font-semibold">外带单</Text>
+                <Text className="text-muted-foreground text-[11px]">{takeoutActive.length} 单</Text>
+              </View>
+              <View className="gap-2">
+                {takeoutActive.map((order) => {
+                  const unpaid = order.status === "CREATED";
+                  return (
+                    <Pressable
+                      key={order.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`外带单 ${shortOrderNo(order.orderNo)} ${ORDER_STATUS_LABELS[order.status] ?? order.status} 应收 ${formatMoney(order.totalAmount)}`}
+                      onPress={() => setSelectedTakeoutId(order.id)}
+                      className={`rounded-2xl border p-3.5 active:opacity-85 ${
+                        unpaid
+                          ? "border-warning/35 bg-warning/5"
+                          : "border-primary/30 bg-card"
+                      }`}
+                    >
+                      <View className="flex-row items-center justify-between gap-2">
+                        <View className="flex-1">
+                          <View className="flex-row flex-wrap items-center gap-1.5">
+                            <Text className="text-foreground text-[15px] font-bold">
+                              外带 #{shortOrderNo(order.orderNo)}
+                            </Text>
+                            <Text
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                                unpaid
+                                  ? "bg-warning/15 text-warning"
+                                  : "bg-primary/10 text-primary"
+                              }`}
+                            >
+                              {ORDER_STATUS_LABELS[order.status] ?? order.status}
+                            </Text>
+                            <Text
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                                unpaid
+                                  ? "bg-warning/10 text-warning"
+                                  : "bg-success/10 text-success"
+                              }`}
+                            >
+                              {unpaid ? "待收款" : "已收款"}
+                            </Text>
+                          </View>
+                          <Text className="text-muted-foreground mt-1 text-[11px]">
+                            {formatClock(order.createdAt)} 下单 · 已等{" "}
+                            {formatDuration(order.createdAt, now)}
+                            {order.remark ? ` · ${order.remark}` : ""}
+                          </Text>
+                        </View>
+                        <Text className="text-foreground text-[15px] font-bold">
+                          {formatMoney(order.totalAmount)}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
 
           {tablesQuery.isLoading ? <LoadingState label="正在读取桌台…" /> : null}
 
@@ -469,6 +577,13 @@ export function StoreOverviewScreen({
         sessionId={selectedSessionId}
         now={now}
         onClose={() => setSelectedTableId(null)}
+      />
+
+      <TakeoutDetailSheet
+        visible={selectedTakeoutId !== null}
+        orderId={selectedTakeoutId}
+        now={now}
+        onClose={() => setSelectedTakeoutId(null)}
       />
     </Screen>
   );

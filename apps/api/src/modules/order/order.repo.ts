@@ -52,6 +52,7 @@ export const orderRepo = {
     const conditions: SQL[] = [];
     if (query.storeId) conditions.push(eq(orders.storeId, query.storeId));
     if (query.status) conditions.push(eq(orders.status, query.status));
+    if (query.dineType) conditions.push(eq(orders.dineType, query.dineType));
     if (query.keyword) {
       const kw = `%${query.keyword}%`;
       conditions.push(or(ilike(orders.orderNo, kw), ilike(orders.tableNo, kw))!);

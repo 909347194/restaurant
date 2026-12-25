@@ -32,6 +32,8 @@ export interface TakeoutLine {
   specText: string;
   unitPrice: number;
   quantity: number;
+  /** 单菜备注（选填，≤100 字）：与顾客端一致，落到 order_items.remark，后厨大屏按菜展示 */
+  remark?: string;
   skuId?: string;
   optionIds?: string[];
 }
@@ -45,14 +47,24 @@ function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-/** 组合键：同菜 + 同规格 + 同选项 → 同一行（选项顺序无关） */
+/** 单菜备注长度上限（与 createOrderSchema 的 item.remark ≤100 一致） */
+export const TAKEOUT_ITEM_REMARK_MAX = 100;
+
+/** 备注归一化：去首尾空白、截断到上限；空串视为无备注 */
+export function normalizeItemRemark(value: string | null | undefined): string {
+  return (value ?? "").trim().slice(0, TAKEOUT_ITEM_REMARK_MAX);
+}
+
+/** 组合键：同菜 + 同规格 + 同选项 + 同单菜备注 → 同一行（选项顺序无关；备注不同不能合并） */
 export function takeoutLineKey(input: {
   storeGoodsId: string;
   skuId?: string | null;
   optionIds?: readonly string[] | null;
+  remark?: string | null;
 }): string {
   const options = [...(input.optionIds ?? [])].sort().join(",");
-  return `${input.storeGoodsId}|${input.skuId ?? ""}|${options}`;
+  const remark = normalizeItemRemark(input.remark);
+  return `${input.storeGoodsId}|${input.skuId ?? ""}|${options}|${remark}`;
 }
 
 /** 可用规格：只取 ENABLED，按 sortOrder 排（停用规格后端不认） */
@@ -139,6 +151,38 @@ export function addLine(lines: readonly TakeoutLine[], line: TakeoutLine): Takeo
   );
 }
 
+/**
+ * 改某一行的单菜备注：重算合并键后与同菜同规格同选项同备注的行合并（不产生重复行）。
+ * 改回空串等价于去掉备注；返回顺序按原行首次出现顺序。
+ */
+export function setLineRemark(
+  lines: readonly TakeoutLine[],
+  key: string,
+  remark: string | null | undefined,
+): TakeoutLine[] {
+  const nextRemark = normalizeItemRemark(remark);
+  const merged: TakeoutLine[] = [];
+  for (const line of lines) {
+    const updated =
+      line.key === key
+        ? {
+            ...line,
+            remark: nextRemark || undefined,
+            key: takeoutLineKey({
+              storeGoodsId: line.storeGoodsId,
+              skuId: line.skuId,
+              optionIds: line.optionIds,
+              remark: nextRemark,
+            }),
+          }
+        : line;
+    const existing = merged.find((item) => item.key === updated.key);
+    if (existing) existing.quantity += updated.quantity;
+    else merged.push({ ...updated });
+  }
+  return merged;
+}
+
 /** 改数量：数量减到 0 即删除该行 */
 export function changeQuantity(
   lines: readonly TakeoutLine[],
@@ -171,12 +215,16 @@ export function buildTakeoutOrderInput(
   return {
     storeId,
     dineType: "TAKEOUT",
-    items: lines.map((line) => ({
-      storeGoodsId: line.storeGoodsId,
-      quantity: line.quantity,
-      ...(line.skuId ? { skuId: line.skuId } : {}),
-      ...(line.optionIds && line.optionIds.length > 0 ? { optionIds: line.optionIds } : {}),
-    })),
+    items: lines.map((line) => {
+      const itemRemark = normalizeItemRemark(line.remark);
+      return {
+        storeGoodsId: line.storeGoodsId,
+        quantity: line.quantity,
+        ...(line.skuId ? { skuId: line.skuId } : {}),
+        ...(line.optionIds && line.optionIds.length > 0 ? { optionIds: line.optionIds } : {}),
+        ...(itemRemark ? { remark: itemRemark } : {}),
+      };
+    }),
     ...(trimmed ? { remark: trimmed } : {}),
   };
 }
