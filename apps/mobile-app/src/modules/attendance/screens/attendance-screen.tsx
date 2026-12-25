@@ -33,7 +33,6 @@ import { InlineError } from "@/src/core/ui/inline-error";
 import { Screen } from "@/src/core/ui/screen";
 import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
-import { roleLabels } from "@/src/core/permissions/access";
 import { cn } from "@/lib/utils";
 import { readableError } from "@/src/modules/pos/lib/format";
 import { scheduleApi, scheduleKeys } from "@/src/modules/schedule/api";
@@ -307,8 +306,6 @@ export function AttendanceScreen() {
   const punchLabel =
     phase === "locating" ? "正在定位…" : phase === "submitting" ? "正在提交…" : null;
 
-  const roles = roleLabels(user).join(" / ");
-
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
       <ScrollView
@@ -317,17 +314,7 @@ export function AttendanceScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={appRefreshControl(todayQuery.isRefetching || recordsQuery.isRefetching, refreshAll)}
       >
-        {/* 紧凑标题：页面名底栏已有，不再重复；只留这页要回答的问题 + 本人身份 */}
-        <View className="px-4 pb-3 pt-2">
-          <Text className="text-foreground text-[20px] font-bold tracking-tight">
-            {tab === "clock" ? "今天上班打卡" : "我的工资"}
-          </Text>
-          <Text className="text-muted-foreground mt-0.5 text-[12px]">
-            {user ? `${user.name}${roles ? ` · ${roles}` : ""}` : "—"}
-          </Text>
-        </View>
-
-        <View className="px-4 pb-8 pt-1">
+        <View className="px-4 pb-8 pt-2">
           {/* 顶部两列切换：白卡上浮表示选中 */}
           <View className="bg-muted flex-row gap-1 rounded-2xl p-1">
             {TABS.map((item) => {

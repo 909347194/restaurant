@@ -9,7 +9,6 @@ import { cn } from "@/lib/utils";
 import { GuestThreadList } from "@/src/modules/guest-chat/components/guest-thread-list";
 import { useGuestChatOverview } from "@/src/modules/guest-chat/hooks/use-guest-chat";
 import { guestChatThreadUnreadBadge } from "@/src/modules/guest-chat/lib/format";
-import { useStoreName } from "@/src/modules/profile/api";
 import { StoreKdsScreen } from "@/src/modules/kds/screens/store-kds-screen";
 import { StoreOverviewScreen } from "./store-overview-screen";
 
@@ -93,7 +92,6 @@ export function StoreHubScreen() {
   );
   /** 后厨 WebView 一旦预热/进入过就保持挂载，切列只切显隐，不重建、不重新换票 */
   const [kdsWarm, setKdsWarm] = useState(tab === "kds");
-  const storeName = useStoreName(storeId);
   const overviewQuery = useGuestChatOverview();
   const totalUnread = overviewQuery.data?.totalUnread ?? 0;
   const badge = guestChatThreadUnreadBadge(totalUnread);
@@ -138,19 +136,6 @@ export function StoreHubScreen() {
 
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
-      <View className="bg-card px-5 pb-1 pt-3">
-        <Text className="text-foreground text-[22px] font-bold tracking-tight" numberOfLines={1}>
-          {storeName}
-        </Text>
-        <Text className="text-muted-foreground mt-1 text-[12px]">
-          {tab === "live"
-            ? "本店现场 · 桌态与当前菜单"
-            : tab === "guest"
-              ? "顾客接待 · 仅本店在职员工可见"
-              : "后厨看板 · 待上工单实时同步"}
-        </Text>
-      </View>
-
       <View className="bg-card border-border/70 flex-row border-b">
         <HubTab
           active={tab === "live"}
