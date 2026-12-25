@@ -4,6 +4,7 @@ import type {
   Order,
   PageData,
   PayOrderInput,
+  ReprintOrderTicketInput,
   SetServedItemsInput,
   UpdateOrderStatusInput,
   VoidOrderItemInput,
@@ -31,4 +32,10 @@ export const orderApi = {
   /** 外带单标记/撤销菜品已上（仅 TAKEOUT 单可用；返回最新订单详情） */
   setServedItems: (orderId: string, input: SetServedItemsInput) =>
     http.patch<Order>(`/orders/${orderId}/served-items`, input),
+  /**
+   * 收银台补打单据（结账单 / 后厨单）：收银写权限即可，按订单快照重发一张新打印任务，
+   * 票面标注「补打」且不开钱箱（服务端校验：结账单仅已收款单、后厨单仅未取消单）。
+   */
+  reprintTicket: (orderId: string, input: ReprintOrderTicketInput) =>
+    http.post<{ taskNo: string }>(`/orders/${orderId}/reprint-ticket`, input),
 };

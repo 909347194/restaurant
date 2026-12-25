@@ -28,6 +28,13 @@ export const posChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: "外带" },
   },
   {
+    // 订单检索与补打：本店订单（默认今日，可切近 7 天），含已清台桌的订单；详情看明细/支付/售后，可补打结账单/后厨单
+    path: "orders",
+    name: "orders",
+    component: () => import("@/modules/order/views/OrderHistoryView.vue"),
+    meta: { title: "订单" },
+  },
+  {
     path: "sessions/:id/order",
     name: "session-order",
     component: () => import("@/modules/order/views/OrderView.vue"),

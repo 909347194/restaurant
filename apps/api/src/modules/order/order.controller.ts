@@ -5,6 +5,7 @@ import {
   createOrderSchema,
   listOrdersQuerySchema,
   payOrderSchema,
+  reprintOrderTicketSchema,
   setServedItemsSchema,
   updateOrderStatusSchema,
   voidOrderItemSchema,
@@ -15,6 +16,7 @@ import {
   listOrders,
   payOrder,
   printOrderPrecheck,
+  reprintOrderTicket,
   setOrderItemsServed,
   updateOrderStatus,
   voidOrderItem,
@@ -65,4 +67,12 @@ export async function setOrderItemsServedHandler(req: Request, res: Response): P
 
 export async function printPrecheckHandler(req: Request, res: Response): Promise<void> {
   success(res, await printOrderPrecheck(String(req.params.id)));
+}
+
+/** 收银台补打结账单 / 后厨单（新任务，票面标注补打、不开钱箱） */
+export async function reprintOrderTicketHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await reprintOrderTicket(String(req.params.id), reprintOrderTicketSchema.parse(req.body)),
+  );
 }

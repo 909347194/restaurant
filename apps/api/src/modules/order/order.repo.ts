@@ -57,6 +57,9 @@ export const orderRepo = {
       const kw = `%${query.keyword}%`;
       conditions.push(or(ilike(orders.orderNo, kw), ilike(orders.tableNo, kw))!);
     }
+    // 下单时间半开区间 [createdFrom, createdTo)：收银台「今日 / 近 7 天」检索在服务端分页过滤
+    if (query.createdFrom) conditions.push(gte(orders.createdAt, new Date(query.createdFrom)));
+    if (query.createdTo) conditions.push(lt(orders.createdAt, new Date(query.createdTo)));
     // 数据范围：非跨店调用方传可见门店集合；空集合必须查不到，不能退化成查全部
     if (storeIds !== undefined) {
       conditions.push(storeIds.length > 0 ? inArray(orders.storeId, storeIds) : NO_STORES);

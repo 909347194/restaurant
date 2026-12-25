@@ -8,6 +8,7 @@ import {
   listOrdersHandler,
   payOrderHandler,
   printPrecheckHandler,
+  reprintOrderTicketHandler,
   setOrderItemsServedHandler,
   updateOrderStatusHandler,
   voidOrderItemHandler,
@@ -24,6 +25,12 @@ orderRouter.get("/:id", getOrderHandler);
 orderRouter.post("/:id/pay", payOrderHandler);
 // 预结单（未收款对账单）：与收款同线，收银写权限；不打支付信息、不开钱箱
 orderRouter.post("/:id/precheck-print", requirePermission(PERMISSIONS.POS_CASHIER_WRITE), printPrecheckHandler);
+// 收银台补打结账单 / 后厨单：收银现场作业（收银写权限），不走打印管理（print:manage 仅店长/超管）
+orderRouter.post(
+  "/:id/reprint-ticket",
+  requirePermission(PERMISSIONS.POS_CASHIER_WRITE),
+  reprintOrderTicketHandler,
+);
 orderRouter.patch("/:id/status", updateOrderStatusHandler);
 // 外带单上菜标记/撤销：前厅现场作业，与桌台上菜同一权限；服务层限定仅 TAKEOUT
 orderRouter.patch(

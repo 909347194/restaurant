@@ -547,6 +547,13 @@ export interface BizPrintTaskInput {
   payload: Record<string, unknown>;
   operatorId?: string | null;
   operatorName?: string | null;
+  /**
+   * 覆盖份数：自动业务单不传（按门店配置的份数出纸）；人工补打传 1（补打由操作人自己决定打几张，
+   * 不跟随门店「结账单 2 份 / 后厨单 2 份」的默认配置）。
+   */
+  copies?: number;
+  /** 任务事件审计原因：不传沿用「业务事件自动建单」，补打传「前台补打结账单」等说明 */
+  reason?: string;
 }
 
 /**
@@ -724,13 +731,14 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
   }
   if (groups.length === 0) return null;
 
-  // 份数只对自动业务单生效（手工建单/补打由操作人自己决定打几张）；退菜单/预结单恒 1 份
+  // 份数只对自动业务单生效（手工建单/补打由操作人自己决定打几张，入参 copies 覆盖）；退菜单/预结单恒 1 份
   const copies =
-    bizType === "KITCHEN" || bizType === "ADD"
+    input.copies ??
+    (bizType === "KITCHEN" || bizType === "ADD"
       ? content.kitchenCopies
       : bizType === "RECEIPT"
         ? content.receiptCopies
-        : 1;
+        : 1);
 
   let firstTaskNo: string | null = null;
   for (const group of groups) {
@@ -760,7 +768,13 @@ export async function enqueueBizTaskTx(tx: DbTx, input: BizPrintTaskInput): Prom
         taskId: created!.id,
         fromStatus: null,
         toStatus: PRINT_TASK_STATUS.PENDING,
-        reason: copies > 1 ? `业务事件自动建单（第 ${copy + 1}/${copies} 份）` : "业务事件自动建单",
+        reason: input.reason
+          ? copies > 1
+            ? `${input.reason}（第 ${copy + 1}/${copies} 份）`
+            : input.reason
+          : copies > 1
+            ? `业务事件自动建单（第 ${copy + 1}/${copies} 份）`
+            : "业务事件自动建单",
         actor: input.operatorName ?? "system",
         // 员工在 POS 落单/收款触发 = 该端来源；顾客自助等无员工上下文 = system
         source: currentWriteSource(),

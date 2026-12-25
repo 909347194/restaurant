@@ -194,7 +194,8 @@ function renderReceipt(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   const lines: PrintLine[] = [
     textLine(storeName, { align: "center", bold: true, size: "large" }),
     ...headerNoteLines(settings.headerNote, columns),
-    textLine("结 账 单", { align: "center", bold: true }),
+    // 补打票面（收银台补打：isReprint=true）在标题后标注，避免与原始票混淆
+    textLine(data.isReprint === true ? "结 账 单（补打）" : "结 账 单", { align: "center", bold: true }),
     { type: "divider" },
   ];
   if (orderNo) lines.push(textLine(padRow("单号", orderNo, columns)));
@@ -248,6 +249,7 @@ function renderReceipt(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
         "paymentMethod",
         "remark",
         "openDrawer",
+        "isReprint",
       ].includes(key),
   );
 
@@ -288,7 +290,7 @@ function renderKitchen(data: Record<string, unknown>, paperWidth: 58 | 80): Prin
   const guests = num(data, ["guestCount", "peopleCount", "guests"]);
   const settings = readPrintSettings(data);
   const lines: PrintLine[] = [
-    textLine("后 厨 单", { align: "center", bold: true, size: "double" }),
+    textLine(data.isReprint === true ? "后 厨 单（补打）" : "后 厨 单", { align: "center", bold: true, size: "double" }),
     { type: "divider" },
     textLine(padRow("桌台", table, columns), { bold: true, size: "large" }),
   ];

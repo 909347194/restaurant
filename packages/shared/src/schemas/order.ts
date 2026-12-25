@@ -133,6 +133,13 @@ export const listOrdersQuerySchema = pageQuerySchema.extend({
   /** 按用餐方式过滤：门店现场只看外带单时传 TAKEOUT，不传=全部 */
   dineType: z.enum(ORDER_DINE_TYPES).optional(),
   keyword: z.string().trim().max(64).optional(),
+  /**
+   * 下单时间半开区间 [createdFrom, createdTo) 的 ISO 8601 时间戳（带时区/ Z）。
+   * 收银台「订单」检索的「今日 / 近 7 天」按门店所在时区换算成时刻后传过来：
+   * 在服务端分页过滤，而不是把首页取回端上再筛（订单多时端上过滤会漏单）。
+   */
+  createdFrom: z.string().datetime({ offset: true }).optional(),
+  createdTo: z.string().datetime({ offset: true }).optional(),
 });
 export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
 
@@ -169,6 +176,16 @@ export const voidOrderItemSchema = z.object({
   reason: z.string().trim().min(2, "退菜原因至少 2 个字").max(200, "退菜原因最长 200 字"),
 });
 export type VoidOrderItemInput = z.infer<typeof voidOrderItemSchema>;
+
+/** 收银台补打单据类型：结账单（仅已收款单）/ 后厨单（未取消单） */
+export const ORDER_REPRINT_TYPES = ["RECEIPT", "KITCHEN"] as const;
+export type OrderReprintType = (typeof ORDER_REPRINT_TYPES)[number];
+
+/** 收银台补打入参：按订单快照重新生成打印任务（新 task_no，票面标注「补打」，不开钱箱） */
+export const reprintOrderTicketSchema = z.object({
+  type: z.enum(ORDER_REPRINT_TYPES),
+});
+export type ReprintOrderTicketInput = z.infer<typeof reprintOrderTicketSchema>;
 
 /** 收款入参：一单一次全额收款；实收不得低于订单金额，找零由服务端算，不接受前端传入。 */
 export const payOrderSchema = z.object({

@@ -16,6 +16,7 @@ import {
   type OrderSource,
   type OrderStatus,
   type PayOrderInput,
+  type ReprintOrderTicketInput,
   type SetServedItemsInput,
   type UpdateOrderStatusInput,
   type VoidOrderItemInput,
@@ -41,6 +42,7 @@ import { goodsSkus, optionGroups, options } from "../store/goods-option.table.js
 import { goods, stores, storeGoods } from "../store/store.table.js";
 import { employees } from "../employee/employee.table.js";
 import {
+  enqueueBizTaskTx,
   getPrintContentSettings,
   hasKitchenTaskInTx,
   listPrinters,
@@ -1132,6 +1134,106 @@ export async function printOrderPrecheck(id: string): Promise<{ taskNo: string }
   );
   if (!taskNo) {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "预结单入队失败，请稍后重试", 500);
+  }
+  await pushPendingToStore(orderRow.storeId);
+  return { taskNo };
+}
+
+/**
+ * 收银台补打单据（结账单 / 后厨单）：收银现场能力（路由层收银写权限），不依赖打印管理权限——
+ * 顾客要票、漏单/没出纸时收银员直接重发一张，而不是跑店长工作台。
+ *
+ * 口径：
+ * - 业务单号沿用原 orderNo（便于按单查任务）；每次都新建任务（新 task_no），不做「是否已打过」去重；
+ * - 票面标注 isReprint（模板显示「补打」）且**不开钱箱**（补打没有发生收款动作）；
+ * - 结账单仅已收款单（PAID/PREPARING/COMPLETED）；后厨单除已取消外都可（未收款单也出过后厨单）；
+ * - 份数固定 1 份、打印内容按当前门店配置快照（与自动业务单同一入队函数）；
+ * - 没有可用设备时明确报错（不能静默成功，收银员以为补打了）。
+ */
+export async function reprintOrderTicket(
+  id: string,
+  input: ReprintOrderTicketInput,
+): Promise<{ taskNo: string }> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  const [orderRow] = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
+  if (!orderRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+  assertStoreInScope(scope, orderRow.storeId);
+
+  if (input.type === "RECEIPT") {
+    if (orderRow.status === "CANCELLED") {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "已取消订单不能补打结账单", 409);
+    }
+    if (orderRow.status === "CREATED" || !orderRow.paidAt) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        "未收款订单不能补打结账单，请使用预结单打印",
+        409,
+      );
+    }
+  } else if (orderRow.status === "CANCELLED") {
+    throw new BusinessError(ERROR_CODES.CONFLICT, "已取消订单不能补打后厨单", 409);
+  }
+
+  const [storeRow] = await db
+    .select({ name: stores.name })
+    .from(stores)
+    .where(eq(stores.id, orderRow.storeId))
+    .limit(1);
+  const items = await orderRepo.listItems(id);
+  const payload =
+    input.type === "RECEIPT"
+      ? {
+          ...buildReceiptPrintPayload({
+            storeName: storeRow?.name ?? "门店",
+            orderNo: orderRow.orderNo,
+            tableNo: orderRow.tableNo,
+            paidAt: orderRow.paidAt ?? orderRow.createdAt,
+            paidByName: orderRow.paidByName,
+            paymentMethod: orderRow.paymentMethod ?? "OTHER",
+            totalAmount: Number(orderRow.totalAmount),
+            receivedAmount: Number(orderRow.receivedAmount ?? orderRow.totalAmount),
+            changeAmount: Number(orderRow.changeAmount ?? 0),
+            remark: orderRow.remark,
+            items,
+          }),
+          // 补打只是再出一张票面：不弹钱箱、票面标注「补打」
+          openDrawer: false,
+          isReprint: true,
+        }
+      : {
+          ...buildKitchenPrintPayload({
+            orderNo: orderRow.orderNo,
+            tableNo: orderRow.tableNo,
+            remark: orderRow.remark,
+            items,
+            createdAt: orderRow.createdAt,
+          }),
+          isReprint: true,
+        };
+
+  const taskNo = await db.transaction((tx) =>
+    enqueueBizTaskTx(tx, {
+      storeId: orderRow.storeId,
+      bizType: input.type === "RECEIPT" ? PRINT_BIZ_TYPE.RECEIPT : PRINT_BIZ_TYPE.KITCHEN,
+      bizNo: orderRow.orderNo,
+      payload,
+      copies: 1,
+      reason: input.type === "RECEIPT" ? "前台补打结账单" : "前台补打后厨单",
+      operatorId: operator.id,
+      operatorName: operator.name,
+    }),
+  );
+  if (!taskNo) {
+    throw new BusinessError(
+      ERROR_CODES.VALIDATION_FAILED,
+      input.type === "RECEIPT"
+        ? "本店未配置可用的前台小票打印机，无法补打结账单"
+        : "本店未配置可用的后厨打印机，无法补打后厨单",
+      400,
+    );
   }
   await pushPendingToStore(orderRow.storeId);
   return { taskNo };

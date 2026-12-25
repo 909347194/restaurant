@@ -107,6 +107,42 @@ describe("模板渲染", () => {
     expect(text).not.toContain("¥");
   });
 
+  it("补打票面：isReprint=true 时结账单/后厨单标题标注「补打」，且不开钱箱", () => {
+    const receipt = renderTemplate(
+      "receipt-default",
+      {
+        storeName: "望京店",
+        orderNo: "SO-009",
+        paidAt: "2026-12-25 12:00",
+        items: [{ name: "牛肉面", qty: 1, amount: 28 }],
+        totalAmount: 28,
+        paidAmount: 28,
+        payMethodLabel: "现金",
+        // 服务端补打会把 openDrawer 强制为 false；即使模板收到 true 也由 isReprint 之外的口径决定
+        openDrawer: false,
+        isReprint: true,
+      },
+      80,
+    );
+    const receiptText = receipt.lines.map((l) => (l.type === "text" ? l.text : "")).join("\n");
+    expect(receiptText).toContain("结 账 单（补打）");
+    expect(receiptText).not.toContain("isReprint");
+    expect(receipt.openDrawer).toBe(false);
+
+    const kitchen = renderTemplate(
+      "kitchen-default",
+      {
+        tableNo: "A01",
+        orderNo: "SO-009",
+        items: [{ name: "牛肉面", qty: 1 }],
+        isReprint: true,
+      },
+      80,
+    );
+    const kitchenText = kitchen.lines.map((l) => (l.type === "text" ? l.text : "")).join("\n");
+    expect(kitchenText).toContain("后 厨 单（补打）");
+  });
+
   it("退款单：金额与原因", () => {
     const doc = renderTemplate(
       "refund-default",

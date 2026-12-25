@@ -6,6 +6,7 @@ export { printRouter } from "./print.route.js";
 export {
   createPrintTask,
   dispatchPending,
+  enqueueBizTaskTx,
   findTaskStoreByTaskNo,
   getPrintContentSettings,
   handlePrintAck,
