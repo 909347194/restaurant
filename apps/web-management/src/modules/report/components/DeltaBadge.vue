@@ -46,6 +46,10 @@ const text = computed(() => {
   return props.unit === 'pp' ? formatDeltaPoint(value.value) : formatDeltaPct(value.value)
 })
 
+/** 箭头反映**方向**（涨/跌），颜色反映**好坏**（inverse 指标下降是好事）——两者不能混用，
+ * 否则会出现「▲-208.7pp」这种自相矛盾的展示（成本率下降是利好，但数字是负的）。 */
+const direction = computed(() => (props.pending ? 'none' : deltaTone(value.value)))
+
 const tone = computed(() => {
   if (props.pending) return 'none'
   const direction = deltaTone(value.value)
@@ -76,8 +80,8 @@ const title = computed(() => {
     }"
     :title="title"
   >
-    <span v-if="tone === 'good'">▲</span>
-    <span v-else-if="tone === 'bad'">▼</span>
+    <span v-if="direction === 'up'">▲</span>
+    <span v-else-if="direction === 'down'">▼</span>
     <span>{{ text }}</span>
   </span>
 </template>

@@ -177,7 +177,10 @@ function stateLabel(state: CopyRowState): string {
                   v-if="results[store.id]"
                   class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground"
                 >
-                  <span class="rounded px-1.5 py-0.5" :class="stateClass(results[store.id]!.state)">
+                  <span
+                    class="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5"
+                    :class="stateClass(results[store.id]!.state)"
+                  >
                     {{ stateLabel(results[store.id]!.state) }}
                   </span>
                   <span class="break-all">{{ results[store.id]!.message }}</span>

@@ -166,11 +166,13 @@ export function summarizeCopyRows(rows: readonly CopyRow[]): CopySummary | null 
       message: `${ok} 家门店完整复制，${partial} 家部分复制（见回执）`,
     }
   }
+  // 全军覆没时不说「0 家已写入」，那种文案读起来像系统出错
+  const written = ok + partial
   return {
     ok,
     partial,
     fail,
     tone: 'error',
-    message: `${ok + partial} 家已写入，${fail} 家失败（见回执）`,
+    message: written > 0 ? `${written} 家已写入，${fail} 家失败（见回执）` : `${fail} 家失败（见回执）`,
   }
 }

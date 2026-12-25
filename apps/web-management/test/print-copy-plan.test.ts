@@ -176,5 +176,11 @@ describe('复制弹窗的逐店回执与汇总', () => {
         { state: 'fail', message: '' },
       ]),
     ).toMatchObject({ tone: 'error', message: '2 家已写入，1 家失败（见回执）' })
+    // 全部失败时不说「0 家已写入」
+    expect(summarizeCopyRows([{ state: 'fail', message: '' }])).toMatchObject({
+      tone: 'error',
+      fail: 1,
+      message: '1 家失败（见回执）',
+    })
   })
 })
