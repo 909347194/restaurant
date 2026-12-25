@@ -9,9 +9,8 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
-import { RefreshCw, ScanLine } from "lucide-vue-next";
+import { Eye, RefreshCw, ScanLine } from "lucide-vue-next";
 import {
-  POS_ACCESS_PERMISSION,
   TABLE_OCCUPANCY_LABELS,
   TABLE_SESSION_ACTIVE_STATUSES,
   TABLE_SESSION_STATUS_LABELS,
@@ -22,7 +21,7 @@ import {
 } from "@restaurant/shared";
 import { formatMoney } from "@/shared/utils/money";
 import { elapsedMinutes } from "@/shared/utils/date";
-import { useAuthStore } from "@/modules/auth/stores/auth.store";
+import { usePosAccess, POS_OVERSIGHT_HINT } from "@/modules/auth/pos-access";
 import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
 import { tableSessionApi } from "../api/session.api";
@@ -32,12 +31,9 @@ import ErrorState from "@/shared/feedback/ErrorState.vue";
 
 const router = useRouter();
 const queryClient = useQueryClient();
-const authStore = useAuthStore();
+const { canFloor: canOpenTable, canCashier: canCheckout, oversightOnly } = usePosAccess();
 const posStore = usePosStore();
 const storeId = computed(() => posStore.storeId);
-const canCheckout = computed(() => authStore.hasPermission(POS_ACCESS_PERMISSION.cashier));
-/** 扫码开台与手工开台同权限（floor：门店管理层 + 员工） */
-const canOpenTable = computed(() => authStore.hasPermission(POS_ACCESS_PERMISSION.floor));
 
 const tablesQuery = useQuery({
   queryKey: computed(() => ["dining-tables", storeId.value]),
@@ -143,6 +139,12 @@ async function onScanDone(session: TableSession) {
 }
 
 function onTableClick(card: TableCard) {
+  // 总部账号（超管/财务）在收银台只做监管查看：一点就说明原因，不弹开台框、不进点单页，
+  // 避免走到提交时才被后端 403 打回。
+  if (oversightOnly.value) {
+    toast.info(POS_OVERSIGHT_HINT);
+    return;
+  }
   if (!card.session) {
     if (card.table.status === "DISABLED") {
       toast.warning(`桌台「${card.table.name}」已停用，请先在管理后台启用后再开台`);
@@ -218,6 +220,15 @@ const badgeClass: Record<TableOccupancyState, string> = {
         </button>
       </div>
     </header>
+
+    <!-- 总部账号监管查看：说明为什么这里只能看，不做无声置灰 -->
+    <div
+      v-if="oversightOnly"
+      class="flex shrink-0 items-start gap-2 border-b border-sky-300/70 bg-sky-50 px-5 py-2 text-xs leading-relaxed text-sky-900"
+    >
+      <Eye class="mt-0.5 size-3.5 shrink-0" />
+      <span>{{ POS_OVERSIGHT_HINT }}</span>
+    </div>
 
     <!-- 区域筛选 -->
     <div v-if="zones.length > 0" class="flex shrink-0 flex-wrap gap-2 border-b bg-card px-5 py-2.5">

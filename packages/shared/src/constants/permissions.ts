@@ -188,7 +188,14 @@ export const WEB_STORE_MENU_WRITE_ROLES = Object.freeze([
 export const POS_ACCESS = {
   /** 开台 / 换桌 / 并台 / 点单：门店管理层 + 员工（服务员可开台点单） */
   floor: Object.freeze([...STORE_MANAGEMENT_ROLES, ROLE_CODES.STAFF] as readonly RoleCode[]),
-  /** 收款 / 结账 / 清台 / 交班：店长 + 经理（前厅管理线） */
+  /**
+   * 收款 / 结账 / 清台 / 交班：店长 + 经理（前厅管理线）。
+   *
+   * 2026-12-25 用户口径：收银台是「门店现场行为」，超管**不能**在这里收款，只在收银台监管查看
+   * （开台/点单同属现场行为，`floor` 同样不含超管）。不要把 SUPER_ADMIN 加进本矩阵来「修」
+   * 按钮置灰——收银台按「无门店写权限 + 持 shiftRead」判定只读监管并从 UI 说明原因
+   * （`apps/desktop-cashier/src/modules/auth/pos-access.ts`）；跨店交班记录只读走管理端页面。
+   */
   cashier: Object.freeze([ROLE_CODES.STORE_MANAGER, ROLE_CODES.MANAGER] as readonly RoleCode[]),
   /** 经营概况：门店管理层可见（STAFF 不看经营数字） */
   dashboard: Object.freeze([...STORE_MANAGEMENT_ROLES] as readonly RoleCode[]),

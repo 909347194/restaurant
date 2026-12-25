@@ -11,9 +11,8 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
-import { ChevronLeft, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next";
+import { ChevronLeft, Eye, GitMerge, RefreshCw, Search, Users } from "lucide-vue-next";
 import {
-  POS_ACCESS_PERMISSION,
   resolveTopCategoryId,
   topLevelCategories,
   TABLE_SESSION_ACTIVE_STATUSES,
@@ -27,7 +26,7 @@ import {
 import { formatMoney } from "@/shared/utils/money";
 import { elapsedMinutes, formatDateTime } from "@/shared/utils/date";
 import { fetchAllPages } from "@/shared/utils/fetch-all-pages";
-import { useAuthStore } from "@/modules/auth/stores/auth.store";
+import { usePosAccess, POS_CASHIER_DENIED_HINT, POS_OVERSIGHT_HINT } from "@/modules/auth/pos-access";
 import { usePosStore } from "@/stores/pos.store";
 import { storeApi } from "@/modules/store/api/store.api";
 import { tableSessionApi } from "@/modules/session/api/session.api";
@@ -48,12 +47,17 @@ import ErrorState from "@/shared/feedback/ErrorState.vue";
 const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
-const authStore = useAuthStore();
 const posStore = usePosStore();
 const sessionId = computed(() => String(route.params.id ?? ""));
-const canCheckout = computed(() => authStore.hasPermission(POS_ACCESS_PERMISSION.cashier));
-/** 沽清/恢复在售按开台点单同权限（floor：门店管理层 + 员工）；后端另有数据范围与只读角色兜底 */
-const canManageSoldOut = computed(() => authStore.hasPermission(POS_ACCESS_PERMISSION.floor));
+/**
+ * 收银写 = 店长/经理；前厅写（沽清/恢复在售、退菜）= 门店管理层 + 员工。
+ * 总部账号（超管/财务）两者都没有：本页对其只读，点菜/收款都给出原因而不是无声置灰。
+ */
+const {
+  canCashier: canCheckout,
+  canFloor: canManageSoldOut,
+  oversightOnly,
+} = usePosAccess();
 
 const sessionQuery = useQuery({
   queryKey: computed(() => ["table-session", sessionId.value]),
@@ -232,6 +236,11 @@ const configGroups = ref<OptionGroup[]>([]);
 const configLoading = ref(false);
 
 async function onProductClick(storeGoods: StoreGoods) {
+  // 总部账号（超管/财务）在收银台只做监管查看：点菜直接说明原因，不进入加菜流程
+  if (oversightOnly.value) {
+    toast.info(POS_OVERSIGHT_HINT);
+    return;
+  }
   if (!storeGoods.goodsId) return;
   configLoading.value = true;
   try {
@@ -503,24 +512,35 @@ onUnmounted(() => clearInterval(nowTimer));
             </span>
           </div>
         </div>
-        <button class="flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm hover:bg-muted" @click="editOpen = true">
-          <Users class="size-4" />
-          换桌/改人数
-        </button>
-        <button class="flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm hover:bg-muted" @click="mergeOpen = true">
-          <GitMerge class="size-4" />
-          并台
-        </button>
+        <template v-if="canManageSoldOut">
+          <button class="flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm hover:bg-muted" @click="editOpen = true">
+            <Users class="size-4" />
+            换桌/改人数
+          </button>
+          <button class="flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm hover:bg-muted" @click="mergeOpen = true">
+            <GitMerge class="size-4" />
+            并台
+          </button>
+        </template>
         <button
           class="flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
           :disabled="!canCheckout"
-          :title="canCheckout ? '' : '收款需店长或经理权限'"
+          :title="canCheckout ? '' : oversightOnly ? POS_OVERSIGHT_HINT : POS_CASHIER_DENIED_HINT"
           @click="goCheckout"
         >
           去收款
         </button>
       </div>
     </header>
+
+    <!-- 总部账号监管查看：本页只读，说明原因（不做无声置灰） -->
+    <div
+      v-if="oversightOnly"
+      class="flex shrink-0 items-start gap-2 border-b border-sky-300/70 bg-sky-50 px-4 py-2 text-xs leading-relaxed text-sky-900"
+    >
+      <Eye class="mt-0.5 size-3.5 shrink-0" />
+      <span>{{ POS_OVERSIGHT_HINT }}</span>
+    </div>
 
     <!-- 结账后加菜入口：待清台桌可重新开台，加完按正常流程重新收款结账 -->
     <div
@@ -531,6 +551,7 @@ onUnmounted(() => clearInterval(nowTimer));
         本桌已结账（待清台）。顾客临时加菜？点右侧「继续加菜」重新开台后即可继续点单，加完需重新收款、结账（会留下重新开台记录）。
       </span>
       <button
+        v-if="canManageSoldOut"
         class="shrink-0 rounded-md bg-amber-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50"
         :disabled="reopening"
         @click="reopenForAdd"
