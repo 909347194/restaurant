@@ -15,6 +15,7 @@
  * - **写死工号**：文档与真机走查要能直接输工号，所以不用序列随机生成；插完把序列推到最大值之后，
  *   避免之后正常建档撞号。
  */
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { eq, inArray, or, sql } from "drizzle-orm";
@@ -34,6 +35,17 @@ import { orderItems, orders } from "../../../modules/order/order.table.js";
 import { employeeSchedules } from "../../../modules/schedule/schedule.table.js";
 import { tableSessions } from "../../../modules/session/table-session.table.js";
 import { storeConsumerSettings } from "../../../modules/consumer/consumer.table.js";
+import {
+  printPrinters,
+  printRoutingRules,
+  printSettings,
+  printTaskEvents,
+  printTasks,
+} from "../../../modules/print/print.table.js";
+import {
+  inventories,
+  inventoryMovements,
+} from "../../../modules/stock/stock.table.js";
 import { orgClosure, orgUnits, stores } from "../../../modules/store/store.table.js";
 import {
   categories,
@@ -174,6 +186,17 @@ export async function resetDemoData(): Promise<void> {
         ),
       );
     await db.delete(orders).where(inArray(orders.storeId, demoStoreIds));
+    // 库存流水与账面引用员工与商品，先删掉再删员工/商品，否则外键挡住重跑
+    await db.delete(inventoryMovements).where(inArray(inventoryMovements.storeId, demoStoreIds));
+    await db.delete(inventories).where(inArray(inventories.storeId, demoStoreIds));
+    // 打印设备/模板/分厨路由是门店级配置（演示时会在界面上建），清库时一并收掉，
+    // 否则 print_printers 的外键会挡住「删门店」，重跑 seed 直接失败。
+    const demoTasks = db.select({ id: printTasks.id }).from(printTasks).where(inArray(printTasks.storeId, demoStoreIds));
+    await db.delete(printTaskEvents).where(inArray(printTaskEvents.taskId, demoTasks));
+    await db.delete(printTasks).where(inArray(printTasks.storeId, demoStoreIds));
+    await db.delete(printRoutingRules).where(inArray(printRoutingRules.storeId, demoStoreIds));
+    await db.delete(printSettings).where(inArray(printSettings.storeId, demoStoreIds));
+    await db.delete(printPrinters).where(inArray(printPrinters.storeId, demoStoreIds));
     await db.delete(attendanceRecords).where(inArray(attendanceRecords.storeId, demoStoreIds));
     await db.delete(employeeSchedules).where(inArray(employeeSchedules.storeId, demoStoreIds));
     await db.delete(storeChatMessages).where(inArray(storeChatMessages.storeId, demoStoreIds));
@@ -270,6 +293,8 @@ export async function seedDemoData(): Promise<{
   employees: number;
   goods: number;
   orders: number;
+  /** 库存流水条数（采购入库 + 按订单行的销售扣减），成本报表的食材成本来源 */
+  movements: number;
   announcements: number;
   chatMessages: number;
   attendance: number;
@@ -632,38 +657,56 @@ export async function seedDemoData(): Promise<{
     chatCount += 1;
   }
 
-  // ---------- 历史订单（近 7 天，给销售报表 / 收银台账用） ----------
+  // ---------- 历史订单（近 30 天，给销售 / 成本 / 资金报表与收银台账用） ----------
+  // 每天 45~70 单（周末上浮 + 门店与日期抖动），30 天覆盖报表默认窗口，
+  // 这样「人工成本率 / 食材成本率」才有可解释的分母，而不是 1 天营业对 1 个月工资。
   let orderCount = 0;
+  let movementCount = 0;
   const paymentMethods = ["WECHAT", "ALIPAY", "CASH", "CARD"];
+  /**
+   * 演示用食材成本率：中餐食材成本通常占售价 35%~40%，这里按 38% 反推单位成本写进库存流水，
+   * 让成本页的「食材成本率」落在可解释区间；真实成本由采购价与 BOM 决定，不使用本估算。
+   */
+  const DEMO_FOOD_COST_RATIO = 0.38;
+  const unitCostOf = (price: string) => (Number(price) * DEMO_FOOD_COST_RATIO).toFixed(2);
+
   for (const store of seededStores) {
     const staff = storeEmployees(store.index);
     const allStoreGoods = await db
       .select({ id: storeGoods.id, goodsId: storeGoods.goodsId, price: storeGoods.price })
       .from(storeGoods)
       .where(eq(storeGoods.storeId, store.id));
+    const soldQty = new Map<string, number>();
 
-    for (let dayOffset = -6; dayOffset <= 0; dayOffset += 1) {
+    for (let dayOffset = -29; dayOffset <= 0; dayOffset += 1) {
       const workDate = shiftDate(today, dayOffset);
-      // 每天 4~7 单，越靠近今天单量越大（走势自然），门店之间也有差异
-      const ordersToday = 4 + ((store.index + Math.abs(dayOffset)) % 4);
+      const weekday = new Date(`${workDate}T00:00:00.000Z`).getUTCDay();
+      const isWeekend = weekday === 0 || weekday === 5 || weekday === 6;
+      const ordersToday = 45 + (isWeekend ? 17 : 0) + ((store.index * 5 + Math.abs(dayOffset) * 3) % 7);
+      const dayOrders: Array<typeof orders.$inferInsert> = [];
+      const dayItems: Array<typeof orderItems.$inferInsert> = [];
+      const dayMovements: Array<typeof inventoryMovements.$inferInsert> = [];
+
       for (let i = 0; i < ordersToday; i += 1) {
-        const createdTime = `${String(11 + ((i * 2 + store.index) % 10)).padStart(2, "0")}:${String(
-          (i * 17) % 60,
-        ).padStart(2, "0")}`;
+        // 午市 11:00-14:00 / 晚市 17:00-21:00 两个高峰，避免一天的单挤在同一时刻
+        const slot = i % 2 === 0 ? 11 + (i % 4) : 17 + (i % 5);
+        const createdTime = `${String(slot).padStart(2, "0")}:${String((i * 17) % 60).padStart(2, "0")}`;
         const createdAt = at(workDate, createdTime);
-        const isCancelled = (i + Math.abs(dayOffset)) % 11 === 0;
+        const isCancelled = (i + Math.abs(dayOffset)) % 23 === 0;
         const isTakeout = i % 5 === 4;
         const lineCount = 1 + (i % 3);
         const chosen = Array.from({ length: lineCount }, (_, k) => {
           return allStoreGoods[(i * 3 + k * 2 + store.index) % allStoreGoods.length]!;
         });
 
+        const orderId = randomUUID();
         const itemRows = chosen.map((g, k) => {
           const goodsMeta = seededGoods.find((sg) => sg.id === g.goodsId);
           const quantity = 1 + ((i + k) % 3);
           const unitPrice = Number(g.price);
           const lineAmount = unitPrice * quantity;
           return {
+            orderId,
             lineNo: k + 1,
             storeGoodsId: g.id,
             goodsId: g.goodsId,
@@ -677,39 +720,105 @@ export async function seedDemoData(): Promise<{
         });
         const totalAmount = itemRows.reduce((sum, r) => sum + Number(r.lineAmount), 0).toFixed(2);
         const cashier = staff[(i + store.index) % staff.length]!;
+        const paidAt = isCancelled ? null : new Date(createdAt.getTime() + 45 * 60 * 1000);
 
-        const [orderRow] = await db
-          .insert(orders)
-          .values({
-            orderNo: `DEMO${store.index + 1}${workDate.replaceAll("-", "").slice(2)}${String(i + 1).padStart(3, "0")}`,
-            storeId: store.id,
-            status: isCancelled ? "CANCELLED" : "COMPLETED",
-            dineType: isTakeout ? "TAKEOUT" : "DINE_IN",
-            tableNo: isTakeout ? null : (DEMO_TABLES[i % DEMO_TABLES.length]?.name ?? null),
-            totalAmount,
-            createdBy: cashier.id,
-            source: "STAFF",
-            remark: isTakeout ? "外带" : null,
-            createdAt,
-            paidAt: isCancelled ? null : new Date(createdAt.getTime() + 45 * 60 * 1000),
-            paymentMethod: isCancelled
-              ? null
-              : paymentMethods[(i + store.index) % paymentMethods.length],
-            paidBy: isCancelled ? null : cashier.id,
-            paidByName: isCancelled ? null : cashier.name,
-            receivedAmount: isCancelled ? null : totalAmount,
-            changeAmount: isCancelled ? null : "0.00",
-            preparingAt: isCancelled ? null : new Date(createdAt.getTime() + 3 * 60 * 1000),
-            completedAt: isCancelled ? null : new Date(createdAt.getTime() + 50 * 60 * 1000),
-            cancelledAt: isCancelled ? new Date(createdAt.getTime() + 10 * 60 * 1000) : null,
-            cancelReason: isCancelled ? "客人临时取消" : null,
-          })
-          .returning();
-        if (!orderRow) throw new Error("创建演示订单失败");
+        dayOrders.push({
+          id: orderId,
+          orderNo: `DEMO${store.index + 1}${workDate.replaceAll("-", "").slice(2)}${String(i + 1).padStart(3, "0")}`,
+          storeId: store.id,
+          status: isCancelled ? "CANCELLED" : "COMPLETED",
+          dineType: isTakeout ? "TAKEOUT" : "DINE_IN",
+          tableNo: isTakeout ? null : (DEMO_TABLES[i % DEMO_TABLES.length]?.name ?? null),
+          totalAmount,
+          createdBy: cashier.id,
+          source: "STAFF",
+          remark: isTakeout ? "外带" : null,
+          createdAt,
+          paidAt,
+          paymentMethod: isCancelled
+            ? null
+            : paymentMethods[(i + store.index) % paymentMethods.length],
+          paidBy: isCancelled ? null : cashier.id,
+          paidByName: isCancelled ? null : cashier.name,
+          receivedAmount: isCancelled ? null : totalAmount,
+          changeAmount: isCancelled ? null : "0.00",
+          preparingAt: isCancelled ? null : new Date(createdAt.getTime() + 3 * 60 * 1000),
+          completedAt: isCancelled ? null : new Date(createdAt.getTime() + 50 * 60 * 1000),
+          cancelledAt: isCancelled ? new Date(createdAt.getTime() + 10 * 60 * 1000) : null,
+          cancelReason: isCancelled ? "客人临时取消" : null,
+        });
+        dayItems.push(...itemRows);
 
-        await db.insert(orderItems).values(itemRows.map((r) => ({ ...r, orderId: orderRow.id })));
-        orderCount += 1;
+        if (!isCancelled) {
+          for (const row of itemRows) {
+            const goodsMeta = seededGoods.find((sg) => sg.id === row.goodsId);
+            const avgCost = unitCostOf(goodsMeta?.price ?? row.unitPrice);
+            dayMovements.push({
+              storeId: store.id,
+              goodsId: row.goodsId,
+              type: "SALE",
+              qtyDelta: (-Number(row.quantity)).toFixed(3),
+              avgCostAfter: avgCost,
+              refType: "ORDER",
+              refId: orderId,
+              operatorId: cashier.id,
+              operatorName: cashier.name,
+              // source 受 0044 约束（web/desktop-workbench/mobile-app/system/unknown）；
+              // 演示脚本代替店内端自动扣减，按「系统自动扣减」记
+              source: "system",
+              createdAt: new Date(createdAt.getTime() + 45 * 60 * 1000),
+            });
+            soldQty.set(row.goodsId, (soldQty.get(row.goodsId) ?? 0) + Number(row.quantity));
+          }
+        }
       }
+
+      // 整天一次批量写入：5000 单的演示库靠逐条 await 会慢到不可用
+      if (dayOrders.length) await db.insert(orders).values(dayOrders);
+      if (dayItems.length) await db.insert(orderItems).values(dayItems);
+      if (dayMovements.length) {
+        await db.insert(inventoryMovements).values(dayMovements);
+        movementCount += dayMovements.length;
+      }
+      orderCount += dayOrders.length;
+    }
+
+    // 备货：区间前一天一次性入库（PURCHASE 不计入食材成本，只保证账面不为负、采购页有来源）
+    const purchasers = staff[0]!;
+    const purchaseAt = at(shiftDate(today, -30), "08:30");
+    const purchaseRows: Array<typeof inventoryMovements.$inferInsert> = [];
+    const inventoryRows: Array<typeof inventories.$inferInsert> = [];
+    for (const g of allStoreGoods) {
+      const goodsMeta = seededGoods.find((sg) => sg.id === g.goodsId);
+      const avgCost = unitCostOf(goodsMeta?.price ?? g.price);
+      const sold = soldQty.get(g.goodsId) ?? 0;
+      // 入库量 = 30 天销量 + 15% 余量，期末账面留一点库存（够盘点/盘点调整类操作演示）
+      const purchased = Math.ceil(sold * 1.15);
+      if (purchased <= 0) continue;
+      purchaseRows.push({
+        storeId: store.id,
+        goodsId: g.goodsId,
+        type: "PURCHASE",
+        qtyDelta: purchased.toFixed(3),
+        avgCostAfter: avgCost,
+        refType: "DEMO_STOCK",
+        operatorId: purchasers.id,
+        operatorName: purchasers.name,
+        source: "system",
+        createdAt: purchaseAt,
+      });
+      inventoryRows.push({
+        storeId: store.id,
+        goodsId: g.goodsId,
+        quantity: (purchased - sold).toFixed(3),
+        avgCost,
+        updatedAt: new Date(),
+      });
+    }
+    if (purchaseRows.length) {
+      await db.insert(inventoryMovements).values(purchaseRows);
+      await db.insert(inventories).values(inventoryRows);
+      movementCount += purchaseRows.length;
     }
   }
 
@@ -718,6 +827,7 @@ export async function seedDemoData(): Promise<{
     employees: seededEmployees.length,
     goods: seededGoods.length,
     orders: orderCount,
+    movements: movementCount,
     announcements: announcementCount,
     chatMessages: chatCount,
     attendance: attendanceCount,
@@ -737,7 +847,7 @@ if (isMain) {
     const result = await seedDemoData();
     console.warn(
       `[demo] 完成：门店 ${result.stores} 家、员工 ${result.employees} 人、商品 ${result.goods} 个、` +
-        `订单 ${result.orders} 单、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
+        `订单 ${result.orders} 单、库存流水 ${result.movements} 条、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
         `顾客点单配置 ${result.consumerSettings} 家（均启用扫码点单）`,
     );
     console.warn(`[demo] 登录工号 10000000002~10000000015，密码统一 ${DEMO_PASSWORD}`);

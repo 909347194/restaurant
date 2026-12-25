@@ -6,7 +6,7 @@
  */
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { COST_SCOPE_NOTE, type CostReport } from '@restaurant/shared'
+import { COST_DAYS_PER_MONTH, COST_SCOPE_NOTE, type CostReport } from '@restaurant/shared'
 import { Button, Card, CardContent, CardHeader, CardTitle, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import EChart from '@/shared/charts/EChart.vue'
 import { costTrendOption } from '@/shared/charts/options'
@@ -43,6 +43,26 @@ const { data: report, isPending, isError, isFetching, refetch } = useQuery({
 const data = computed<CostReport | null>(() => report.value ?? null)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const pct = (n: number) => `${n.toFixed(2)}%`
+/** 三个率都以净销售额为分母：没有营业额时比率没有意义，显示「—」而不是 0%，也不做环比。 */
+const curHasSales = computed(() => (data.value?.summary.netAmount ?? 0) > 0)
+const prevHasSales = computed(() => (prev.value?.summary.netAmount ?? 0) > 0)
+const showRate = (net: number, rate: number) => (net > 0 ? pct(rate) : '—')
+
+/** 区间天数：与后端按北京自然日数天数一致（含首尾两天）。 */
+const rangeDays = computed(() => {
+  const r = data.value?.range
+  if (!r) return 0
+  const ms =
+    Date.parse(`${r.endDate}T00:00:00+08:00`) - Date.parse(`${r.startDate}T00:00:00+08:00`)
+  return Math.max(1, Math.round(ms / 86_400_000) + 1)
+})
+/** 人员成本口径提示：把折算还原成「月薪合计」，让总部一眼看出基数与折算天数。 */
+const laborBasis = computed(() => {
+  const s = data.value?.summary
+  if (!s || !rangeDays.value) return `月薪合计 ÷ ${COST_DAYS_PER_MONTH} 天/月`
+  const monthly = (s.laborCost / rangeDays.value) * COST_DAYS_PER_MONTH
+  return `月薪合计 ${money(monthly)} ÷ ${COST_DAYS_PER_MONTH} 天/月`
+})
 const trendOpt = computed(() => costTrendOption(data.value?.trend ?? []))
 
 /**
@@ -88,12 +108,14 @@ async function onExport() {
         { 指标: '食材成本', 数值: d.summary.goodsCost },
         { 指标: '人员成本', 数值: d.summary.laborCost },
         { 指标: '毛利', 数值: d.summary.grossProfit },
-        { 指标: '成本率(%)', 数值: d.summary.costRate },
+        { 指标: '食材成本率(%)', 数值: d.summary.foodCostRate },
+        { 指标: '人工成本率(%)', 数值: d.summary.laborRate },
+        { 指标: '成本率(%)/FL', 数值: d.summary.costRate },
       ],
     },
     {
       name: '门店对比',
-      headers: ['门店', '订单数', '净销售额', '食材成本', '人员成本', '毛利', '成本率(%)'],
+      headers: ['门店', '订单数', '净销售额', '食材成本', '人员成本', '毛利', '食材率(%)', '人工率(%)', '成本率(%)(FL)'],
       rows: d.byStore.map((s) => ({
         门店: s.storeName,
         订单数: s.orderCount,
@@ -101,7 +123,9 @@ async function onExport() {
         食材成本: s.goodsCost,
         人员成本: s.laborCost,
         毛利: s.grossProfit,
-        '成本率(%)': s.costRate,
+        '食材率(%)': s.foodCostRate,
+        '人工率(%)': s.laborRate,
+        '成本率(%)(FL)': s.costRate,
       })),
     },
     {
@@ -152,7 +176,7 @@ async function onExport() {
     <div v-if="isPending" class="rounded-lg border bg-card px-3 py-12 text-center text-sm text-muted-foreground">加载中…</div>
     <div v-else-if="isError" class="rounded-lg border bg-card px-3 py-12 text-center text-sm text-destructive">加载失败</div>
     <template v-else-if="data">
-      <div class="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">净销售额</CardTitle></CardHeader>
           <CardContent>
@@ -172,6 +196,7 @@ async function onExport() {
           <CardContent>
             <p class="text-2xl font-semibold">{{ money(data.summary.laborCost) }}</p>
             <DeltaBadge :current="data.summary.laborCost" :previous="prev?.summary.laborCost" :previous-text="prev ? money(prev.summary.laborCost) : undefined" :range="prevRangeLabel" inverse :pending="prevPending" />
+            <p class="mt-1 text-xs text-muted-foreground">{{ laborBasis }}，按查询天数折算</p>
           </CardContent>
         </Card>
         <Card>
@@ -181,11 +206,28 @@ async function onExport() {
             <DeltaBadge :current="data.summary.grossProfit" :previous="prev?.summary.grossProfit" :previous-text="prev ? money(prev.summary.grossProfit) : undefined" :range="prevRangeLabel" :pending="prevPending" />
           </CardContent>
         </Card>
+      </div>
+
+      <div class="grid gap-3 sm:grid-cols-3">
         <Card>
-          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">成本率</CardTitle></CardHeader>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">食材成本率 <span class="font-normal">（原价率）</span></CardTitle></CardHeader>
           <CardContent>
-            <p class="text-2xl font-semibold">{{ pct(data.summary.costRate) }}</p>
-            <DeltaBadge :current="data.summary.costRate" :previous="prev?.summary.costRate" :previous-text="prev ? pct(prev.summary.costRate) : undefined" :range="prevRangeLabel" unit="pp" inverse :pending="prevPending" />
+            <p class="text-2xl font-semibold">{{ curHasSales ? pct(data.summary.foodCostRate) : '—' }}</p>
+            <DeltaBadge :current="data.summary.foodCostRate" :previous="curHasSales && prevHasSales ? prev?.summary.foodCostRate : undefined" :previous-text="prevHasSales ? pct(prev!.summary.foodCostRate) : undefined" :range="prevRangeLabel" unit="pp" inverse :pending="prevPending" />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">人工成本率 <span class="font-normal">（人件费率）</span></CardTitle></CardHeader>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ curHasSales ? pct(data.summary.laborRate) : '—' }}</p>
+            <DeltaBadge :current="data.summary.laborRate" :previous="curHasSales && prevHasSales ? prev?.summary.laborRate : undefined" :previous-text="prevHasSales ? pct(prev!.summary.laborRate) : undefined" :range="prevRangeLabel" unit="pp" inverse :pending="prevPending" />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">成本率 <span class="font-normal">（FL 比率）</span></CardTitle></CardHeader>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ curHasSales ? pct(data.summary.costRate) : '—' }}</p>
+            <DeltaBadge :current="data.summary.costRate" :previous="curHasSales && prevHasSales ? prev?.summary.costRate : undefined" :previous-text="prevHasSales ? pct(prev!.summary.costRate) : undefined" :range="prevRangeLabel" unit="pp" inverse :pending="prevPending" />
           </CardContent>
         </Card>
       </div>
@@ -214,7 +256,9 @@ async function onExport() {
                 <TableHead class="text-right">食材成本</TableHead>
                 <TableHead class="text-right">人员成本</TableHead>
                 <TableHead class="text-right">毛利</TableHead>
-                <TableHead class="text-right">成本率</TableHead>
+                <TableHead class="text-right">食材率</TableHead>
+                <TableHead class="text-right">人工率</TableHead>
+                <TableHead class="text-right">成本率(FL)</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -225,10 +269,12 @@ async function onExport() {
                 <TableCell class="text-right">{{ money(s.goodsCost) }}</TableCell>
                 <TableCell class="text-right">{{ money(s.laborCost) }}</TableCell>
                 <TableCell class="text-right">{{ money(s.grossProfit) }}</TableCell>
-                <TableCell class="text-right">{{ pct(s.costRate) }}</TableCell>
+                <TableCell class="text-right">{{ showRate(s.netAmount, s.foodCostRate) }}</TableCell>
+                <TableCell class="text-right">{{ showRate(s.netAmount, s.laborRate) }}</TableCell>
+                <TableCell class="text-right">{{ showRate(s.netAmount, s.costRate) }}</TableCell>
               </TableRow>
               <TableRow v-if="data.byStore.length === 0">
-                <TableCell colspan="7" class="text-center text-muted-foreground">该时段暂无数据</TableCell>
+                <TableCell colspan="9" class="text-center text-muted-foreground">该时段暂无数据</TableCell>
               </TableRow>
             </TableBody>
           </Table>
@@ -236,7 +282,7 @@ async function onExport() {
       </Card>
 
       <p class="text-xs text-muted-foreground">
-        数据来源：食材成本取自库存 SALE/RETURN 流水（由收款与退菜业务事件写入），人员成本取自在职员工月薪；本页不直接连接任何店内操作端。
+        数据来源：食材成本取自库存 SALE/RETURN 流水（由收款与退菜业务事件写入），人员成本取自在职员工月薪 ÷ {{ COST_DAYS_PER_MONTH }} × 区间天数；本页不直接连接任何店内操作端。
       </p>
     </template>
   </section>

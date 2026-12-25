@@ -248,7 +248,11 @@ export const costReportQuerySchema = z
   });
 export type CostReportQuery = z.infer<typeof costReportQuerySchema>;
 
-/** 门店成本行：净销售额来自销售/售后口径，成本来自库存流水与月薪汇总。 */
+/**
+ * 门店成本行：净销售额来自销售/售后口径，成本来自库存流水与月薪折算。
+ * 三个率都与 summary 同口径：食材成本率 = 食材 ÷ 净额，人工成本率 = 人员 ÷ 净额，
+ * 成本率（FL 比率）= （食材 + 人员）÷ 净额；净额 ≤ 0 时记为 0，不出现除零 / 负率。
+ */
 export const costStoreSchema = z.object({
   storeId: z.string(),
   storeName: z.string(),
@@ -257,6 +261,11 @@ export const costStoreSchema = z.object({
   goodsCost: z.number(),
   laborCost: z.number(),
   grossProfit: z.number(),
+  /** 食材成本率（%），餐饮口径的「原价率」 */
+  foodCostRate: z.number(),
+  /** 人工成本率（%），餐饮口径的「人件费率」 */
+  laborRate: z.number(),
+  /** 综合成本率（%）= 食材 + 人工，即餐饮的 FL 比率 */
   costRate: z.number(),
 });
 export type CostStore = z.infer<typeof costStoreSchema>;
@@ -280,8 +289,14 @@ export const costReportSchema = z.object({
     discountAmount: z.number(),
     netAmount: z.number(),
     goodsCost: z.number(),
+    /** 查询区间内的人员成本：在职月薪合计 ÷ 30 × 区间天数（见 COST_SCOPE_NOTE） */
     laborCost: z.number(),
     grossProfit: z.number(),
+    /** 食材成本率（%） */
+    foodCostRate: z.number(),
+    /** 人工成本率（%） */
+    laborRate: z.number(),
+    /** 综合成本率（%）= 食材 + 人工（FL 比率） */
     costRate: z.number(),
   }),
   trend: z.array(costTrendPointSchema),

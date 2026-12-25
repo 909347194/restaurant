@@ -114,6 +114,47 @@ describe("成本分析：API 唯一事实源", () => {
     expect(res.body.data.summary.grossProfit).toBe(8);
   });
 
+  it("人员成本按月薪 ÷ 30 × 区间天数折算，summary 与 trend 同口径", async () => {
+    // 一名在职员工月薪 9000，按 30 天折日成本 300 元/天。
+    const emp = await pool.query(
+      `INSERT INTO employees (employee_no, name, phone, password_hash, roles, hire_date, store_id, monthly_salary, status)
+       VALUES ('10009999999', '成本测试员工', '13900009999', 'x', ARRAY['STAFF'], '2025-01-01', $1, 9000, 'ACTIVE')
+       RETURNING id`,
+      [storeId],
+    );
+    expect(emp.rowCount).toBe(1);
+
+    const oneDay = await request(app)
+      .get(`/api/v1/reports/cost?startDate=${today}&endDate=${today}&storeId=${storeId}`)
+      .set(auth(superToken));
+    expect(oneDay.status).toBe(200);
+    // 单日 = 整月 9000 摊 1 天 → 300，不再是「查一天等于整月」
+    expect(oneDay.body.data.summary.laborCost).toBe(300);
+
+    // 北京自然日回推 2 天（先减天数再补 +08:00，避免 toISOString 把 00:00 折回前一天）
+    const start = new Date(
+      new Date(`${today}T00:00:00+08:00`).getTime() - 2 * 86_400_000 + 8 * 3_600_000,
+    ).toISOString().slice(0, 10);
+    const threeDays = await request(app)
+      .get(`/api/v1/reports/cost?startDate=${start}&endDate=${today}&storeId=${storeId}`)
+      .set(auth(superToken));
+    expect(threeDays.status).toBe(200);
+    const report = threeDays.body.data;
+    // 3 天 = 300 × 3，与区间等长累计
+    expect(report.summary.laborCost).toBe(900);
+    expect(report.byStore[0].laborCost).toBe(900);
+    // 趋势的日人员成本固定为 300（旧实现 summary 是整月 9000、trend 是 900/3，两者口径不一致）；
+    // 趋势只画有业务的日子，所以用「日成本 × 区间天数 = 汇总」校验，而不是对趋势求和。
+    expect(report.trend.length).toBeGreaterThan(0);
+    for (const point of report.trend as { laborCost: number }[]) expect(point.laborCost).toBe(300);
+    expect((report.trend[0] as { laborCost: number }).laborCost * 3).toBe(report.summary.laborCost);
+    // 三率：同一净额下食材率 + 人工率 = 成本率（FL）
+    const { netAmount, goodsCost, foodCostRate, laborRate, costRate } = report.summary;
+    expect(foodCostRate).toBe(Math.round((goodsCost / netAmount) * 10000) / 100);
+    expect(laborRate).toBe(Math.round((900 / netAmount) * 10000) / 100);
+    expect(costRate).toBe(Math.round(((goodsCost + 900) / netAmount) * 10000) / 100);
+  });
+
   it("未登录 401；日期区间非法走统一校验", async () => {
     const anonymous = await request(app).get(`/api/v1/reports/cost?startDate=${today}&endDate=${today}`);
     expect(anonymous.status).toBe(401);

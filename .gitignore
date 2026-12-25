@@ -16,3 +16,6 @@ uploads/
 # 技能安装缓存（版本由 skills-lock.json 固定，不提交其展开内容与嵌套依赖）
 .agents/
 docs/测试账号与测试数据总览.md
+
+# 工具运行时临时产物（本地 shell / 工具结果落盘）
+.tmp-tool-results/

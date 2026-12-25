@@ -61,6 +61,33 @@ describe('成本分析环比', () => {
   })
 })
 
+describe('成本分析人员成本口径', () => {
+  const view = read('modules/report/views/CostView.vue')
+
+  it('金额卡与比率卡分两行：食材率 / 人工率 / FL 成本率', () => {
+    expect(view).toContain('data.summary.foodCostRate')
+    expect(view).toContain('data.summary.laborRate')
+    expect(view).toContain('data.summary.costRate')
+    expect(view).toContain('食材成本率')
+    expect(view).toContain('人工成本率')
+    expect(view).toContain('FL 比率')
+  })
+
+  it('人员成本卡标注折算基数与天数，不让人误以为是整月工资', () => {
+    expect(view).toContain('COST_DAYS_PER_MONTH')
+    expect(view).toContain('laborBasis')
+    expect(view).toContain('月薪合计')
+  })
+
+  it('门店对比与导出都带三率列，成本率标注为 FL；净额为 0 时比率显示「—」', () => {
+    expect(view).toContain('{{ showRate(s.netAmount, s.foodCostRate) }}')
+    expect(view).toContain('{{ showRate(s.netAmount, s.laborRate) }}')
+    expect(view).toContain('{{ showRate(s.netAmount, s.costRate) }}')
+    expect(view).toContain("'食材率(%)': s.foodCostRate")
+    expect(view).toContain("'人工率(%)': s.laborRate")
+  })
+})
+
 describe('DeltaBadge', () => {
   const badge = read('modules/report/components/DeltaBadge.vue')
 

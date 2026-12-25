@@ -4,6 +4,7 @@
  *  revenue 只算已收款订单；商品排行读订单行快照，不随商品改名变化。
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
+import { COST_DAYS_PER_MONTH } from "@restaurant/shared";
 import type {
   CostReport,
   CostReportQuery,
@@ -391,6 +392,8 @@ function emptyCostReport(startDate: string, endDate: string): CostReport {
       goodsCost: 0,
       laborCost: 0,
       grossProfit: 0,
+      foodCostRate: 0,
+      laborRate: 0,
       costRate: 0,
     },
     trend: [],
@@ -441,7 +444,23 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
   ];
   const storeNames = new Map((await storeRepo.listByIds(allStoreIds)).map((s) => [s.id, s.name]));
   const costByStore = new Map(costRows.map((r) => [r.storeId, money(Number(r.goodsCost))]));
-  const laborByStore = new Map(laborRows.map((r) => [r.storeId, money(Number(r.laborCost))]));
+  // 人员成本按「月薪 ÷ 30 × 区间天数」折算：月薪是包月固定支出，短区间必须摊薄，
+  // 否则查一天就等于整月工资（曾出现单日成本率 6000%）；长区间按天数等比累计，等于多个月的工资。
+  const dayCount = Math.max(
+    1,
+    Math.round(
+      (new Date(`${endDate}T00:00:00.000${REPORT_TZ}`).getTime() -
+        new Date(`${startDate}T00:00:00.000${REPORT_TZ}`).getTime()) /
+        DAY_MS,
+    ) + 1,
+  );
+  const laborPerDayByStore = new Map(
+    laborRows.map((r) => [r.storeId, money(Number(r.laborCost) / COST_DAYS_PER_MONTH)]),
+  );
+  const laborByStore = new Map(
+    [...laborPerDayByStore].map(([storeId, perDay]) => [storeId, money(perDay * dayCount)]),
+  );
+  const monthlyLaborTotal = laborRows.reduce((sum, r) => sum + Number(r.laborCost), 0);
 
   const byStore = allStoreIds.map((storeId) => {
     const sales = salesRows.find((r) => r.storeId === storeId);
@@ -460,11 +479,14 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       goodsCost,
       laborCost,
       grossProfit: money(netAmount - goodsCost - laborCost),
+      foodCostRate: costRateOf(goodsCost, netAmount),
+      laborRate: costRateOf(laborCost, netAmount),
       costRate: costRateOf(goodsCost + laborCost, netAmount),
     };
   });
 
-  // 趋势按北京自然日；人员成本是月薪存量，按区间天数均匀分摊，口径随 COST_SCOPE_NOTE 展示。
+  // 趋势按北京自然日，只画有销售/调整/耗料的日子；每天的人员成本固定为「月薪合计 ÷ 30」，
+  // 与 summary 的按天折算同一口径（旧实现 trend 用区间均摊、summary 不折算，两处对不上）。
   const salesByBucket = new Map<string, number>();
   for (const row of dailySalesRows) {
     salesByBucket.set(row.bucket, (salesByBucket.get(row.bucket) ?? 0) + Number(row.grossAmount));
@@ -480,15 +502,8 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
   const buckets = [
     ...new Set([...salesByBucket.keys(), ...adjByBucket.keys(), ...goodsByBucket.keys()]),
   ].sort();
-  const dayCount = Math.max(
-    1,
-    Math.round(
-      (new Date(`${endDate}T00:00:00.000${REPORT_TZ}`).getTime() -
-        new Date(`${startDate}T00:00:00.000${REPORT_TZ}`).getTime()) /
-        DAY_MS,
-    ) + 1,
-  );
-  const laborPerDay = money(byStore.reduce((sum, r) => sum + r.laborCost, 0) / dayCount);
+  // 一个自然日的人员成本 = 月薪合计 ÷ 30（与 summary 的按天折算同一口径，趋势逐日相加即等于汇总）
+  const laborPerDay = money(monthlyLaborTotal / COST_DAYS_PER_MONTH);
   const trend: CostTrendPoint[] = buckets.map((bucket) => {
     const netAmount = money((salesByBucket.get(bucket) ?? 0) - (adjByBucket.get(bucket) ?? 0));
     const goodsCost = money(goodsByBucket.get(bucket) ?? 0);
@@ -519,6 +534,8 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       goodsCost,
       laborCost,
       grossProfit: money(netAmount - goodsCost - laborCost),
+      foodCostRate: costRateOf(goodsCost, netAmount),
+      laborRate: costRateOf(laborCost, netAmount),
       costRate: costRateOf(goodsCost + laborCost, netAmount),
     },
     trend,
