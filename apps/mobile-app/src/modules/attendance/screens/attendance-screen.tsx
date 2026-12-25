@@ -9,7 +9,6 @@ import {
   Clock,
   LogIn,
   LogOut,
-  MapPin,
   RefreshCw,
   Wallet,
 } from "lucide-react-native";
@@ -30,6 +29,7 @@ import { Text } from "@/components/ui/text";
 import { PayrollPanel } from "@/src/modules/payroll/components/payroll-panel";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { InlineError } from "@/src/core/ui/inline-error";
+import { HelpTip } from "@/src/core/ui/help-tip";
 import { Screen } from "@/src/core/ui/screen";
 import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
@@ -305,6 +305,10 @@ export function AttendanceScreen() {
   const punchDisabled = phase !== "idle";
   const punchLabel =
     phase === "locating" ? "正在定位…" : phase === "submitting" ? "正在提交…" : null;
+  /** 定位打卡口径：默认收进参数说明气泡，点按/长按小图标才展开，避免长期占用屏幕高度 */
+  const punchRuleText = geofenceConfigured
+    ? `任一门店 ${radius} 米范围内都能打卡（借调 / 跨店支援同样记录，归属你所在的那家门店）；时间由服务端记录，员工不可修改。`
+    : "公司还没有门店配置围栏坐标，本次打卡不做距离校验（已如实记录；总部补录门店坐标后自动生效）。";
 
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
@@ -480,19 +484,18 @@ export function AttendanceScreen() {
                     ) : null}
                   </View>
 
-                  {/* 打卡动作区：地点说明 + 大按钮；动作由服务端 nextAction 决定 */}
+                  {/* 打卡动作区：定位打卡规则收进右上角参数说明图标，点按/长按才展开 */}
                   <View className="border-border/70 bg-card mt-3 rounded-3xl border p-5">
-                    <View className="flex-row items-start gap-2">
-                      <Icon as={MapPin} size={15} className="text-muted-foreground mt-0.5" />
-                      <Text className="text-muted-foreground flex-1 text-[12px] leading-5">
-                        {geofenceConfigured
-                          ? `任一门店 ${radius} 米范围内都能打卡（借调 / 跨店支援同样记录，归属你所在的那家门店）；时间由服务端记录，员工不可修改。`
-                          : "公司还没有门店配置围栏坐标，本次打卡不做距离校验（已如实记录；总部补录门店坐标后自动生效）。"}
-                      </Text>
+                    <View className="flex-row justify-end">
+                      <HelpTip
+                        title="定位打卡说明"
+                        text={punchRuleText}
+                        accessibilityLabel="定位打卡说明，点按或长按查看"
+                      />
                     </View>
 
                     {nextAction === "DONE" ? (
-                      <View className="bg-secondary mt-4 h-[56px] flex-row items-center justify-center gap-2 rounded-2xl">
+                      <View className="bg-secondary mt-2 h-[56px] flex-row items-center justify-center gap-2 rounded-2xl">
                         <Icon as={CheckCircle2} size={18} className="text-primary" />
                         <Text className="text-primary text-[15px] font-semibold">
                           {`今日打卡已完成 · ${statusLabel(todayRecord?.status ?? "NORMAL")}`}
@@ -501,7 +504,7 @@ export function AttendanceScreen() {
                     ) : (
                       <Button
                         size="lg"
-                        className="mt-4 h-[56px] w-full"
+                        className="mt-2 h-[56px] w-full"
                         disabled={punchDisabled}
                         accessibilityLabel={nextAction === "CLOCK_IN" ? "到店签到" : "下班签退"}
                         onPress={() =>
