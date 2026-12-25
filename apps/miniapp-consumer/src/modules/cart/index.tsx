@@ -5,12 +5,15 @@ import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@taroj
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
+  CONSUMER_HOLD_LATER_LABEL,
+  CONSUMER_HOLD_NOW_LABEL,
   ConsumerApiError,
   canSubmitCart,
   cartItemSummary,
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
+  heldOrdersOf,
   newOpId,
   orderTimingNotice,
   sessionOrderBlockReason,
@@ -43,6 +46,16 @@ export default function CartPage() {
   const { token, hydrated, sessionQuery, cartQuery, session, orderable } =
     useSessionQueries(sessionId);
   const [orderRemark, setOrderRemark] = useState("");
+  /** 上菜安排：未手动选择时跟随本桌是否已有稍后上菜单（有则默认继续，避免加菜被静默带入等叫） */
+  const [holdChoice, setHoldChoice] = useState<"now" | "later" | null>(null);
+  const holdTouchedRef = useRef(false);
+  const heldOrders = heldOrdersOf(session?.orders ?? []);
+  const heldCount = heldOrders.length;
+  const effectiveHoldChoice = holdChoice ?? (heldCount > 0 ? "later" : "now");
+  function selectHold(next: "now" | "later"): void {
+    holdTouchedRef.current = true;
+    setHoldChoice(next);
+  }
   const [busyItemIds, setBusyItemIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingRemark, setEditingRemark] = useState("");
@@ -182,11 +195,16 @@ export default function CartPage() {
     if (!pendingOrderOpIdRef.current) pendingOrderOpIdRef.current = newOpId();
     try {
       const remark = orderRemark.trim();
+      const holdSelected = effectiveHoldChoice === "later";
       const result = await consumerApi.submitOrder(token, {
         opId: pendingOrderOpIdRef.current,
         ...(remark ? { remark } : {}),
+        // 显式传 true/false：false 让本轮在本桌等叫时也立即制作，不再被静默继承
+        hold: holdSelected,
       });
       pendingOrderOpIdRef.current = null;
+      holdTouchedRef.current = false;
+      setHoldChoice(null);
       setSubmitConfirmOpen(false);
       queryClient.setQueryData(consumerQueryKeys.session(sessionId), result.session);
       void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) });
@@ -203,7 +221,11 @@ export default function CartPage() {
         token,
       );
       toast(
-        payLater ? "订单已提交，请到前台付款，付款后开始制作" : "下单成功，后厨已收到",
+        payLater
+          ? "订单已提交，请到前台付款，付款后开始制作"
+          : holdSelected
+            ? "下单成功，已选稍后上菜，想上时在订单页通知服务员"
+            : "下单成功，后厨已收到",
         "success",
       );
       void Taro.redirectTo({
@@ -524,6 +546,93 @@ export default function CartPage() {
               />
             </View>
 
+            {/* 上菜安排：用顾客语言表达，不暴露后厨「等叫 / 叫起」术语 */}
+            <View className="c-card mt-4 p-4">
+              <View className="flex items-center justify-between gap-3">
+                <View className="min-w-0 flex-1">
+                  <Text className="block text-[25rpx] font-semibold tracking-[0.06em]">上菜安排</Text>
+                  <Text className="mt-1 block text-[22rpx] leading-relaxed text-[var(--c-muted)]">
+                    {effectiveHoldChoice === "later"
+                      ? "后厨收到订单后先不制作，想上时再通知服务员"
+                      : "提交后后厨立即开始制作"}
+                  </Text>
+                </View>
+                <Text
+                  className={`shrink-0 text-[22rpx] tracking-[0.04em] ${
+                    effectiveHoldChoice === "later"
+                      ? "text-[var(--c-accent)]"
+                      : "text-[var(--c-muted)]"
+                  }`}
+                >
+                  {effectiveHoldChoice === "later" ? "想上时再通知" : "默认"}
+                </Text>
+              </View>
+
+              <View className="mt-3 grid grid-cols-2 gap-2.5">
+                <View
+                  className={`c-press rounded-[20rpx] border px-3 py-3 ${
+                    effectiveHoldChoice === "now"
+                      ? "border-[var(--c-primary)] bg-[var(--c-primary-weak)]"
+                      : "border-[var(--c-border)] bg-[var(--c-surface)]"
+                  }`}
+                  onClick={() => selectHold("now")}
+                >
+                  <View className="flex items-center justify-between gap-2">
+                    <Text className="text-[25rpx] font-semibold">{CONSUMER_HOLD_NOW_LABEL}</Text>
+                    <View
+                      className={`flex h-[30rpx] w-[30rpx] shrink-0 items-center justify-center rounded-full border ${
+                        effectiveHoldChoice === "now"
+                          ? "border-[var(--c-primary)]"
+                          : "border-[var(--c-border)]"
+                      }`}
+                    >
+                      {effectiveHoldChoice === "now" ? (
+                        <View className="h-[14rpx] w-[14rpx] rounded-full bg-[var(--c-primary)]" />
+                      ) : null}
+                    </View>
+                  </View>
+                  <Text className="mt-1.5 block text-[22rpx] leading-relaxed text-[var(--c-muted)]">
+                    后厨马上开始制作
+                  </Text>
+                </View>
+                <View
+                  className={`c-press rounded-[20rpx] border px-3 py-3 ${
+                    effectiveHoldChoice === "later"
+                      ? "border-[var(--c-primary)] bg-[var(--c-primary-weak)]"
+                      : "border-[var(--c-border)] bg-[var(--c-surface)]"
+                  }`}
+                  onClick={() => selectHold("later")}
+                >
+                  <View className="flex items-center justify-between gap-2">
+                    <Text className="text-[25rpx] font-semibold">{CONSUMER_HOLD_LATER_LABEL}</Text>
+                    <View
+                      className={`flex h-[30rpx] w-[30rpx] shrink-0 items-center justify-center rounded-full border ${
+                        effectiveHoldChoice === "later"
+                          ? "border-[var(--c-primary)]"
+                          : "border-[var(--c-border)]"
+                      }`}
+                    >
+                      {effectiveHoldChoice === "later" ? (
+                        <View className="h-[14rpx] w-[14rpx] rounded-full bg-[var(--c-primary)]" />
+                      ) : null}
+                    </View>
+                  </View>
+                  <Text className="mt-1.5 block text-[22rpx] leading-relaxed text-[var(--c-muted)]">
+                    先不制作，想上时通知服务员
+                  </Text>
+                </View>
+              </View>
+
+              {heldCount > 0 ? (
+                <View className="mt-2.5 flex items-start gap-1.5">
+                  <View className="mt-[12rpx] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--c-accent)]" />
+                  <Text className="min-w-0 flex-1 text-[22rpx] leading-relaxed text-[var(--c-muted)]">
+                    本桌已有 {heldCount} 轮{CONSUMER_HOLD_LATER_LABEL}，本轮默认继续；想让这几道先上，可选「{CONSUMER_HOLD_NOW_LABEL}」。
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
             <View
               className="c-press mt-5 flex justify-center py-2 text-[24rpx] text-[var(--c-muted)]"
               onClick={() => setClearConfirmOpen(true)}
@@ -632,6 +741,54 @@ export default function CartPage() {
               整单备注：{orderRemark.trim()}
             </Text>
           ) : null}
+          <View className="mt-3.5 rounded-[20rpx] border border-[var(--c-border)] bg-[var(--c-surface)] px-3.5 py-3">
+            <View className="flex items-center justify-between gap-3">
+              <Text className="shrink-0 text-[24rpx] font-medium text-[var(--c-text)]">上菜安排</Text>
+              <View className="flex shrink-0 rounded-[16rpx] border border-[var(--c-border)] bg-[var(--c-surface-2)] p-[4rpx]">
+                <View
+                  className={`c-press rounded-[12rpx] px-2.5 py-1 ${
+                    effectiveHoldChoice === "now"
+                      ? "bg-[var(--c-primary)]"
+                      : ""
+                  }`}
+                  onClick={() => selectHold("now")}
+                >
+                  <Text
+                    className={`text-[22rpx] font-medium ${
+                      effectiveHoldChoice === "now"
+                        ? "text-[var(--c-on-primary)]"
+                        : "text-[var(--c-muted)]"
+                    }`}
+                  >
+                    {CONSUMER_HOLD_NOW_LABEL}
+                  </Text>
+                </View>
+                <View
+                  className={`c-press rounded-[12rpx] px-2.5 py-1 ${
+                    effectiveHoldChoice === "later"
+                      ? "bg-[var(--c-primary)]"
+                      : ""
+                  }`}
+                  onClick={() => selectHold("later")}
+                >
+                  <Text
+                    className={`text-[22rpx] font-medium ${
+                      effectiveHoldChoice === "later"
+                        ? "text-[var(--c-on-primary)]"
+                        : "text-[var(--c-muted)]"
+                    }`}
+                  >
+                    {CONSUMER_HOLD_LATER_LABEL}
+                  </Text>
+                </View>
+              </View>
+            </View>
+            <Text className="mt-2 block text-[22rpx] leading-relaxed text-[var(--c-muted)]">
+              {effectiveHoldChoice === "later"
+                ? "后厨先不制作；想上时在「订单」页通知服务员，确认后开始制作。"
+                : "提交后后厨立即开始制作。"}
+            </Text>
+          </View>
           <View className="mt-5 grid grid-cols-2 gap-3">
             <View
               className="c-press c-btn-secondary"

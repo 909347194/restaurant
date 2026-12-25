@@ -358,12 +358,12 @@ export async function createOrderInTx(
       ).length > 0
     : false;
 
-  // 等叫继承：显式选择等叫，或当前桌已有未叫起的等叫单 → 新单继续等叫；叫起后新单恢复立即出餐
+  // 等叫：显式 true/未传且当前桌已有未叫起单 → 等叫；显式 false → 本轮立即制作（不继承桌面等叫）
   let holdAt: Date | null = null;
   if (tableSessionId) {
     if (input.hold === true) {
       holdAt = now;
-    } else {
+    } else if (input.hold !== false) {
       const held = await tx
         .select({ id: orders.id })
         .from(orders)

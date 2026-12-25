@@ -4,12 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
+  CONSUMER_HOLD_LATER_LABEL,
+  CONSUMER_HOLD_NOW_LABEL,
   ConsumerApiError,
   canSubmitCart,
   cartItemSummary,
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
+  heldOrdersOf,
   newOpId,
   orderTimingNotice,
   sessionOrderBlockReason,
@@ -37,8 +40,23 @@ const serviceVisible = computed(() => {
 })
 
 const orderRemark = ref('')
-/** 顾客选择「先别上，等叫」：只记在本轮提交上，后厨看到等叫后暂不制作 */
-const holdOrder = ref(false)
+/** 上菜安排：本轮默认继承「本桌是否已有稍后上菜单」，但顾客可显式切回现在上菜 */
+type HoldChoice = 'now' | 'later'
+const holdChoice = ref<HoldChoice>('now')
+const holdTouched = ref(false)
+const heldOrders = computed(() => heldOrdersOf(session.value?.orders ?? []))
+const heldCount = computed(() => heldOrders.value.length)
+watch(
+  heldOrders,
+  (list) => {
+    if (!holdTouched.value) holdChoice.value = list.length > 0 ? 'later' : 'now'
+  },
+  { immediate: true },
+)
+function selectHold(next: HoldChoice): void {
+  holdTouched.value = true
+  holdChoice.value = next
+}
 const busyItemIds = ref<Set<string>>(new Set())
 const editingId = ref<string | null>(null)
 const editingRemark = ref('')
@@ -151,15 +169,18 @@ async function submit(): Promise<void> {
   }
   submitting.value = true
   pendingOrderOpId ??= newOpId()
-  const holdSelected = holdOrder.value
+  const holdSelected = holdChoice.value === 'later'
   try {
     const result = await consumerApi.submitOrder(token.value, {
       opId: pendingOrderOpId,
       ...(orderRemark.value.trim() ? { remark: orderRemark.value.trim() } : {}),
-      ...(holdSelected ? { hold: true } : {}),
+      // 显式传 true/false：false 让本轮在本桌等叫时也立即制作，不再被静默继承
+      hold: holdSelected,
     })
     pendingOrderOpId = null
-    holdOrder.value = false
+    holdTouched.value = false
+    holdChoice.value =
+      heldOrdersOf(result.session.orders ?? []).length > 0 ? 'later' : 'now'
     submitConfirmOpen.value = false
     queryClient.setQueryData(consumerQueryKeys.session(sessionId), result.session)
     void queryClient.invalidateQueries({ queryKey: consumerQueryKeys.cart(sessionId) })
@@ -179,7 +200,7 @@ async function submit(): Promise<void> {
       payLater
         ? '订单已提交，请到前台付款，付款后开始制作'
         : holdSelected
-          ? '下单成功，已选等叫，叫起后再制作'
+          ? '下单成功，已选稍后上菜，想上时在订单页通知服务员'
           : '下单成功，后厨已收到',
       'success',
     )
@@ -407,33 +428,87 @@ function goMenu(): void {
           />
         </div>
 
-        <!-- 出餐时机：顾客可要求先别上，员工叫起后后厨才开始制作 -->
+        <!-- 上菜安排：用顾客语言表达，不暴露后厨「等叫 / 叫起」术语 -->
         <div class="card mt-3 p-4">
-          <button
-            type="button"
-            class="flex w-full items-center justify-between gap-3 text-left"
-            role="switch"
-            :aria-checked="holdOrder"
-            aria-label="先别上，等叫"
-            @click="holdOrder = !holdOrder"
-          >
-            <span class="min-w-0 flex-1">
-              <span class="block text-[13px] font-semibold tracking-[0.05em]">先别上，等叫</span>
-              <span class="mt-1 block text-[11px] leading-relaxed text-[var(--c-muted)]">
-                后厨先不制作，等你们叫服务员叫起后再上；等叫期间加菜也会继续等叫
-              </span>
-            </span>
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-[13px] font-semibold tracking-[0.05em]">上菜安排</p>
+              <p class="mt-1 text-[11px] leading-relaxed text-[var(--c-muted)]">
+                {{
+                  holdChoice === 'later'
+                    ? '后厨收到订单后先不制作，想上时再通知服务员'
+                    : '提交后后厨立即开始制作'
+                }}
+              </p>
+            </div>
             <span
-              class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[12px] font-semibold transition-colors"
-              :class="
-                holdOrder
-                  ? 'border-[var(--c-primary)] bg-[var(--c-primary)] text-[var(--c-on-primary)]'
-                  : 'border-[var(--c-border)] text-transparent'
-              "
+              class="shrink-0 text-[11px] tracking-[0.04em]"
+              :class="holdChoice === 'later' ? 'text-[var(--c-accent)]' : 'text-[var(--c-muted)]'"
             >
-              ✓
+              {{ holdChoice === 'later' ? '想上时再通知' : '默认' }}
             </span>
-          </button>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="上菜安排">
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="holdChoice === 'now'"
+              class="press rounded-xl border px-3 py-3 text-left transition-colors"
+              :class="
+                holdChoice === 'now'
+                  ? 'border-[var(--c-primary)] bg-[var(--c-primary-weak)]'
+                  : 'border-[var(--c-border)] bg-[var(--c-surface)]'
+              "
+              @click="selectHold('now')"
+            >
+              <span class="flex items-center justify-between gap-2">
+                <span class="text-[13px] font-semibold">{{ CONSUMER_HOLD_NOW_LABEL }}</span>
+                <span
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                  :class="holdChoice === 'now' ? 'border-[var(--c-primary)]' : 'border-[var(--c-border)]'"
+                >
+                  <span v-if="holdChoice === 'now'" class="h-2 w-2 rounded-full bg-[var(--c-primary)]" />
+                </span>
+              </span>
+              <span class="mt-1.5 block text-[11px] leading-relaxed text-[var(--c-muted)]">
+                后厨马上开始制作
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="holdChoice === 'later'"
+              class="press rounded-xl border px-3 py-3 text-left transition-colors"
+              :class="
+                holdChoice === 'later'
+                  ? 'border-[var(--c-primary)] bg-[var(--c-primary-weak)]'
+                  : 'border-[var(--c-border)] bg-[var(--c-surface)]'
+              "
+              @click="selectHold('later')"
+            >
+              <span class="flex items-center justify-between gap-2">
+                <span class="text-[13px] font-semibold">{{ CONSUMER_HOLD_LATER_LABEL }}</span>
+                <span
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                  :class="holdChoice === 'later' ? 'border-[var(--c-primary)]' : 'border-[var(--c-border)]'"
+                >
+                  <span v-if="holdChoice === 'later'" class="h-2 w-2 rounded-full bg-[var(--c-primary)]" />
+                </span>
+              </span>
+              <span class="mt-1.5 block text-[11px] leading-relaxed text-[var(--c-muted)]">
+                先不制作，想上时通知服务员
+              </span>
+            </button>
+          </div>
+          <p
+            v-if="heldCount > 0"
+            class="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--c-muted)]"
+          >
+            <span class="mt-1 h-1 w-1 shrink-0 rounded-full bg-[var(--c-accent)]" />
+            <span>
+              本桌已有 {{ heldCount }} 轮{{ CONSUMER_HOLD_LATER_LABEL }}，本轮默认继续；想让这几道先上，可选「{{ CONSUMER_HOLD_NOW_LABEL }}」。
+            </span>
+          </p>
         </div>
       </template>
     </div>
@@ -512,12 +587,52 @@ function goMenu(): void {
         <p v-if="orderRemark.trim()" class="mt-2 px-0.5 text-[12px] leading-relaxed text-[var(--c-muted)]">
           整单备注：{{ orderRemark.trim() }}
         </p>
-        <p
-          v-if="holdOrder"
-          class="mt-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-3.5 py-2.5 text-[12px] leading-relaxed text-[var(--c-muted)]"
-        >
-          已选「先别上，等叫」：后厨暂不制作，需要上菜时告诉服务员「可以上菜了」。
-        </p>
+        <div class="mt-3 rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] px-3.5 py-3">
+          <div class="flex items-center justify-between gap-3">
+            <span class="shrink-0 text-[12px] font-medium text-[var(--c-text)]">上菜安排</span>
+            <div
+              class="flex shrink-0 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface-2)] p-0.5"
+              role="radiogroup"
+              aria-label="确认上菜安排"
+            >
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="holdChoice === 'now'"
+                class="press rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors"
+                :class="
+                  holdChoice === 'now'
+                    ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+                    : 'text-[var(--c-muted)]'
+                "
+                @click="selectHold('now')"
+              >
+                {{ CONSUMER_HOLD_NOW_LABEL }}
+              </button>
+              <button
+                type="button"
+                role="radio"
+                :aria-checked="holdChoice === 'later'"
+                class="press rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors"
+                :class="
+                  holdChoice === 'later'
+                    ? 'bg-[var(--c-primary)] text-[var(--c-on-primary)]'
+                    : 'text-[var(--c-muted)]'
+                "
+                @click="selectHold('later')"
+              >
+                {{ CONSUMER_HOLD_LATER_LABEL }}
+              </button>
+            </div>
+          </div>
+          <p class="mt-2 text-[11px] leading-relaxed text-[var(--c-muted)]">
+            {{
+              holdChoice === 'later'
+                ? '后厨先不制作；想上时在「订单」页通知服务员，确认后开始制作。'
+                : '提交后后厨立即开始制作。'
+            }}
+          </p>
+        </div>
         <div class="mt-5 grid grid-cols-2 gap-2.5">
           <button class="press btn-secondary" @click="submitConfirmOpen = false">再检查一下</button>
           <button

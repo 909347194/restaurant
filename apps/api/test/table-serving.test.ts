@@ -77,14 +77,27 @@ async function openTable(tableId: string, token = staffA): Promise<string> {
   return res.body.data.id as string;
 }
 
-async function orderFor(sessionId: string, items: Array<{ storeGoodsId: string; quantity: number }>, token = staffA) {
+async function orderFor(
+  sessionId: string,
+  items: Array<{ storeGoodsId: string; quantity: number }>,
+  token = staffA,
+  hold?: boolean,
+) {
   const res = await request(app)
     .post("/api/v1/orders")
     .set(auth(token))
-    .send({ storeId: storeAId, dineType: "DINE_IN", tableSessionId: sessionId, items });
+    .send({
+      storeId: storeAId,
+      dineType: "DINE_IN",
+      tableSessionId: sessionId,
+      ...(hold === undefined ? {} : { hold }),
+      items,
+    });
   expect(res.status).toBe(201);
   return res.body.data as {
     id: string;
+    holdAt?: string | null;
+    calledAt?: string | null;
     items: Array<{ id: string; servedAt?: string | null }>;
   };
 }
@@ -301,6 +314,27 @@ describe("桌台出餐闭环", () => {
     // 再叫起 → 最后一道恢复出餐中
     const calledAgain = await hold(false);
     expect(calledAgain.body.data.serving).toEqual({ state: "SERVING", total: 3, served: 2, pending: 1 });
+  });
+
+  it("等叫期间新单默认继承；显式 hold=false 可让本轮立即制作", async () => {
+    const tableId = await newTable(storeAId, "S07");
+    const sessionId = await openTable(tableId);
+
+    const held = await orderFor(sessionId, [{ storeGoodsId: goods1Id, quantity: 1 }], staffA, true);
+    expect(held.holdAt).toBeTruthy();
+    expect(held.calledAt ?? null).toBeNull();
+
+    // 未传 hold：沿用桌面等叫
+    const inherited = await orderFor(sessionId, [{ storeGoodsId: goods2Id, quantity: 1 }]);
+    expect(inherited.holdAt).toBeTruthy();
+    let detail = await request(app).get(`/api/v1/table-sessions/${sessionId}`).set(auth(staffA));
+    expect(detail.body.data.serving).toEqual({ state: "HELD", total: 2, served: 0, pending: 2 });
+
+    // 显式 false：本轮立即制作，桌台从纯等叫变为出餐中（等叫菜品仍在 KDS 置灰）
+    const now = await orderFor(sessionId, [{ storeGoodsId: goods1Id, quantity: 1 }], staffA, false);
+    expect(now.holdAt ?? null).toBeNull();
+    detail = await request(app).get(`/api/v1/table-sessions/${sessionId}`).set(auth(staffA));
+    expect(detail.body.data.serving).toEqual({ state: "SERVING", total: 3, served: 0, pending: 3 });
   });
 
   it("校验与权限：财务/跨店 403；他桌菜品整体拒绝；空列表 400", async () => {

@@ -3,9 +3,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { backToMenu } from '@/shared/navigation'
 import {
+  CONSUMER_CALL_UP_MESSAGE,
+  callUpRequestClientMsgId,
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
   formatMoney,
+  heldOrdersOf,
+  isCalledUpAwaitingKitchen,
+  isHeldOrder,
   orderPaymentHint,
   orderTimingNotice,
   sessionStatusLabel,
@@ -13,6 +18,7 @@ import {
 import { ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
 import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaurant/shared'
 import AppIcon from '@/shared/ui/AppIcon.vue'
+import BottomSheet from '@/shared/ui/BottomSheet.vue'
 import { toast } from '@/shared/ui/toast'
 import SessionServiceButton from '@/modules/session/SessionServiceButton.vue'
 import { useGuestStore } from '@/stores/guest'
@@ -28,44 +34,73 @@ const sessionId = String(route.params.sessionId ?? '')
 const { token, session, sessionQuery } = useConsumerQueries(sessionId)
 const chatStore = useGuestChatStore()
 const calling = ref(false)
-const callSent = ref(false)
+const callConfirmOpen = ref(false)
 const serviceVisible = computed(() => {
   const status = session.value?.status
   return !staffMode.value && (status === 'OPEN' || status === 'SETTLED')
 })
 
 const orders = computed<ConsumerOrder[]>(() => session.value?.orders ?? [])
-/** 等叫单：员工尚未叫起，后厨暂不制作 */
-function isHeldOrder(order: ConsumerOrder): boolean {
-  return order.status !== 'CANCELLED' && Boolean(order.holdAt) && !order.calledAt
-}
-const heldOrders = computed(() => orders.value.filter(isHeldOrder))
+/** 稍后上菜中：后厨暂不制作，等待顾客通知服务员、员工确认后叫起 */
+const heldOrders = computed(() => heldOrdersOf(orders.value))
 const chatSnapshot = computed(() => chatStore.snapshot(sessionId))
+/** 同一批等叫轮次共用固定 clientMsgId：刷新/换设备/同桌多人点击都能识别为同一条通知 */
+const callKey = computed(() => (heldOrders.value.length > 0 ? callUpRequestClientMsgId(heldOrders.value) : ''))
+const callBubble = computed(() =>
+  callKey.value
+    ? chatSnapshot.value.bubbles.find(
+        (bubble) => bubble.clientMsgId === callKey.value && bubble.senderType === 'GUEST',
+      )
+    : undefined,
+)
+const callSent = computed(() => callBubble.value?.delivery === 'SENT')
+const callQueued = computed(
+  () => callBubble.value?.delivery === 'QUEUED' || callBubble.value?.delivery === 'SENDING',
+)
+const callFailed = computed(() => callBubble.value?.delivery === 'FAILED')
+const chatReady = computed(
+  () =>
+    chatSnapshot.value.phase === 'ready' &&
+    chatSnapshot.value.enabled === true &&
+    !chatSnapshot.value.closed,
+)
+const chatPreparing = computed(
+  () =>
+    chatSnapshot.value.phase === 'idle' ||
+    chatSnapshot.value.phase === 'loading' ||
+    (chatSnapshot.value.phase === 'ready' && chatSnapshot.value.enabled === null),
+)
 const canRequestCall = computed(
   () =>
     !staffMode.value &&
     session.value?.status === 'OPEN' &&
     heldOrders.value.length > 0 &&
-    chatSnapshot.value.enabled === true &&
-    !chatSnapshot.value.closed,
+    chatReady.value &&
+    !callSent.value &&
+    !callQueued.value,
 )
 
-/** 「可以上菜了」只向服务员发一条叫起请求，不直接驱动后厨；由员工确认后整桌叫起 */
+/** 通知服务员开始上菜：只发一条固定消息，由员工在门店端确认叫起后才开始制作 */
 async function requestCall(): Promise<void> {
-  if (calling.value || callSent.value || !canRequestCall.value) return
+  if (calling.value || !canRequestCall.value) return
   if (!token.value) {
     toast('登录状态已失效，请重新扫码', 'error')
     return
   }
+  const key = callKey.value
+  if (!key) return
   calling.value = true
   try {
     const controller = chatStore.ensure(sessionId, () => token.value)
-    const outcome = await controller.sendText('可以上菜了，请帮我们叫起～')
+    const outcome = await controller.sendText(CONSUMER_CALL_UP_MESSAGE, { clientMsgId: key })
     if (outcome === 'SENT' || outcome === 'QUEUED') {
-      callSent.value = true
-      toast('已通知服务员，叫起后后厨开始制作', 'success')
+      callConfirmOpen.value = false
+      toast(
+        outcome === 'SENT' ? '已通知服务员，确认后开始制作' : '当前离线，联网后会自动通知服务员',
+        'success',
+      )
     } else {
-      toast('请求没有发出去，请稍后重试或直接告知服务员', 'error')
+      toast('通知没有发出去，请稍后重试或直接告知服务员', 'error')
     }
   } finally {
     calling.value = false
@@ -73,6 +108,10 @@ async function requestCall(): Promise<void> {
 }
 
 const statusCounts = computed(() => countConsumerOrderStatuses(orders.value))
+/** 等叫中的轮次不计入「待制作 / 制作中」，避免与实际后厨进度不符 */
+const activeMakingCount = computed(() =>
+  Math.max(0, statusCounts.value.preparing + statusCounts.value.active - heldOrders.value.length),
+)
 const payNotice = computed(() =>
   session.value && session.value.totals.unpaidAmount > 0
     ? orderTimingNotice(session.value.settings.orderTiming)
@@ -91,6 +130,12 @@ const statusStyle: Record<string, string> = {
   PREPARING: 'status-preparing',
   COMPLETED: 'status-completed',
   CANCELLED: 'status-cancelled',
+}
+
+function orderStatusClass(order: ConsumerOrder): string {
+  if (isHeldOrder(order)) return 'status-held'
+  if (isCalledUpAwaitingKitchen(order)) return 'status-preparing'
+  return statusStyle[order.status] ?? 'status-cancelled'
 }
 
 function timeText(iso: string): string {
@@ -199,7 +244,7 @@ onMounted(() => {
             <p class="mt-2 text-[11px] tracking-[0.05em] text-[var(--c-muted)]">已下单轮次</p>
           </div>
           <div class="px-2 py-4 text-center">
-            <p class="type-serif text-[22px] font-semibold leading-none">{{ statusCounts.preparing + statusCounts.active }}</p>
+            <p class="type-serif text-[22px] font-semibold leading-none">{{ activeMakingCount }}</p>
             <p class="mt-2 text-[11px] tracking-[0.05em] text-[var(--c-muted)]">待制作 / 制作中</p>
           </div>
           <div class="px-2 py-4 text-center">
@@ -215,31 +260,62 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- 等叫提示：顾客只能发起叫起请求，最终由服务员整桌叫起 -->
+      <!-- 稍后上菜提示：顾客通知服务员，员工确认叫起后才开始制作 -->
       <section v-if="heldOrders.length > 0 && session.status === 'OPEN'" class="mt-4">
-        <div class="card p-4">
-          <div class="flex items-start gap-3">
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] text-[var(--c-muted)]">
-              <AppIcon name="clock" :size="16" />
+        <div class="card overflow-hidden">
+          <div class="flex items-start gap-3 p-4">
+            <span
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-accent)]"
+            >
+              <AppIcon name="clock" :size="17" />
             </span>
             <div class="min-w-0 flex-1">
-              <p class="text-[14px] font-semibold">本桌有 {{ heldOrders.length }} 轮订单等叫中</p>
+              <p class="text-[14px] font-semibold">有 {{ heldOrders.length }} 轮菜品稍后上菜</p>
               <p class="mt-1 text-[12px] leading-relaxed text-[var(--c-muted)]">
-                后厨暂不制作。需要上菜时点下方按钮通知服务员，服务员叫起后开始制作。
+                后厨还没开始做。人齐了或想上菜时，通知服务员确认后开始制作。
               </p>
             </div>
           </div>
-          <button
-            v-if="canRequestCall"
-            class="press btn-primary mt-3"
-            :disabled="calling || callSent"
-            @click="requestCall"
-          >
-            {{ calling ? '正在通知服务员…' : callSent ? '已通知服务员，等待叫起' : '可以上菜了' }}
-          </button>
-          <p v-else class="mt-3 text-[12px] text-[var(--c-muted)]">
-            在线沟通暂未开启，请直接告知服务员「可以上菜了」。
-          </p>
+          <div class="border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3">
+            <div
+              v-if="callSent"
+              class="flex items-center gap-2 text-[12px] font-medium text-[var(--c-primary)]"
+            >
+              <span
+                class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)] text-[10px] leading-none text-[var(--c-on-primary)]"
+              >
+                ✓
+              </span>
+              <span>已通知服务员 · 等待确认</span>
+            </div>
+            <div
+              v-else-if="callQueued"
+              class="flex items-center gap-2 text-[12px] font-medium text-[var(--c-muted)]"
+            >
+              <span
+                class="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--c-border)] border-t-[var(--c-primary)]"
+              />
+              <span>正在通知服务员…</span>
+            </div>
+            <button
+              v-else-if="canRequestCall"
+              class="press btn-primary"
+              :disabled="calling"
+              @click="callConfirmOpen = true"
+            >
+              <span
+                v-if="calling"
+                class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
+              />
+              {{ calling ? '正在通知…' : callFailed ? '重新通知服务员' : '通知服务员开始上菜' }}
+            </button>
+            <p v-else-if="chatPreparing" class="text-center text-[12px] text-[var(--c-muted)]">
+              正在准备通知入口…
+            </p>
+            <p v-else class="text-[12px] leading-relaxed text-[var(--c-muted)]">
+              在线通知暂不可用，请直接告知服务员「可以上菜了」。
+            </p>
+          </div>
         </div>
       </section>
 
@@ -281,14 +357,8 @@ onMounted(() => {
                   加菜
                 </span>
                 <span class="text-[11px] tracking-[0.03em] text-[var(--c-muted)]">{{ timeText(order.createdAt) }}</span>
-                <span
-                  v-if="isHeldOrder(order)"
-                  class="rounded border border-[var(--c-accent)]/45 px-1.5 py-0.5 text-[10px] font-medium tracking-[0.04em] text-[var(--c-accent)]"
-                >
-                  等叫中
-                </span>
               </div>
-              <span :class="['status-chip', statusStyle[order.status] ?? 'status-cancelled']">
+              <span :class="['status-chip', orderStatusClass(order)]">
                 {{ customerOrderStatusLabel(order, session.settings.orderTiming) }}
               </span>
             </div>
@@ -380,5 +450,30 @@ onMounted(() => {
         </button>
       </div>
     </div>
+
+    <!-- 通知上菜前确认：一旦发出员工会开始整桌叫起，避免误触 -->
+    <BottomSheet
+      :open="callConfirmOpen"
+      title="现在开始上菜？"
+      @close="callConfirmOpen = false"
+    >
+      <div class="px-5 pb-5 pt-3">
+        <p class="text-[14px] leading-[1.8] text-[var(--c-muted)]">
+          将通知服务员把本桌 {{ heldOrders.length }} 轮稍后上菜的菜品开始制作。如果还在等人，可以先不通知。
+        </p>
+        <div class="mt-5 grid grid-cols-2 gap-2.5">
+          <button class="press btn-secondary" :disabled="calling" @click="callConfirmOpen = false">
+            再等等
+          </button>
+          <button class="press btn-primary" :disabled="calling" @click="requestCall">
+            <span
+              v-if="calling"
+              class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
+            />
+            {{ calling ? '正在通知…' : '通知服务员' }}
+          </button>
+        </div>
+      </div>
+    </BottomSheet>
   </div>
 </template>

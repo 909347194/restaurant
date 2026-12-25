@@ -103,7 +103,8 @@ export interface GuestChatController {
   refreshState(): Promise<void>;
   /** 向上加载更早历史（beforeSeq = 当前最早一条服务端消息的 seq） */
   loadOlder(): Promise<void>;
-  sendText(raw: string): Promise<GuestChatSendOutcome>;
+  /** opts.clientMsgId 用于业务固定消息（如通知上菜）：同 key 幂等复用，重复调用不会重复发气泡 */
+  sendText(raw: string, opts?: { clientMsgId?: string }): Promise<GuestChatSendOutcome>;
   sendImage(file: unknown, opts?: { localPreview?: string | null }): Promise<GuestChatSendOutcome>;
   /** 重试失败气泡：复用同一 clientMsgId；已拿到 mediaId 的图片只重发消息不重传 */
   retry(clientMsgId: string): Promise<GuestChatSendOutcome>;
@@ -634,13 +635,16 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     }
   }
 
-  async function sendText(raw: string): Promise<GuestChatSendOutcome> {
+  async function sendText(raw: string, opts?: { clientMsgId?: string }): Promise<GuestChatSendOutcome> {
     const text = normalizeGuestChatText(raw);
     if (text === null) return "INVALID";
     if (closed) return "CLOSED";
     if (!getToken()) return "NO_TOKEN";
     if (enabled === false) return "DISABLED";
-    const clientMsgId = createGuestClientMsgId("GUEST");
+    const clientMsgId = opts?.clientMsgId?.trim() || createGuestClientMsgId("GUEST");
+    const existing = bubbles.find((b) => b.clientMsgId === clientMsgId);
+    if (existing?.delivery === "SENT") return "SENT";
+    if (pending.has(clientMsgId)) return retry(clientMsgId);
     pending.set(clientMsgId, { kind: "TEXT", content: text });
     bubbles = mergeGuestChatBubbles(bubbles, [
       buildOptimisticGuestBubble({

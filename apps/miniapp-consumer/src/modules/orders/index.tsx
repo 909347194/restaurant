@@ -5,10 +5,15 @@ import Taro, { usePullDownRefresh, useRouter, stopPullDownRefresh } from "@taroj
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
+  CONSUMER_CALL_UP_MESSAGE,
+  callUpRequestClientMsgId,
   consumerQueryKeys,
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
   formatMoney,
+  heldOrdersOf,
+  isCalledUpAwaitingKitchen,
+  isHeldOrder,
   orderPaymentHint,
   orderTimingNotice,
   sessionStatusLabel,
@@ -23,10 +28,14 @@ import type {
   PaymentMethod,
 } from "@restaurant/shared";
 
+import { Sheet } from "@restaurant/ui-react";
+
 import { PageRoot } from "@/shared/ui/page-root";
 import { ErrorView, LoadingView } from "@/shared/ui/states";
+import { toast } from "@/shared/lib/toast";
 
 import { useInvalidateOnShow, useSessionQueries } from "@/modules/session/use-session-queries";
+import { useGuestChatController } from "@/modules/session/use-guest-chat";
 import { ServiceButton } from "@/modules/session/components/service-button";
 
 const STATUS_CLASS: Record<string, string> = {
@@ -36,6 +45,12 @@ const STATUS_CLASS: Record<string, string> = {
   COMPLETED: "c-status-completed",
   CANCELLED: "c-status-cancelled",
 };
+
+function orderStatusClass(order: ConsumerOrder): string {
+  if (isHeldOrder(order)) return "c-status-held";
+  if (isCalledUpAwaitingKitchen(order)) return "c-status-preparing";
+  return STATUS_CLASS[order.status] ?? "c-status-cancelled";
+}
 
 function timeText(iso: string): string {
   const date = new Date(iso);
@@ -58,8 +73,41 @@ export default function OrdersPage() {
   const queryClient = useQueryClient();
 
   const { hydrated, token, sessionQuery, session, orderable } = useSessionQueries(sessionId);
+  const { controller: chatController, snapshot: chatSnapshot } = useGuestChatController(
+    sessionId,
+    token,
+  );
   const [refreshing, setRefreshing] = useState(false);
+  const [calling, setCalling] = useState(false);
+  const [callConfirmOpen, setCallConfirmOpen] = useState(false);
+  const callingRef = useRef(false);
   const submittedHandledRef = useRef(false);
+
+  async function requestCall(): Promise<void> {
+    if (callingRef.current || !session || !token || !chatController) return;
+    const held = heldOrdersOf(session.orders);
+    const key = held.length > 0 ? callUpRequestClientMsgId(held) : "";
+    const ready =
+      chatSnapshot.phase === "ready" &&
+      chatSnapshot.enabled === true &&
+      !chatSnapshot.closed &&
+      session.status === "OPEN";
+    if (!key || !ready) return;
+    callingRef.current = true;
+    setCalling(true);
+    try {
+      const outcome = await chatController.sendText(CONSUMER_CALL_UP_MESSAGE, { clientMsgId: key });
+      if (outcome === "SENT" || outcome === "QUEUED") {
+        setCallConfirmOpen(false);
+        toast(outcome === "SENT" ? "已通知服务员，确认后开始制作" : "当前离线，联网后会自动通知服务员");
+      } else {
+        toast("通知没有发出去，请稍后重试或直接告知服务员");
+      }
+    } finally {
+      callingRef.current = false;
+      setCalling(false);
+    }
+  }
 
   useInvalidateOnShow(sessionId, true);
 
@@ -156,9 +204,33 @@ export default function OrdersPage() {
   }
 
   const orders: ConsumerOrder[] = session.orders;
+  const heldOrders = heldOrdersOf(orders);
   const statusCounts = countConsumerOrderStatuses(orders);
+  /** 稍后上菜中的轮次不计入「待制作 / 制作中」，避免与后厨实际进度不符 */
+  const activeMakingCount = Math.max(
+    0,
+    statusCounts.active + statusCounts.preparing - heldOrders.length,
+  );
   const payNotice =
     session.totals.unpaidAmount > 0 ? orderTimingNotice(session.settings.orderTiming) : null;
+
+  const callKey = heldOrders.length > 0 ? callUpRequestClientMsgId(heldOrders) : "";
+  const callBubble = callKey
+    ? chatSnapshot.bubbles.find(
+        (bubble) => bubble.clientMsgId === callKey && bubble.senderType === "GUEST",
+      )
+    : undefined;
+  const callSent = callBubble?.delivery === "SENT";
+  const callQueued =
+    callBubble?.delivery === "QUEUED" || callBubble?.delivery === "SENDING";
+  const callFailed = callBubble?.delivery === "FAILED";
+  const chatReady = chatSnapshot.phase === "ready" && chatSnapshot.enabled === true && !chatSnapshot.closed;
+  const chatPreparing =
+    chatSnapshot.phase === "idle" ||
+    chatSnapshot.phase === "loading" ||
+    (chatSnapshot.phase === "ready" && chatSnapshot.enabled === null);
+  const canRequestCall =
+    session.status === "OPEN" && heldOrders.length > 0 && chatReady && !callSent && !callQueued;
 
   const serviceVisible = !!token && (session.status === "OPEN" || session.status === "SETTLED");
 
@@ -229,7 +301,7 @@ export default function OrdersPage() {
           </View>
           <View className="c-card flex flex-col items-center px-2 py-3.5">
             <Text className="c-serif text-[40rpx] font-semibold leading-none text-[var(--c-primary)]">
-              {statusCounts.active + statusCounts.preparing}
+              {activeMakingCount}
             </Text>
             <Text className="mt-2 text-[22rpx] tracking-[0.03em] text-[var(--c-muted)]">待制作 / 制作中</Text>
           </View>
@@ -238,6 +310,65 @@ export default function OrdersPage() {
             <Text className="mt-2 text-[22rpx] tracking-[0.03em] text-[var(--c-muted)]">已完成</Text>
           </View>
         </View>
+
+        {/* 稍后上菜：顾客通知服务员，员工确认叫起后才开始制作 */}
+        {heldOrders.length > 0 && session.status === "OPEN" ? (
+          <View className="c-card mt-4 overflow-hidden">
+            <View className="flex items-start gap-3 p-4">
+              <View className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface-2)]">
+                <Text className="c-serif text-[28rpx] font-semibold text-[var(--c-accent)]">候</Text>
+              </View>
+              <View className="min-w-0 flex-1">
+                <Text className="c-serif block text-[30rpx] font-semibold">
+                  有 {heldOrders.length} 轮菜品稍后上菜
+                </Text>
+                <Text className="mt-1 block text-[23rpx] leading-relaxed text-[var(--c-muted)]">
+                  后厨还没开始做。人齐了或想上菜时，通知服务员确认后开始制作。
+                </Text>
+              </View>
+            </View>
+            <View className="border-t border-[var(--c-border)] bg-[var(--c-surface-2)] px-4 py-3">
+              {callSent ? (
+                <View className="flex items-center gap-2">
+                  <View className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--c-primary)]">
+                    <Text className="text-[18rpx] leading-none text-[var(--c-on-primary)]">✓</Text>
+                  </View>
+                  <Text className="text-[24rpx] font-medium text-[var(--c-primary)]">
+                    已通知服务员 · 等待确认
+                  </Text>
+                </View>
+              ) : callQueued ? (
+                <View className="flex items-center gap-2">
+                  <View className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--c-border)] border-t-[var(--c-primary)]" />
+                  <Text className="text-[24rpx] font-medium text-[var(--c-muted)]">正在通知服务员…</Text>
+                </View>
+              ) : canRequestCall ? (
+                <View
+                  className={`c-press c-btn-primary ${calling ? "opacity-45" : ""}`}
+                  onClick={() => {
+                    if (!calling) setCallConfirmOpen(true);
+                  }}
+                >
+                  <Text>
+                    {calling
+                      ? "正在通知…"
+                      : callFailed
+                        ? "重新通知服务员"
+                        : "通知服务员开始上菜"}
+                  </Text>
+                </View>
+              ) : chatPreparing ? (
+                <Text className="block text-center text-[23rpx] text-[var(--c-muted)]">
+                  正在准备通知入口…
+                </Text>
+              ) : (
+                <Text className="block text-[23rpx] leading-relaxed text-[var(--c-muted)]">
+                  在线通知暂不可用，请直接告知服务员「可以上菜了」。
+                </Text>
+              )}
+            </View>
+          </View>
+        ) : null}
       </View>
 
       <View className="mt-6 px-4">
@@ -288,7 +419,7 @@ export default function OrdersPage() {
                       {timeText(order.createdAt)}
                     </Text>
                   </View>
-                  <View className={`c-status-chip ${STATUS_CLASS[order.status] ?? "c-status-cancelled"}`}>
+                  <View className={`c-status-chip ${orderStatusClass(order)}`}>
                     <Text>{customerOrderStatusLabel(order, session.settings.orderTiming)}</Text>
                   </View>
                 </View>
@@ -443,6 +574,37 @@ export default function OrdersPage() {
           )}
         </View>
       </View>
+
+      {/* 通知上菜前确认：发出后服务员会开始整桌叫起，避免误触 */}
+      <Sheet
+        open={callConfirmOpen}
+        title="现在开始上菜？"
+        onClose={() => setCallConfirmOpen(false)}
+      >
+        <View className="px-5 pb-6 pt-3">
+          <Text className="block text-[27rpx] leading-[1.8] text-[var(--c-muted)]">
+            将通知服务员把本桌 {heldOrders.length} 轮稍后上菜的菜品开始制作。如果还在等人，可以先不通知。
+          </Text>
+          <View className="mt-5 grid grid-cols-2 gap-3">
+            <View
+              className="c-press c-btn-secondary"
+              onClick={() => {
+                if (!calling) setCallConfirmOpen(false);
+              }}
+            >
+              <Text>再等等</Text>
+            </View>
+            <View
+              className={`c-press c-btn-primary ${calling ? "opacity-45" : ""}`}
+              onClick={() => {
+                if (!calling) void requestCall();
+              }}
+            >
+              <Text>{calling ? "正在通知…" : "通知服务员"}</Text>
+            </View>
+          </View>
+        </View>
+      </Sheet>
     </PageRoot>
   );
 }

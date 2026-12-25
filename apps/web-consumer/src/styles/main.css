@@ -494,6 +494,11 @@ img {
   background: #f7efdd;
   color: #6f501d;
 }
+.status-held {
+  border-color: rgba(165, 123, 69, 0.45);
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+}
 .status-paid {
   border-color: #cbd9d9;
   background: #eaeff0;

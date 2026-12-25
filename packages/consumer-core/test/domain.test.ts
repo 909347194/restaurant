@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONSUMER_CALL_UP_MESSAGE,
+  CONSUMER_HOLD_LATER_LABEL,
+  callUpRequestClientMsgId,
   canSubmitCart,
   cartItemSummary,
   countConsumerOrderStatuses,
+  customerOrderStatusLabel,
   defaultOptionIds,
   formatMoney,
   groupConsumerMenu,
+  heldOrdersOf,
+  isCalledUpAwaitingKitchen,
   isCredentialExpired,
+  isHeldOrder,
   isSessionOrderable,
   lineAmount,
   menuItemFromPrice,
@@ -96,6 +103,57 @@ describe("金额与状态", () => {
     expect(isSessionOrderable({ status: "OPEN", settings: { acceptingOrders: false } })).toBe(false);
     expect(isSessionOrderable({ status: "SETTLED", settings: { acceptingOrders: true } })).toBe(false);
     expect(isSessionOrderable({ status: "CLOSED", settings: { acceptingOrders: true } })).toBe(false);
+  });
+});
+
+describe("稍后上菜与通知上菜", () => {
+  const base = { status: "CREATED" as const, unpaidAmount: 0, holdAt: "2026-12-25T10:00:00.000Z" };
+
+  it("只有进行中且已选稍后上菜、尚未叫起的订单属于等叫中", () => {
+    expect(isHeldOrder({ status: "CREATED", holdAt: base.holdAt, calledAt: null })).toBe(true);
+    expect(isHeldOrder({ status: "PAID", holdAt: base.holdAt })).toBe(true);
+    expect(isHeldOrder({ status: "PREPARING", holdAt: base.holdAt })).toBe(true);
+    expect(isHeldOrder({ status: "CREATED", holdAt: base.holdAt, calledAt: new Date().toISOString() })).toBe(false);
+    expect(isHeldOrder({ status: "CREATED", holdAt: null, calledAt: null })).toBe(false);
+    expect(isHeldOrder({ status: "CANCELLED", holdAt: base.holdAt })).toBe(false);
+    expect(isHeldOrder({ status: "COMPLETED", holdAt: base.holdAt })).toBe(false);
+    expect(
+      heldOrdersOf([
+        { orderId: "a", ...base },
+        { orderId: "b", status: "PAID" as const, holdAt: null },
+        { orderId: "c", status: "CANCELLED" as const, holdAt: base.holdAt },
+      ]).map((order) => order.orderId),
+    ).toEqual(["a"]);
+  });
+
+  it("叫起后未进入制作中的订单显示「制作中」，不再退回「已下单」", () => {
+    const called = { ...base, calledAt: "2026-12-25T10:05:00.000Z" };
+    expect(isCalledUpAwaitingKitchen(called)).toBe(true);
+    expect(customerOrderStatusLabel(called, "ON_TIME")).toBe("制作中");
+    expect(customerOrderStatusLabel({ ...called, status: "PREPARING" }, "ON_TIME")).toBe("制作中");
+    expect(customerOrderStatusLabel({ ...called, status: "COMPLETED" }, "ON_TIME")).toBe("已完成");
+    expect(customerOrderStatusLabel({ ...called, status: "CANCELLED" }, "ON_TIME")).toBe("已取消");
+  });
+
+  it("顾客视角状态按上菜安排与付款时机修正，不叠两个冲突标签", () => {
+    expect(customerOrderStatusLabel(base, "ON_TIME")).toBe(CONSUMER_HOLD_LATER_LABEL);
+    const called = { ...base, calledAt: "2026-12-25T10:05:00.000Z" };
+    expect(customerOrderStatusLabel({ ...called, status: "PAID" }, "ON_TIME")).toBe("制作中");
+    // 先付款后制作未付款：没有等叫时仍提示去前台付款
+    expect(customerOrderStatusLabel({ status: "CREATED", unpaidAmount: 88 }, "ON_PAY")).toBe("待前台付款");
+    // 等叫优先展示「稍后上菜」，付款提示仍在订单卡内单独显示
+    expect(customerOrderStatusLabel({ ...base, unpaidAmount: 88 }, "ON_PAY")).toBe(CONSUMER_HOLD_LATER_LABEL);
+    expect(CONSUMER_CALL_UP_MESSAGE).not.toContain("叫起");
+  });
+
+  it("通知上菜使用同一批等叫轮次的固定幂等键：与顺序无关、换轮次会变化", () => {
+    const a = callUpRequestClientMsgId([{ orderId: "o1" }, { orderId: "o2" }]);
+    const b = callUpRequestClientMsgId([{ orderId: "o2" }, { orderId: "o1" }]);
+    const c = callUpRequestClientMsgId([{ orderId: "o1" }]);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+    expect(a).toMatch(/^callup-[0-9a-f]{16}$/);
+    expect(a.length).toBeLessThanOrEqual(64);
   });
 });
 

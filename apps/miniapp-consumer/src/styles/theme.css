@@ -388,6 +388,12 @@ page {
   color: #6f501d;
 }
 
+.c-status-held {
+  border-color: rgba(165, 123, 69, 0.45);
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+}
+
 .c-status-paid {
   border-color: #cbd9d9;
   background: #eaeff0;

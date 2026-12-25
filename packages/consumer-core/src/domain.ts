@@ -43,22 +43,83 @@ export function formatMoney(value: number): string {
   return `¥${(Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2)}`;
 }
 
+/** 顾客端「上菜安排」文案：不使用「等叫 / 叫起」等后厨术语 */
+export const CONSUMER_HOLD_NOW_LABEL = "现在上菜";
+export const CONSUMER_HOLD_LATER_LABEL = "稍后上菜";
+/** 顾客通知服务员开始上菜的固定消息（配合确定性 clientMsgId 跨刷新/跨设备识别已通知） */
+export const CONSUMER_CALL_UP_MESSAGE = "可以上菜了，请帮我们安排本桌开始制作～";
+
+type OrderHoldFields = {
+  status: ConsumerOrder["status"];
+  holdAt?: string | null;
+  calledAt?: string | null;
+};
+
+const ACTIVE_ORDER_STATUSES = new Set<ConsumerOrder["status"]>(["CREATED", "PAID", "PREPARING"]);
+
+/** 进行中且已选稍后上菜、服务员尚未确认叫起：后厨暂不制作 */
+export function isHeldOrder(order: OrderHoldFields): boolean {
+  return ACTIVE_ORDER_STATUSES.has(order.status) && Boolean(order.holdAt) && !order.calledAt;
+}
+
+/** 本桌仍在等待通知服务员开始制作的订单轮次 */
+export function heldOrdersOf<T extends OrderHoldFields>(orders: readonly T[]): T[] {
+  return orders.filter(isHeldOrder);
+}
+
+/** 已叫起、等待后厨流转为制作中的订单（叫起后仍有明确进度，避免状态从「稍后上菜」退回「已下单」） */
+export function isCalledUpAwaitingKitchen(order: OrderHoldFields): boolean {
+  return (
+    ACTIVE_ORDER_STATUSES.has(order.status) &&
+    order.status !== "PREPARING" &&
+    Boolean(order.holdAt) &&
+    Boolean(order.calledAt)
+  );
+}
+
+function hash32(text: string, seed: number): number {
+  let hash = seed >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * 本轮「通知服务员开始上菜」的固定 clientMsgId：
+ * - 同一批等叫轮次在刷新、换设备、同桌多人同时点击时得到同一个 key，由聊天后端幂等去重；
+ * - 新增等叫轮次后 key 变化，需要重新通知一次。
+ */
+export function callUpRequestClientMsgId(orders: ReadonlyArray<Pick<ConsumerOrder, "orderId">>): string {
+  const ids = orders
+    .map((order) => order.orderId)
+    .sort()
+    .join("|");
+  const h1 = hash32(ids, 2166136261).toString(16).padStart(8, "0");
+  const h2 = hash32(ids, 0x9e3779b9).toString(16).padStart(8, "0");
+  return `callup-${h1}${h2}`;
+}
+
 export function orderStatusLabel(status: ConsumerOrder["status"]): string {
   return (CONSUMER_ORDER_STATUS_LABELS as Record<string, string>)[status] ?? status;
 }
 
 /**
- * 顾客视角订单状态：在通用状态基础上按门店出单时机修正。
- * 先付款后制作（ON_PAY）的未付款订单不应显示成「已下单」让顾客误以为后厨已开始做，
- * 而是明确显示「待前台付款」，与订单页的付款引导保持一致。
+ * 顾客视角订单状态：在通用状态基础上按出餐时机与上菜安排修正。
+ * - 稍后上菜中：明确显示「稍后上菜」，不再与「已下单」叠成两个互相打架的标签；
+ * - 已通知并叫起后仍处于已下单/已付款：显示「制作中」，避免状态从「稍后上菜」倒退；
+ * - 先付款后制作（ON_PAY）的未付款订单显示「待前台付款」，不让顾客误以为后厨已开始做。
  */
 export function customerOrderStatusLabel(
-  order: Pick<ConsumerOrder, "status" | "unpaidAmount">,
+  order: Pick<ConsumerOrder, "status" | "unpaidAmount"> & Partial<Pick<ConsumerOrder, "holdAt" | "calledAt">>,
   orderTiming?: ConsumerSessionSettings["orderTiming"] | null,
 ): string {
+  if (isHeldOrder(order)) return CONSUMER_HOLD_LATER_LABEL;
   if (order.status === "CREATED" && orderTiming === "ON_PAY" && order.unpaidAmount > 0) {
     return CONSUMER_WAITING_PAY_LABEL;
   }
+  if (isCalledUpAwaitingKitchen(order)) return "制作中";
   return orderStatusLabel(order.status);
 }
 

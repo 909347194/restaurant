@@ -38,7 +38,7 @@ export const createOrderSchema = z.object({
   tableNo: z.string().trim().max(16).optional(),
   /** 挂接的桌台会话（堂食点单/加菜必传；校验会话 OPEN 且同店） */
   tableSessionId: z.string().uuid("桌台会话 ID 须为 UUID").optional(),
-  /** 顾客/员工下单时选择「等叫」（先别做）；默认 false，桌台已等叫时新单自动继承 */
+  /** true=等叫暂不制作；false=本轮明确立即制作（不继承桌台等叫）；不传=桌台已等叫时自动继承 */
   hold: z.boolean().optional(),
   remark: z.string().trim().max(200).optional(),
   /**

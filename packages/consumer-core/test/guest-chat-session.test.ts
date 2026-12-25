@@ -239,6 +239,21 @@ describe("顾客聊天会话控制器", () => {
     expect(snap.bubbles[0]!.clientMsgId).toBe(input.clientMsgId);
   });
 
+  it("sendText 指定固定 clientMsgId：同一意图重复调用只发送一次、不新增气泡", async () => {
+    const api = makeApi();
+    const { controller } = makeController(api);
+    await controller.start();
+    await expect(
+      controller.sendText("可以上菜了", { clientMsgId: "callup-test-0001" }),
+    ).resolves.toBe("SENT");
+    await expect(
+      controller.sendText("可以上菜了", { clientMsgId: "callup-test-0001" }),
+    ).resolves.toBe("SENT");
+    expect(api.sendGuestChatMessage).toHaveBeenCalledTimes(1);
+    expect(api.sendGuestChatMessage.mock.calls[0]![1].clientMsgId).toBe("callup-test-0001");
+    expect(controller.getSnapshot().bubbles).toHaveLength(1);
+  });
+
   it("sendText：空白/超长返回 INVALID 且不发请求", async () => {
     const api = makeApi();
     const { controller } = makeController(api);

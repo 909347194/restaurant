@@ -451,7 +451,7 @@ export const consumerOpIdQuerySchema = z.object({ opId: opIdSchema });
 export const consumerSubmitOrderSchema = z.object({
   opId: opIdSchema,
   remark: z.string().trim().max(CONSUMER_ORDER_REMARK_MAX_LENGTH).optional(),
-  /** 顾客选择「先别上，等叫」；默认立即出餐，桌台已在等叫时新单自动继承 */
+  /** true=稍后上菜（后厨暂不制作）；false=本轮现在上菜（不继承桌台等叫）；不传=桌台已等叫时自动继承 */
   hold: z.boolean().optional(),
 });
 export type ConsumerSubmitOrderInput = z.infer<typeof consumerSubmitOrderSchema>;
