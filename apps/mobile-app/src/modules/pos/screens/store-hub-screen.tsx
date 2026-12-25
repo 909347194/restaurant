@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text } from "@/components/ui/text";
 import { useSessionStore } from "@/src/core/auth/session.store";
@@ -80,9 +81,11 @@ function HubTab({
  * - 「后厨」与本店后厨大屏同一套数据/分组口径，实时同步；只读，上菜仍在「现场」桌台详情操作；
  * - 上次选择列按 userId + storeId 隔离记忆，退出登录清空；
  * - 「后厨」WebView 进入门店页后延迟预热并保持挂载：切走再切回不重建、不重新换票；仅首次加载付出等待；
+ * - App 底部 Tab 是绝对定位的悬浮胶囊，后厨 WebView 需按胶囊高度预留底部安全区，否则长菜单与底栏重合、底部备注会被遮住；
  * - 底部「门店」Tab 未读角标由 tabs 布局复用同一份 overview 缓存展示。
  */
 export function StoreHubScreen() {
+  const insets = useSafeAreaInsets();
   const userId = useSessionStore((state) => state.user?.id ?? null);
   const storeId = useSessionStore((state) => state.user?.storeId ?? null);
   const status = useSessionStore((state) => state.status);
@@ -95,6 +98,8 @@ export function StoreHubScreen() {
   const overviewQuery = useGuestChatOverview();
   const totalUnread = overviewQuery.data?.totalUnread ?? 0;
   const badge = guestChatThreadUnreadBadge(totalUnread);
+  /** 与 FloatingTabBar 同口径：64pt 胶囊 + 底部安全区（至少 10pt），给 WebView 让出完整可视高度 */
+  const kdsBottomReserve = 64 + Math.max(insets.bottom, 10);
 
   // 切换账号/门店时恢复各自记住的列
   useEffect(() => {
@@ -167,8 +172,15 @@ export function StoreHubScreen() {
           <View
             style={
               tab === "kds"
-                ? { flex: 1 }
-                : { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0 }
+                ? { flex: 1, paddingBottom: kdsBottomReserve, backgroundColor: "#09090b" }
+                : {
+                    position: "absolute",
+                    top: 0,
+                    right: 0,
+                    bottom: kdsBottomReserve,
+                    left: 0,
+                    opacity: 0,
+                  }
             }
             pointerEvents={tab === "kds" ? "auto" : "none"}
             accessibilityElementsHidden={tab !== "kds"}
