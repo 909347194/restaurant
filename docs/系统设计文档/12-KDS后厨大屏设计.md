@@ -8,7 +8,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 定位 | 后厨展示面（订单 → 后厨的桥梁），**只读** |
-| 端（应用） | KDS：**一套能力、两个部署点** |
+| 端（应用） | KDS：**一套能力、多个部署点** |
 | 使用者 | 后厨；管理端查看者（店长/超管临时查看） |
 | 技术栈 | Vue3 + `@restaurant/kds` 共享包；`web-management` 独立路由 `/kds`、`desktop-cashier` 第二屏窗口 `#/kds` |
 | 状态 | 已落地 |
@@ -16,7 +16,7 @@
 
 ## 2. 定位与职责
 
-**KDS 的第一性是"展示/理解"，不是"操作台"**：它把顾客订单清晰呈现在后厨眼前，让后厨知道"顾客点了什么、要做成什么样"，是顾客（订单）与后厨的桥梁。状态流转虽在订单域存在，但**操作权在门店前台终端**，KDS 两个部署点都不显示接单/出餐按钮。
+**KDS 的第一性是"展示/理解"，不是"操作台"**：它把顾客订单清晰呈现在后厨眼前，让后厨知道"顾客点了什么、要做成什么样"，是顾客（订单）与后厨的桥梁。状态流转虽在订单域存在，但**操作权在门店前台终端**，KDS 各部署点都不显示接单/出餐按钮。
 
 - **订单展示（核心）**：按门店拉已收款/制作中的工单，卡片展示单号、桌号/取餐号、等待时长、订单行快照（菜名、规格、口味、数量/重量、行备注）。读的是下单瞬间的快照，总部改名/门店改价/删规格都不影响已下单工单的显示。
 - **实时到达**：收款成功推 `kds:ticket:new` 到本店 Room；首次拉取保证开屏有数据，断线时降级 30 秒兜底轮询。
@@ -36,14 +36,15 @@
 
 > 一句话：**KDS 该做的是"把订单讲清楚"，不是"把流程管起来"**。不要往它身上加操作职责。
 
-## 4. 一套能力，两个部署点
+## 4. 一套能力，多个部署点
 
-共享展示逻辑只维护一份（`packages/kds`）；两端只注入身份来源和门店来源的差异。
+共享展示逻辑只维护一份（`packages/kds`）；各部署点只注入身份来源和门店来源的差异。
 
 | 部署点 | 入口 | 身份来源 | 门店来源 | 操作按钮 |
 | --- | --- | --- | --- | --- |
 | `web-management` | `/kds?storeId=<uuid>` | 管理端登录态（HTTP 拦截器注入 session token） | URL 参数 / 下拉选择，数据范围内跨店（超管任意门店、门店员工本店） | 不显示（只读） |
 | `desktop-cashier` 第二屏 | 设置页「打开后厨大屏」/ 托盘菜单 | 主进程设备身份（门店员工短期 access token，经 `auth:bootstrap` 注入） | 锁定设备所属门店，不可切换 | 不显示（只读） |
+| 移动 APP 内嵌 WebView | 门店页「后厨」列（本店 KDS 待上工单看板） | 内嵌只读会话（一次票免登录 + 预热保活） | 锁定本店，竖屏适配 | 不显示（只读） |
 
 **共同点**：`KdsBoard.vue` 展示、等待时长/状态色调等纯函数、`createKdsApi()` 查询、`connectKdsRealtime()` 事件翻译，全部来自 `@restaurant/kds`；`showActions` 默认 false，两端均不传。
 
@@ -63,6 +64,12 @@
 - 渲染层 `/kds` 为独立路由（`requiresAuth: false`），不进收银台布局、不参与 16 小时会话时钟；身份、门店均由设备引导注入。
 - 入口：设置页「后厨第二屏」卡片 + 托盘菜单「打开后厨大屏」。
 
+### 4.3 移动 APP 内嵌 WebView（2026-12-24 落地）
+
+- 门店页「后厨」列以 WebView 嵌入 KDS 只读看板（`web-management` 的 `/kds` 内嵌页），走一次票免登录 + 只读锁店会话；Android 侧预热 WebView 保活，兼容旧版 WebView 的 `oklch` 颜色回退。
+- 只加入专属只读房间 `kds-store:{storeId}`，**不加入门店员工 Room**（避免收到群语音、打印提示等员工事件）；竖屏适配下菜品列表可滚动、桌台可横滑、暂停自动轮换。
+- 见 `docs/design/2026-12-25-App内嵌KDS免登录与竖屏适配设计.md`。
+
 ## 5. 与其他端的职责关系
 
 | 对端 | 关系 | 数据 / 事件流向 |
@@ -76,20 +83,21 @@
 
 - 功能权限码 `PERMISSIONS.KDS_ACCESS`（`kds:access`）授予**所有登录角色**（含财务）：KDS 信息可公开，但未登录/已禁用工号仍拦在门外。
 - route 层用 `requirePermission(KDS_ACCESS)` 集中声明功能准入；service 层 `listTickets` 用 `resolveStoreScope()` / `assertStoreInScope()` 兜底数据范围——门店员工看本店，超管/财务看全部（财务白名单则看白名单）。两处职责不重叠。
-- Socket.IO 握手复用 HTTP JWT；单店账号进连即加入本店 Room，跨店账号用 `join-store` 二次校验后订阅，KDS 只消费本店事件。
+- Socket.IO 握手复用 HTTP JWT；单店账号进连即加入本店 Room，跨店账号用 `join-store` 二次校验后订阅，KDS 只消费本店事件；App 内嵌只读看板仅进 `kds-store:{storeId}` 房间。
 
 ## 7. 共享与依赖（一朵云原则）
 
 - **`apps/api` 是唯一事实源**：工单列表走 `GET /api/v1/kds/tickets`，状态流转复用 `PATCH /api/v1/orders/:id/status`；不建 KDS 表。
 - `packages/shared`：订单状态机、Socket 事件名与 payload 类型（`KdsTicketEventPayload`）集中在 `constants/socket.ts`，前后端单一事实源。
-- `packages/kds`：两端共用的展示组件、API/实时适配器接口、事件翻译与等待时长纯函数；壳层只注入差异。
-- Socket.IO：按门店 Room 隔离（`store:{storeId}`），断线 30 秒兜底轮询。
+- `packages/kds`：各部署点共用的展示组件、API/实时适配器接口、事件翻译与等待时长纯函数；壳层只注入差异。
+- Socket.IO：按门店 Room 隔离（`store:{storeId}` / App 内嵌只读 `kds-store:{storeId}`），另有 `kds:config:changed` 推送门店展示配置变更；断线 30 秒兜底轮询。
 
 ## 8. 落地状态与相关文档
 
 - 共享包：`packages/kds/`（`src/components/KdsBoard.vue`、`src/api.ts`、`src/realtime.ts`、`src/domain.ts`、`src/adapters.ts`）。
 - 管理端：`apps/web-management/src/modules/kds/`（`KdsView.vue`、`api/kds.adapter.ts`）、路由 `/kds`（旧 `kds.api.ts` 已删除）。
 - 桌面端：`apps/desktop-cashier/electron/kds-window.ts`、`electron/main.ts`（第二屏窗口 + IPC）、`src/modules/kds/`（设备适配 + 视图）、路由 `#/kds`、设置页与托盘入口。
-- 后端：`apps/api/src/modules/kds/`（`GET /kds/tickets`），实时事件在 `order.service.ts` 收款/状态变更时推送。
-- 详细设计：`docs/design/2026-12-19-KDS后厨设计.md`（D1 不做订单项五态、D2 Socket.IO、D3 消费快照、D4 数据范围）。
+- 后端：`apps/api/src/modules/kds/`（`GET /kds/tickets`、`GET/PATCH /kds/config`），实时事件在 `order.service.ts` 收款/状态变更时推送，`kds:config:changed` 在配置变更时广播。
+- 移动 APP：门店页「后厨」列内嵌 WebView 只读看板（见 §4.3）。
+- 详细设计：`docs/design/2026-12-19-KDS后厨设计.md`（D1 不做订单项五态、D2 Socket.IO、D3 消费快照、D4 数据范围）、`docs/design/2026-12-24-KDS轮换与出餐闭环设计.md`、`docs/design/2026-12-25-App内嵌KDS免登录与竖屏适配设计.md`。
 - 二期候选：订单项五态与顾客端进度回推、档口分单、超时 30 分钟高亮——均属《业务场景与领域设计》6.3 的目标态，一期未实现。
