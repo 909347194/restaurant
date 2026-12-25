@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   static:
-    name: 类型检查 + 单测（无需数据库）
+    name: 静态检查（类型 + ESLint + 单测，无需数据库）
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +41,17 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: ESLint（已配置 lint 脚本的 8 包）
+        run: |
+          for p in \
+            packages/shared packages/consumer-core \
+            apps/api apps/web-management apps/desktop-cashier apps/web-consumer \
+            apps/mobile-app apps/miniapp-consumer; do
+            echo "::group::lint $p"
+            pnpm --filter "$(node -p "require('./$p/package.json').name")" lint
+            echo "::endgroup::"
+          done
+
       - name: 单测（有 test 脚本的包）
         run: |
           for p in \
@@ -52,7 +63,7 @@ jobs:
           done
 
   build:
-    name: 构建产物（web-management + desktop-cashier）
+    name: 构建产物（web-management + desktop-cashier + web-consumer）
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +83,9 @@ jobs:
 
       - name: 构建 desktop-cashier（electron-vite build）
         run: pnpm --filter "$(node -p "require('./apps/desktop-cashier/package.json').name")" build
+
+      - name: 构建 web-consumer（vite build）
+        run: pnpm --filter "$(node -p "require('./apps/web-consumer/package.json').name")" build
 
   integration:
     name: API 集成测试 + 来源端巡检
@@ -120,7 +134,7 @@ jobs:
           echo "来源端巡检通过：TOTAL=0"
 
   guard:
-    name: 迁移编号规则 + 占位包标注
+    name: 迁移编号唯一（>=0047）
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
