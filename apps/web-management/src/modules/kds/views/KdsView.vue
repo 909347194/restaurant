@@ -21,11 +21,15 @@ import type { KdsEmbedSession } from "@restaurant/shared";
 import { KdsBoard, connectKdsRealtime, createKdsApi } from "@restaurant/kds";
 import { storeApi } from "@/modules/store/api/store.api";
 import { kdsHttpAdapter, createWebKdsRealtimeAdapter } from "../api/kds.adapter";
-import { createKdsEmbedHttpAdapter, createKdsEmbedRealtimeAdapter } from "../api/kds-embed";
+import { KdsEmbedAuthError, createKdsEmbedHttpAdapter, createKdsEmbedRealtimeAdapter } from "../api/kds-embed";
 
 const props = defineProps<{
   /** App 内嵌看板会话：有值时走专用只读令牌，不触碰管理端登录态/门店列表 */
   embedSession?: KdsEmbedSession;
+}>();
+const emit = defineEmits<{
+  /** 内嵌只读会话已失效（401/403）：通知入口页让 App 重新换票 */
+  (e: "embed-invalid"): void;
 }>();
 
 const route = useRoute();
@@ -97,6 +101,14 @@ const errorMessage = computed(() => {
   }
   return "加载失败（可能无权查看该门店）";
 });
+
+watch(
+  [isError, error],
+  ([bad, err]) => {
+    if (bad && props.embedSession && err instanceof KdsEmbedAuthError) emit("embed-invalid");
+  },
+  { immediate: true },
+);
 
 watch(
   [storeId, () => props.embedSession?.token ?? ""],

@@ -80,6 +80,7 @@ function HubTab({
  * - 「顾客」列带接待中未读总数角标；切换列不清未读，进入单桌对话页才标该桌已读；
  * - 「后厨」与本店后厨大屏同一套数据/分组口径，实时同步；只读，上菜仍在「现场」桌台详情操作；
  * - 上次选择列按 userId + storeId 隔离记忆，退出登录清空；
+ * - 「后厨」WebView 进入门店页后延迟预热并保持挂载：切走再切回不重建、不重新换票；仅首次加载付出等待；
  * - 底部「门店」Tab 未读角标由 tabs 布局复用同一份 overview 缓存展示。
  */
 export function StoreHubScreen() {
@@ -90,6 +91,8 @@ export function StoreHubScreen() {
   const [tab, setTab] = useState<StoreHubTab>(
     () => (tabKey ? rememberedTabs.get(tabKey) : undefined) ?? "live",
   );
+  /** 后厨 WebView 一旦预热/进入过就保持挂载，切列只切显隐，不重建、不重新换票 */
+  const [kdsWarm, setKdsWarm] = useState(tab === "kds");
   const storeName = useStoreName(storeId);
   const overviewQuery = useGuestChatOverview();
   const totalUnread = overviewQuery.data?.totalUnread ?? 0;
@@ -105,6 +108,18 @@ export function StoreHubScreen() {
   useEffect(() => {
     if (status === "unauthenticated") rememberedTabs.clear();
   }, [status]);
+
+  // 后厨 WebView 预热：进入门店页后先让现场渲染，再后台挂载后厨入口（带 120 秒一次性票）；
+  // 用户点「后厨」时多半已加载完成，实现秒开；之后切列只切显隐，WebView 保持存活。
+  useEffect(() => {
+    if (tab === "kds") {
+      setKdsWarm(true);
+      return undefined;
+    }
+    if (kdsWarm) return undefined;
+    const timer = setTimeout(() => setKdsWarm(true), 600);
+    return () => clearTimeout(timer);
+  }, [tab, kdsWarm]);
 
   // 回到门店页（切回 Tab / 从桌台详情或对话页返回）静默同步 overview
   const refetchOverview = overviewQuery.refetch;
@@ -161,13 +176,22 @@ export function StoreHubScreen() {
       </View>
 
       <View className="flex-1">
-        {tab === "live" ? (
-          <StoreOverviewScreen embedded hideHeader edges={[]} />
-        ) : tab === "guest" ? (
-          <GuestThreadList embedded />
-        ) : (
-          <StoreKdsScreen storeId={storeId} />
-        )}
+        {tab === "live" ? <StoreOverviewScreen embedded hideHeader edges={[]} /> : null}
+        {tab === "guest" ? <GuestThreadList embedded /> : null}
+        {kdsWarm ? (
+          <View
+            style={
+              tab === "kds"
+                ? { flex: 1 }
+                : { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0 }
+            }
+            pointerEvents={tab === "kds" ? "auto" : "none"}
+            accessibilityElementsHidden={tab !== "kds"}
+            importantForAccessibility={tab === "kds" ? "auto" : "no-hide-descendants"}
+          >
+            <StoreKdsScreen storeId={storeId} active={tab === "kds"} />
+          </View>
+        ) : null}
       </View>
     </Screen>
   );

@@ -3,9 +3,12 @@
  * App 内嵌后厨看板公共入口（`/kds/entry?ticket=…`）。
  *
  * 无需管理端登录：
- * 1. 读取 URL 里的一次性 ticket（120 秒）；
- * 2. 调公开接口 `/kds/embed-session` 兑换只读、锁本店的 KDS 会话令牌；
- * 3. 兑换成功后立刻把 ticket 从地址栏清掉（避免留在历史/日志里），再用内嵌令牌渲染 KdsView。
+ * 1. 优先读取 URL 里的一次性 ticket（120 秒），调公开接口 `/kds/embed-session`
+ *    兑换只读、锁本店的 KDS 会话令牌（8 小时）；
+ * 2. 兑换成功后把会话存入 sessionStorage，并立刻把 ticket 从地址栏清掉（避免留在历史/日志里）；
+ * 3. 刷新/重载且地址栏已无 ticket 时，直接从 sessionStorage 恢复仍在有效期内的会话，
+ *    不必再让用户回门店重新进入；
+ * 4. 内嵌会话在服务端失效（401/403）时清缓存并通知 App，由 App 重新换票。
  *
  * 路由守卫仅对 `requiresAuth:false` 放行，不改管理端 `/kds` 的登录态与权限逻辑。
  */
@@ -13,18 +16,34 @@ import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { KdsEmbedSession } from "@restaurant/shared";
 import { exchangeKdsEmbedTicket } from "../api/kds-embed";
+import {
+  clearKdsEmbedSessionCache,
+  getKdsSessionStorage,
+  parseKdsEmbedTicketIdentity,
+  readKdsEmbedSessionCache,
+  writeKdsEmbedSessionCache,
+} from "../lib/embed-session-store";
 import KdsView from "./KdsView.vue";
 
 const route = useRoute();
 const router = useRouter();
 
 const ticket = typeof route.query.ticket === "string" ? route.query.ticket : "";
-const phase = ref<"exchanging" | "ready" | "error">("exchanging");
-const session = ref<KdsEmbedSession | null>(null);
-const errorMessage = ref("");
+const storage = getKdsSessionStorage();
+// 无 ticket 的刷新/重载：同步恢复缓存，首帧直接渲染看板，不闪“正在进入”
+const restored = ticket ? null : readKdsEmbedSessionCache(storage);
+const phase = ref<"exchanging" | "ready" | "error">(
+  restored ? "ready" : ticket ? "exchanging" : "error",
+);
+const session = ref<KdsEmbedSession | null>(restored?.session ?? null);
+const errorMessage = ref(
+  restored || ticket ? "" : "缺少后厨入口凭证，请返回门店重新进入后厨",
+);
 let submitted = false;
 
-function notifyNative(payload: { type: "kds-embed-ready" } | { type: "kds-embed-error"; message: string }): void {
+function notifyNative(
+  payload: { type: "kds-embed-ready" } | { type: "kds-embed-error"; message: string },
+): void {
   try {
     (
       window as unknown as { ReactNativeWebView?: { postMessage: (data: string) => void } }
@@ -34,17 +53,38 @@ function notifyNative(payload: { type: "kds-embed-ready" } | { type: "kds-embed-
   }
 }
 
+function clearTicketFromUrl(): void {
+  // SAME 文档内替换，不触发路由重载；失败也不影响看板使用
+  void router.replace({ path: route.path });
+}
+
 async function exchange(): Promise<void> {
-  if (phase.value === "exchanging") return;
+  if (!ticket) return;
   phase.value = "exchanging";
   errorMessage.value = "";
+  const identity = parseKdsEmbedTicketIdentity(ticket);
   try {
     const result = await exchangeKdsEmbedTicket(ticket);
     session.value = result;
+    writeKdsEmbedSessionCache(storage, result, identity?.subject ?? null);
     phase.value = "ready";
-    void router.replace({ path: route.path });
+    clearTicketFromUrl();
     notifyNative({ type: "kds-embed-ready" });
   } catch (err) {
+    // 新票失败（过期/已被消费/偶发网络）但本标签页已有同一员工、同一门店的有效会话：直接复用
+    const cached = readKdsEmbedSessionCache(storage);
+    if (
+      cached &&
+      identity &&
+      cached.session.storeId === identity.storeId &&
+      cached.subject === identity.subject
+    ) {
+      session.value = cached.session;
+      phase.value = "ready";
+      clearTicketFromUrl();
+      notifyNative({ type: "kds-embed-ready" });
+      return;
+    }
     errorMessage.value =
       err instanceof Error && err.message.trim()
         ? err.message.trim()
@@ -54,33 +94,27 @@ async function exchange(): Promise<void> {
   }
 }
 
+/** 只读会话被服务端拒绝（过期/改密/停用）：清缓存并通知 App 重新换票 */
+function handleEmbedInvalid(): void {
+  clearKdsEmbedSessionCache(storage);
+  session.value = null;
+  phase.value = "error";
+  errorMessage.value = "后厨入口已失效，请返回门店重新进入后厨";
+  notifyNative({ type: "kds-embed-error", message: errorMessage.value });
+}
+
 onMounted(() => {
   if (!ticket) {
-    errorMessage.value = "缺少后厨入口凭证，请返回门店重新进入后厨";
-    phase.value = "error";
+    if (restored) {
+      notifyNative({ type: "kds-embed-ready" });
+      return;
+    }
     notifyNative({ type: "kds-embed-error", message: errorMessage.value });
     return;
   }
   if (submitted) return;
   submitted = true;
-  // 首次兑换（phase 初始为 exchanging，直接走请求）
-  void (async () => {
-    try {
-      const result = await exchangeKdsEmbedTicket(ticket);
-      session.value = result;
-      phase.value = "ready";
-      // 清掉地址栏里的 ticket；SAME 文档内替换，不触发路由重载
-      void router.replace({ path: route.path });
-      notifyNative({ type: "kds-embed-ready" });
-    } catch (err) {
-      errorMessage.value =
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : "后厨入口已失效，请返回门店重新进入后厨";
-      phase.value = "error";
-      notifyNative({ type: "kds-embed-error", message: errorMessage.value });
-    }
-  })();
+  void exchange();
 });
 </script>
 
@@ -106,6 +140,6 @@ onMounted(() => {
       </button>
     </div>
 
-    <KdsView v-else-if="session" :embed-session="session" />
+    <KdsView v-else-if="session" :embed-session="session" @embed-invalid="handleEmbedInvalid" />
   </div>
 </template>

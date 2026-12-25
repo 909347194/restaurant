@@ -13,6 +13,8 @@ import { buildKdsEntryUrl, isAllowedKdsEntryUrl, kdsApi } from "../api";
 
 /** 看板首屏加载时限（防 WebView 隧道半开/被阻塞时一直转圈） */
 const KDS_LOAD_TIMEOUT_MS = 25_000;
+/** 入口页报错/会话失效时自动重新换票重试次数（仍失败再落原生错误页，避免死循环） */
+const KDS_AUTO_RETRY_LIMIT = 1;
 
 /**
  * 门店「后厨」列：App 内嵌 Web 后厨看板（免登录只读看板）。
@@ -24,9 +26,23 @@ const KDS_LOAD_TIMEOUT_MS = 25_000;
  * 4. 内部没有任何写操作，上菜仍在「现场」桌台详情完成；
  * 5. 失败/超时重试时重新申请一张新票并重建 WebView，不复用可能已被兑换的旧票；
  * 6. 不启用 WebView 侧滑返回历史（看板无站内跳转），避免和 App 页面侧滑返回手势冲突。
+ *
+ * 体验优化：
+ * - 该组件在门店页内保持挂载（由 StoreHubScreen 预热/隐藏），切列不重建 WebView、不重新换票；
+ * - 入口页把只读会话缓存在 sessionStorage，WebView 重载/刷新后无需重新凭证；
+ * - 入口页报错（如会话过期/网络抖动）自动换新票重试一次；从其他列切回后厨时若后台预热失败也会重试。
  */
-export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
+export function StoreKdsScreen({
+  storeId,
+  active = true,
+}: {
+  storeId: string | null;
+  /** 是否为当前展示列；仅用于从后台预热状态切回后厨时自动重试错误 */
+  active?: boolean;
+}) {
   const committedRef = useRef(false);
+  const autoRetryCountRef = useRef(0);
+  const prevActiveRef = useRef(active);
   const [attempt, setAttempt] = useState(0);
   const [entry, setEntry] = useState<KdsEmbedTicket | null>(null);
   const [preparing, setPreparing] = useState(true);
@@ -34,7 +50,21 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // 换票：每次进入后厨列 / 重试都重新申请一次性票；切列卸载后旧 WebView 一并销毁
+  /** 卸载旧 WebView 并递增 attempt，重新换票（旧票可能已被兑换/过期，不能原样重放） */
+  const restartEntry = useCallback((resetAutoRetry: boolean) => {
+    if (resetAutoRetry) autoRetryCountRef.current = 0;
+    committedRef.current = false;
+    setEntry(null);
+    setPreparing(true);
+    setEntryError(null);
+    setLoading(true);
+    setLoadError(null);
+    setAttempt((value) => value + 1);
+  }, []);
+
+  const retry = useCallback(() => restartEntry(true), [restartEntry]);
+
+  // 换票：挂载/切门店/重试时重新申请一次性票
   useEffect(() => {
     if (!storeId) {
       setEntry(null);
@@ -69,6 +99,22 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
     };
   }, [storeId, attempt]);
 
+  // 切门店时重置自动重试计数
+  useEffect(() => {
+    autoRetryCountRef.current = 0;
+  }, [storeId]);
+
+  // 切到后厨列：若后台预热阶段拿到的是错误页，自动重新换票再试一次
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (!active || wasActive) return;
+    if (entryError || loadError) {
+      logger.debug("切到后厨列，自动重试后台预热的错误", entryError ?? loadError);
+      restartEntry(true);
+    }
+  }, [active, entryError, loadError, restartEntry]);
+
   // 加载看门狗：拿到入口地址后若长时间未完成加载，落回原生错误页
   useEffect(() => {
     if (!entry || !loading || loadError) return undefined;
@@ -83,16 +129,6 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
     () => (entry ? buildKdsEntryUrl(env.managementAppUrl, entry.entryPath) : null),
     [entry],
   );
-
-  const retry = useCallback(() => {
-    // 先卸掉旧 WebView 再递增 attempt：旧票可能已被兑换/过期，不能原样重放
-    setEntry(null);
-    setPreparing(true);
-    setEntryError(null);
-    setLoading(true);
-    setLoadError(null);
-    setAttempt((value) => value + 1);
-  }, []);
 
   if (!storeId) {
     return (
@@ -110,7 +146,7 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
     <View className="flex-1 bg-[#09090b]">
       {entryUrl ? (
         <WebView<Record<never, never>>
-          key={`kds-${attempt}`}
+          key={`kds-${storeId}-${attempt}`}
           source={{ uri: entryUrl }}
           style={{ flex: 1, backgroundColor: "#09090b" }}
           // 导航白名单由 onShouldStartLoadWithRequest 精确校验；originWhitelist 用通配避免部分 WebView 对带端口精确串不匹配
@@ -140,13 +176,22 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
               };
               if (payload.type === "kds-embed-ready") {
                 committedRef.current = true;
+                autoRetryCountRef.current = 0;
                 setLoading(false);
                 setLoadError(null);
                 logger.debug("后厨看板加载完成");
               } else if (payload.type === "kds-embed-error") {
+                const message = payload.message?.trim() || "后厨入口已失效，请返回门店重新进入后厨。";
+                // 入口页报错（会话过期/已被消费/偶发网络）：自动换一张新票重试一次，仍失败才落错误页
+                if (autoRetryCountRef.current < KDS_AUTO_RETRY_LIMIT) {
+                  autoRetryCountRef.current += 1;
+                  logger.warn("后厨看板入口页报错，自动重新换票重试", message);
+                  restartEntry(false);
+                  return;
+                }
                 committedRef.current = true;
                 setLoading(false);
-                setLoadError(payload.message?.trim() || "后厨入口已失效，请返回门店重新进入后厨。");
+                setLoadError(message);
                 logger.warn("后厨看板入口页报错", payload.message);
               }
             } catch {
@@ -164,6 +209,7 @@ export function StoreKdsScreen({ storeId }: { storeId: string | null }) {
             setLoadError(`后厨看板加载失败（HTTP ${event.nativeEvent.statusCode}），请稍后重试。`);
           }}
           javaScriptEnabled
+          cacheEnabled
           setSupportMultipleWindows={false}
           allowsBackForwardNavigationGestures={false}
           pullToRefreshEnabled={false}

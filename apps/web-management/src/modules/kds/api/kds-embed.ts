@@ -47,6 +47,14 @@ export async function exchangeKdsEmbedTicket(ticket: string): Promise<KdsEmbedSe
   }
 }
 
+/** 内嵌只读会话失效（过期/员工改密/被停用）：入口页据此提示 App 重新换票 */
+export class KdsEmbedAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "KdsEmbedAuthError";
+  }
+}
+
 /** 只读 KDS 接口适配器：固定携带内嵌会话令牌，自行拆包，不走管理端拦截器 */
 export function createKdsEmbedHttpAdapter(token: string): HttpAdapter {
   const client = axios.create({
@@ -65,8 +73,12 @@ export function createKdsEmbedHttpAdapter(token: string): HttpAdapter {
         }
         return body.data as T;
       } catch (error) {
+        if (error instanceof KdsEmbedAuthError) throw error;
         if (error instanceof Error && !axios.isAxiosError(error)) throw error;
-        throw new Error(messageFromAxiosError(error, "加载失败，请稍后重试"));
+        const message = messageFromAxiosError(error, "加载失败，请稍后重试");
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        if (status === 401 || status === 403) throw new KdsEmbedAuthError(message);
+        throw new Error(message);
       }
     },
   };
