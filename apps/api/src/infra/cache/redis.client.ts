@@ -105,13 +105,17 @@ export async function getGuestChatRedis(timeoutMs = 2_000): Promise<Redis> {
   if (!redis) throw new Error("redis client unavailable");
   const deadline = Date.now() + timeoutMs;
   let triedReconnect = false;
+  // 至少让出几次事件循环：首次装配路由、同步建连接时主线程可能被阻塞超过 timeoutMs，
+  // 计时器醒来时 socket 还没机会进入 poll 阶段；只按墙钟一刀切会在冷启动误报 redis not ready。
+  let yields = 0;
   while (redis.status !== "ready") {
     if (redis.status === "end" && !triedReconnect) {
       triedReconnect = true;
       void redis.connect().catch(() => {});
     }
-    if (Date.now() >= deadline) throw new Error("redis not ready");
+    if (Date.now() >= deadline && yields >= 8) throw new Error("redis not ready");
     await new Promise((resolve) => setTimeout(resolve, 25));
+    yields += 1;
   }
   try {
     await redis.ping();

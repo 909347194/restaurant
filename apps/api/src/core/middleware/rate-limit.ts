@@ -12,7 +12,7 @@ export function createRedisRateLimitStore(prefix: string): RedisStore {
   // 测试环境每个 createApp 实例用独立前缀，避免同一进程多个测试 App 共享计数互相干扰
   const scope =
     env.NODE_ENV === "test" ? `${prefix}:${randomUUID().slice(0, 8)}` : prefix;
-  return new RedisStore({
+  const store = new RedisStore({
     prefix: `rl:${scope}:`,
     sendCommand: async (...args: string[]) => {
       // 等待 Redis ready（最多 1 秒）；不可用则抛错，由 passOnStoreError 失败放行
@@ -20,6 +20,16 @@ export function createRedisRateLimitStore(prefix: string): RedisStore {
       return (await redis.call(args[0]!, ...args.slice(1))) as never;
     },
   });
+  // rate-limit-redis 在构造函数里直接调用 loadIncrementScript/loadGetScript 且不接 rejection：
+  // API 冷启动或 Redis 短暂重启未就绪时会变成未处理拒绝并直接终止进程（本应失败放行）。
+  // 这里显式兜底；后续真正请求在 retryableIncrement 捕获失败后会重新 SCRIPT LOAD，自愈。
+  const scriptLoader = store as unknown as {
+    incrementScriptSha?: Promise<unknown>;
+    getScriptSha?: Promise<unknown>;
+  };
+  void scriptLoader.incrementScriptSha?.catch(() => undefined);
+  void scriptLoader.getScriptSha?.catch(() => undefined);
+  return store;
 }
 /**
  * 非 HTTP 通道（Socket 事件）的固定窗口限流：Redis INCR + PEXPIRE 原子执行，多实例共享计数。
