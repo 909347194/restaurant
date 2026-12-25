@@ -9,7 +9,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
-import { BarChart3, Clock, LayoutGrid, Lock, LogOut, Minus, Printer, Settings, Square, X } from "lucide-vue-next";
+import { BarChart3, Clock, LayoutGrid, Lock, LogOut, Minus, Printer, Settings, ShoppingBag, Square, X } from "lucide-vue-next";
 import { desktop } from "@/shared/bridge";
 import { storeApi } from "@/modules/store/api/store.api";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
@@ -33,6 +33,7 @@ const route = useRoute();
 const NAV_ICONS: Record<string, unknown> = {
   dashboard: BarChart3,
   tables: LayoutGrid,
+  takeout: ShoppingBag,
   shift: Clock,
   settings: Settings,
 };

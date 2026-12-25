@@ -4,6 +4,7 @@ import type {
   Order,
   PageData,
   PayOrderInput,
+  SetServedItemsInput,
   UpdateOrderStatusInput,
   VoidOrderItemInput,
 } from "@restaurant/shared";
@@ -27,4 +28,7 @@ export const orderApi = {
   /** 未收款订单打印预结单（对账单）：打前台小票机，不收款/不开钱箱，可重复打印 */
   precheckPrint: (orderId: string) =>
     http.post<{ taskNo: string }>(`/orders/${orderId}/precheck-print`),
+  /** 外带单标记/撤销菜品已上（仅 TAKEOUT 单可用；返回最新订单详情） */
+  setServedItems: (orderId: string, input: SetServedItemsInput) =>
+    http.patch<Order>(`/orders/${orderId}/served-items`, input),
 };

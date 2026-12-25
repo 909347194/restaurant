@@ -21,6 +21,13 @@ export const posChildrenRoutes: RouteRecordRaw[] = [
     meta: { title: "桌台" },
   },
   {
+    // 外带/快单：不挂桌台的 TAKEOUT 单（建单/待收款/收款/已收款待取上菜标记）
+    path: "takeout",
+    name: "takeout",
+    component: () => import("@/modules/order/views/TakeoutView.vue"),
+    meta: { title: "外带" },
+  },
+  {
     path: "sessions/:id/order",
     name: "session-order",
     component: () => import("@/modules/order/views/OrderView.vue"),
