@@ -19,6 +19,7 @@ import {
 } from '@restaurant/shared'
 import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
+import PrintCopyDialog from '../components/PrintCopyDialog.vue'
 
 const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 
@@ -120,6 +121,26 @@ async function save(): Promise<void> {
   } finally {
     saving.value = false
   }
+}
+
+// ---------- 复制到其他门店（整店覆盖；以「已保存配置」为准） ----------
+const copyOpen = ref(false)
+
+/** 单店复制：把本店已保存的打印内容配置整店覆盖写到目标店（份数/开关/文案全套） */
+async function copyToStore(targetStoreId: string): Promise<void> {
+  const saved = savedSnapshot.value
+  await printApi.saveContentSettings({
+    storeId: targetStoreId,
+    headerNote: saved.headerNote,
+    receiptFooter: saved.receiptFooter,
+    kitchenFooter: saved.kitchenFooter,
+    receiptCopies: saved.receiptCopies,
+    kitchenCopies: saved.kitchenCopies,
+    addTicketEnabled: saved.addTicketEnabled,
+    voidTicketEnabled: saved.voidTicketEnabled,
+    precheckEnabled: saved.precheckEnabled,
+    tableTicketEnabled: saved.tableTicketEnabled,
+  })
 }
 
 // ---------- 小票预览（32 列，按热敏机通行的中文双宽口径估算） ----------
@@ -310,8 +331,25 @@ const kitchenPreview = computed(() => {
           >
             恢复默认值
           </button>
+          <button
+            type="button"
+            class="h-9 rounded-md border px-3 text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="saving || dirty || storeList.length < 2"
+            :title="
+              dirty
+                ? '请先保存本店配置，再复制到其他门店'
+                : storeList.length < 2
+                  ? '当前账号数据范围内只有一家门店'
+                  : '把本店已保存的打印模板整店覆盖复制到其他门店'
+            "
+            @click="copyOpen = true"
+          >
+            复制到其他门店
+          </button>
           <span v-if="dirty" class="text-xs text-amber-600">有未保存的修改</span>
-          <span v-else class="text-xs text-muted-foreground">当前显示的是已保存配置</span>
+          <span v-else class="text-xs text-muted-foreground">
+            {{ storeList.length < 2 ? '当前显示的是已保存配置' : '当前显示的是已保存配置，可复制到其他门店' }}
+          </span>
         </div>
       </form>
 
@@ -335,5 +373,14 @@ const kitchenPreview = computed(() => {
         </p>
       </div>
     </div>
+    <PrintCopyDialog
+      v-model:open="copyOpen"
+      :source-store-id="storeId"
+      :store-list="storeList"
+      title="复制打印模板到其他门店"
+      description="把本店已保存的抬头附注 / 页脚 / 份数 / 独立单据开关整店覆盖到选中门店；之后新建的打印任务按新配置出纸，历史任务不变。"
+      :copy="copyToStore"
+      @done="queryClient.invalidateQueries({ queryKey: ['print-content-settings'] })"
+    />
   </section>
 </template>

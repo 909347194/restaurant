@@ -13,6 +13,8 @@ import type { Category, PrintRoutingRuleInput } from '@restaurant/shared'
 import { useStoreContext } from '@/modules/store/store-context'
 import { storeApi } from '@/modules/store/api/store.api'
 import { printApi } from '../api/print.api'
+import PrintCopyDialog from '../components/PrintCopyDialog.vue'
+import { mapRoutingRulesByPrinterCode } from '../copy-plan'
 
 const { storeList, isCrossStore, storeId } = useStoreContext({ requireStore: true })
 const currentStore = computed(() => storeList.value.find((s) => s.id === storeId.value) ?? null)
@@ -155,6 +157,60 @@ function resetRules(): void {
   goodsMap.value = { ...parsed.goods }
 }
 
+// ---------- 复制到其他门店（按设备编码映射；整店覆盖） ----------
+const copyOpen = ref(false)
+
+/** 把「已保存」规则还原成入参形状（未保存修改不参与复制，入口在 dirty 时禁用） */
+function savedRules(): PrintRoutingRuleInput[] {
+  const parsed = JSON.parse(savedSnapshot.value) as {
+    categories: Record<string, string>
+    goods: Record<string, string>
+  }
+  const rules: PrintRoutingRuleInput[] = []
+  for (const [categoryId, printerId] of Object.entries(parsed.categories)) {
+    rules.push({ scope: 'CATEGORY', categoryId, printerId })
+  }
+  for (const [goodsId, printerId] of Object.entries(parsed.goods)) {
+    rules.push({ scope: 'GOODS', goodsId, printerId })
+  }
+  return rules
+}
+
+/**
+ * 单店复制：分类/单品是总部主数据（跨店同 ID），打印设备是门店级资源，
+ * 因此按设备编码把来源店 printerId 映射成目标店同码设备；缺失/停用的在回执里说明。
+ */
+async function copyRoutingTo(targetStoreId: string): Promise<{ skipped: string[]; note?: string }> {
+  const rules = savedRules()
+  const targetPrinters = await printApi.printers({ storeId: targetStoreId, kind: 'KITCHEN', pageSize: 100 })
+  const plan = mapRoutingRulesByPrinterCode({
+    rules,
+    sourcePrinters: kitchenPrinters.value.map((p) => ({
+      id: p.id,
+      code: p.code,
+      kind: p.kind,
+      status: p.status,
+    })),
+    targetPrinters: (targetPrinters.list ?? []).map((p) => ({
+      id: p.id,
+      code: p.code,
+      kind: p.kind,
+      status: p.status,
+    })),
+    names: {
+      categoryNames: categoryNameById.value,
+      goodsNames: new Map(goodsList.value.map((sg) => [sg.goodsId, sg.goods?.name ?? sg.goodsId])),
+    },
+  })
+  await printApi.saveRouting({ storeId: targetStoreId, rules: plan.rules })
+  return {
+    skipped: plan.skipped.map((item) => `${item.label}：${item.reason}`),
+    ...(plan.disabledPrinterCodes.length > 0
+      ? { note: `已写入；目标店设备 ${plan.disabledPrinterCodes.join('、')} 已停用，启用后才出纸` }
+      : {}),
+  }
+}
+
 async function save(): Promise<void> {
   if (saving.value) return
   if (!storeId.value) {
@@ -255,6 +311,23 @@ async function save(): Promise<void> {
           >
             {{ saving ? '保存中…' : '保存分厨路由' }}
           </button>
+          <button
+            type="button"
+            class="h-9 rounded-md border px-3 text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="saving || dirty || storeList.length < 2 || activeRuleCount === 0"
+            :title="
+              dirty
+                ? '请先保存本店规则，再复制到其他门店'
+                : storeList.length < 2
+                  ? '当前账号数据范围内只有一家门店'
+                  : activeRuleCount === 0
+                    ? '本店还没有分厨规则可复制'
+                    : '按设备编码把本店分厨规则整店覆盖复制到其他门店'
+            "
+            @click="copyOpen = true"
+          >
+            复制到其他门店
+          </button>
         </div>
       </div>
 
@@ -340,5 +413,14 @@ async function save(): Promise<void> {
         说明：加菜单 / 退菜单与后厨单共用同一套分厨规则；结账单、退款单、交班单、预结单、压桌单等前台单据仍走最早启用的前台小票机，不受本页影响。保存后只影响之后新建的打印任务。
       </p>
     </template>
+    <PrintCopyDialog
+      v-model:open="copyOpen"
+      :source-store-id="storeId"
+      :store-list="storeList"
+      title="复制分厨路由到其他门店"
+      description="把本店已保存的分类 / 单品规则整店覆盖到选中门店。打印设备是门店级资源，按「设备编码」映射到目标店同一台后厨机；目标店缺该编码设备时该条规则跳过并在回执说明。"
+      :copy="copyRoutingTo"
+      @done="queryClient.invalidateQueries({ queryKey: ['print-routing'] })"
+    />
   </section>
 </template>
