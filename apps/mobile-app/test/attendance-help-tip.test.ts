@@ -8,11 +8,22 @@ describe("考勤页定位打卡说明收进参数提示图标", () => {
   const screen = read("src/modules/attendance/screens/attendance-screen.tsx");
   const helpTip = read("src/core/ui/help-tip.tsx");
 
-  it("打卡动作卡不再常驻规则段落，改为右上角 HelpTip 小图标", () => {
+  it("打卡动作卡不再常驻规则段落，改为今日卡标题行的 HelpTip 小图标", () => {
     expect(screen).toContain("定位打卡说明");
     expect(screen).toContain("<HelpTip");
     expect(screen).toContain("text={punchRuleText}");
     expect(screen).not.toContain("MapPin");
+    expect(screen).not.toContain("flex-row justify-end");
+  });
+
+  it("到店签到并入今日卡，不再单独占一张卡片或一行图标", () => {
+    const todayStart = screen.indexOf("今日卡：");
+    const todayEnd = screen.indexOf("本月考勤：月历", todayStart);
+    const todayBlock = screen.slice(todayStart, todayEnd);
+    expect(todayBlock.length).toBeGreaterThan(0);
+    expect(todayBlock.match(/border-border\/70 bg-card/g)?.length).toBe(1);
+    expect(todayBlock).toContain("<HelpTip");
+    expect(todayBlock).toContain('accessibilityLabel={nextAction === "CLOCK_IN" ? "到店签到"');
   });
 
   it("规则文案仍完整保留在提示内容里（围栏 / 跨店 / 服务端记时）", () => {

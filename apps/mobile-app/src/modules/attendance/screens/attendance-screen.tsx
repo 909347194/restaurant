@@ -378,9 +378,16 @@ export function AttendanceScreen() {
                         <Icon as={CalendarCheck} size={19} className="text-primary" />
                       </View>
                       <View className="flex-1">
-                        <Text className="text-foreground text-[13px] font-semibold">
-                          {dateLabel(todayData?.date ?? today)}
-                        </Text>
+                        <View className="flex-row items-center gap-1">
+                          <Text className="text-foreground text-[13px] font-semibold">
+                            {dateLabel(todayData?.date ?? today)}
+                          </Text>
+                          <HelpTip
+                            title="定位打卡说明"
+                            text={punchRuleText}
+                            accessibilityLabel="定位打卡说明，点按或长按查看"
+                          />
+                        </View>
                         <Text className="text-muted-foreground text-[11px]">
                           {store
                             ? atOtherStore
@@ -482,68 +489,60 @@ export function AttendanceScreen() {
                         {SCHEDULE_SHIFT_HINTS.REST_FULL}
                       </Text>
                     ) : null}
-                  </View>
 
-                  {/* 打卡动作区：定位打卡规则收进右上角参数说明图标，点按/长按才展开 */}
-                  <View className="border-border/70 bg-card mt-3 rounded-3xl border p-5">
-                    <View className="flex-row justify-end">
-                      <HelpTip
-                        title="定位打卡说明"
-                        text={punchRuleText}
-                        accessibilityLabel="定位打卡说明，点按或长按查看"
-                      />
+                    {/* 打卡动作区：并入今日卡，不再单独占卡片与图标行 */}
+                    <View className="mt-4">
+                      {nextAction === "DONE" ? (
+                        <View className="bg-secondary h-[56px] flex-row items-center justify-center gap-2 rounded-2xl">
+                          <Icon as={CheckCircle2} size={18} className="text-primary" />
+                          <Text className="text-primary text-[15px] font-semibold">
+                            {`今日打卡已完成 · ${statusLabel(todayRecord?.status ?? "NORMAL")}`}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Button
+                          size="lg"
+                          className="h-[56px] w-full"
+                          disabled={punchDisabled}
+                          accessibilityLabel={nextAction === "CLOCK_IN" ? "到店签到" : "下班签退"}
+                          onPress={() =>
+                            punchMutation.mutate(nextAction === "CLOCK_IN" ? "CLOCK_IN" : "CLOCK_OUT")
+                          }
+                        >
+                          <Icon
+                            as={nextAction === "CLOCK_IN" ? LogIn : LogOut}
+                            size={18}
+                            className="text-primary-foreground"
+                          />
+                          <Text className="text-primary-foreground text-[16px] font-semibold">
+                            {punchLabel ?? (nextAction === "CLOCK_IN" ? "到店签到" : "下班签退")}
+                          </Text>
+                        </Button>
+                      )}
+
+                      {notice ? (
+                        <View className="bg-secondary mt-3 flex-row items-center gap-2 rounded-xl px-3 py-2">
+                          <Icon as={CheckCircle2} size={14} className="text-primary" />
+                          <Text className="text-primary flex-1 text-[12px] font-medium">
+                            {notice}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      <InlineError message={punchError?.message ?? null} />
+
+                      {punchError?.needsSettings ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mt-3 self-start"
+                          onPress={openLocationSettings}
+                        >
+                          <Icon as={ArrowRight} size={14} className="text-foreground" />
+                          <Text>去系统设置开启定位</Text>
+                        </Button>
+                      ) : null}
                     </View>
-
-                    {nextAction === "DONE" ? (
-                      <View className="bg-secondary mt-2 h-[56px] flex-row items-center justify-center gap-2 rounded-2xl">
-                        <Icon as={CheckCircle2} size={18} className="text-primary" />
-                        <Text className="text-primary text-[15px] font-semibold">
-                          {`今日打卡已完成 · ${statusLabel(todayRecord?.status ?? "NORMAL")}`}
-                        </Text>
-                      </View>
-                    ) : (
-                      <Button
-                        size="lg"
-                        className="mt-2 h-[56px] w-full"
-                        disabled={punchDisabled}
-                        accessibilityLabel={nextAction === "CLOCK_IN" ? "到店签到" : "下班签退"}
-                        onPress={() =>
-                          punchMutation.mutate(nextAction === "CLOCK_IN" ? "CLOCK_IN" : "CLOCK_OUT")
-                        }
-                      >
-                        <Icon
-                          as={nextAction === "CLOCK_IN" ? LogIn : LogOut}
-                          size={18}
-                          className="text-primary-foreground"
-                        />
-                        <Text className="text-primary-foreground text-[16px] font-semibold">
-                          {punchLabel ?? (nextAction === "CLOCK_IN" ? "到店签到" : "下班签退")}
-                        </Text>
-                      </Button>
-                    )}
-
-                    {notice ? (
-                      <View className="bg-secondary mt-3 flex-row items-center gap-2 rounded-xl px-3 py-2">
-                        <Icon as={CheckCircle2} size={14} className="text-primary" />
-                        <Text className="text-primary flex-1 text-[12px] font-medium">
-                          {notice}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    <InlineError message={punchError?.message ?? null} />
-
-                    {punchError?.needsSettings ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="mt-3 self-start"
-                        onPress={openLocationSettings}
-                      >
-                        <Icon as={ArrowRight} size={14} className="text-foreground" />
-                        <Text>去系统设置开启定位</Text>
-                      </Button>
-                    ) : null}
                   </View>
                 </>
               )}
