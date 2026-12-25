@@ -133,6 +133,19 @@ export function mergeServing(
   return { state, total, served, pending };
 }
 
+/**
+ * 用最新订单替换分页列表缓存里的同一单（外带列表缓存是 `{list,total}`，不是数组）。
+ * 找不到该单时原样返回，不做插入，避免把不在当前筛选里的单塞进列表。
+ */
+export function patchOrderInPage<T extends { list: Order[]; total: number }>(
+  page: T | undefined,
+  order: Order,
+): T | undefined {
+  if (!page) return page;
+  if (!page.list.some((item) => item.id === order.id)) return page;
+  return { ...page, list: page.list.map((item) => (item.id === order.id ? order : item)) };
+}
+
 /** 单张订单（外带单）的出餐汇总：口径同桌台汇总，按有效行计数 */
 export function singleOrderServing(order: Order | null | undefined): TableServingSummary {
   return mergeServing({ state: "NONE", total: 0, served: 0, pending: 0 }, order ? [order] : []);

@@ -9,7 +9,7 @@ import {
   Undo2,
   X,
 } from "lucide-react-native";
-import type { Order, OrderItem } from "@restaurant/shared";
+import type { Order, OrderItem, PageData } from "@restaurant/shared";
 import { ORDER_STATUS_LABELS } from "@restaurant/shared";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -25,7 +25,7 @@ import { canUsePos } from "@/src/core/permissions/access";
 import { posApi, posKeys } from "../api";
 import { formatClock, formatDuration, readableError, shortOrderNo } from "../lib/format";
 import { serveMarkedTap, serveUndoTap } from "../lib/serve-feedback";
-import { patchItemsServed, singleOrderServing } from "../lib/table-serving";
+import { patchItemsServed, patchOrderInPage, singleOrderServing } from "../lib/table-serving";
 import { PayOrderSheet } from "./pay-order-sheet";
 import { ServingItemList } from "./serving-item-list";
 
@@ -127,10 +127,9 @@ export function TakeoutDetailSheet({
           ?.items;
         const next = { ...prev, items: items ?? prev.items };
         queryClient.setQueryData<Order>(key, next);
-        // 外带列表卡片不展示进度，仅保持缓存一致，便于返回现场时进度正确
-        queryClient.setQueryData<Order[]>(
-          posKeys.takeoutOrders(prev.storeId),
-          (list) => list?.map((item) => (item.id === prev.id ? next : item)),
+        // 外带列表缓存是分页结构 { list, total }，只替换这一单，保持返回现场时进度正确
+        queryClient.setQueryData<PageData<Order>>(posKeys.takeoutOrders(prev.storeId), (page) =>
+          patchOrderInPage(page, next),
         );
       }
     },
@@ -141,7 +140,13 @@ export function TakeoutDetailSheet({
       }
     },
     onError: (err) => {
+      // 失败以服务端为准重取详情与本店外带列表，不保留乐观改动
       void queryClient.invalidateQueries({ queryKey: posKeys.orderDetail(orderId ?? "none") });
+      const storeId = queryClient.getQueryData<Order>(posKeys.orderDetail(orderId ?? "none"))
+        ?.storeId;
+      if (storeId) {
+        void queryClient.invalidateQueries({ queryKey: posKeys.takeoutOrders(storeId) });
+      }
       Alert.alert("没有更新成功", readableError(err, "上菜状态保存失败，请重试"));
     },
     onSettled: (_updated, _error, input) => {

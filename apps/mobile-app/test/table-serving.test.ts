@@ -3,6 +3,7 @@ import type { Order, TableSession } from "@restaurant/shared";
 
 import {
   deriveTableDisplayState,
+  patchOrderInPage,
   singleOrderServing,
   TABLE_DISPLAY_STATE_LABELS,
   tableServingSummaryText,
@@ -121,5 +122,20 @@ describe("外带单单据出餐汇总（singleOrderServing）", () => {
       ],
     });
     expect(singleOrderServing(done)).toEqual({ state: "SERVED", total: 2, served: 2, pending: 0 });
+  });
+});
+
+describe("外带列表分页缓存替换（patchOrderInPage）", () => {
+  it("替换同名单、保留其他单与总数；不在列表里不插入", () => {
+    const a = { id: "o-1", status: "PAID" } as Order;
+    const b = { id: "o-2", status: "PAID" } as Order;
+    const page = { list: [a, b], total: 2 };
+
+    const updatedA = { id: "o-1", status: "PREPARING" } as Order;
+    expect(patchOrderInPage(page, updatedA)).toEqual({ list: [updatedA, b], total: 2 });
+
+    const stranger = { id: "o-9", status: "PAID" } as Order;
+    expect(patchOrderInPage(page, stranger)).toEqual(page);
+    expect(patchOrderInPage(undefined, updatedA)).toBeUndefined();
   });
 });
