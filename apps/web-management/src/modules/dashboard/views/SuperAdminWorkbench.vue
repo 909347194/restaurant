@@ -10,6 +10,7 @@ import EChart from '@/shared/charts/EChart.vue'
 import { trendOption } from '@/shared/charts/options'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import MetricCard from '../components/MetricCard.vue'
+import HqInsights from '../components/HqInsights.vue'
 import ShortcutGrid, { type Shortcut } from '../components/ShortcutGrid.vue'
 import { useCanVisit } from '@/router/useCanVisit'
 import { storeApi } from '@/modules/store/api/store.api'
@@ -77,6 +78,8 @@ const target = (name: string) => (canVisit(name) ? name : undefined)
       <MetricCard label="今日营业额" :value="money(todayReport?.summary.totalAmount ?? 0)" :to="target('report-sales')" />
       <MetricCard label="今日订单" :value="num(todayReport?.summary.orderCount ?? 0)" :to="target('orders')" />
     </div>
+
+    <HqInsights :today-report="todayReport" :trend-report="trendReport" />
 
     <Card>
       <CardHeader class="pb-2">

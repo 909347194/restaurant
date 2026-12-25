@@ -6,10 +6,12 @@
  * 金额由服务端按数量×单价计算，前端不提交金额。
  */
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   PAGE_ACCESS_PERMISSION,
+  PURCHASE_ORDER_STATUSES,
   PURCHASE_ORDER_STATUS_LABELS,
   WEIGHTED_AVERAGE_COST_NOTE,
   type PurchaseOrder,
@@ -21,6 +23,7 @@ import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
 import { formatBeijingDateTime } from '@/shared/utils/date'
+import { initialStatus } from '@/shared/utils/route-status'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -29,7 +32,9 @@ const canApprove = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stoc
 
 /** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
 const { storeList, isCrossStore, storeId } = useStoreContext()
-const filterStatus = ref<'' | PurchaseOrderStatus>('')
+const route = useRoute()
+/** 初始状态可由 URL `?status=` 带入（工作台待办中心直达筛选后的列表） */
+const filterStatus = ref<'' | PurchaseOrderStatus>(initialStatus(route.query.status, PURCHASE_ORDER_STATUSES))
 const page = ref(1)
 watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({

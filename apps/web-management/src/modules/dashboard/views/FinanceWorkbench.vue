@@ -11,6 +11,7 @@ import EChart from "@/shared/charts/EChart.vue";
 import { trendOption } from "@/shared/charts/options";
 import { lastNDaysISO, todayISO } from "@/shared/utils/date";
 import MetricCard from "../components/MetricCard.vue";
+import HqInsights from "../components/HqInsights.vue";
 import ShortcutGrid, { type Shortcut } from "../components/ShortcutGrid.vue";
 import { useCanVisit } from "@/router/useCanVisit";
 import { financeApi } from "@/modules/finance/api/finance.api";
@@ -100,6 +101,8 @@ const target = (name: string) => (canVisit(name) ? name : undefined);
         :to="target('finance-payroll')"
       />
     </div>
+
+    <HqInsights :today-report="todayReport" :trend-report="trendReport" />
 
     <Card>
       <CardHeader class="pb-2">

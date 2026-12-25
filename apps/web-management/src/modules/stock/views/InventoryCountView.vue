@@ -6,10 +6,12 @@
  * 后端另有来源端硬拦：桌面端令牌调核对接口 403；本端不录入（录入在桌面工作台）。
  */
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   INVENTORY_COUNT_FLOW_NOTE,
+  INVENTORY_COUNT_STATUSES,
   INVENTORY_COUNT_STATUS_LABELS,
   PAGE_ACCESS_PERMISSION,
   type InventoryCount,
@@ -20,6 +22,7 @@ import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { stockApi } from '../api/stock.api'
 import { formatBeijingDateTime } from '@/shared/utils/date'
+import { initialStatus } from '@/shared/utils/route-status'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -27,7 +30,9 @@ const auth = useAuthStore()
 const canReview = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.stockAdjust))
 
 const { storeList, isCrossStore, storeId } = useStoreContext()
-const filterStatus = ref<'' | InventoryCountStatus>('')
+const route = useRoute()
+/** 初始状态可由 URL `?status=` 带入（工作台待办中心直达筛选后的列表） */
+const filterStatus = ref<'' | InventoryCountStatus>(initialStatus(route.query.status, INVENTORY_COUNT_STATUSES))
 const page = ref(1)
 watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({

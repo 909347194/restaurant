@@ -5,6 +5,7 @@
  * 管理端不直连门店硬件：补打经 API 落库后由云端 Socket.IO 下发到桌面端。
  */
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
@@ -22,6 +23,7 @@ import { useStoreContext } from '@/modules/store/store-context'
 import { printApi } from '../api/print.api'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { formatBeijingDateTime } from '@/shared/utils/date'
+import { initialStatus } from '@/shared/utils/route-status'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -30,7 +32,11 @@ const canManage = computed(() => auth.hasPermission(PAGE_ACCESS_PERMISSION.print
 
 /** 当前门店（全局门店上下文）：顶栏切换后本页跟随；全部门店 = 数据范围内汇总 */
 const { storeList, isCrossStore, storeId } = useStoreContext()
-const filterStatus = ref<PrintTaskStatus | ''>('')
+const route = useRoute()
+/** 初始状态可由 URL `?status=` 带入（工作台待办中心直达筛选后的列表） */
+const filterStatus = ref<PrintTaskStatus | ''>(
+  initialStatus(route.query.status, Object.values(PRINT_TASK_STATUS)),
+)
 const page = ref(1)
 watch(storeId, () => { page.value = 1 })
 const params = computed<Partial<ListPrintTasksQuery>>(() => ({
