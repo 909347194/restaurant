@@ -155,6 +155,13 @@ if (parsed.data.NODE_ENV === "production" && parsed.data.JWT_SECRET === "dev-onl
   console.error("生产环境必须显式配置 JWT_SECRET，禁止使用默认开发密钥");
   process.exit(1);
 }
+if (
+  parsed.data.NODE_ENV === "production" &&
+  parsed.data.SUPER_ADMIN_PASSWORD === "Admin@123456"
+) {
+  console.error("生产环境必须显式配置 SUPER_ADMIN_PASSWORD，禁止使用默认初始超管密码");
+  process.exit(1);
+}
 if (parsed.data.NODE_ENV === "production" && parsed.data.QR_TOKEN_SECRET === "dev-only-qr-secret") {
   console.error("生产环境必须显式配置 QR_TOKEN_SECRET，禁止使用默认桌码签名密钥");
   process.exit(1);
