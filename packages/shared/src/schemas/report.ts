@@ -257,7 +257,13 @@ export const costStoreSchema = z.object({
   storeId: z.string(),
   storeName: z.string(),
   orderCount: z.number().int(),
+  /** 收入侧三项：单店独立核算（门店损益表）必须能自己算出「营业额 → 净收入」，不能只有净额 */
+  totalAmount: z.number(),
+  refundAmount: z.number(),
+  discountAmount: z.number(),
   netAmount: z.number(),
+  /** 在职人数（ACTIVE 且挂本店），用于人均产出 */
+  staffCount: z.number().int(),
   goodsCost: z.number(),
   laborCost: z.number(),
   grossProfit: z.number(),
@@ -298,6 +304,8 @@ export const costReportSchema = z.object({
     laborRate: z.number(),
     /** 综合成本率（%）= 食材 + 人工（FL 比率） */
     costRate: z.number(),
+    /** 范围内在职人数合计（合并口径下为各店相加） */
+    staffCount: z.number().int(),
   }),
   trend: z.array(costTrendPointSchema),
   byStore: z.array(costStoreSchema),

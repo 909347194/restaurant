@@ -30,6 +30,8 @@ export interface CostTrendAggregateRow {
 export interface LaborAggregateRow {
   storeId: string;
   laborCost: string;
+  /** 在职人数：人均产出（净销售额 ÷ 人数）与单店人效核算用 */
+  staffCount: string;
 }
 
 export interface StoreAggregateRow {
@@ -316,6 +318,7 @@ export const reportRepo = {
       .select({
         storeId: employees.storeId,
         laborCost: sql<string>`coalesce(sum(${employees.monthlySalary}), 0)::text`,
+        staffCount: sql<string>`count(${employees.id})::text`,
       })
       .from(employees)
       .where(and(eq(employees.status, "ACTIVE"), inArray(employees.storeId, storeIds)))

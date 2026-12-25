@@ -148,6 +148,17 @@ describe("成本分析：API 唯一事实源", () => {
     expect(report.trend.length).toBeGreaterThan(0);
     for (const point of report.trend as { laborCost: number }[]) expect(point.laborCost).toBe(300);
     expect((report.trend[0] as { laborCost: number }).laborCost * 3).toBe(report.summary.laborCost);
+    // 单店行的收入侧三项与人数，是「门店独立核算」必需的最小集合
+    expect(report.byStore[0].totalAmount).toBe(20);
+    expect(report.byStore[0].refundAmount).toBe(10);
+    expect(report.byStore[0].discountAmount).toBe(0);
+    expect(report.byStore[0].staffCount).toBe(1);
+    expect(report.summary.staffCount).toBe(1);
+
+    // 单店口径 = 该店行本身：合并口径只有这一家店，所以两者必须完全相等（不会把别家摊进来）
+    expect(report.summary.netAmount).toBe(report.byStore[0].netAmount);
+    expect(report.summary.laborCost).toBe(report.byStore[0].laborCost);
+
     // 三率：同一净额下食材率 + 人工率 = 成本率（FL）
     const { netAmount, goodsCost, foodCostRate, laborRate, costRate } = report.summary;
     expect(foodCostRate).toBe(Math.round((goodsCost / netAmount) * 10000) / 100);

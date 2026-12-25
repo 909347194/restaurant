@@ -88,6 +88,30 @@ describe('成本分析人员成本口径', () => {
   })
 })
 
+describe('门店独立核算 / 总部合并', () => {
+  const view = read('modules/report/views/CostView.vue')
+
+  it('不选门店走合并口径，选门店切到该店独立核算（读 byStore 那一行，不用 summary）', () => {
+    expect(view).toContain('data.value?.byStore.find((r) => r.storeId === id)')
+    expect(view).toContain('selectedStore.value ?? data.value?.summary')
+    expect(view).toContain('单店独立核算')
+    expect(view).toContain('合并口径')
+  })
+
+  it('损益表分层清楚，且明确止于贡献毛利（不冒充净利）', () => {
+    for (const label of ['营业额（已收款订单）', '退款 / 退菜', '折扣', '净收入', '食材成本', '人工成本', '贡献毛利']) {
+      expect(view).toContain(`label: '${label}'`)
+    }
+    expect(view).toContain('不等于门店净利润')
+  })
+
+  it('人效与门店排名：人数、人均产出、贡献毛利率排名', () => {
+    expect(view).toContain('人均产出')
+    expect(view).toContain('storeRanking')
+    expect(view).toContain('门店在职人数')
+  })
+})
+
 describe('DeltaBadge', () => {
   const badge = read('modules/report/components/DeltaBadge.vue')
 

@@ -395,6 +395,7 @@ function emptyCostReport(startDate: string, endDate: string): CostReport {
       foodCostRate: 0,
       laborRate: 0,
       costRate: 0,
+      staffCount: 0,
     },
     trend: [],
     byStore: [],
@@ -457,6 +458,7 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
   const laborPerDayByStore = new Map(
     laborRows.map((r) => [r.storeId, money(Number(r.laborCost) / COST_DAYS_PER_MONTH)]),
   );
+  const staffByStore = new Map(laborRows.map((r) => [r.storeId, Number(r.staffCount)]));
   const laborByStore = new Map(
     [...laborPerDayByStore].map(([storeId, perDay]) => [storeId, money(perDay * dayCount)]),
   );
@@ -475,7 +477,11 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       storeId,
       storeName: storeNames.get(storeId) ?? "—",
       orderCount: sales?.orderCount ?? 0,
+      totalAmount,
+      refundAmount,
+      discountAmount,
       netAmount,
+      staffCount: staffByStore.get(storeId) ?? 0,
       goodsCost,
       laborCost,
       grossProfit: money(netAmount - goodsCost - laborCost),
@@ -537,6 +543,7 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       foodCostRate: costRateOf(goodsCost, netAmount),
       laborRate: costRateOf(laborCost, netAmount),
       costRate: costRateOf(goodsCost + laborCost, netAmount),
+      staffCount: byStore.reduce((sum, r) => sum + r.staffCount, 0),
     },
     trend,
     byStore,
