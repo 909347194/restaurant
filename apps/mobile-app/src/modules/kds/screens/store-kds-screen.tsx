@@ -101,6 +101,7 @@ export function StoreKdsScreen({
 }) {
   const committedRef = useRef(false);
   const autoRetryCountRef = useRef(0);
+  const renderRecoveryRef = useRef(0);
   const prevActiveRef = useRef(active);
   const onSwipeRef = useRef(onSwipe);
   const [attempt, setAttempt] = useState(0);
@@ -123,6 +124,21 @@ export function StoreKdsScreen({
   }, []);
 
   const retry = useCallback(() => restartEntry(true), [restartEntry]);
+
+  /**
+   * Android WebView 渲染进程被系统回收 / 崩溃后会留下整块黑屏；
+   * 自动重建 WebView 并换一张新票，只自动恢复一次，仍失败则落原生错误页。
+   */
+  const recoverFromRendererCrash = useCallback(() => {
+    if (renderRecoveryRef.current >= 1) {
+      setLoading(false);
+      setLoadError("后厨看板渲染进程异常退出，请重试。");
+      return;
+    }
+    renderRecoveryRef.current += 1;
+    logger.warn("后厨看板 WebView 渲染进程退出，重新加载");
+    restartEntry(true);
+  }, [restartEntry]);
 
   // 换票：挂载/切门店/重试时重新申请一次性票
   useEffect(() => {
@@ -162,6 +178,7 @@ export function StoreKdsScreen({
   // 切门店时重置自动重试计数
   useEffect(() => {
     autoRetryCountRef.current = 0;
+    renderRecoveryRef.current = 0;
   }, [storeId]);
 
   // 看板内横向滑动回调保持最新引用，避免 WebView 常驻时拿到旧闭包
@@ -204,8 +221,11 @@ export function StoreKdsScreen({
   }
 
   const errorMessage = entryError ?? loadError;
-  /** 只遮住「尚未换到票」的短阶段；WebView 一旦开始加载，页面自带加载/错误态，避免原生遮罩卡死页面 */
-  const showPreparing = preparing && !entryUrl && !errorMessage;
+  /**
+   * 换票与 WebView 首屏加载期间都显示原生加载态（深色底 + 提示），避免冷启动时只看到一块黑屏；
+   * 就绪以入口页的 kds-embed-ready 为准，失败/超时由错误遮罩接管。
+   */
+  const showPreparing = !errorMessage && (preparing || loading);
 
   return (
     <View className="flex-1 bg-[#09090b]">
@@ -249,6 +269,7 @@ export function StoreKdsScreen({
               if (payload.type === "kds-embed-ready") {
                 committedRef.current = true;
                 autoRetryCountRef.current = 0;
+                renderRecoveryRef.current = 0;
                 setLoading(false);
                 setLoadError(null);
                 logger.debug("后厨看板加载完成");
@@ -280,6 +301,8 @@ export function StoreKdsScreen({
             setLoading(false);
             setLoadError(`后厨看板加载失败（HTTP ${event.nativeEvent.statusCode}），请稍后重试。`);
           }}
+          onRenderProcessGone={recoverFromRendererCrash}
+          onContentProcessDidTerminate={recoverFromRendererCrash}
           javaScriptEnabled
           injectedJavaScript={KDS_TAB_SWIPE_SCRIPT}
           cacheEnabled

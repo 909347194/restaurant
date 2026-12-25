@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { runOnJS, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -104,6 +104,12 @@ export function StoreHubScreen() {
   );
   /** 后厨 WebView 一旦预热/进入过就保持挂载，切列只切显隐，不重建、不重新换票 */
   const [kdsWarm, setKdsWarm] = useState(tab === "kds");
+  /**
+   * Android WebView 在隐藏（opacity: 0）预热后切回可见时会出现整块黑屏（iOS 正常），
+   * 因此 Android 仅在「后厨」列激活时挂载、离开即卸载；iOS 继续保留隐藏预热与常驻。
+   */
+  const kdsPersistent = Platform.OS !== "android";
+  const kdsMounted = tab === "kds" || (kdsPersistent && kdsWarm);
   const overviewQuery = useGuestChatOverview();
   const totalUnread = overviewQuery.data?.totalUnread ?? 0;
   const badge = guestChatThreadUnreadBadge(totalUnread);
@@ -123,7 +129,9 @@ export function StoreHubScreen() {
 
   // 后厨 WebView 预热：进入门店页后先让现场渲染，再后台挂载后厨入口（带 120 秒一次性票）；
   // 用户点「后厨」时多半已加载完成，实现秒开；之后切列只切显隐，WebView 保持存活。
+  // Android 不做隐藏预热（隐藏 WebView 切回可见会黑屏），只在进入后厨列时创建。
   useEffect(() => {
+    if (!kdsPersistent) return undefined;
     if (tab === "kds") {
       setKdsWarm(true);
       return undefined;
@@ -131,7 +139,7 @@ export function StoreHubScreen() {
     if (kdsWarm) return undefined;
     const timer = setTimeout(() => setKdsWarm(true), 600);
     return () => clearTimeout(timer);
-  }, [tab, kdsWarm]);
+  }, [tab, kdsWarm, kdsPersistent]);
 
   // 回到门店页（切回 Tab / 从桌台详情或对话页返回）静默同步 overview
   const refetchOverview = overviewQuery.refetch;
@@ -258,7 +266,7 @@ export function StoreHubScreen() {
             </View>
           </GestureDetector>
         ) : null}
-        {kdsWarm ? (
+        {kdsMounted ? (
           <View
             style={
               tab === "kds"
