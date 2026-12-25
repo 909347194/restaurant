@@ -23,6 +23,8 @@ import { exportExcel } from '@/shared/utils/export-excel'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
 import { reportApi } from '../api/report.api'
+import DeltaBadge from '../components/DeltaBadge.vue'
+import { previousRange } from '@/shared/utils/kpi-delta'
 
 /** 与后端同口径：日期工具统一按北京自然日切分（见 shared/utils/date.ts）。 */
 const startDate = ref(lastNDaysISO(30))
@@ -52,6 +54,34 @@ const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   }),
 })
 const data = computed<SalesReport | null>(() => report.value ?? null)
+
+/**
+ * 环比：同一筛选条件下再取「上一等长周期」（如 12-01~12-30 → 11-01~11-30）。
+ * 只是二次请求同一接口，报表口径与接口完全一致，不给后端加并行口径；
+ * 上期无数据/上期 ≤ 0 时徽标显示「—」（无基期），不编造涨幅。
+ */
+const prevRange = computed(() => previousRange(startDate.value, endDate.value))
+const { data: prevReport } = useQuery({
+  queryKey: computed(() => [
+    'sales-report-prev',
+    prevRange.value?.startDate ?? '',
+    prevRange.value?.endDate ?? '',
+    storeId.value,
+    granularity.value,
+  ]),
+  queryFn: () =>
+    reportApi.sales({
+      startDate: prevRange.value!.startDate,
+      endDate: prevRange.value!.endDate,
+      granularity: granularity.value,
+      ...(storeId.value ? { storeId: storeId.value } : {}),
+    }),
+  enabled: computed(() => prevRange.value !== null),
+})
+const prev = computed<SalesReport | null>(() => prevReport.value ?? null)
+const prevRangeLabel = computed(() =>
+  prevRange.value ? `${prevRange.value.startDate} ~ ${prevRange.value.endDate}` : undefined,
+)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const num = (n: number) => n.toLocaleString('zh-CN')
 
@@ -144,27 +174,45 @@ async function onExport() {
       <div class="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">已收款订单</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ num(data.summary.orderCount) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ num(data.summary.orderCount) }}</p>
+            <DeltaBadge :current="data.summary.orderCount" :previous="prev?.summary.orderCount" :previous-text="prev ? num(prev.summary.orderCount) : undefined" :range="prevRangeLabel" />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">原始销售额</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.totalAmount) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ money(data.summary.totalAmount) }}</p>
+            <DeltaBadge :current="data.summary.totalAmount" :previous="prev?.summary.totalAmount" :previous-text="prev ? money(prev.summary.totalAmount) : undefined" :range="prevRangeLabel" />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">退款/退菜</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.refundAmount) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.refundAmount) }}</p>
+            <DeltaBadge :current="data.summary.refundAmount" :previous="prev?.summary.refundAmount" :previous-text="prev ? money(prev.summary.refundAmount) : undefined" :range="prevRangeLabel" inverse />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">折扣</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.discountAmount) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold text-destructive">-{{ money(data.summary.discountAmount) }}</p>
+            <DeltaBadge :current="data.summary.discountAmount" :previous="prev?.summary.discountAmount" :previous-text="prev ? money(prev.summary.discountAmount) : undefined" :range="prevRangeLabel" inverse />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">净销售额</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold text-primary">{{ money(data.summary.netAmount) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold text-primary">{{ money(data.summary.netAmount) }}</p>
+            <DeltaBadge :current="data.summary.netAmount" :previous="prev?.summary.netAmount" :previous-text="prev ? money(prev.summary.netAmount) : undefined" :range="prevRangeLabel" />
+          </CardContent>
         </Card>
       </div>
 
-      <p class="text-xs text-muted-foreground">客单价：{{ money(data.summary.averageOrderAmount) }}（按原始销售额 / 已收款订单数）</p>
+      <p class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>客单价：{{ money(data.summary.averageOrderAmount) }}（按原始销售额 / 已收款订单数）</span>
+        <DeltaBadge :current="data.summary.averageOrderAmount" :previous="prev?.summary.averageOrderAmount" :previous-text="prev ? money(prev.summary.averageOrderAmount) : undefined" :range="prevRangeLabel" />
+      </p>
 
       <Card>
         <CardHeader class="pb-2"><CardTitle class="text-sm">原始销售额趋势 <span class="text-xs font-normal text-muted-foreground">不含售后调整 · 按{{ granularityLabel[data.granularity] }}</span></CardTitle></CardHeader>

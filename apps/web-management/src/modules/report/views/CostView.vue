@@ -14,6 +14,8 @@ import { exportExcel } from '@/shared/utils/export-excel'
 import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import { storeApi } from '@/modules/store/api/store.api'
 import { reportApi } from '../api/report.api'
+import DeltaBadge from '../components/DeltaBadge.vue'
+import { previousRange } from '@/shared/utils/kpi-delta'
 
 const startDate = ref(lastNDaysISO(30))
 const endDate = ref(todayISO())
@@ -42,6 +44,32 @@ const data = computed<CostReport | null>(() => report.value ?? null)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const pct = (n: number) => `${n.toFixed(2)}%`
 const trendOpt = computed(() => costTrendOption(data.value?.trend ?? []))
+
+/**
+ * 环比：同筛选条件再取「上一等长周期」。
+ * 成本率是百分数，环比用「百分点差（pp）」而不是百分比变化：35.2% → 36.4% 记 +1.2pp。
+ * 成本率、食材成本、人员成本都是「越低越好」，徽标按 inverse 着色。
+ */
+const prevRange = computed(() => previousRange(startDate.value, endDate.value))
+const { data: prevReport } = useQuery({
+  queryKey: computed(() => [
+    'cost-report-prev',
+    prevRange.value?.startDate ?? '',
+    prevRange.value?.endDate ?? '',
+    storeId.value,
+  ]),
+  queryFn: () =>
+    reportApi.cost({
+      startDate: prevRange.value!.startDate,
+      endDate: prevRange.value!.endDate,
+      ...(storeId.value ? { storeId: storeId.value } : {}),
+    }),
+  enabled: computed(() => prevRange.value !== null),
+})
+const prev = computed<CostReport | null>(() => prevReport.value ?? null)
+const prevRangeLabel = computed(() =>
+  prevRange.value ? `${prevRange.value.startDate} ~ ${prevRange.value.endDate}` : undefined,
+)
 
 async function onExport() {
   const d = data.value
@@ -127,23 +155,38 @@ async function onExport() {
       <div class="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">净销售额</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold text-primary">{{ money(data.summary.netAmount) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold text-primary">{{ money(data.summary.netAmount) }}</p>
+            <DeltaBadge :current="data.summary.netAmount" :previous="prev?.summary.netAmount" :previous-text="prev ? money(prev.summary.netAmount) : undefined" :range="prevRangeLabel" />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">食材成本</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.goodsCost) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ money(data.summary.goodsCost) }}</p>
+            <DeltaBadge :current="data.summary.goodsCost" :previous="prev?.summary.goodsCost" :previous-text="prev ? money(prev.summary.goodsCost) : undefined" :range="prevRangeLabel" inverse />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">人员成本</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.laborCost) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ money(data.summary.laborCost) }}</p>
+            <DeltaBadge :current="data.summary.laborCost" :previous="prev?.summary.laborCost" :previous-text="prev ? money(prev.summary.laborCost) : undefined" :range="prevRangeLabel" inverse />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">毛利</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ money(data.summary.grossProfit) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ money(data.summary.grossProfit) }}</p>
+            <DeltaBadge :current="data.summary.grossProfit" :previous="prev?.summary.grossProfit" :previous-text="prev ? money(prev.summary.grossProfit) : undefined" :range="prevRangeLabel" />
+          </CardContent>
         </Card>
         <Card>
           <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">成本率</CardTitle></CardHeader>
-          <CardContent><p class="text-2xl font-semibold">{{ pct(data.summary.costRate) }}</p></CardContent>
+          <CardContent>
+            <p class="text-2xl font-semibold">{{ pct(data.summary.costRate) }}</p>
+            <DeltaBadge :current="data.summary.costRate" :previous="prev?.summary.costRate" :previous-text="prev ? pct(prev.summary.costRate) : undefined" :range="prevRangeLabel" unit="pp" inverse />
+          </CardContent>
         </Card>
       </div>
 

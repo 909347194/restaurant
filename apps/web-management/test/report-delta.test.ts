@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const read = (p: string) => readFileSync(resolve(__dirname, '../src', p), 'utf8')
+
+/**
+ * 阶段 5：三张报表页的环比徽标口径（源码断言）。
+ * - 都复用 `previousRange` 求上期区间，再以同样筛选条件请求一次，不改后端报表口径；
+ * - 上期无基期时徽标显示「—」（由 DeltaBadge 内部保证，见 kpi-delta.test.ts）；
+ * - 成本率用百分点差（pp），成本/退款/折扣类指标「下降才是好事」用 inverse 着色。
+ */
+describe('销售报表环比', () => {
+  const view = read('modules/report/views/ReportView.vue')
+
+  it('按上一等长周期二次请求，关键条件（门店/粒度）保持一致', () => {
+    expect(view).toContain("import { previousRange } from '@/shared/utils/kpi-delta'")
+    expect(view).toContain('const prevRange = computed(() => previousRange(startDate.value, endDate.value))')
+    expect(view).toContain('startDate: prevRange.value!.startDate')
+    expect(view).toContain('granularity: granularity.value')
+    expect(view).toContain('enabled: computed(() => prevRange.value !== null)')
+  })
+
+  it('订单数/原始销售额/退款/折扣/净销售额/客单价都有徽标，退款与折扣按「降是好事」着色', () => {
+    for (const metric of [
+      'orderCount',
+      'totalAmount',
+      'refundAmount',
+      'discountAmount',
+      'netAmount',
+      'averageOrderAmount',
+    ]) {
+      expect(view).toContain(`:current="data.summary.${metric}"`)
+    }
+    expect(view.match(/inverse/g)?.length).toBe(2)
+  })
+})
+
+describe('资金日报环比', () => {
+  const view = read('modules/report/views/FundsDailyView.vue')
+
+  it('单日默认取前一天，六张 KPI 卡都带徽标', () => {
+    expect(view).toContain('previousRange(startDate.value, endDate.value)')
+    expect(view).toContain("'funds-daily-report-prev'")
+    for (const metric of ['orderCount', 'grossAmount', 'refundAmount', 'discountAmount', 'netAmount']) {
+      expect(view).toContain(`:current="data.summary.${metric}"`)
+    }
+  })
+})
+
+describe('成本分析环比', () => {
+  const view = read('modules/report/views/CostView.vue')
+
+  it('成本率用百分点差（pp）+ 下降为好；成本类指标 inverse', () => {
+    expect(view).toContain("'cost-report-prev'")
+    expect(view).toContain(':current="data.summary.costRate"')
+    expect(view).toContain('unit="pp"')
+    expect(view).toMatch(/costRate[^>]*unit="pp" inverse/)
+    expect(view).toMatch(/goodsCost[^>]*inverse|inverse[^>]*goodsCost/)
+    expect(view).toMatch(/laborCost[^>]*inverse|inverse[^>]*laborCost/)
+  })
+})
+
+describe('DeltaBadge', () => {
+  const badge = read('modules/report/components/DeltaBadge.vue')
+
+  it('无基期显示「—」、inverse 交换涨跌配色、title 带上期数值与区间', () => {
+    expect(badge).toContain('formatDeltaPct')
+    expect(badge).toContain('formatDeltaPoint')
+    expect(badge).toContain('props.inverse ? direction === \'down\' : direction === \'up\'')
+    expect(badge).toContain('上期 ${previous}')
+    expect(badge).toContain('无对比期数据')
+  })
+})
