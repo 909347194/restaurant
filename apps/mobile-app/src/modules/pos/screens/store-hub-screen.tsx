@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { runOnJS, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text } from "@/components/ui/text";
@@ -14,6 +16,12 @@ import { StoreKdsScreen } from "@/src/modules/kds/screens/store-kds-screen";
 import { StoreOverviewScreen } from "./store-overview-screen";
 
 type StoreHubTab = "live" | "guest" | "kds";
+
+/** 列顺序：左右滑动与顶部 Tab 共用同一顺序（向左滑 = 下一列，向右滑 = 上一列） */
+const TAB_ORDER: StoreHubTab[] = ["live", "guest", "kds"];
+/** 横向滑动换列的唯一口径：阈值与左边缘保留区（26pt 与 EdgeSwipeBack 触发区一致） */
+const SWIPE_DISTANCE = 48;
+const SWIPE_EDGE = 26;
 
 /** 按 userId + storeId 隔离记住上次选择列；切换账号/门店或退出登录不会串列 */
 const rememberedTabs = new Map<string, StoreHubTab>();
@@ -76,6 +84,7 @@ function HubTab({
  * 门店页（底部「门店」Tab，门店员工/店长视角）。
  *
  * - 顶部等宽三列 Tab：「现场」（经营/桌态大盘）、「顾客」（本店顾客桌台接待）、「后厨」（本店 KDS 待上工单只读看板）；
+ * - 顶部 Tab 背景透明，内容区支持左右滑动切换相邻列；左边缘 26pt 留给系统/全局侧滑返回，不抢返回手势；
  * - 「首页」仍是同事群，顾客入口不放在首页；
  * - 「顾客」列带接待中未读总数角标；切换列不清未读，进入单桌对话页才标该桌已读；
  * - 「后厨」与本店后厨大屏同一套数据/分组口径，实时同步；只读，上菜仍在「现场」桌台详情操作；
@@ -139,9 +148,78 @@ export function StoreHubScreen() {
     [overviewQuery, tabKey],
   );
 
+  const stepTab = useCallback(
+    (direction: 1 | -1) => {
+      const next = TAB_ORDER[TAB_ORDER.indexOf(tab) + direction];
+      if (next) switchTab(next);
+    },
+    [switchTab, tab],
+  );
+
+  // 现场 / 顾客列：内容区横向滑动切列。KDS 是 WebView，改由注入脚本识别横滑后桥接回来，
+  // 避免宿主手势抢走后厨顶部桌台队列的横向滚动。
+  const swipeStartX = useSharedValue(0);
+  const swipeStartY = useSharedValue(0);
+  const swipeTracking = useSharedValue(false);
+  const swipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .manualActivation(true)
+        .onTouchesDown((event) => {
+          "worklet";
+          const touch = event.changedTouches[0];
+          if (!touch) {
+            swipeTracking.value = false;
+            return;
+          }
+          swipeStartX.value = touch.x;
+          swipeStartY.value = touch.y;
+          swipeTracking.value = true;
+        })
+        .onTouchesMove((event, manager) => {
+          "worklet";
+          if (!swipeTracking.value) return;
+          const touch = event.changedTouches[0];
+          if (!touch) return;
+          const dx = touch.x - swipeStartX.value;
+          const dy = touch.y - swipeStartY.value;
+          // 左边缘向右滑交给 EdgeSwipeBack / iOS 原生侧滑返回，不在这里切列
+          if (swipeStartX.value <= SWIPE_EDGE && dx > 0) {
+            swipeTracking.value = false;
+            manager.fail();
+            return;
+          }
+          const absX = Math.abs(dx);
+          const absY = Math.abs(dy);
+          if (absX > 14 && absX > absY * 1.5) {
+            swipeTracking.value = false;
+            manager.activate();
+          } else if (absY > 12 && absY >= absX) {
+            // 纵向滚动优先：让页面自己的 ScrollView / FlatList 处理
+            swipeTracking.value = false;
+            manager.fail();
+          }
+        })
+        .onEnd((event) => {
+          "worklet";
+          if (event.translationX <= -SWIPE_DISTANCE) runOnJS(stepTab)(1);
+          else if (event.translationX >= SWIPE_DISTANCE) runOnJS(stepTab)(-1);
+        })
+        .onFinalize(() => {
+          "worklet";
+          swipeTracking.value = false;
+        }),
+    [stepTab, swipeStartX, swipeStartY, swipeTracking],
+  );
+
+  const handleKdsSwipe = useCallback(
+    (direction: "prev" | "next") => stepTab(direction === "next" ? 1 : -1),
+    [stepTab],
+  );
+
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
-      <View className="bg-card border-border/70 flex-row border-b">
+      <View className="flex-row">
         <HubTab
           active={tab === "live"}
           label="现场"
@@ -166,8 +244,20 @@ export function StoreHubScreen() {
       </View>
 
       <View className="flex-1">
-        {tab === "live" ? <StoreOverviewScreen embedded hideHeader edges={[]} /> : null}
-        {tab === "guest" ? <GuestThreadList embedded /> : null}
+        {tab === "live" ? (
+          <GestureDetector gesture={swipeGesture}>
+            <View className="flex-1" collapsable={false}>
+              <StoreOverviewScreen embedded hideHeader edges={[]} />
+            </View>
+          </GestureDetector>
+        ) : null}
+        {tab === "guest" ? (
+          <GestureDetector gesture={swipeGesture}>
+            <View className="flex-1" collapsable={false}>
+              <GuestThreadList embedded />
+            </View>
+          </GestureDetector>
+        ) : null}
         {kdsWarm ? (
           <View
             style={
@@ -186,7 +276,7 @@ export function StoreHubScreen() {
             accessibilityElementsHidden={tab !== "kds"}
             importantForAccessibility={tab === "kds" ? "auto" : "no-hide-descendants"}
           >
-            <StoreKdsScreen storeId={storeId} active={tab === "kds"} />
+            <StoreKdsScreen storeId={storeId} active={tab === "kds"} onSwipe={handleKdsSwipe} />
           </View>
         ) : null}
       </View>

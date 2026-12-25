@@ -15,6 +15,62 @@ import { buildKdsEntryUrl, isAllowedKdsEntryUrl, kdsApi } from "../api";
 const KDS_LOAD_TIMEOUT_MS = 25_000;
 /** 入口页报错/会话失效时自动重新换票重试次数（仍失败再落原生错误页，避免死循环） */
 const KDS_AUTO_RETRY_LIMIT = 1;
+/** 横向滑动换列阈值（px）；与 App 内其它列保持同一手感 */
+const KDS_SWIPE_DISTANCE = 48;
+/** 左边缘交给系统/原生侧滑返回（26px 与 EdgeSwipeBack 触发区一致），不从边缘起手抢列切换 */
+const KDS_SWIPE_EDGE = 26;
+
+/**
+ * WebView 内横向滑动桥：KDS 页面自带横向滚动桌台队列，不能由宿主一律拦截。
+ * 在页面里只监听「不在横向滚动容器内」的单指横滑，向右滑 / 向左滑分别通知 App 上一列 / 下一列；
+ * 这样后厨列也能滑动换列，同时保留顶部桌台横滑与菜品纵向滚动。
+ */
+const KDS_TAB_SWIPE_SCRIPT = `(function () {
+  if (window.__restaurantKdsSwipeBridge) return;
+  window.__restaurantKdsSwipeBridge = true;
+  var startX = 0;
+  var startY = 0;
+  var tracking = false;
+  function inHorizontalScroller(target) {
+    var node = target;
+    if (node && node.nodeType !== 1) node = node.parentElement;
+    while (node && node.nodeType === 1) {
+      var style = window.getComputedStyle(node);
+      if (/(auto|scroll)/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 4) {
+        return true;
+      }
+      node = node.parentElement;
+    }
+    return false;
+  }
+  window.addEventListener("touchstart", function (event) {
+    if (event.touches.length !== 1) {
+      tracking = false;
+      return;
+    }
+    var touch = event.touches[0];
+    startX = touch.clientX;
+    startY = touch.clientY;
+    tracking = !inHorizontalScroller(event.target);
+  }, { passive: true });
+  window.addEventListener("touchend", function (event) {
+    if (!tracking) return;
+    tracking = false;
+    var touch = event.changedTouches[0];
+    if (!touch) return;
+    var dx = touch.clientX - startX;
+    var dy = touch.clientY - startY;
+    if (startX <= ${KDS_SWIPE_EDGE} && dx > 0) return;
+    if (Math.abs(dx) < ${KDS_SWIPE_DISTANCE} || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: "kds-embed-swipe",
+        direction: dx < 0 ? "next" : "prev",
+      }));
+    } catch {}
+  }, { passive: true });
+  window.addEventListener("touchcancel", function () { tracking = false; }, { passive: true });
+})();`;
 
 /**
  * 门店「后厨」列：App 内嵌 Web 后厨看板（免登录只读看板）。
@@ -35,14 +91,18 @@ const KDS_AUTO_RETRY_LIMIT = 1;
 export function StoreKdsScreen({
   storeId,
   active = true,
+  onSwipe,
 }: {
   storeId: string | null;
   /** 是否为当前展示列；仅用于从后台预热状态切回后厨时自动重试错误 */
   active?: boolean;
+  /** 看板内横向滑动：向左为下一列，向右为上一列（由门店页统一切换列） */
+  onSwipe?: (direction: "prev" | "next") => void;
 }) {
   const committedRef = useRef(false);
   const autoRetryCountRef = useRef(0);
   const prevActiveRef = useRef(active);
+  const onSwipeRef = useRef(onSwipe);
   const [attempt, setAttempt] = useState(0);
   const [entry, setEntry] = useState<KdsEmbedTicket | null>(null);
   const [preparing, setPreparing] = useState(true);
@@ -103,6 +163,11 @@ export function StoreKdsScreen({
   useEffect(() => {
     autoRetryCountRef.current = 0;
   }, [storeId]);
+
+  // 看板内横向滑动回调保持最新引用，避免 WebView 常驻时拿到旧闭包
+  useEffect(() => {
+    onSwipeRef.current = onSwipe;
+  }, [onSwipe]);
 
   // 切到后厨列：若后台预热阶段拿到的是错误页，自动重新换票再试一次
   useEffect(() => {
@@ -173,7 +238,14 @@ export function StoreKdsScreen({
               const payload = JSON.parse(event.nativeEvent.data) as {
                 type?: string;
                 message?: string;
+                direction?: string;
               };
+              if (payload.type === "kds-embed-swipe") {
+                if (payload.direction === "prev" || payload.direction === "next") {
+                  onSwipeRef.current?.(payload.direction);
+                }
+                return;
+              }
               if (payload.type === "kds-embed-ready") {
                 committedRef.current = true;
                 autoRetryCountRef.current = 0;
@@ -209,6 +281,7 @@ export function StoreKdsScreen({
             setLoadError(`后厨看板加载失败（HTTP ${event.nativeEvent.statusCode}），请稍后重试。`);
           }}
           javaScriptEnabled
+          injectedJavaScript={KDS_TAB_SWIPE_SCRIPT}
           cacheEnabled
           setSupportMultipleWindows={false}
           allowsBackForwardNavigationGestures={false}
