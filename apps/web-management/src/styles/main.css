@@ -76,3 +76,154 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+/*
+ * 旧版 Android System WebView（< Chrome 111，不支持 oklch() / color-mix()）兼容回退。
+ *
+ * Tailwind v4 默认色板与透明度修饰符都基于 oklch / color-mix；旧 WebView 会把颜色声明判为无效，
+ * 在 KDS 深色页上表现为「整屏很黑、文字和边框都看不见」。这里仅在浏览器不支持 oklch 时，
+ * 用等价 hex / rgba 覆盖 App 内嵌后厨看板用到的颜色类（现代浏览器不生效）。
+ */
+@supports not (color: oklch(0.5 0.1 180)) {
+  .kds-screen {
+    color: #f4f4f5;
+  }
+  .kds-screen .text-zinc-100 {
+    color: #f4f4f5;
+  }
+  .kds-screen .text-zinc-200 {
+    color: #e4e4e7;
+  }
+  .kds-screen .text-zinc-300 {
+    color: #d4d4d8;
+  }
+  .kds-screen .text-zinc-400 {
+    color: #a1a1aa;
+  }
+  .kds-screen .text-zinc-500 {
+    color: #71717a;
+  }
+  .kds-screen .text-zinc-600 {
+    color: #52525b;
+  }
+  .kds-screen .bg-zinc-950 {
+    background-color: #09090b;
+  }
+  .kds-screen .bg-zinc-800 {
+    background-color: #27272a;
+  }
+  .kds-screen .bg-zinc-700 {
+    background-color: #3f3f46;
+  }
+  .kds-screen .border-zinc-800 {
+    border-color: #27272a;
+  }
+  .kds-screen .border-zinc-700 {
+    border-color: #3f3f46;
+  }
+  .kds-screen .border-zinc-800\/70 {
+    border-color: rgba(39, 39, 42, 0.7);
+  }
+  .kds-screen .hover\:border-zinc-700:hover {
+    border-color: #3f3f46;
+  }
+  .kds-screen .active\:bg-zinc-800:active {
+    background-color: #27272a;
+  }
+  .kds-screen .decoration-zinc-500 {
+    text-decoration-color: #71717a;
+  }
+  .kds-screen .text-amber-300 {
+    color: #fcd34d;
+  }
+  .kds-screen .text-amber-400 {
+    color: #fbbf24;
+  }
+  .kds-screen .bg-amber-500 {
+    background-color: #f59e0b;
+  }
+  .kds-screen .border-amber-500 {
+    border-color: #f59e0b;
+  }
+  .kds-screen .bg-amber-500\/10 {
+    background-color: rgba(245, 158, 11, 0.1);
+  }
+  .kds-screen .bg-amber-500\/15 {
+    background-color: rgba(245, 158, 11, 0.15);
+  }
+  .kds-screen .bg-amber-500\/\[0\.12\] {
+    background-color: rgba(245, 158, 11, 0.12);
+  }
+  .kds-screen .bg-amber-500\/\[0\.065\] {
+    background-color: rgba(245, 158, 11, 0.065);
+  }
+  .kds-screen .border-amber-500\/30 {
+    border-color: rgba(245, 158, 11, 0.3);
+  }
+  .kds-screen .border-amber-500\/35 {
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+  .kds-screen .border-amber-500\/40 {
+    border-color: rgba(245, 158, 11, 0.4);
+  }
+  .kds-screen .border-amber-500\/45 {
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+  .kds-screen .border-amber-500\/65 {
+    border-color: rgba(245, 158, 11, 0.65);
+  }
+  .kds-screen .text-sky-100 {
+    color: #e0f2fe;
+  }
+  .kds-screen .text-sky-300 {
+    color: #7dd3fc;
+  }
+  .kds-screen .text-sky-400 {
+    color: #38bdf8;
+  }
+  .kds-screen .bg-sky-400 {
+    background-color: #38bdf8;
+  }
+  .kds-screen .bg-sky-500 {
+    background-color: #0ea5e9;
+  }
+  .kds-screen .border-sky-400 {
+    border-color: #38bdf8;
+  }
+  .kds-screen .bg-sky-500\/10 {
+    background-color: rgba(14, 165, 233, 0.1);
+  }
+  .kds-screen .border-sky-500\/35 {
+    border-color: rgba(14, 165, 233, 0.35);
+  }
+  .kds-screen .border-sky-500\/40 {
+    border-color: rgba(14, 165, 233, 0.4);
+  }
+  .kds-screen .border-sky-500\/45 {
+    border-color: rgba(14, 165, 233, 0.45);
+  }
+  .kds-screen .border-sky-500\/50 {
+    border-color: rgba(14, 165, 233, 0.5);
+  }
+  .kds-screen .text-emerald-300 {
+    color: #6ee7b7;
+  }
+  .kds-screen .bg-emerald-500 {
+    background-color: #10b981;
+  }
+  .kds-screen .bg-emerald-500\/10 {
+    background-color: rgba(16, 185, 129, 0.1);
+  }
+  .kds-screen .border-emerald-500\/35 {
+    border-color: rgba(16, 185, 129, 0.35);
+  }
+  .kds-screen .text-red-400 {
+    color: #f87171;
+  }
+  .kds-screen .from-zinc-900 {
+    --tw-gradient-from: #18181b;
+  }
+  .kds-screen .bg-gradient-to-b {
+    --tw-gradient-position: to bottom;
+  }
+}

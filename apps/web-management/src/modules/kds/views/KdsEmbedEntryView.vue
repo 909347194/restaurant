@@ -119,7 +119,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex h-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100" style="height: 100dvh">
+  <div class="kds-screen flex h-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100" style="height: 100dvh">
     <div v-if="phase === 'exchanging'" class="flex flex-1 items-center justify-center">
       <p class="text-sm text-zinc-500">正在进入后厨看板…</p>
     </div>
