@@ -16,15 +16,33 @@ export interface SalesReportRange {
   endExclusive: Date;
 }
 
-/** 成本聚合行：金额由 PG numeric 计算后以字符串回传，避免 JS 浮点误差。 */
+/**
+ * 成本聚合行：金额由 PG numeric 计算后以字符串回传，避免 JS 浮点误差。
+ * 拆两段：salesCost = 销售耗用（SALE 扣减 − RETURN 冲回，按销售「应耗」），
+ * wasteCost = 盘盈亏（COUNT_ADJUST：盘亏记正、盘盈冲减，就是行业说的 actual−theoretical 差额）。
+ * goodsCost = salesCost + wasteCost = 实际耗用（对账：期初 + 采购 − 期末）。
+ */
 export interface CostAggregateRow {
   storeId: string;
-  goodsCost: string;
+  salesCost: string;
+  wasteCost: string;
+  /** 本期盘点差异流水条数：0 表示本期没核对过盘点单，损耗率无从谈起（不是「损耗为 0」） */
+  countAdjustCount: string;
 }
 
 export interface CostTrendAggregateRow {
   bucket: string;
   goodsCost: string;
+}
+
+export interface PurchaseAggregateRow {
+  storeId: string;
+  purchaseAmount: string;
+}
+
+export interface InventoryValueRow {
+  storeId: string;
+  value: string;
 }
 
 export interface LaborAggregateRow {
@@ -273,25 +291,77 @@ export const reportRepo = {
   },
 
   /**
-   * 食材成本按门店聚合：SALE 扣减记正成本，RETURN 冲回记负成本。
-   * 事实源是库存流水（收款事件写入），不 JOIN 实时主数据；金额在 PG numeric 上计算。
+   * 食材成本按门店聚合，拆「销售耗用 / 盘盈亏」两段：
+   * - SALE 扣减记正成本、RETURN 冲回记负成本（这是按销售扣减口径的应耗）；
+   * - COUNT_ADJUST 是盘点核对写入的差异：盘亏（qty_delta < 0）记正成本、盘盈（> 0）冲减成本。
+   * 两段相加才是实际耗用（期初 + 采购 − 期末 = 实际耗用），损耗、漏损、超打都在第二段里。
+   * 事实源是库存流水，不 JOIN 实时主数据；金额在 PG numeric 上计算。
    */
   async aggregateCost(range: SalesReportRange, storeIds: string[]): Promise<CostAggregateRow[]> {
     if (storeIds.length === 0) return [];
     const result = await db.execute(sql`
       select store_id as "storeId",
-        round(sum(case when type = 'SALE' then abs(qty_delta) * avg_cost_after
-                       else -abs(qty_delta) * avg_cost_after end), 2)::text as "goodsCost"
+        coalesce(round(sum(case when type = 'SALE' then abs(qty_delta) * avg_cost_after
+                                when type = 'RETURN' then -abs(qty_delta) * avg_cost_after end), 2), 0)::text as "salesCost",
+        coalesce(round(sum(case when type = 'COUNT_ADJUST' then -qty_delta * avg_cost_after end), 2), 0)::text as "wasteCost",
+        count(*) filter (where type = 'COUNT_ADJUST')::text as "countAdjustCount"
       from inventory_movements
       where created_at >= ${range.start} and created_at < ${range.endExclusive}
-        and type in ('SALE', 'RETURN')
+        and type in ('SALE', 'RETURN', 'COUNT_ADJUST')
         and store_id in (${sql.join(storeIds.map((id) => sql`${id}::uuid`), sql`, `)})
       group by store_id
     `);
     return (result as unknown as { rows: CostAggregateRow[] }).rows;
   },
 
-  /** 食材成本按北京自然日聚合，供成本趋势图按日对齐净销售额。 */
+  /** 采购入库金额：按审核入库时间（approved_at）与区间对齐，与库存流水同一时间基准。 */
+  async aggregatePurchases(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<PurchaseAggregateRow[]> {
+    if (storeIds.length === 0) return [];
+    const result = await db.execute(sql`
+      select store_id as "storeId", round(coalesce(sum(total_amount), 0), 2)::text as "purchaseAmount"
+      from purchase_orders
+      where status = 'APPROVED'
+        and approved_at >= ${range.start} and approved_at < ${range.endExclusive}
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      group by store_id
+    `);
+    return (result as unknown as { rows: PurchaseAggregateRow[] }).rows;
+  },
+
+  /**
+   * 截止某时点的库存账面金额（期初 / 期末估值）：
+   * 数量 = 该时点前全部流水 qty_delta 之和；单价 = 该时点前最后一条流水的 avg_cost_after
+   * （移动加权平均下它就是账面单价）。与「期初 + 采购 − 期末 = 实际耗用」的会计恒等式对齐。
+   */
+  async inventoryValueAt(boundary: Date, storeIds: string[]): Promise<InventoryValueRow[]> {
+    if (storeIds.length === 0) return [];
+    const inList = sql.join(storeIds.map((id) => sql`${id}::uuid`), sql`, `);
+    const result = await db.execute(sql`
+      with qty as (
+        select store_id, goods_id, sum(qty_delta) as qty
+        from inventory_movements
+        where created_at < ${boundary} and store_id in (${inList})
+        group by store_id, goods_id
+      ),
+      cost as (
+        select store_id, goods_id, avg_cost_after,
+          row_number() over (partition by store_id, goods_id order by created_at desc, id desc) as rn
+        from inventory_movements
+        where created_at < ${boundary} and store_id in (${inList})
+      )
+      select q.store_id as "storeId",
+        coalesce(round(sum(case when q.qty > 0 then q.qty * c.avg_cost_after else 0 end), 2), 0)::text as "value"
+      from qty q
+      join cost c on c.store_id = q.store_id and c.goods_id = q.goods_id and c.rn = 1
+      group by q.store_id
+    `);
+    return (result as unknown as { rows: InventoryValueRow[] }).rows;
+  },
+
+  /** 食材成本按北京自然日聚合（含盘盈亏，与汇总同口径），供成本趋势图按日对齐净销售额。 */
   async aggregateCostTrend(
     range: SalesReportRange,
     storeIds: string[],
@@ -300,10 +370,11 @@ export const reportRepo = {
     const result = await db.execute(sql`
       select to_char(created_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as bucket,
         round(sum(case when type = 'SALE' then abs(qty_delta) * avg_cost_after
-                       else -abs(qty_delta) * avg_cost_after end), 2)::text as "goodsCost"
+                       when type = 'RETURN' then -abs(qty_delta) * avg_cost_after
+                       when type = 'COUNT_ADJUST' then -qty_delta * avg_cost_after end), 2)::text as "goodsCost"
       from inventory_movements
       where created_at >= ${range.start} and created_at < ${range.endExclusive}
-        and type in ('SALE', 'RETURN')
+        and type in ('SALE', 'RETURN', 'COUNT_ADJUST')
         and store_id in (${sql.join(storeIds.map((id) => sql`${id}::uuid`), sql`, `)})
       group by bucket
       order by bucket

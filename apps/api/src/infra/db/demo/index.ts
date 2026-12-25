@@ -45,6 +45,8 @@ import {
 import {
   inventories,
   inventoryMovements,
+  purchaseOrderItems,
+  purchaseOrders,
 } from "../../../modules/stock/stock.table.js";
 import { orgClosure, orgUnits, stores } from "../../../modules/store/store.table.js";
 import {
@@ -186,9 +188,18 @@ export async function resetDemoData(): Promise<void> {
         ),
       );
     await db.delete(orders).where(inArray(orders.storeId, demoStoreIds));
-    // 库存流水与账面引用员工与商品，先删掉再删员工/商品，否则外键挡住重跑
+    // 库存流水/账面/采购单引用员工与商品，先删掉再删员工/商品，否则外键挡住重跑
     await db.delete(inventoryMovements).where(inArray(inventoryMovements.storeId, demoStoreIds));
     await db.delete(inventories).where(inArray(inventories.storeId, demoStoreIds));
+    await db
+      .delete(purchaseOrderItems)
+      .where(
+        inArray(
+          purchaseOrderItems.purchaseOrderId,
+          db.select({ id: purchaseOrders.id }).from(purchaseOrders).where(inArray(purchaseOrders.storeId, demoStoreIds)),
+        ),
+      );
+    await db.delete(purchaseOrders).where(inArray(purchaseOrders.storeId, demoStoreIds));
     // 打印设备/模板/分厨路由是门店级配置（演示时会在界面上建），清库时一并收掉，
     // 否则 print_printers 的外键会挡住「删门店」，重跑 seed 直接失败。
     const demoTasks = db.select({ id: printTasks.id }).from(printTasks).where(inArray(printTasks.storeId, demoStoreIds));
@@ -295,6 +306,8 @@ export async function seedDemoData(): Promise<{
   orders: number;
   /** 库存流水条数（采购入库 + 按订单行的销售扣减），成本报表的食材成本来源 */
   movements: number;
+  /** 已审核采购单张数（按周备货），成本页「采购入库金额」的来源 */
+  purchases: number;
   announcements: number;
   chatMessages: number;
   attendance: number;
@@ -662,6 +675,7 @@ export async function seedDemoData(): Promise<{
   // 这样「人工成本率 / 食材成本率」才有可解释的分母，而不是 1 天营业对 1 个月工资。
   let orderCount = 0;
   let movementCount = 0;
+  let purchaseCount = 0;
   const paymentMethods = ["WECHAT", "ALIPAY", "CASH", "CARD"];
   /**
    * 演示用食材成本率：中餐食材成本通常占售价 35%~40%，这里按 38% 反推单位成本写进库存流水，
@@ -677,6 +691,8 @@ export async function seedDemoData(): Promise<{
       .from(storeGoods)
       .where(eq(storeGoods.storeId, store.id));
     const soldQty = new Map<string, number>();
+    /** 每日销量（dayOffset → goodsId → 数量）：按周采购要按「下一周要卖多少」来进货 */
+    const demandByDay = new Map<number, Map<string, number>>();
 
     for (let dayOffset = -29; dayOffset <= 0; dayOffset += 1) {
       const workDate = shiftDate(today, dayOffset);
@@ -769,6 +785,9 @@ export async function seedDemoData(): Promise<{
               createdAt: new Date(createdAt.getTime() + 45 * 60 * 1000),
             });
             soldQty.set(row.goodsId, (soldQty.get(row.goodsId) ?? 0) + Number(row.quantity));
+            const dayDemand = demandByDay.get(dayOffset) ?? new Map<string, number>();
+            dayDemand.set(row.goodsId, (dayDemand.get(row.goodsId) ?? 0) + Number(row.quantity));
+            demandByDay.set(dayOffset, dayDemand);
           }
         }
       }
@@ -783,42 +802,106 @@ export async function seedDemoData(): Promise<{
       orderCount += dayOrders.length;
     }
 
-    // 备货：区间前一天一次性入库（PURCHASE 不计入食材成本，只保证账面不为负、采购页有来源）
+    // 备货：按周采购入库（餐饮常见节奏），批次日 08:30 到货，覆盖到下次到货前一天
+    // 采购单是 APPROVED 状态、带明细，成本页的「采购入库金额」与「期初/期末库存」才对得上；
+    // 单价按售价 38% 反推的固定成本，移动平均因此恒等于该单价，恒等式只受分位舍入影响。
     const purchasers = staff[0]!;
-    const purchaseAt = at(shiftDate(today, -30), "08:30");
-    const purchaseRows: Array<typeof inventoryMovements.$inferInsert> = [];
+    const purchaseDays = [-30, -23, -16, -9, -2];
     const inventoryRows: Array<typeof inventories.$inferInsert> = [];
-    for (const g of allStoreGoods) {
-      const goodsMeta = seededGoods.find((sg) => sg.id === g.goodsId);
-      const avgCost = unitCostOf(goodsMeta?.price ?? g.price);
-      const sold = soldQty.get(g.goodsId) ?? 0;
-      // 入库量 = 30 天销量 + 15% 余量，期末账面留一点库存（够盘点/盘点调整类操作演示）
-      const purchased = Math.ceil(sold * 1.15);
-      if (purchased <= 0) continue;
-      purchaseRows.push({
+    const purchasedTotalByGoods = new Map<string, number>();
+    for (let b = 0; b < purchaseDays.length; b += 1) {
+      const batchDay = purchaseDays[b]!;
+      const nextDay = purchaseDays[b + 1] ?? 1; // 最后一批覆盖到 today（offset 0）
+      const batchDate = shiftDate(today, batchDay);
+      const batchAt = at(batchDate, "08:30");
+      const itemRows: Array<{ goodsId: string; goodsName: string; unit: string; qty: number; unitCost: string; amount: string }> = [];
+      for (const g of allStoreGoods) {
+        let need = 0;
+        for (let d = batchDay; d < nextDay; d += 1) need += demandByDay.get(d)?.get(g.goodsId) ?? 0;
+        if (need <= 0) continue;
+        // 按周进货量 = 本周销量 × 1.1（留 10% 安全库存，期末账面自然留一点够盘点演示）
+        const qty = Math.ceil(need * 1.1);
+        const goodsMeta = seededGoods.find((sg) => sg.id === g.goodsId);
+        const unitCost = unitCostOf(goodsMeta?.price ?? g.price);
+        itemRows.push({
+          goodsId: g.goodsId,
+          goodsName: goodsMeta?.name ?? "演示菜品",
+          unit: goodsMeta?.unit ?? "份",
+          qty,
+          unitCost,
+          amount: (Number(unitCost) * qty).toFixed(2),
+        });
+        purchasedTotalByGoods.set(g.goodsId, (purchasedTotalByGoods.get(g.goodsId) ?? 0) + qty);
+      }
+      if (itemRows.length === 0) continue;
+      const totalAmount = itemRows.reduce((sum, r) => sum + Number(r.amount), 0).toFixed(2);
+      const [po] = await db
+        .insert(purchaseOrders)
+        .values({
+          orderNo: `PO-${batchDate.replaceAll("-", "")}-DEMO${store.index + 1}${b + 1}`,
+          storeId: store.id,
+          supplierName: "演示供应商",
+          status: "APPROVED",
+          totalAmount,
+          note: "演示数据：按周备货",
+          operatorId: purchasers.id,
+          operatorName: purchasers.name,
+          approvedBy: purchasers.id,
+          approvedByName: purchasers.name,
+          approvedAt: batchAt,
+          source: "system",
+          approvedSource: "system",
+          createdAt: batchAt,
+          updatedAt: batchAt,
+        })
+        .returning();
+      if (!po) throw new Error("创建演示采购单失败");
+      await db.insert(purchaseOrderItems).values(
+        itemRows.map((r) => ({
+          purchaseOrderId: po.id,
+          goodsId: r.goodsId,
+          goodsName: r.goodsName,
+          unit: r.unit,
+          quantity: r.qty.toFixed(3),
+          unitCost: r.unitCost,
+          amount: r.amount,
+          createdAt: batchAt,
+        })),
+      );
+      const poMovements: Array<typeof inventoryMovements.$inferInsert> = itemRows.map((r) => ({
         storeId: store.id,
-        goodsId: g.goodsId,
+        goodsId: r.goodsId,
         type: "PURCHASE",
-        qtyDelta: purchased.toFixed(3),
-        avgCostAfter: avgCost,
-        refType: "DEMO_STOCK",
+        qtyDelta: r.qty.toFixed(3),
+        avgCostAfter: r.unitCost,
+        refType: "PURCHASE_ORDER",
+        refId: po.id,
         operatorId: purchasers.id,
         operatorName: purchasers.name,
         source: "system",
-        createdAt: purchaseAt,
-      });
+        createdAt: batchAt,
+      }));
+      await db.insert(inventoryMovements).values(poMovements);
+      movementCount += poMovements.length;
+      purchaseCount += 1;
+    }
+
+    // 期末账面 = 累计采购 − 累计销售（与流水同源，跑完 seed 后库存台账、盘点录入都从这里取）
+    for (const g of allStoreGoods) {
+      const purchased = purchasedTotalByGoods.get(g.goodsId) ?? 0;
+      if (purchased <= 0) continue;
+      const sold = soldQty.get(g.goodsId) ?? 0;
+      const goodsMeta = seededGoods.find((sg) => sg.id === g.goodsId);
       inventoryRows.push({
         storeId: store.id,
         goodsId: g.goodsId,
-        quantity: (purchased - sold).toFixed(3),
-        avgCost,
+        quantity: Math.max(0, purchased - sold).toFixed(3),
+        avgCost: unitCostOf(goodsMeta?.price ?? g.price),
         updatedAt: new Date(),
       });
     }
-    if (purchaseRows.length) {
-      await db.insert(inventoryMovements).values(purchaseRows);
+    if (inventoryRows.length) {
       await db.insert(inventories).values(inventoryRows);
-      movementCount += purchaseRows.length;
     }
   }
 
@@ -828,6 +911,7 @@ export async function seedDemoData(): Promise<{
     goods: seededGoods.length,
     orders: orderCount,
     movements: movementCount,
+    purchases: purchaseCount,
     announcements: announcementCount,
     chatMessages: chatCount,
     attendance: attendanceCount,
@@ -847,7 +931,7 @@ if (isMain) {
     const result = await seedDemoData();
     console.warn(
       `[demo] 完成：门店 ${result.stores} 家、员工 ${result.employees} 人、商品 ${result.goods} 个、` +
-        `订单 ${result.orders} 单、库存流水 ${result.movements} 条、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
+        `订单 ${result.orders} 单、采购单 ${result.purchases} 张、库存流水 ${result.movements} 条、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
         `顾客点单配置 ${result.consumerSettings} 家（均启用扫码点单）`,
     );
     console.warn(`[demo] 登录工号 10000000002~10000000015，密码统一 ${DEMO_PASSWORD}`);

@@ -249,34 +249,59 @@ export const costReportQuerySchema = z
 export type CostReportQuery = z.infer<typeof costReportQuerySchema>;
 
 /**
- * 门店成本行：净销售额来自销售/售后口径，成本来自库存流水与月薪折算。
- * 三个率都与 summary 同口径：食材成本率 = 食材 ÷ 净额，人工成本率 = 人员 ÷ 净额，
- * 成本率（FL 比率）= （食材 + 人员）÷ 净额；净额 ≤ 0 时记为 0，不出现除零 / 负率。
+ * 成本核算指标（summary 与门店行共用同一组字段，单店与合并口径才能逐项对齐）。
+ * - 食材成本拆两段：销售耗用（SALE − RETURN）+ 盘盈亏（COUNT_ADJUST，盘亏正 / 盘盈负）；
+ *   两段相加 = 实际耗用，满足会计恒等式「期初库存 + 采购 − 期末库存 = 食材成本」。
+ * - 三个率与净销售额同口径：食材率 = 食材 ÷ 净额，人工率 = 人员 ÷ 净额，FL = 两者之和 ÷ 净额；
+ *   净额 ≤ 0 时记 0（前端显示「—」），不出现除零 / 负率。
  */
-export const costStoreSchema = z.object({
-  storeId: z.string(),
-  storeName: z.string(),
+const costMetricsShape = {
   orderCount: z.number().int(),
-  /** 收入侧三项：单店独立核算（门店损益表）必须能自己算出「营业额 → 净收入」，不能只有净额 */
+  /** 收入侧：营业额 → 退款/退菜 → 折扣 → 净收入 */
   totalAmount: z.number(),
   refundAmount: z.number(),
   discountAmount: z.number(),
   netAmount: z.number(),
-  /** 在职人数（ACTIVE 且挂本店），用于人均产出 */
-  staffCount: z.number().int(),
+  /** 销售耗用（以销定耗）：SALE 扣减记正、RETURN 冲回记负 */
+  salesCost: z.number(),
+  /** 盘盈亏（损耗）：盘亏记正、盘盈冲减；来自盘点核对写入的 COUNT_ADJUST 流水 */
+  wasteCost: z.number(),
+  /** 食材成本 = 销售耗用 + 盘盈亏 = 实际耗用（等于「期初 + 采购 − 期末」） */
   goodsCost: z.number(),
+  /** 损耗率（%）= 盘盈亏 ÷ 净销售额 */
+  wasteRate: z.number(),
+  /** 本期盘点差异流水条数：0 表示没核对过盘点单，损耗率应显示「未盘点」而不是 0% */
+  countAdjustCount: z.number().int(),
+  /** 采购入库金额：已审核采购单（approval 时间落在区间内）的总额 */
+  purchaseAmount: z.number(),
+  /** 期初库存账面金额（区间开始前，移动加权平均估值） */
+  openingInventory: z.number(),
+  /** 期末库存账面金额（区间结束时，移动加权平均估值） */
+  closingInventory: z.number(),
+  /** 库存周转天数 = 期末库存 ÷ 日均食材耗用（食材成本 ≤ 0 时记 0） */
+  inventoryTurnoverDays: z.number(),
+  /** 人员成本：在职月薪合计 ÷ 30 × 区间天数（见 COST_SCOPE_NOTE） */
   laborCost: z.number(),
+  /** 在职人数（ACTIVE 且挂门店；总部职能岗不挂门店，不计入） */
+  staffCount: z.number().int(),
+  /** 贡献毛利 = 净销售额 − 食材成本 − 人员成本（期间费用未接入，不是净利润） */
   grossProfit: z.number(),
   /** 食材成本率（%），餐饮口径的「原价率」 */
   foodCostRate: z.number(),
   /** 人工成本率（%），餐饮口径的「人件费率」 */
   laborRate: z.number(),
-  /** 综合成本率（%）= 食材 + 人工，即餐饮的 FL 比率 */
+  /** 综合成本率（%）= 食材 + 人工，即餐饮的 FL / prime cost 比率 */
   costRate: z.number(),
+};
+
+export const costStoreSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  ...costMetricsShape,
 });
 export type CostStore = z.infer<typeof costStoreSchema>;
 
-/** 成本趋势点：人员成本按区间自然日平均分摊，避免月薪曲线失真。 */
+/** 成本趋势点：人员成本按区间自然日平均分摊（月薪合计 ÷ 30），食材成本含盘盈亏。 */
 export const costTrendPointSchema = z.object({
   label: z.string(),
   netAmount: z.number(),
@@ -288,25 +313,7 @@ export type CostTrendPoint = z.infer<typeof costTrendPointSchema>;
 
 export const costReportSchema = z.object({
   range: z.object({ startDate: z.string(), endDate: z.string() }),
-  summary: z.object({
-    orderCount: z.number().int(),
-    totalAmount: z.number(),
-    refundAmount: z.number(),
-    discountAmount: z.number(),
-    netAmount: z.number(),
-    goodsCost: z.number(),
-    /** 查询区间内的人员成本：在职月薪合计 ÷ 30 × 区间天数（见 COST_SCOPE_NOTE） */
-    laborCost: z.number(),
-    grossProfit: z.number(),
-    /** 食材成本率（%） */
-    foodCostRate: z.number(),
-    /** 人工成本率（%） */
-    laborRate: z.number(),
-    /** 综合成本率（%）= 食材 + 人工（FL 比率） */
-    costRate: z.number(),
-    /** 范围内在职人数合计（合并口径下为各店相加） */
-    staffCount: z.number().int(),
-  }),
+  summary: z.object(costMetricsShape),
   trend: z.array(costTrendPointSchema),
   byStore: z.array(costStoreSchema),
 });

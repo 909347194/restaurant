@@ -31,12 +31,13 @@ export function trendOption(points: Array<{ label: string; totalAmount: number }
 
 /** 成本分析趋势：净销售额 vs 食材成本双线；人员成本按区间自然日分摊，不画进趋势线。 */
 export function costTrendOption(
-  points: Array<{ label: string; netAmount: number; goodsCost: number }>,
+  points: Array<{ label: string; netAmount: number; goodsCost: number; laborCost?: number }>,
 ): EChartsCoreOption {
   const colors = chartColors()
+  const hasLabor = points.some((p) => typeof p.laborCost === 'number')
   return {
     tooltip: { trigger: 'axis', valueFormatter: (v: unknown) => `¥${Number(v).toFixed(2)}` },
-    legend: { data: ['净销售额', '食材成本'], top: 0 },
+    legend: { data: hasLabor ? ['净销售额', '食材成本', '人员成本'] : ['净销售额', '食材成本'], top: 0 },
     grid: { left: 56, right: 16, top: 36, bottom: 28 },
     xAxis: {
       type: 'category',
@@ -53,6 +54,10 @@ export function costTrendOption(
     series: [
       { ...lineSeriesBase(colors[0]!), name: '净销售额', data: points.map((p) => p.netAmount) },
       { ...lineSeriesBase(colors[1]!), name: '食材成本', data: points.map((p) => p.goodsCost) },
+      // 人员成本按「月薪合计 ÷ 30」日均线：桌面看板看「销售额能不能盖住食材+人工」两条线一起看
+      ...(hasLabor
+        ? [{ ...lineSeriesBase(colors[2]!), name: '人员成本', data: points.map((p) => p.laborCost ?? 0) }]
+        : []),
     ],
   }
 }

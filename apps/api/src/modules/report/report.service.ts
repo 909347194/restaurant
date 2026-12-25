@@ -380,23 +380,35 @@ export async function getFundsDailyDetails(
   };
 }
 
+function emptyCostMetrics() {
+  return {
+    orderCount: 0,
+    totalAmount: 0,
+    refundAmount: 0,
+    discountAmount: 0,
+    netAmount: 0,
+    salesCost: 0,
+    wasteCost: 0,
+    goodsCost: 0,
+    wasteRate: 0,
+    countAdjustCount: 0,
+    purchaseAmount: 0,
+    openingInventory: 0,
+    closingInventory: 0,
+    inventoryTurnoverDays: 0,
+    laborCost: 0,
+    staffCount: 0,
+    grossProfit: 0,
+    foodCostRate: 0,
+    laborRate: 0,
+    costRate: 0,
+  };
+}
+
 function emptyCostReport(startDate: string, endDate: string): CostReport {
   return {
     range: { startDate, endDate },
-    summary: {
-      orderCount: 0,
-      totalAmount: 0,
-      refundAmount: 0,
-      discountAmount: 0,
-      netAmount: 0,
-      goodsCost: 0,
-      laborCost: 0,
-      grossProfit: 0,
-      foodCostRate: 0,
-      laborRate: 0,
-      costRate: 0,
-      staffCount: 0,
-    },
+    summary: emptyCostMetrics(),
     trend: [],
     byStore: [],
   };
@@ -425,6 +437,9 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     costTrendRows,
     dailySalesRows,
     dailyAdjustmentRows,
+    purchaseRows,
+    openingRows,
+    closingRows,
   ] = await Promise.all([
     reportRepo.aggregateByStore(range, storeIds),
     adjustmentRepo.aggregateByStore(range, storeIds),
@@ -433,6 +448,9 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     reportRepo.aggregateCostTrend(range, storeIds),
     reportRepo.aggregateDailySales(range, storeIds),
     reportRepo.aggregateDailyAdjustments(range, storeIds),
+    reportRepo.aggregatePurchases(range, storeIds),
+    reportRepo.inventoryValueAt(range.start, storeIds),
+    reportRepo.inventoryValueAt(range.endExclusive, storeIds),
   ]);
 
   const allStoreIds = [
@@ -441,10 +459,19 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       ...adjustmentRows.map((r) => r.storeId),
       ...costRows.map((r) => r.storeId),
       ...laborRows.map((r) => r.storeId),
+      ...purchaseRows.map((r) => r.storeId),
+      ...openingRows.map((r) => r.storeId),
+      ...closingRows.map((r) => r.storeId),
     ]),
   ];
   const storeNames = new Map((await storeRepo.listByIds(allStoreIds)).map((s) => [s.id, s.name]));
-  const costByStore = new Map(costRows.map((r) => [r.storeId, money(Number(r.goodsCost))]));
+  // 食材成本两段：销售耗用（以销定耗）+ 盘盈亏（损耗）。两段都来自库存流水，不 JOIN 实时主数据。
+  const salesCostByStore = new Map(costRows.map((r) => [r.storeId, money(Number(r.salesCost))]));
+  const wasteCostByStore = new Map(costRows.map((r) => [r.storeId, money(Number(r.wasteCost))]));
+  const countAdjustByStore = new Map(costRows.map((r) => [r.storeId, Number(r.countAdjustCount)]));
+  const purchaseByStore = new Map(purchaseRows.map((r) => [r.storeId, money(Number(r.purchaseAmount))]));
+  const openingByStore = new Map(openingRows.map((r) => [r.storeId, money(Number(r.value))]));
+  const closingByStore = new Map(closingRows.map((r) => [r.storeId, money(Number(r.value))]));
   // 人员成本按「月薪 ÷ 30 × 区间天数」折算：月薪是包月固定支出，短区间必须摊薄，
   // 否则查一天就等于整月工资（曾出现单日成本率 6000%）；长区间按天数等比累计，等于多个月的工资。
   const dayCount = Math.max(
@@ -463,6 +490,9 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     [...laborPerDayByStore].map(([storeId, perDay]) => [storeId, money(perDay * dayCount)]),
   );
   const monthlyLaborTotal = laborRows.reduce((sum, r) => sum + Number(r.laborCost), 0);
+  // 库存周转天数 = 期末库存 ÷ 日均耗用（食材成本 ≤ 0 时不计算，记 0 由前端显示「—」）
+  const turnoverDaysOf = (closing: number, goodsCost: number): number =>
+    goodsCost > 0 ? Math.round((closing / (goodsCost / dayCount)) * 10) / 10 : 0;
 
   const byStore = allStoreIds.map((storeId) => {
     const sales = salesRows.find((r) => r.storeId === storeId);
@@ -471,7 +501,13 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     const refundAmount = money(Number(adjustment?.refundAmount ?? 0));
     const discountAmount = money(Number(adjustment?.discountAmount ?? 0));
     const netAmount = money(totalAmount - refundAmount - discountAmount);
-    const goodsCost = costByStore.get(storeId) ?? 0;
+    const salesCost = salesCostByStore.get(storeId) ?? 0;
+    const wasteCost = wasteCostByStore.get(storeId) ?? 0;
+    // 实际耗用 = 销售耗用 + 盘盈亏（盘亏正、盘盈负），与「期初 + 采购 − 期末」对账
+    const goodsCost = money(salesCost + wasteCost);
+    const purchaseAmount = purchaseByStore.get(storeId) ?? 0;
+    const openingInventory = openingByStore.get(storeId) ?? 0;
+    const closingInventory = closingByStore.get(storeId) ?? 0;
     const laborCost = laborByStore.get(storeId) ?? 0;
     return {
       storeId,
@@ -481,8 +517,16 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       refundAmount,
       discountAmount,
       netAmount,
-      staffCount: staffByStore.get(storeId) ?? 0,
+      salesCost,
+      wasteCost,
       goodsCost,
+      wasteRate: costRateOf(wasteCost, netAmount),
+      countAdjustCount: countAdjustByStore.get(storeId) ?? 0,
+      purchaseAmount,
+      openingInventory,
+      closingInventory,
+      inventoryTurnoverDays: turnoverDaysOf(closingInventory, goodsCost),
+      staffCount: staffByStore.get(storeId) ?? 0,
       laborCost,
       grossProfit: money(netAmount - goodsCost - laborCost),
       foodCostRate: costRateOf(goodsCost, netAmount),
@@ -522,11 +566,16 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     };
   });
 
-  const totalAmount = money(salesRows.reduce((s, r) => s + Number(r.totalAmount), 0));
-  const refundAmount = money(adjustmentRows.reduce((s, r) => s + Number(r.refundAmount), 0));
-  const discountAmount = money(adjustmentRows.reduce((s, r) => s + Number(r.discountAmount), 0));
+  const totalAmount = money(byStore.reduce((s, r) => s + r.totalAmount, 0));
+  const refundAmount = money(byStore.reduce((s, r) => s + r.refundAmount, 0));
+  const discountAmount = money(byStore.reduce((s, r) => s + r.discountAmount, 0));
   const netAmount = money(byStore.reduce((s, r) => s + r.netAmount, 0));
+  const salesCost = money(byStore.reduce((s, r) => s + r.salesCost, 0));
+  const wasteCost = money(byStore.reduce((s, r) => s + r.wasteCost, 0));
   const goodsCost = money(byStore.reduce((s, r) => s + r.goodsCost, 0));
+  const purchaseAmount = money(byStore.reduce((s, r) => s + r.purchaseAmount, 0));
+  const openingInventory = money(byStore.reduce((s, r) => s + r.openingInventory, 0));
+  const closingInventory = money(byStore.reduce((s, r) => s + r.closingInventory, 0));
   const laborCost = money(byStore.reduce((s, r) => s + r.laborCost, 0));
 
   return {
@@ -537,13 +586,21 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       refundAmount,
       discountAmount,
       netAmount,
+      salesCost,
+      wasteCost,
       goodsCost,
+      wasteRate: costRateOf(wasteCost, netAmount),
+      countAdjustCount: byStore.reduce((sum, r) => sum + r.countAdjustCount, 0),
+      purchaseAmount,
+      openingInventory,
+      closingInventory,
+      inventoryTurnoverDays: turnoverDaysOf(closingInventory, goodsCost),
       laborCost,
+      staffCount: byStore.reduce((sum, r) => sum + r.staffCount, 0),
       grossProfit: money(netAmount - goodsCost - laborCost),
       foodCostRate: costRateOf(goodsCost, netAmount),
       laborRate: costRateOf(laborCost, netAmount),
       costRate: costRateOf(goodsCost + laborCost, netAmount),
-      staffCount: byStore.reduce((sum, r) => sum + r.staffCount, 0),
     },
     trend,
     byStore,

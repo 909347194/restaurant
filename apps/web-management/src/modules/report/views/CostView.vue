@@ -43,6 +43,13 @@ const { data: report, isPending, isError, isFetching, refetch } = useQuery({
 const data = computed<CostReport | null>(() => report.value ?? null)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const pct = (n: number) => `${n.toFixed(2)}%`
+/**
+ * 损耗率只有在「本期核对过盘点单」时才有意义：没有盘点流水（countAdjustCount = 0）说明没盘过，
+ * 不是「零损耗」—— 餐饮的损耗大头恰恰来自没盘的账实差异，这里要显示「未盘点」而不是 0.00%。
+ */
+const wasteText = (row: { countAdjustCount: number; netAmount: number; wasteRate: number }) =>
+  row.countAdjustCount === 0 ? '未盘点' : showRate(row.netAmount, row.wasteRate)
+
 /** 三个率都以净销售额为分母：没有营业额时比率没有意义，显示「—」而不是 0%，也不做环比。 */
 const curHasSales = computed(() => (data.value?.summary.netAmount ?? 0) > 0)
 const prevHasSales = computed(() => (prev.value?.summary.netAmount ?? 0) > 0)
@@ -88,10 +95,34 @@ const pnlRows = computed(() => {
     { label: '退款 / 退菜', value: `- ${money(p.refundAmount)}`, kind: 'minus' as const },
     { label: '折扣', value: `- ${money(p.discountAmount)}`, kind: 'minus' as const },
     { label: '净收入', value: money(p.netAmount), kind: 'subtotal' as const },
-    { label: '食材成本', value: `- ${money(p.goodsCost)}`, kind: 'minus' as const },
+    { label: '食材成本（实际耗用）', value: `- ${money(p.goodsCost)}`, kind: 'minus' as const },
+    { label: '其中：销售耗用', value: `- ${money(p.salesCost)}`, kind: 'sub' as const },
+    {
+      label: '其中：盘盈亏（损耗）',
+      // 盘亏（正）记成本，盘盈（负）冲减成本，符号要能看出来
+      value: p.wasteCost >= 0 ? `- ${money(p.wasteCost)}` : `+ ${money(-p.wasteCost)}`,
+      kind: 'sub' as const,
+    },
     { label: '人工成本', value: `- ${money(p.laborCost)}`, kind: 'minus' as const },
     { label: '贡献毛利', value: money(p.grossProfit), kind: 'total' as const },
   ]
+})
+
+/**
+ * 食材成本与库存对账：期初库存 + 采购入库 − 期末库存 = 实际耗用（= 销售耗用 + 盘盈亏）。
+ * 差异超过 ±0.05 元才提示：移动加权平均的单价保留 4 位小数，逐笔舍入会留分位差。
+ */
+const inventoryRecon = computed(() => {
+  const p = data.value?.summary
+  if (!p) return null
+  const computed = Math.round((p.openingInventory + p.purchaseAmount - p.closingInventory) * 100) / 100
+  const diff = Math.round((computed - p.goodsCost) * 100) / 100
+  return {
+    computed,
+    diff,
+    balanced: Math.abs(diff) <= 0.05,
+    dailyUse: rangeDays.value > 0 ? p.goodsCost / rangeDays.value : 0,
+  }
 })
 const pnlMetrics = computed(() => {
   const p = pnl.value
@@ -158,7 +189,14 @@ async function onExport() {
         { 指标: '退款/退菜', 数值: d.summary.refundAmount },
         { 指标: '折扣', 数值: d.summary.discountAmount },
         { 指标: '净销售额', 数值: d.summary.netAmount },
-        { 指标: '食材成本', 数值: d.summary.goodsCost },
+        { 指标: '食材成本（实际耗用）', 数值: d.summary.goodsCost },
+        { 指标: '　其中：销售耗用', 数值: d.summary.salesCost },
+        { 指标: '　其中：盘盈亏（损耗）', 数值: d.summary.wasteCost },
+        { 指标: '损耗率(%)', 数值: d.summary.countAdjustCount === 0 ? '未盘点（本期无盘点差异流水）' : d.summary.wasteRate },
+        { 指标: '期初库存金额', 数值: d.summary.openingInventory },
+        { 指标: '采购入库金额', 数值: d.summary.purchaseAmount },
+        { 指标: '期末库存金额', 数值: d.summary.closingInventory },
+        { 指标: '库存周转天数', 数值: d.summary.inventoryTurnoverDays },
         { 指标: '人员成本', 数值: d.summary.laborCost },
         { 指标: '毛利', 数值: d.summary.grossProfit },
         { 指标: '食材成本率(%)', 数值: d.summary.foodCostRate },
@@ -178,12 +216,17 @@ async function onExport() {
     },
     {
       name: '门店对比',
-      headers: ['门店', '订单数', '净销售额', '食材成本', '人员成本', '毛利', '人数', '人均产出', '食材率(%)', '人工率(%)', '成本率(%)(FL)'],
+      headers: ['门店', '订单数', '净销售额', '食材成本', '销售耗用', '盘盈亏', '损耗率(%)', '期末库存', '周转(天)', '人员成本', '毛利', '人数', '人均产出', '食材率(%)', '人工率(%)', '成本率(%)(FL)'],
       rows: d.byStore.map((s) => ({
         门店: s.storeName,
         订单数: s.orderCount,
         净销售额: s.netAmount,
         食材成本: s.goodsCost,
+        销售耗用: s.salesCost,
+        盘盈亏: s.wasteCost,
+        '损耗率(%)': s.countAdjustCount === 0 ? '未盘点' : s.wasteRate,
+        期末库存: s.closingInventory,
+        '周转(天)': s.inventoryTurnoverDays,
         人员成本: s.laborCost,
         毛利: s.grossProfit,
         人数: s.staffCount,
@@ -309,9 +352,9 @@ async function onExport() {
           </CardHeader>
           <CardContent>
             <div class="divide-y text-sm">
-              <div v-for="row in pnlRows" :key="row.label" class="flex items-center justify-between py-2"
-                :class="row.kind === 'total' ? 'font-semibold' : row.kind === 'subtotal' ? 'font-medium' : ''">
-                <span :class="row.kind === 'minus' ? 'pl-3 text-muted-foreground' : ''">{{ row.label }}</span>
+              <div v-for="row in pnlRows" :key="row.label" class="flex items-center justify-between"
+                :class="[row.kind === 'total' ? 'py-2 font-semibold' : row.kind === 'subtotal' ? 'py-2 font-medium' : row.kind === 'sub' ? 'py-1 text-xs text-muted-foreground' : 'py-2']">
+                <span :class="row.kind === 'minus' || row.kind === 'sub' ? 'pl-3' : ''">{{ row.label }}</span>
                 <span class="tabular-nums">{{ row.value }}</span>
               </div>
             </div>
@@ -341,10 +384,72 @@ async function onExport() {
         </Card>
       </div>
 
+      <Card v-if="inventoryRecon">
+        <CardHeader class="pb-2">
+          <CardTitle class="text-sm">
+            食材成本与库存对账
+            <span class="text-xs font-normal text-muted-foreground">{{ pnlScope }} · 期初 + 采购 − 期末 = 实际耗用（移动加权平均估值）</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div class="grid gap-4 lg:grid-cols-3">
+            <div class="divide-y text-sm lg:col-span-2">
+              <div class="flex justify-between py-1.5">
+                <span>期初库存金额</span><span class="tabular-nums">{{ money(data.summary.openingInventory) }}</span>
+              </div>
+              <div class="flex justify-between py-1.5">
+                <span class="pl-3 text-muted-foreground">＋ 采购入库金额</span><span class="tabular-nums">+ {{ money(data.summary.purchaseAmount) }}</span>
+              </div>
+              <div class="flex justify-between py-1.5">
+                <span class="pl-3 text-muted-foreground">− 期末库存金额</span><span class="tabular-nums">− {{ money(data.summary.closingInventory) }}</span>
+              </div>
+              <div class="flex justify-between py-1.5 font-medium">
+                <span>＝ 实际耗用</span><span class="tabular-nums">{{ money(inventoryRecon.computed) }}</span>
+              </div>
+              <div class="flex justify-between py-1.5 text-xs text-muted-foreground">
+                <span class="pl-3">其中：销售耗用</span><span class="tabular-nums">{{ money(data.summary.salesCost) }}</span>
+              </div>
+              <div class="flex justify-between py-1.5 text-xs text-muted-foreground">
+                <span class="pl-3">其中：盘盈亏（盘亏正 / 盘盈负）</span><span class="tabular-nums">{{ money(data.summary.wasteCost) }}</span>
+              </div>
+              <div class="flex justify-between py-1.5">
+                <span>对账差异（实算 − 报表食材成本）</span>
+                <span class="tabular-nums" :class="inventoryRecon.balanced ? 'text-emerald-600' : 'text-destructive'">
+                  {{ inventoryRecon.balanced ? '已对平' : money(inventoryRecon.diff) }}
+                </span>
+              </div>
+            </div>
+            <div class="space-y-3">
+              <div>
+                <p class="text-xs text-muted-foreground">损耗率（盘盈亏 ÷ 净销售额）</p>
+                <p class="text-xl font-semibold tabular-nums"
+                  :class="data.summary.countAdjustCount === 0 ? 'text-muted-foreground' : ''">
+                  {{ wasteText(data.summary) }}
+                </p>
+                <p v-if="data.summary.countAdjustCount === 0" class="text-xs text-muted-foreground">本期没有核对过的盘点单，损耗无从计算 ▼ 到「盘点核对」录入并确认后出数</p>
+                <p v-else class="text-xs text-muted-foreground">依据 {{ data.summary.countAdjustCount }} 条盘点差异流水</p>
+              </div>
+              <div>
+                <p class="text-xs text-muted-foreground">库存周转天数（期末库存 ÷ 日均耗用）</p>
+                <p class="text-xl font-semibold tabular-nums">{{ data.summary.inventoryTurnoverDays > 0 ? `${data.summary.inventoryTurnoverDays.toFixed(1)} 天` : '—' }}</p>
+              </div>
+              <div>
+                <p class="text-xs text-muted-foreground">日均食材耗用</p>
+                <p class="text-xl font-semibold tabular-nums">{{ rangeDays > 0 ? money(inventoryRecon.dailyUse) : '—' }}</p>
+              </div>
+            </div>
+          </div>
+          <p class="mt-2 text-xs text-muted-foreground">
+            盘盈亏来自盘点核对写入的差异流水（COUNT_ADJUST）：盘亏计入成本、盘盈冲减成本，损耗率偏高时要到盘点单里逐笔看原因；
+            采购按审核入库时间计入区间。移动加权平均单价保留 4 位小数，允许 ±0.05 元舍入差。
+          </p>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader class="pb-2">
           <CardTitle class="text-sm">
-            成本趋势 <span class="text-xs font-normal text-muted-foreground">净销售额 vs 食材成本 · 按北京自然日</span>
+            成本趋势 <span class="text-xs font-normal text-muted-foreground">净销售额 vs 食材成本（含盘盈亏）vs 人员成本 · 按北京自然日</span>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -370,6 +475,8 @@ async function onExport() {
                 <TableHead class="text-right">食材率</TableHead>
                 <TableHead class="text-right">人工率</TableHead>
                 <TableHead class="text-right">成本率(FL)</TableHead>
+                <TableHead class="text-right">损耗率</TableHead>
+                <TableHead class="text-right">周转(天)</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -385,9 +492,11 @@ async function onExport() {
                 <TableCell class="text-right">{{ showRate(s.netAmount, s.foodCostRate) }}</TableCell>
                 <TableCell class="text-right">{{ showRate(s.netAmount, s.laborRate) }}</TableCell>
                 <TableCell class="text-right">{{ showRate(s.netAmount, s.costRate) }}</TableCell>
+                <TableCell class="text-right">{{ wasteText(s) }}</TableCell>
+                <TableCell class="text-right">{{ s.inventoryTurnoverDays > 0 ? s.inventoryTurnoverDays.toFixed(1) : '—' }}</TableCell>
               </TableRow>
               <TableRow v-if="data.byStore.length === 0">
-                <TableCell colspan="11" class="text-center text-muted-foreground">该时段暂无数据</TableCell>
+                <TableCell colspan="13" class="text-center text-muted-foreground">该时段暂无数据</TableCell>
               </TableRow>
             </TableBody>
           </Table>
@@ -395,7 +504,7 @@ async function onExport() {
       </Card>
 
       <p class="text-xs text-muted-foreground">
-        数据来源：食材成本取自库存 SALE/RETURN 流水（由收款与退菜业务事件写入），人员成本取自在职员工月薪 ÷ {{ COST_DAYS_PER_MONTH }} × 区间天数；本页不直接连接任何店内操作端。
+        数据来源：食材成本取自库存流水（SALE/RETURN 由收款与退菜业务事件写入，COUNT_ADJUST 由盘点核对写入），人员成本取自在职员工月薪 ÷ {{ COST_DAYS_PER_MONTH }} × 区间天数；本页不直接连接任何店内操作端。
       </p>
     </template>
   </section>

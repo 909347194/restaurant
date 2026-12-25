@@ -99,7 +99,17 @@ describe('门店独立核算 / 总部合并', () => {
   })
 
   it('损益表分层清楚，且明确止于贡献毛利（不冒充净利）', () => {
-    for (const label of ['营业额（已收款订单）', '退款 / 退菜', '折扣', '净收入', '食材成本', '人工成本', '贡献毛利']) {
+    for (const label of [
+      '营业额（已收款订单）',
+      '退款 / 退菜',
+      '折扣',
+      '净收入',
+      '食材成本（实际耗用）',
+      '其中：销售耗用',
+      '其中：盘盈亏（损耗）',
+      '人工成本',
+      '贡献毛利',
+    ]) {
       expect(view).toContain(`label: '${label}'`)
     }
     expect(view).toContain('不等于门店净利润')
@@ -109,6 +119,37 @@ describe('门店独立核算 / 总部合并', () => {
     expect(view).toContain('人均产出')
     expect(view).toContain('storeRanking')
     expect(view).toContain('门店在职人数')
+  })
+})
+
+describe('食材成本与库存对账（实际耗用口径）', () => {
+  const view = read('modules/report/views/CostView.vue')
+
+  it('按 期初 + 采购 − 期末 = 实际耗用 对账，并允许 ±0.05 元舍入差', () => {
+    expect(view).toContain('p.openingInventory + p.purchaseAmount - p.closingInventory')
+    expect(view).toContain('Math.abs(diff) <= 0.05')
+    expect(view).toContain('已对平')
+    expect(view).toContain('期初库存金额')
+    expect(view).toContain('采购入库金额')
+    expect(view).toContain('期末库存金额')
+  })
+
+  it('展示损耗率与库存周转天数；没盘点过显示「未盘点」而不是 0%（没盘账 ≠ 零损耗）', () => {
+    expect(view).toContain('row.countAdjustCount === 0 ? \'未盘点\' : showRate(row.netAmount, row.wasteRate)')
+    expect(view).toContain('data.summary.inventoryTurnoverDays')
+    expect(view).toContain('countAdjustCount === 0')
+    expect(view).toContain('wasteText(data.summary)')
+    expect(view).toContain('wasteText(s)')
+    expect(view).toContain('损耗率')
+    expect(view).toContain('库存周转天数')
+  })
+
+  it('成本趋势图加人员成本线（FL 两条线一起看），门店表补损耗率与周转列', () => {
+    const options = read('shared/charts/options.ts')
+    expect(options).toContain("name: '人员成本'")
+    expect(options).toContain('hasLabor')
+    expect(view).toContain('wasteText(s)')
+    expect(view).toContain('s.inventoryTurnoverDays')
   })
 })
 

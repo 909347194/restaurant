@@ -93,6 +93,9 @@ describe("成本分析：API 唯一事实源", () => {
     expect(report.summary.laborCost).toBe(0); // 超管无门店，不计入门店人员成本
     expect(report.summary.grossProfit).toBe(16);
     expect(report.summary.costRate).toBe(20);
+    // 本期没有盘点流水：损耗率无从谈起，前端按「未盘点」展示而不是 0%
+    expect(report.summary.wasteCost).toBe(0);
+    expect(report.summary.countAdjustCount).toBe(0);
     expect(report.byStore).toHaveLength(1);
     expect(report.byStore[0]).toMatchObject({ storeId, netAmount: 20, goodsCost: 4, grossProfit: 16 });
     expect(report.trend.some((p: { label: string; goodsCost: number }) => p.label === today && p.goodsCost === 4)).toBe(true);
@@ -112,6 +115,43 @@ describe("成本分析：API 唯一事实源", () => {
     expect(res.body.data.summary.goodsCost).toBe(2); // SALE 4 − RETURN 2
     expect(res.body.data.summary.netAmount).toBe(10);
     expect(res.body.data.summary.grossProfit).toBe(8);
+  });
+
+  it("盘亏计入食材成本，且 期初 + 采购 − 期末 = 实际耗用（销售耗用 + 盘盈亏）", async () => {
+    // 盘点核对会写一条 COUNT_ADJUST（盘亏 1 份，账面均价 2 元）；这里直接写流水模拟核对结果，
+    // 核对单本身的状态流转由 stock.test.ts 覆盖。
+    const inserted = await pool.query(
+      `INSERT INTO inventory_movements (store_id, goods_id, type, qty_delta, avg_cost_after, ref_type, reason, operator_id, operator_name, source)
+       SELECT store_id, goods_id, 'COUNT_ADJUST', -1, avg_cost_after, 'INVENTORY_COUNT', '成本测试：盘亏 1 份', operator_id, operator_name, 'web'
+       FROM inventory_movements WHERE store_id = $1 AND type = 'SALE' LIMIT 1`,
+      [storeId],
+    );
+    expect(inserted.rowCount).toBe(1);
+
+    const res = await request(app).get(`/api/v1/reports/cost?startDate=${today}&endDate=${today}&storeId=${storeId}`)
+      .set(auth(superToken));
+    expect(res.status).toBe(200);
+    const d = res.body.data;
+    // 销售耗用 = SALE 4 − RETURN 2；盘亏 1 份 × 2 元 = 2 → 实际耗用 4
+    expect(d.summary.salesCost).toBe(2);
+    expect(d.summary.wasteCost).toBe(2);
+    expect(d.summary.goodsCost).toBe(4);
+    expect(d.summary.wasteRate).toBe(20); // 2 ÷ 净额 10
+    expect(d.summary.countAdjustCount).toBe(1); // 有 1 条盘点差异流水 → 损耗率有意义
+    // 会计恒等式：期初 0 + 采购 10 − 期末 6 = 实际耗用 4
+    expect(d.summary.openingInventory).toBe(0);
+    expect(d.summary.purchaseAmount).toBe(10);
+    expect(d.summary.closingInventory).toBe(6);
+    expect(
+      Math.round((d.summary.openingInventory + d.summary.purchaseAmount - d.summary.closingInventory) * 100) / 100,
+    ).toBe(d.summary.goodsCost);
+    // 周转天数 = 期末库存 6 ÷ 日均耗用 4 = 1.5 天（单日区间）
+    expect(d.summary.inventoryTurnoverDays).toBe(1.5);
+    // 单店行与合并口径同字段、同数值
+    expect(d.byStore[0]).toMatchObject({ salesCost: 2, wasteCost: 2, goodsCost: 4, openingInventory: 0, purchaseAmount: 10, closingInventory: 6 });
+    // 趋势的当日食材成本同样含盘亏（与汇总同口径）
+    const todayPoint = d.trend.find((p: { label: string }) => p.label === today);
+    expect(todayPoint.goodsCost).toBe(4);
   });
 
   it("人员成本按月薪 ÷ 30 × 区间天数折算，summary 与 trend 同口径", async () => {
