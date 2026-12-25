@@ -32,12 +32,28 @@ let inFlight = false;
 const ticket = computed(() => (typeof route.query.ticket === "string" ? route.query.ticket : ""));
 const operatorName = ref("");
 
+/** 向 App WebView 宿主报告入口结果：换票失败时 App 可自动重新换一张新票重试 */
+function notifyHost(
+  payload:
+    | { type: "ordering-entry-ready" }
+    | { type: "ordering-entry-error"; message: string; retryable: boolean },
+): void {
+  try {
+    (
+      window as unknown as { ReactNativeWebView?: { postMessage: (data: string) => void } }
+    ).ReactNativeWebView?.postMessage(JSON.stringify(payload));
+  } catch {
+    // 普通浏览器/顾客扫码打开时没有宿主桥，忽略
+  }
+}
+
 async function exchange(): Promise<void> {
   if (inFlight) return;
   if (!ticket.value) {
     stage.value = "error";
     errorMessage.value = "缺少换票凭证，请回到 App 重新发起代客点单";
     canRetry.value = false;
+    notifyHost({ type: "ordering-entry-error", message: errorMessage.value, retryable: false });
     return;
   }
   inFlight = true;
@@ -56,11 +72,17 @@ async function exchange(): Promise<void> {
     });
     // 服务端给的是站内相对路径（/s/{id}/menu），前端不猜路由
     await router.replace(result.enterPath);
+    notifyHost({ type: "ordering-entry-ready" });
   } catch (err) {
     const apiErr = err instanceof ConsumerApiError ? err : null;
     errorMessage.value = apiErr?.message ?? "换票失败，请回到 App 重新发起代客点单";
     canRetry.value = !apiErr || apiErr.status >= 500;
     stage.value = "error";
+    notifyHost({
+      type: "ordering-entry-error",
+      message: errorMessage.value,
+      retryable: canRetry.value,
+    });
   } finally {
     inFlight = false;
   }
@@ -68,6 +90,9 @@ async function exchange(): Promise<void> {
 
 onMounted(() => {
   applyTheme("CLASSIC");
+  // 换票在途时并行预加载本桌菜单所需的路由块，避免「换票完成 → 再等菜单 JS」的串行等待
+  void import("@/modules/session/SessionLayout.vue");
+  void import("@/modules/menu/MenuView.vue");
   void exchange();
 });
 </script>

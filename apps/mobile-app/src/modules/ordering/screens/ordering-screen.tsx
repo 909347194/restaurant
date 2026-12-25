@@ -174,6 +174,24 @@ export function OrderingScreen({ embedded = false }: { embedded?: boolean } = {}
   /** 从门店桌台「去点单」进来：退出选桌/点单时直接返回门店现场，不再停在点单首屏 */
   const fromStoreTableRef = useRef(false);
 
+  // 堂食点单不能提前换票（票绑定具体桌会话），但桌台/会话列表可以先拉好：
+  // 进入「点单」Tab 即并行预取，点「堂食点单」时选桌页直接出桌，不再等一次接口。
+  useFocusEffect(
+    useCallback(() => {
+      if (!storeId) return;
+      void queryClient.prefetchQuery({
+        queryKey: posKeys.tables(storeId),
+        queryFn: () => posApi.tables(storeId),
+        staleTime: 30_000,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: posKeys.sessions(storeId),
+        queryFn: () => posApi.sessions({ storeId }),
+        staleTime: 10_000,
+      });
+    }, [queryClient, storeId]),
+  );
+
   useFocusEffect(
     useCallback(() => {
       const tableId = consumeOrderingTableIntent();

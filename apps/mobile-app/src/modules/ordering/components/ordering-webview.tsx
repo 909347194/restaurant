@@ -127,6 +127,8 @@ export function OrderingWebView({
   const [renewing, setRenewing] = useState(false);
   /** 已经回调过 onLeaveSession：H5 连续多次路由变化也只退出一次 */
   const leftRef = useRef(false);
+  /** 入口页换票失败是否已经自动换新票重试过：每张票只自动重试一次，避免死循环 */
+  const autoRenewRef = useRef(false);
   /**
    * 两段式加载：
    * - prime：带 `X-Pinggy-No-Screen-Cookie: true` 请求一次（pinggy 回 200 空体 + Set-Cookie），
@@ -171,21 +173,26 @@ export function OrderingWebView({
     [],
   );
 
+  const renewEntry = useCallback(async () => {
+    if (!onRenewEntry || renewing) return;
+    setRenewing(true);
+    try {
+      const result = await onRenewEntry();
+      // 成功时父级会更新 url 并重建本组件，这里不需要再动状态
+      if (!result.ok) setLoadError(result.message);
+    } catch {
+      setLoadError("换票失败，请稍后重试。");
+    } finally {
+      setRenewing(false);
+    }
+  }, [onRenewEntry, renewing]);
+
   const retry = useCallback(async () => {
     if (renewing) return;
     setLoadError(null);
     // 还停在一次性换票入口页：旧票可能已兑换或已过期，再加载同一地址只会拿到「换票已失效」
     if (onRenewEntry && liveUrlRef.current === url) {
-      setRenewing(true);
-      try {
-        const result = await onRenewEntry();
-        // 成功时父级会更新 url 并重建本组件，这里不需要再动状态
-        if (!result.ok) setLoadError(result.message);
-      } catch {
-        setLoadError("换票失败，请稍后重试。");
-      } finally {
-        setRenewing(false);
-      }
+      await renewEntry();
       return;
     }
     // 已离开入口页（H5 已在 /s/{id}/menu 等稳定地址）：重载当前实际地址即可；
@@ -196,7 +203,12 @@ export function OrderingWebView({
     setSourceUri(liveUrlRef.current);
     setPhase(BOOTSTRAP_HEADERS ? "prime" : "page");
     setReloadKey((key) => key + 1);
-  }, [onRenewEntry, renewing, url]);
+  }, [onRenewEntry, renewing, renewEntry, url]);
+
+  // 每换一张新票（url 变化/重建）重置自动重试标记
+  useEffect(() => {
+    autoRenewRef.current = false;
+  }, [url]);
 
   // source 只在「首次挂载 / 打点↔正式切换 / 重试重建」时变：稳定引用避免父级重渲染引发 WebView 重载
   const source = useMemo(
@@ -279,8 +291,30 @@ export function OrderingWebView({
           if (!failedRef.current) committedRef.current = true;
           setLoading(false);
         }}
+        onMessage={(event) => {
+          // H5 入口页换票失败（旧票过期/被消费/偶发网络）：代客点单自动换一张新票重试一次；
+          // 新票会由父级更新 url 并重建 WebView；仍失败则保留 H5 错误页让用户手动处理
+          try {
+            const payload = JSON.parse(event.nativeEvent.data) as {
+              type?: string;
+              message?: string;
+            };
+            if (
+              payload.type === "ordering-entry-error" &&
+              onRenewEntry &&
+              !autoRenewRef.current
+            ) {
+              autoRenewRef.current = true;
+              logger.warn("点单入口页换票失败，自动重新换票重试", payload.message);
+              void renewEntry();
+            }
+          } catch {
+            // 忽略非本协议消息
+          }
+        }}
         javaScriptEnabled
         domStorageEnabled
+        cacheEnabled
         setSupportMultipleWindows={false}
         allowsBackForwardNavigationGestures
       />
