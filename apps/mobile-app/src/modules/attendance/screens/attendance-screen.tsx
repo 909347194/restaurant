@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import {
@@ -10,7 +10,6 @@ import {
   LogIn,
   LogOut,
   RefreshCw,
-  Wallet,
 } from "lucide-react-native";
 import {
   ATTENDANCE_STATUS_LABELS,
@@ -31,6 +30,7 @@ import { useSessionStore } from "@/src/core/auth/session.store";
 import { InlineError } from "@/src/core/ui/inline-error";
 import { HelpTip } from "@/src/core/ui/help-tip";
 import { Screen } from "@/src/core/ui/screen";
+import { SwipeTabBar, TabSwipeArea } from "@/src/core/ui/swipe-tabs";
 import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { cn } from "@/lib/utils";
@@ -60,9 +60,11 @@ import { getPunchLocation, openLocationSettings } from "../lib/geolocation";
 type AttendanceTab = "clock" | "payroll";
 type PunchPhase = "idle" | "locating" | "submitting";
 
-const TABS: { key: AttendanceTab; label: string }[] = [
-  { key: "clock", label: "打卡" },
-  { key: "payroll", label: "工资" },
+/** 列顺序：左右滑动与顶部 Tab 共用同一顺序（向左滑 = 下一列，向右滑 = 上一列） */
+const TAB_ORDER: AttendanceTab[] = ["clock", "payroll"];
+const TABS: { key: AttendanceTab; label: string; accessibilityLabel: string }[] = [
+  { key: "clock", label: "打卡", accessibilityLabel: "打卡，今日打卡与月度考勤" },
+  { key: "payroll", label: "工资", accessibilityLabel: "工资，本人工资条" },
 ];
 
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -101,7 +103,7 @@ class LocationBlockedError extends Error {
 }
 
 /**
- * 考勤（底部第 4 格）：顶部两列切换「打卡 / 工资」。
+ * 考勤（底部第 4 格）：顶部透明两列 Tab（与门店页同一套样式）切换「打卡 / 工资」，内容区左右滑动也能切换。
  *
  * 为什么合成一个 Tab：员工问的是同一件事——"我这个月的班和钱"。拆成两个一级入口会把底栏
  * 塞满低频页；合成一页、两列切换，也比从「我的」里翻两层更贴合每天上班打卡的动作。
@@ -118,6 +120,13 @@ export function AttendanceScreen() {
   const authenticated = sessionStatus === "authenticated" && Boolean(user?.id);
 
   const [tab, setTab] = useState<AttendanceTab>("clock");
+  const stepTab = useCallback(
+    (direction: 1 | -1) => {
+      const next = TAB_ORDER[TAB_ORDER.indexOf(tab) + direction];
+      if (next) setTab(next);
+    },
+    [tab],
+  );
   const [tick, setTick] = useState(() => Date.now());
   const [phase, setPhase] = useState<PunchPhase>("idle");
   const [punchError, setPunchError] = useState<{ message: string; needsSettings: boolean } | null>(
@@ -320,53 +329,22 @@ export function AttendanceScreen() {
 
   return (
     <Screen edges={["top", "left", "right"]} className="bg-background">
-      <ScrollView
-        className="flex-1 bg-background"
-        contentContainerStyle={{ flexGrow: 1, paddingBottom: 112 }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={appRefreshControl(refreshing, pullRefresh)}
-      >
-        <View className="px-4 pb-8 pt-2">
-          {/* 顶部两列切换：白卡上浮表示选中 */}
-          <View className="bg-muted flex-row gap-1 rounded-2xl p-1">
-            {TABS.map((item) => {
-              const active = tab === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  accessibilityRole="tab"
-                  accessibilityLabel={item.label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setTab(item.key)}
-                  className={cn(
-                    "h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl",
-                    active ? "bg-card" : "active:opacity-70",
-                  )}
-                >
-                  <Icon
-                    as={item.key === "clock" ? Clock : Wallet}
-                    size={15}
-                    className={active ? "text-primary" : "text-muted-foreground"}
-                  />
-                  <Text
-                    className={cn(
-                      "text-[13px]",
-                      active
-                        ? "text-foreground font-semibold"
-                        : "text-muted-foreground font-medium",
-                    )}
-                  >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+      {/* 顶部透明两列 Tab：与门店页（现场/顾客/后厨）同一套样式，固定不随内容滚动 */}
+      <SwipeTabBar tabs={TABS} active={tab} onChange={setTab} />
 
+      {/* key=tab：换列时重挂载 ScrollView，回到顶部分别看各自的开头，不沿用上一列的滚动位置 */}
+      <TabSwipeArea key={tab} onStep={stepTab}>
+        <ScrollView
+          className="flex-1 bg-background"
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: 112 }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={appRefreshControl(refreshing, pullRefresh)}
+        >
+          <View className="px-4 pb-8 pt-2">
           {tab === "payroll" ? (
             <>
               {/* 工资：直接复用工资模块的只读面板（与工作台「工资」二级页同一份 UI） */}
-              <PayrollPanel className="mt-4" />
+              <PayrollPanel className="mt-0" />
             </>
           ) : (
             <>
@@ -733,8 +711,9 @@ export function AttendanceScreen() {
               </View>
             </>
           )}
-        </View>
-      </ScrollView>
+          </View>
+        </ScrollView>
+      </TabSwipeArea>
     </Screen>
   );
 }
