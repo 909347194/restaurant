@@ -5,6 +5,7 @@
  * 五个操作面之间不直连，本页只消费 API 聚合结果，不在前端拼成本。
  */
 import { computed, ref } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { COST_DAYS_PER_MONTH, COST_SCOPE_NOTE, EXPENSE_SCOPE_NOTE, type CostReport } from '@restaurant/shared'
 import { Button, Card, CardContent, CardHeader, CardTitle, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
@@ -17,9 +18,24 @@ import { reportApi } from '../api/report.api'
 import DeltaBadge from '../components/DeltaBadge.vue'
 import { previousRange } from '@/shared/utils/kpi-delta'
 
-const startDate = ref(lastNDaysISO(30))
-const endDate = ref(todayISO())
-const storeId = ref('')
+const route = useRoute()
+const dateQuery = (k: string) => {
+  const v = route.query[k]
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''
+}
+/** 支持从经营总览下钻：?storeId=&startDate=&endDate= 锁定该店与同区间；缺省近 30 天、全部门店 */
+const startDate = ref(dateQuery('startDate') || lastNDaysISO(30))
+const endDate = ref(dateQuery('endDate') || todayISO())
+const storeId = ref(typeof route.query.storeId === 'string' ? route.query.storeId : '')
+/** 损益表「期间费用」行 / 门店表的费用金额 → 费用录入页（同店同区间） */
+const pnlExpenseAmount = computed(() => data.value?.summary.expenseAmount ?? 0)
+const expenseDrillLink = computed(() =>
+  storeId.value
+    ? expenseLink(storeId.value)
+    : { name: 'finance-expenses', query: { startDate: startDate.value, endDate: endDate.value } },
+)
+/** 期间费用下钻到录入页（同店同区间） */
+const expenseLink = (id: string) => ({ name: 'finance-expenses', query: { storeId: id, startDate: startDate.value, endDate: endDate.value } })
 
 /** 经营统计口径：默认按数据范围「全部门店」汇总（不跟随顶栏「当前门店」的作业上下文），
  * 本页下拉只做临时下钻；单店账号无需选择，选择器隐藏。 */
@@ -105,7 +121,7 @@ const pnlRows = computed(() => {
     },
     { label: '人工成本', value: `- ${money(p.laborCost)}`, kind: 'minus' as const },
     { label: '贡献毛利', value: money(p.grossProfit), kind: 'subtotal' as const },
-    { label: '期间费用（直接归属门店）', value: `- ${money(p.expenseAmount)}`, kind: 'minus' as const },
+    { label: '期间费用（直接归属门店）', value: `- ${money(p.expenseAmount)}`, kind: 'minus' as const, drill: 'expense' as const },
     { label: '门店净利润', value: money(p.netProfit), kind: 'total' as const },
   ]
 })
@@ -367,7 +383,12 @@ async function onExport() {
             <div class="divide-y text-sm">
               <div v-for="row in pnlRows" :key="row.label" class="flex items-center justify-between"
                 :class="[row.kind === 'total' ? 'py-2 font-semibold' : row.kind === 'subtotal' ? 'py-2 font-medium' : row.kind === 'sub' ? 'py-1 text-xs text-muted-foreground' : 'py-2']">
-                <span :class="row.kind === 'minus' || row.kind === 'sub' ? 'pl-3' : ''">{{ row.label }}</span>
+                <span :class="row.kind === 'minus' || row.kind === 'sub' ? 'pl-3' : ''">
+                  {{ row.label }}
+                  <RouterLink v-if="row.drill && pnlExpenseAmount > 0" :to="expenseDrillLink" class="ml-1 text-xs underline">
+                    看明细
+                  </RouterLink>
+                </span>
                 <span class="tabular-nums">{{ row.value }}</span>
               </div>
             </div>
@@ -500,7 +521,12 @@ async function onExport() {
                 <TableCell class="text-right">{{ money(s.goodsCost) }}</TableCell>
                 <TableCell class="text-right">{{ money(s.laborCost) }}</TableCell>
                 <TableCell class="text-right">{{ money(s.grossProfit) }}</TableCell>
-                <TableCell class="text-right">{{ money(s.expenseAmount) }}</TableCell>
+                <TableCell class="text-right">
+                  <RouterLink v-if="s.expenseAmount > 0" :to="expenseLink(s.storeId)" class="hover:underline" :title="`看 ${s.storeName} 期间费用明细`">
+                    {{ money(s.expenseAmount) }}
+                  </RouterLink>
+                  <span v-else class="text-muted-foreground">—</span>
+                </TableCell>
                 <TableCell class="text-right tabular-nums" :class="s.netProfit < 0 ? 'text-destructive' : ''">{{ money(s.netProfit) }}</TableCell>
                 <TableCell class="text-right">{{ s.staffCount }}</TableCell>
                 <TableCell class="text-right">{{ s.staffCount > 0 ? money(s.netAmount / s.staffCount) : '—' }}</TableCell>

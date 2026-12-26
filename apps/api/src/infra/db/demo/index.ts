@@ -327,6 +327,8 @@ export async function seedDemoData(): Promise<{
   }
 
   const today = todayString();
+  /** 演示订单/库存历史天数（3 个月：覆盖本月 + 上月 + 近 30 天环比所需的前 30 天） */
+  const DEMO_DAYS = 90;
   const hq = await seedHq();
   const passwordHash = await hashPassword(DEMO_PASSWORD);
 
@@ -767,7 +769,9 @@ export async function seedDemoData(): Promise<{
     /** 每日销量（dayOffset → goodsId → 数量）：按周采购要按「下一周要卖多少」来进货 */
     const demandByDay = new Map<number, Map<string, number>>();
 
-    for (let dayOffset = -29; dayOffset <= 0; dayOffset += 1) {
+    // 90 天历史：成本页「近 30 天 vs 前 30 天」、经营总览「上月 vs 本月」都要有可比基数，
+    // 只造 30 天会让环比出现 +500% 这类没有意义的对比。
+    for (let dayOffset = -(DEMO_DAYS - 1); dayOffset <= 0; dayOffset += 1) {
       const workDate = shiftDate(today, dayOffset);
       const weekday = new Date(`${workDate}T00:00:00.000Z`).getUTCDay();
       const isWeekend = weekday === 0 || weekday === 5 || weekday === 6;
@@ -879,7 +883,11 @@ export async function seedDemoData(): Promise<{
     // 采购单是 APPROVED 状态、带明细，成本页的「采购入库金额」与「期初/期末库存」才对得上；
     // 单价按售价 38% 反推的固定成本，移动平均因此恒等于该单价，恒等式只受分位舍入影响。
     const purchasers = staff[0]!;
-    const purchaseDays = [-30, -23, -16, -9, -2];
+    // 按周到货铺满整段历史（首个批次日早于第一笔订单，第二至末批各覆盖一周），最后一批覆盖到 today。
+    // 进货量 = 本周销量 × 1.03（最后一批 1.1，留出安全库存给盘点/期末账面演示），库存不会逐周累积成周转十几天的假象。
+    const purchaseDays: number[] = [];
+    for (let d = -DEMO_DAYS; d <= -6; d += 7) purchaseDays.push(d);
+    purchaseDays.push(-2);
     const inventoryRows: Array<typeof inventories.$inferInsert> = [];
     const purchasedTotalByGoods = new Map<string, number>();
     for (let b = 0; b < purchaseDays.length; b += 1) {
@@ -892,8 +900,9 @@ export async function seedDemoData(): Promise<{
         let need = 0;
         for (let d = batchDay; d < nextDay; d += 1) need += demandByDay.get(d)?.get(g.goodsId) ?? 0;
         if (need <= 0) continue;
-        // 按周进货量 = 本周销量 × 1.1（留 10% 安全库存，期末账面自然留一点够盘点演示）
-        const qty = Math.ceil(need * 1.1);
+        // 按周进货量 = 本周销量 × 1.03（最后一批 1.1，留 10% 安全库存，期末账面自然留一点够盘点演示）
+        const isLastBatch = b === purchaseDays.length - 1;
+        const qty = Math.ceil(need * (isLastBatch ? 1.1 : 1.03));
         const goodsMeta = seededGoods.find((sg) => sg.id === g.goodsId);
         const unitCost = unitCostOf(goodsMeta?.price ?? g.price);
         itemRows.push({

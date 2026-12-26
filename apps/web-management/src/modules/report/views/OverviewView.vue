@@ -5,6 +5,7 @@
  * 目标只用于对比展示（达成率、是否达标），不改变任何财务数字。
  */
 import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import { TARGET_SCOPE_NOTE, type OverviewReport } from '@restaurant/shared'
@@ -31,6 +32,36 @@ const achClass = (v: number | null, progress: number) => {
   if (progress >= 100) return v >= 100 ? 'text-emerald-600' : 'text-destructive'
   if (progress <= 0) return ''
   return v + 1 >= progress ? 'text-emerald-600' : 'text-destructive'
+}
+
+type DrillQuery = Record<string, string>
+
+/** 期间费用明细：按同一区间（进行中的月份到「今天」）+ 可带门店下钻到费用录入页 */
+function expenseDrill(storeId?: string): { name: string; query: DrillQuery } {
+  const r = report.value?.range
+  const query: DrillQuery = {}
+  if (r) {
+    query.startDate = r.startDate
+    query.endDate = r.endDate
+  }
+  if (storeId) query.storeId = storeId
+  return { name: 'finance-expenses', query }
+}
+/** 成本明细：回到成本分析并锁定该店、同一区间 */
+function costDrill(storeId: string): { name: string; query: DrillQuery } {
+  const r = report.value?.range
+  const query: DrillQuery = { storeId }
+  if (r) {
+    query.startDate = r.startDate
+    query.endDate = r.endDate
+  }
+  return { name: 'report-cost', query }
+}
+/** 告警 → 处理入口：未盘点去核对盘点单；成本/营收类去成本分析看该店；未设目标在页内弹窗处理（null） */
+function alertDrill(code: string, storeId: string) {
+  if (code === 'NOT_COUNTED') return { name: 'stock-inventory-counts', query: { status: 'PENDING' } as DrillQuery }
+  if (code === 'NO_TARGET') return null
+  return costDrill(storeId)
 }
 
 const open = ref(false)
@@ -227,8 +258,13 @@ async function onExport() {
         </div>
         <div class="rounded-lg border bg-card p-3">
           <p class="text-xs text-muted-foreground">期间费用（直接归属门店）</p>
-          <p class="text-2xl font-semibold tabular-nums">{{ money(report.summary.expenseAmount) }}</p>
-          <p class="mt-1 text-xs text-muted-foreground">房租 / 水电 / 折旧 / 平台抽佣 / 营销 / 其他</p>
+          <RouterLink :to="expenseDrill()" class="text-2xl font-semibold tabular-nums hover:underline">
+            {{ money(report.summary.expenseAmount) }}
+          </RouterLink>
+          <p class="mt-1 text-xs text-muted-foreground">
+            房租 / 水电 / 折旧 / 平台抽佣 / 营销 / 其他 ·
+            <RouterLink :to="expenseDrill()" class="underline">看明细</RouterLink>
+          </p>
         </div>
         <div class="rounded-lg border bg-card p-3">
           <p class="text-xs text-muted-foreground">目标达成（已设目标 {{ report.targetSummary.configuredStores }} 家）</p>
@@ -298,7 +334,15 @@ async function onExport() {
                   <template v-else>—</template>
                 </td>
                 <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(s.grossProfit) }}</td>
-                <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(s.expenseAmount) }}</td>
+                <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                  <RouterLink
+                    v-if="s.expenseAmount > 0"
+                    :to="expenseDrill(s.storeId)"
+                    class="hover:underline"
+                    :title="`看 ${s.storeName} 期间费用明细`"
+                  >{{ money(s.expenseAmount) }}</RouterLink>
+                  <span v-else class="text-muted-foreground">—</span>
+                </td>
                 <td class="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums" :class="s.netProfit < 0 ? 'text-destructive' : ''">{{ money(s.netProfit) }}</td>
                 <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                   <template v-if="s.target && s.target.netProfitTarget !== null">
@@ -320,12 +364,20 @@ async function onExport() {
               <tr v-if="s.alerts.length > 0" class="border-0 bg-muted/30">
                 <td colspan="11" class="px-3 pb-2 pt-0">
                   <div class="flex flex-wrap gap-1 pl-[calc(0.75rem)]">
-                    <span
-                      v-for="a in s.alerts"
-                      :key="a.code"
-                      class="rounded border px-1.5 py-0.5 text-xs"
-                      :class="a.severity === 'warn' ? 'border-destructive/40 text-destructive' : 'text-muted-foreground'"
-                    >{{ a.text }}</span>
+                    <template v-for="a in s.alerts" :key="a.code">
+                      <button
+                        v-if="a.code === 'NO_TARGET'"
+                        class="rounded border px-1.5 py-0.5 text-xs hover:bg-muted"
+                        :class="a.severity === 'warn' ? 'border-destructive/40 text-destructive' : 'text-muted-foreground'"
+                        @click="openTarget(s)"
+                      >{{ a.text }} · 去设定</button>
+                      <RouterLink
+                        v-else
+                        :to="alertDrill(a.code, s.storeId)!"
+                        class="rounded border px-1.5 py-0.5 text-xs hover:bg-muted"
+                        :class="a.severity === 'warn' ? 'border-destructive/40 text-destructive' : 'text-muted-foreground'"
+                      >{{ a.text }}</RouterLink>
+                    </template>
                   </div>
                 </td>
               </tr>

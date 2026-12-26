@@ -4,7 +4,8 @@
  * 口径见 EXPENSE_SCOPE_NOTE：期间费用不进食材成本，只在成本分析 / 经营总览里把贡献毛利扣到「门店净利润」。
  */
 import { computed, ref } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useRoute } from 'vue-router'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   EXPENSE_CATEGORIES,
@@ -18,9 +19,16 @@ import { lastNDaysISO, todayISO } from '@/shared/utils/date'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 import { expenseApi } from '../api/expense.api'
 
-const startDate = ref(lastNDaysISO(30))
-const endDate = ref(todayISO())
-const storeId = ref('')
+const route = useRoute()
+const queryClient = useQueryClient()
+const q = (k: string) => {
+  const v = route.query[k]
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''
+}
+/** 支持从经营总览 / 成本分析下钻：?startDate=&endDate=&storeId=（缺省近 30 天、全部门店） */
+const startDate = ref(q('startDate') || lastNDaysISO(30))
+const endDate = ref(q('endDate') || todayISO())
+const storeId = ref(typeof route.query.storeId === 'string' ? route.query.storeId : '')
 const category = ref<'' | ExpenseCategory>('')
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
@@ -109,12 +117,21 @@ async function submit() {
         ...(note ? { note } : {}),
       })
     }
-    await refetch()
+    await afterChange()
     open.value = false
     toast.success(editing.value ? '费用已更新' : '费用已录入')
   } catch (err) {
     formError.value = err instanceof Error ? err.message : '保存失败'
   }
+}
+
+/** 费用是净利润的组成项：录入/改动后一并失效成本分析与经营总览，避免切页看到 30s 内的旧净利润 */
+async function afterChange(): Promise<void> {
+  await Promise.all([
+    refetch(),
+    queryClient.invalidateQueries({ queryKey: ['cost-report'] }),
+    queryClient.invalidateQueries({ queryKey: ['overview-report'] }),
+  ])
 }
 
 const confirmOpen = ref(false)
@@ -130,7 +147,7 @@ async function onConfirmRemove() {
   if (!target) return
   try {
     await expenseApi.remove(target.id)
-    await refetch()
+    await afterChange()
     toast.success('费用已删除')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '删除失败')
