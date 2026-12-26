@@ -4,6 +4,7 @@
  * 不做班次交接与日结锁定，所有数字来自订单和售后调整记录。
  */
 import { computed, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import {
   FUNDS_DAILY_SCOPE_NOTE,
@@ -354,8 +355,13 @@ async function onExport() {
                 <TableCell class="text-right font-medium">{{ money(row.netAmount) }}</TableCell>
                 <TableCell class="text-right">{{ num(row.adjustmentCount) }}</TableCell>
                 <TableCell class="text-right">{{ money(row.averageOrderAmount) }}</TableCell>
-                <TableCell class="text-right">
+                <TableCell class="whitespace-nowrap text-right">
                   <Button variant="ghost" size="sm" @click="openDetails(row)">查看依据</Button>
+                  <RouterLink
+                    :to="{ name: 'orders', query: { storeId: row.storeId, from: row.date, to: row.date, paid: '1' } }"
+                    class="ml-2 text-xs underline"
+                    :title="`看 ${row.storeName} ${row.date} 的订单`"
+                  >看订单</RouterLink>
                 </TableCell>
               </TableRow>
             </TableBody>

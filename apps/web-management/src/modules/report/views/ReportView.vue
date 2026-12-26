@@ -6,6 +6,7 @@
  * 读订单快照，商品改名不影响历史报表。设计见 docs/design/2026-12-19-后台管理信息架构与数据分析设计.md。
  */
 import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import {
   NET_SCOPE_NOTE,
@@ -259,10 +260,11 @@ async function onExport() {
                 <TableHead class="text-right">退款/退菜</TableHead>
                 <TableHead class="text-right">折扣</TableHead>
                 <TableHead class="text-right">净销售额</TableHead>
+                <TableHead class="text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              <TableRow v-if="data.byStore.length === 0"><TableCell colspan="6" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
+              <TableRow v-if="data.byStore.length === 0"><TableCell colspan="7" class="text-center text-muted-foreground">该时段暂无数据</TableCell></TableRow>
               <TableRow v-for="s in data.byStore" :key="s.storeId">
                 <TableCell>{{ s.storeName }}</TableCell>
                 <TableCell class="text-right">{{ num(s.orderCount) }}</TableCell>
@@ -270,6 +272,13 @@ async function onExport() {
                 <TableCell class="text-right text-destructive">-{{ money(s.refundAmount) }}</TableCell>
                 <TableCell class="text-right text-destructive">-{{ money(s.discountAmount) }}</TableCell>
                 <TableCell class="text-right font-medium">{{ money(s.netAmount) }}</TableCell>
+                <TableCell class="text-right">
+                  <RouterLink
+                    :to="{ name: 'orders', query: { storeId: s.storeId, from: startDate, to: endDate, paid: '1' } }"
+                    class="text-xs underline"
+                    :title="`看 ${s.storeName} 该时段的订单`"
+                  >看订单</RouterLink>
+                </TableCell>
               </TableRow>
             </TableBody>
           </Table>

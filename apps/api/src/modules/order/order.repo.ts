@@ -4,6 +4,7 @@
  * 数据范围由 service 用 store.scope 校验后再调用，repo 不自行放宽。
  */
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { REVENUE_ORDER_STATUSES } from "@restaurant/shared";
 import type { ListOrdersQuery, OrderStatus } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
 import {
@@ -52,6 +53,8 @@ export const orderRepo = {
     const conditions: SQL[] = [];
     if (query.storeId) conditions.push(eq(orders.storeId, query.storeId));
     if (query.status) conditions.push(eq(orders.status, query.status));
+    // 报表口径下钻：只算已收款（与 report 的 REVENUE_ORDER_STATUSES 同源），保证条数对得上
+    if (query.paidOnly) conditions.push(inArray(orders.status, [...REVENUE_ORDER_STATUSES]));
     if (query.dineType) conditions.push(eq(orders.dineType, query.dineType));
     if (query.keyword) {
       const kw = `%${query.keyword}%`;

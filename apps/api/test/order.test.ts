@@ -282,6 +282,48 @@ describe("订单：数据范围与权限", () => {
   });
 });
 
+describe("订单：列表 paidOnly 口径（报表下钻）", () => {
+  it("已收款单被保留、未收款与取消单被排除；不带 paidOnly 时全部可见", async () => {
+    const created = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: fixedGoodsSgId, quantity: 1 }],
+    });
+    expect(created.status).toBe(201);
+    const unpaidId = created.body.data.id as string;
+
+    const paid = await request(app).post(`/api/v1/orders/${unpaidId}/pay`).set(auth(superToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 1000 });
+    expect(paid.status).toBe(200);
+    // 已收款单再推进一步：PREPARING / COMPLETED 都在营收口径内
+    const preparing = await request(app).patch(`/api/v1/orders/${unpaidId}/status`).set(auth(superToken))
+      .send({ status: "PREPARING" });
+    expect(preparing.status).toBe(200);
+
+    const cancelled = await request(app).post("/api/v1/orders").set(auth(superToken)).send({
+      storeId: storeAId, items: [{ storeGoodsId: fixedGoodsSgId, quantity: 1 }],
+    });
+    expect(cancelled.status).toBe(201);
+    const cancelRes = await request(app).patch(`/api/v1/orders/${cancelled.body.data.id}/status`)
+      .set(auth(superToken)).send({ status: "CANCELLED", reason: "测试取消" });
+    expect(cancelRes.status).toBe(200);
+
+    const all = await request(app).get("/api/v1/orders").query({ storeId: storeAId, pageSize: 100 }).set(auth(superToken));
+    expect(all.status).toBe(200);
+    const allIds = (all.body.data.list as Array<{ id: string }>).map((o) => o.id);
+    expect(allIds).toContain(unpaidId);
+    expect(allIds).toContain(cancelled.body.data.id);
+
+    const paidOnly = await request(app).get("/api/v1/orders").query({ storeId: storeAId, paidOnly: true, pageSize: 100 }).set(auth(superToken));
+    expect(paidOnly.status).toBe(200);
+    const paidIds = (paidOnly.body.data.list as Array<{ id: string }>).map((o) => o.id);
+    expect(paidIds).toContain(unpaidId);
+    expect(paidIds).not.toContain(cancelled.body.data.id);
+    // 每条都必须是营收口径内的状态
+    for (const row of paidOnly.body.data.list as Array<{ status: string }>) {
+      expect(["PAID", "PREPARING", "COMPLETED"]).toContain(row.status);
+    }
+  });
+});
+
 describe("商品二期：规格 SKU 与选项组（下单）", () => {
   let specSgId = "";
   let bigSkuId = "";

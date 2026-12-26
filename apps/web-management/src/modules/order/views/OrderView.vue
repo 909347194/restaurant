@@ -7,7 +7,7 @@
  * 后端接口仍由店内端使用，两端不直连——状态经 API 落地后各端按需读取。
  */
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
@@ -39,6 +39,32 @@ const storeName = (id: string) => storeList.value.find((s) => s.id === id)?.name
 const filterStatus = ref<'' | OrderStatus>('')
 const keyword = ref('')
 const page = ref(1)
+
+const route = useRoute()
+const queryDate = (k: string) => {
+  const v = route.query[k]
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''
+}
+/** 下单时间范围（北京自然日，含两端）：从销售报表/资金日报下钻时由 ?from=&to= 带入 */
+const dateFrom = ref(queryDate('from'))
+const dateTo = ref(queryDate('to'))
+/** 报表口径下钻：?paid=1 只看已收款单，让「报表订单数」与列表条数对得上 */
+const paidOnly = ref(route.query.paid === '1')
+const nextDay = (iso: string) => {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + 1)
+  return d.toISOString().slice(0, 10)
+}
+/** 契约是半开区间 [createdFrom, createdTo)，所以结束日按次日 00:00 传，避免漏掉 23:xx 的单 */
+const createdRange = computed(() => ({
+  createdFrom: dateFrom.value ? `${dateFrom.value}T00:00:00+08:00` : undefined,
+  createdTo: dateTo.value ? `${nextDay(dateTo.value)}T00:00:00+08:00` : undefined,
+}))
+function resetDates() {
+  dateFrom.value = ''
+  dateTo.value = ''
+  page.value = 1
+}
 // 顶栏/页内切店后回到第一页，避免停在高页码看到空列表
 watch(storeId, () => { page.value = 1 })
 const params = computed(() => ({
@@ -46,6 +72,8 @@ const params = computed(() => ({
   storeId: storeId.value || undefined,
   status: filterStatus.value || undefined,
   keyword: keyword.value || undefined,
+  ...createdRange.value,
+  paidOnly: paidOnly.value || undefined,
 }))
 const { data, isPending, isError, refetch, isFetching } = useQuery({
   queryKey: computed(() => ['orders', params.value]),
@@ -98,6 +126,15 @@ function goAdjustment() {
         <option v-for="(label, val) in ORDER_STATUS_LABELS" :key="val" :value="val">{{ label }}</option>
       </select>
       <input v-model="keyword" class="h-9 w-48 rounded-md border px-3" placeholder="单号 / 桌号" @keyup.enter="page = 1" />
+      <label class="text-xs text-muted-foreground">下单时间</label>
+      <input v-model="dateFrom" type="date" class="h-9 rounded-md border bg-background px-2" aria-label="下单起始日" @change="page = 1" />
+      <span class="text-xs text-muted-foreground">~</span>
+      <input v-model="dateTo" type="date" class="h-9 rounded-md border bg-background px-2" aria-label="下单截止日" @change="page = 1" />
+      <label class="flex items-center gap-1 text-xs text-muted-foreground">
+        <input v-model="paidOnly" type="checkbox" aria-label="仅已收款" @change="page = 1" />
+        仅已收款
+      </label>
+      <button v-if="dateFrom || dateTo" class="h-9 rounded-md border px-3 text-xs" @click="resetDates">清空时间</button>
       <button class="h-9 rounded-md border px-3" @click="page = 1">查询</button>
     </div>
 

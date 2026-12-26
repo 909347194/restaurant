@@ -140,6 +140,12 @@ export const listOrdersQuerySchema = pageQuerySchema.extend({
    */
   createdFrom: z.string().datetime({ offset: true }).optional(),
   createdTo: z.string().datetime({ offset: true }).optional(),
+  /**
+   * 只看已收款订单（PAID / PREPARING / COMPLETED，与报表营收口径 REVENUE_ORDER_STATUSES 一致）。
+   * 从销售报表 / 资金日报下钻时打开：报表只统计已收款单，订单列表默认含未收款与取消单，
+   * 不带这个开关就会出现「报表 1603 单、点进去 1675 条」的口径错位。
+   */
+  paidOnly: z.coerce.boolean().optional(),
 });
 export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
 
