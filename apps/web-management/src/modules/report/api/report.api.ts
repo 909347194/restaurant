@@ -5,6 +5,8 @@ import type {
   FundsDailyDetailsReport,
   FundsDailyQuery,
   FundsDailyReport,
+  OverviewQuery,
+  OverviewReport,
   SalesReport,
   SalesReportQuery,
 } from '@restaurant/shared'
@@ -19,4 +21,6 @@ export const reportApi = {
     http.get<FundsDailyDetailsReport>('/reports/funds-daily/details', { params: query }),
   /** 成本分析：店外管理端只读，食材成本由 API 内库存业务事件事实聚合，前端不自行拼成本 */
   cost: (query: CostReportQuery) => http.get<CostReport>('/reports/cost', { params: query }),
+  /** 经营总览：按自然月「门店 × 指标」一表看全 + 目标达成 + 异常提示 */
+  overview: (query: OverviewQuery) => http.get<OverviewReport>('/reports/overview', { params: query }),
 }

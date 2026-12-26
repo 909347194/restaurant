@@ -6,7 +6,7 @@
  */
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { COST_DAYS_PER_MONTH, COST_SCOPE_NOTE, type CostReport } from '@restaurant/shared'
+import { COST_DAYS_PER_MONTH, COST_SCOPE_NOTE, EXPENSE_SCOPE_NOTE, type CostReport } from '@restaurant/shared'
 import { Button, Card, CardContent, CardHeader, CardTitle, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@restaurant/ui'
 import EChart from '@/shared/charts/EChart.vue'
 import { costTrendOption } from '@/shared/charts/options'
@@ -104,7 +104,9 @@ const pnlRows = computed(() => {
       kind: 'sub' as const,
     },
     { label: '人工成本', value: `- ${money(p.laborCost)}`, kind: 'minus' as const },
-    { label: '贡献毛利', value: money(p.grossProfit), kind: 'total' as const },
+    { label: '贡献毛利', value: money(p.grossProfit), kind: 'subtotal' as const },
+    { label: '期间费用（直接归属门店）', value: `- ${money(p.expenseAmount)}`, kind: 'minus' as const },
+    { label: '门店净利润', value: money(p.netProfit), kind: 'total' as const },
   ]
 })
 
@@ -129,6 +131,10 @@ const pnlMetrics = computed(() => {
   if (!p) return []
   return [
     {
+      label: '净利率（净利润 ÷ 净收入）',
+      value: p.netAmount > 0 ? pct(p.netProfitRate) : '—',
+    },
+    {
       label: '贡献毛利率',
       value: p.netAmount > 0 ? pct((p.grossProfit / p.netAmount) * 100) : '—',
     },
@@ -141,11 +147,11 @@ const pnlMetrics = computed(() => {
     { label: '客单价', value: p.orderCount > 0 ? money(p.totalAmount / p.orderCount) : '—' },
   ]
 })
-/** 合并口径下的门店排名：按贡献毛利率，看谁的结构更健康（不看规模）。 */
+/** 合并口径下的门店排名：按净利率（净利润 ÷ 净销售额，扣完期间费用），看哪家店真赚钱（不看规模）。 */
 const storeRanking = computed(() => {
   const rows = data.value?.byStore ?? []
-  const rate = (r: { netAmount: number; grossProfit: number }) =>
-    r.netAmount > 0 ? r.grossProfit / r.netAmount : -Infinity
+  const rate = (r: { netAmount: number; netProfitRate: number }) =>
+    r.netAmount > 0 ? r.netProfitRate : -Infinity
   return [...rows].sort((a, b) => rate(b) - rate(a))
 })
 
@@ -198,7 +204,10 @@ async function onExport() {
         { 指标: '期末库存金额', 数值: d.summary.closingInventory },
         { 指标: '库存周转天数', 数值: d.summary.inventoryTurnoverDays },
         { 指标: '人员成本', 数值: d.summary.laborCost },
-        { 指标: '毛利', 数值: d.summary.grossProfit },
+        { 指标: '贡献毛利', 数值: d.summary.grossProfit },
+        { 指标: '期间费用（直接归属门店）', 数值: d.summary.expenseAmount },
+        { 指标: '门店净利润', 数值: d.summary.netProfit },
+        { 指标: '净利率(%)', 数值: d.summary.netProfitRate },
         { 指标: '食材成本率(%)', 数值: d.summary.foodCostRate },
         { 指标: '人工成本率(%)', 数值: d.summary.laborRate },
         { 指标: '成本率(%)/FL', 数值: d.summary.costRate },
@@ -211,12 +220,12 @@ async function onExport() {
         { 项目: `口径：${pnlScope.value}`, 金额: `${d.range.startDate} ~ ${d.range.endDate}` },
         ...pnlRows.value.map((r) => ({ 项目: r.label, 金额: r.value })),
         ...pnlMetrics.value.map((m) => ({ 项目: m.label, 金额: m.value })),
-        { 项目: '说明', 金额: '期间费用（房租/水电/折旧）未接入，本表止于贡献毛利' },
+        { 项目: '说明', 金额: '净利润 = 贡献毛利 − 期间费用；期间费用直接归属门店（房租/水电燃气/折旧/平台抽佣/营销推广/其他），不进食材成本与库存口径' },
       ],
     },
     {
       name: '门店对比',
-      headers: ['门店', '订单数', '净销售额', '食材成本', '销售耗用', '盘盈亏', '损耗率(%)', '期末库存', '周转(天)', '人员成本', '毛利', '人数', '人均产出', '食材率(%)', '人工率(%)', '成本率(%)(FL)'],
+      headers: ['门店', '订单数', '净销售额', '食材成本', '销售耗用', '盘盈亏', '损耗率(%)', '期末库存', '周转(天)', '人员成本', '贡献毛利', '期间费用', '净利润', '净利率(%)', '人数', '人均产出', '食材率(%)', '人工率(%)', '成本率(%)(FL)'],
       rows: d.byStore.map((s) => ({
         门店: s.storeName,
         订单数: s.orderCount,
@@ -228,7 +237,10 @@ async function onExport() {
         期末库存: s.closingInventory,
         '周转(天)': s.inventoryTurnoverDays,
         人员成本: s.laborCost,
-        毛利: s.grossProfit,
+        贡献毛利: s.grossProfit,
+        期间费用: s.expenseAmount,
+        净利润: s.netProfit,
+        '净利率(%)': s.netProfitRate,
         人数: s.staffCount,
         人均产出: s.staffCount > 0 ? Math.round((s.netAmount / s.staffCount) * 100) / 100 : 0,
         '食材率(%)': s.foodCostRate,
@@ -311,10 +323,11 @@ async function onExport() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">毛利</CardTitle></CardHeader>
+          <CardHeader class="pb-1"><CardTitle class="text-xs font-normal text-muted-foreground">门店净利润（扣期间费用）</CardTitle></CardHeader>
           <CardContent>
-            <p class="text-2xl font-semibold">{{ money(data.summary.grossProfit) }}</p>
-            <DeltaBadge :current="data.summary.grossProfit" :previous="prev?.summary.grossProfit" :previous-text="prev ? money(prev.summary.grossProfit) : undefined" :range="prevRangeLabel" :pending="prevPending" />
+            <p class="text-2xl font-semibold" :class="data.summary.netProfit < 0 ? 'text-destructive' : ''">{{ money(data.summary.netProfit) }}</p>
+            <DeltaBadge :current="data.summary.netProfit" :previous="prev?.summary.netProfit" :previous-text="prev ? money(prev.summary.netProfit) : undefined" :range="prevRangeLabel" :pending="prevPending" />
+            <p class="mt-1 text-xs text-muted-foreground">贡献毛利 {{ money(data.summary.grossProfit) }} − 期间费用 {{ money(data.summary.expenseAmount) }} · 净利率 {{ curHasSales ? pct(data.summary.netProfitRate) : '—' }}</p>
           </CardContent>
         </Card>
       </div>
@@ -358,9 +371,7 @@ async function onExport() {
                 <span class="tabular-nums">{{ row.value }}</span>
               </div>
             </div>
-            <p class="mt-2 text-xs text-muted-foreground">
-              期间费用（房租、水电、折旧、平台抽佣）尚未接入，本表止于「贡献毛利」，不等于门店净利润。
-            </p>
+            <p class="mt-2 text-xs text-muted-foreground">{{ EXPENSE_SCOPE_NOTE }}</p>
           </CardContent>
         </Card>
 
@@ -372,11 +383,11 @@ async function onExport() {
               <p class="text-lg font-semibold tabular-nums">{{ m.value }}</p>
             </div>
             <div v-if="!storeId && storeRanking.length > 1" class="border-t pt-3">
-              <p class="mb-2 text-xs text-muted-foreground">门店贡献毛利率排名（只看结构，不看规模）</p>
+              <p class="mb-2 text-xs text-muted-foreground">门店净利率排名（扣完期间费用，只看结构不看规模）</p>
               <ol class="space-y-1 text-sm">
                 <li v-for="(s, i) in storeRanking" :key="s.storeId" class="flex items-center justify-between">
                   <span class="truncate">{{ i + 1 }}. {{ s.storeName }}</span>
-                  <span class="tabular-nums">{{ showRate(s.netAmount, (s.grossProfit / (s.netAmount || 1)) * 100) }}</span>
+                  <span class="tabular-nums">{{ showRate(s.netAmount, s.netProfitRate) }}</span>
                 </li>
               </ol>
             </div>
@@ -469,7 +480,9 @@ async function onExport() {
                 <TableHead class="text-right">净销售额</TableHead>
                 <TableHead class="text-right">食材成本</TableHead>
                 <TableHead class="text-right">人员成本</TableHead>
-                <TableHead class="text-right">毛利</TableHead>
+                <TableHead class="text-right">贡献毛利</TableHead>
+                <TableHead class="text-right">期间费用</TableHead>
+                <TableHead class="text-right">净利润</TableHead>
                 <TableHead class="text-right">人数</TableHead>
                 <TableHead class="text-right">人均产出</TableHead>
                 <TableHead class="text-right">食材率</TableHead>
@@ -487,6 +500,8 @@ async function onExport() {
                 <TableCell class="text-right">{{ money(s.goodsCost) }}</TableCell>
                 <TableCell class="text-right">{{ money(s.laborCost) }}</TableCell>
                 <TableCell class="text-right">{{ money(s.grossProfit) }}</TableCell>
+                <TableCell class="text-right">{{ money(s.expenseAmount) }}</TableCell>
+                <TableCell class="text-right tabular-nums" :class="s.netProfit < 0 ? 'text-destructive' : ''">{{ money(s.netProfit) }}</TableCell>
                 <TableCell class="text-right">{{ s.staffCount }}</TableCell>
                 <TableCell class="text-right">{{ s.staffCount > 0 ? money(s.netAmount / s.staffCount) : '—' }}</TableCell>
                 <TableCell class="text-right">{{ showRate(s.netAmount, s.foodCostRate) }}</TableCell>
@@ -496,7 +511,7 @@ async function onExport() {
                 <TableCell class="text-right">{{ s.inventoryTurnoverDays > 0 ? s.inventoryTurnoverDays.toFixed(1) : '—' }}</TableCell>
               </TableRow>
               <TableRow v-if="data.byStore.length === 0">
-                <TableCell colspan="13" class="text-center text-muted-foreground">该时段暂无数据</TableCell>
+                <TableCell colspan="15" class="text-center text-muted-foreground">该时段暂无数据</TableCell>
               </TableRow>
             </TableBody>
           </Table>
@@ -504,7 +519,7 @@ async function onExport() {
       </Card>
 
       <p class="text-xs text-muted-foreground">
-        数据来源：食材成本取自库存流水（SALE/RETURN 由收款与退菜业务事件写入，COUNT_ADJUST 由盘点核对写入），人员成本取自在职员工月薪 ÷ {{ COST_DAYS_PER_MONTH }} × 区间天数；本页不直接连接任何店内操作端。
+        数据来源：食材成本取自库存流水（SALE/RETURN 由收款与退菜业务事件写入，COUNT_ADJUST 由盘点核对写入），人员成本取自在职员工月薪 ÷ {{ COST_DAYS_PER_MONTH }} × 区间天数，期间费用取自「财务与薪资 › 期间费用」录入（按费用归属日直接归属门店）；本页不直接连接任何店内操作端。
       </p>
     </template>
   </section>

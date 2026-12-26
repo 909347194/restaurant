@@ -98,7 +98,7 @@ describe('门店独立核算 / 总部合并', () => {
     expect(view).toContain('合并口径')
   })
 
-  it('损益表分层清楚，且明确止于贡献毛利（不冒充净利）', () => {
+  it('损益表分层清楚：从营业额一路做到门店净利润（贡献毛利 − 期间费用）', () => {
     for (const label of [
       '营业额（已收款订单）',
       '退款 / 退菜',
@@ -109,10 +109,27 @@ describe('门店独立核算 / 总部合并', () => {
       '其中：盘盈亏（损耗）',
       '人工成本',
       '贡献毛利',
+      '期间费用（直接归属门店）',
+      '门店净利润',
     ]) {
       expect(view).toContain(`label: '${label}'`)
     }
-    expect(view).toContain('不等于门店净利润')
+    expect(view).toContain("value: `- ${money(p.expenseAmount)}`")
+    expect(view).toContain('value: money(p.netProfit)')
+    expect(view).toContain('EXPENSE_SCOPE_NOTE')
+  })
+
+  it('净利润卡、净利率、门店表与导出都带期间费用与净利润（与成本报表同口径）', () => {
+    expect(view).toContain('data.summary.netProfit')
+    expect(view).toContain('data.summary.expenseAmount')
+    expect(view).toContain('data.summary.netProfitRate')
+    expect(view).toContain('{{ money(s.expenseAmount) }}')
+    expect(view).toContain('{{ money(s.netProfit) }}')
+    expect(view).toContain("'期间费用（直接归属门店）', 数值: d.summary.expenseAmount")
+    expect(view).toContain("'门店净利润', 数值: d.summary.netProfit")
+    expect(view).toContain('期间费用: s.expenseAmount')
+    expect(view).toContain('净利润: s.netProfit')
+    expect(view).toContain('门店净利率排名')
   })
 
   it('人效与门店排名：人数、人均产出、贡献毛利率排名', () => {
@@ -162,5 +179,51 @@ describe('DeltaBadge', () => {
     expect(badge).toContain('props.inverse ? direction === \'down\' : direction === \'up\'')
     expect(badge).toContain('上期 ${previous}')
     expect(badge).toContain('无对比期数据')
+  })
+})
+
+/**
+ * P0：期间费用（直接归属门店）→ 门店净利润；月度目标 → 经营总览（门店 × 指标 + 达成率 + 异常提示）。
+ * 源码断言：录入必须选门店（不分摊）、费用页有增改删、总览页有目标设置与达成率。
+ */
+describe('期间费用与经营总览', () => {
+  const expenseView = read('modules/finance/views/ExpenseView.vue')
+  const overviewView = read('modules/report/views/OverviewView.vue')
+  const routes = read('router/routes.ts')
+
+  it('期间费用页：直接归属门店，按归属日筛选，支持新增/编辑/删除', () => {
+    expect(expenseView).toContain('EXPENSE_SCOPE_NOTE')
+    expect(expenseView).toContain('EXPENSE_CATEGORIES')
+    expect(expenseView).toContain('expenseApi.list')
+    expect(expenseView).toContain('expenseApi.create')
+    expect(expenseView).toContain('expenseApi.update')
+    expect(expenseView).toContain('expenseApi.remove')
+    expect(expenseView).toContain('请选择归属门店')
+    expect(expenseView).toContain('incurredOn')
+    expect(expenseView).toContain('{{ row.incurredOn }}') // 列表按归属日展示
+    expect(expenseView).toContain('期间费用合计')
+  })
+
+  it('经营总览页：按月看门店 × 指标，目标达成 + 时间进度对比 + 异常提示 + 设目标', () => {
+    expect(overviewView).toContain('reportApi.overview')
+    expect(overviewView).toContain('targetApi.upsert')
+    expect(overviewView).toContain('targetApi.remove')
+    expect(overviewView).toContain('monthProgressPct')
+    expect(overviewView).toContain('revenueAchievementPct')
+    expect(overviewView).toContain('netProfitAchievementPct')
+    expect(overviewView).toContain('foodCostRateOnTarget')
+    expect(overviewView).toContain('laborRateOnTarget')
+    expect(overviewView).toContain('s.alerts')
+    expect(overviewView).toContain('设定月度目标')
+    expect(overviewView).toContain('净销售额目标')
+    expect(overviewView).toContain('未盘点')
+    expect(overviewView).toContain('TARGET_SCOPE_NOTE')
+  })
+
+  it('路由登记：/finance/expenses 与 /reports/overview，权限来自 PAGE_ACCESS', () => {
+    expect(routes).toContain('finance/expenses')
+    expect(routes).toContain('reports/overview')
+    expect(routes).toContain('PAGE_ACCESS_PERMISSION.expenses')
+    expect(routes).toContain('PAGE_ACCESS_PERMISSION.reportOverview')
   })
 })

@@ -42,12 +42,14 @@ import {
   printTaskEvents,
   printTasks,
 } from "../../../modules/print/print.table.js";
+import { expenses } from "../../../modules/expense/expense.table.js";
 import {
   inventories,
   inventoryMovements,
   purchaseOrderItems,
   purchaseOrders,
 } from "../../../modules/stock/stock.table.js";
+import { storeTargets } from "../../../modules/target/target.table.js";
 import { orgClosure, orgUnits, stores } from "../../../modules/store/store.table.js";
 import {
   categories,
@@ -179,6 +181,9 @@ export async function resetDemoData(): Promise<void> {
 
   // ---- 1. 交易与历史态（按外键依赖自下而上） ----
   if (demoStoreIds.length) {
+    // 期间费用与门店目标挂演示门店（直接归属），先删掉再删门店，否则外键挡住重跑
+    await db.delete(expenses).where(inArray(expenses.storeId, demoStoreIds));
+    await db.delete(storeTargets).where(inArray(storeTargets.storeId, demoStoreIds));
     await db
       .delete(orderItems)
       .where(
@@ -312,6 +317,10 @@ export async function seedDemoData(): Promise<{
   chatMessages: number;
   attendance: number;
   consumerSettings: number;
+  /** 期间费用笔数（每月每店 5 类，直接归属门店） */
+  expenses: number;
+  /** 门店月度目标条数（本月 + 上月，每店 1 条/月） */
+  targets: number;
 }> {
   if (process.env.NODE_ENV === "production") {
     throw new Error("演示数据禁止写入生产库（NODE_ENV=production）");
@@ -423,6 +432,70 @@ export async function seedDemoData(): Promise<{
   const employeeByNo = new Map(seededEmployees.map((e) => [e.employeeNo, e]));
   const storeEmployees = (storeIndex: number): SeededEmployee[] =>
     seededEmployees.filter((e) => e.storeIndex === storeIndex);
+
+  // ---------- 期间费用（直接归属门店，按月入账）+ 门店月度目标 ----------
+  // 口径：房租/水电/折旧/平台抽佣/营销每月一笔，挂在当月 1 日；只录本月与上月（够看环比与当月净利）。
+  // 金额按「租金约占营收 10%~12%、期间费用合计约 18%~20%」配，让演示的净利率落在餐饮合理区间。
+  const financeOperator = seededEmployees.find((e) => e.roles.includes("FINANCE"));
+  const monthStartOf = (dateStr: string): string => `${dateStr.slice(0, 7)}-01`;
+  const prevMonthStart = (() => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() - 1);
+    return d.toISOString().slice(0, 10);
+  })();
+  const demoMonths = [prevMonthStart, monthStartOf(today)];
+  const DEMO_MONTHLY_EXPENSES: Array<{ storeIndex: number; amount: Record<string, number> }> = [
+    // 光谷：6 人、营收最高 → 租金/佣金也最高
+    { storeIndex: 0, amount: { RENT: 28000, UTILITIES: 6000, DEPRECIATION: 5000, PLATFORM_COMMISSION: 7000, MARKETING: 2500 } },
+    { storeIndex: 1, amount: { RENT: 24000, UTILITIES: 5000, DEPRECIATION: 4500, PLATFORM_COMMISSION: 6500, MARKETING: 2200 } },
+    { storeIndex: 2, amount: { RENT: 20000, UTILITIES: 4500, DEPRECIATION: 4000, PLATFORM_COMMISSION: 6000, MARKETING: 2000 } },
+  ];
+  const expenseRows: Array<typeof expenses.$inferInsert> = [];
+  for (const incurredOn of demoMonths) {
+    for (const plan of DEMO_MONTHLY_EXPENSES) {
+      const store = seededStores[plan.storeIndex];
+      if (!store) continue;
+      for (const [category, amount] of Object.entries(plan.amount)) {
+        expenseRows.push({
+          storeId: store.id,
+          category,
+          amount: amount.toFixed(2),
+          incurredOn,
+          note: `${incurredOn.slice(0, 7)} 月${category === "RENT" ? "房租" : category === "UTILITIES" ? "水电燃气" : category === "DEPRECIATION" ? "折旧" : category === "PLATFORM_COMMISSION" ? "平台抽佣" : "营销推广"}`,
+          createdBy: financeOperator?.id ?? null,
+          createdByName: financeOperator?.name ?? "总部财务",
+        });
+      }
+    }
+  }
+  if (expenseRows.length) await db.insert(expenses).values(expenseRows);
+
+  // 月度目标：本月按略高于实际的水平设（让达成率接近时间进度、部分店略落后），上月同口径
+  const DEMO_TARGETS = [
+    // 光谷 6 人、人工率偏高 → 人工率目标 20% 会「超标」，演示异常提示
+    { storeIndex: 0, revenueTarget: 250000, foodCostRateTarget: 36, laborRateTarget: 20, netProfitTarget: 30000 },
+    { storeIndex: 1, revenueTarget: 250000, foodCostRateTarget: 38, laborRateTarget: 19, netProfitTarget: 55000 },
+    { storeIndex: 2, revenueTarget: 240000, foodCostRateTarget: 37, laborRateTarget: 19, netProfitTarget: 55000 },
+  ];
+  const targetRows: Array<typeof storeTargets.$inferInsert> = [];
+  for (const incurredOn of demoMonths) {
+    for (const spec of DEMO_TARGETS) {
+      const store = seededStores[spec.storeIndex];
+      if (!store) continue;
+      targetRows.push({
+        storeId: store.id,
+        periodMonth: incurredOn.slice(0, 7),
+        revenueTarget: spec.revenueTarget.toFixed(2),
+        foodCostRateTarget: spec.foodCostRateTarget.toFixed(2),
+        laborRateTarget: spec.laborRateTarget.toFixed(2),
+        netProfitTarget: spec.netProfitTarget.toFixed(2),
+        updatedBy: financeOperator?.id ?? null,
+        updatedByName: financeOperator?.name ?? "总部财务",
+      });
+    }
+  }
+  if (targetRows.length) await db.insert(storeTargets).values(targetRows);
 
   // ---------- 分类与商品 ----------
   const categoryIds = new Map<string, string>();
@@ -916,6 +989,8 @@ export async function seedDemoData(): Promise<{
     chatMessages: chatCount,
     attendance: attendanceCount,
     consumerSettings: consumerSettingsCount,
+    expenses: expenseRows.length,
+    targets: targetRows.length,
   };
 }
 
@@ -931,7 +1006,7 @@ if (isMain) {
     const result = await seedDemoData();
     console.warn(
       `[demo] 完成：门店 ${result.stores} 家、员工 ${result.employees} 人、商品 ${result.goods} 个、` +
-        `订单 ${result.orders} 单、采购单 ${result.purchases} 张、库存流水 ${result.movements} 条、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
+        `订单 ${result.orders} 单、采购单 ${result.purchases} 张、库存流水 ${result.movements} 条、期间费用 ${result.expenses} 笔、目标 ${result.targets} 条、排班考勤 ${result.attendance} 条、公告 ${result.announcements} 条、群消息 ${result.chatMessages} 条、` +
         `顾客点单配置 ${result.consumerSettings} 家（均启用扫码点单）`,
     );
     console.warn(`[demo] 登录工号 10000000002~10000000015，密码统一 ${DEMO_PASSWORD}`);

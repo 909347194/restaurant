@@ -25,3 +25,5 @@ export * from "./announcement.js";
 export * from "./attendance.js";
 export * from "./notification.js";
 export * from "./guest-chat.js";
+export * from "./expense.js";
+export * from "./target.js";

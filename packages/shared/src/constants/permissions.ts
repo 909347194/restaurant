@@ -37,6 +37,12 @@ export const PAGE_ACCESS = {
   ),
   /** 成本分析：店外管理端只读，财务/超管可见（与 PAGE_VISIBILITY.reportCost 一一对应） */
   reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 期间费用（直接归属门店）：总部财务录入、超管可改；数据范围由 store.scope 控制（只读白名单财务只能录白名单内的店） */
+  expenses: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 门店月度目标（营收 / 食材率 / 人工率 / 净利）：总部财务与超管设定 */
+  targets: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 经营总览（店 × 指标一表看全 + 目标达成）：财务/超管跨店，与成本分析同一受众 */
+  reportOverview: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 采购入库写（建单/审核）：库存写入口，超管 + 门店管理层（店长/经理/厨师长/副厨师长）；财务不写；数据范围仍由 store.scope 控制 */
   stockPurchases: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],
@@ -94,6 +100,9 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   orderAdjustments: "/api/v1/order-adjustments",
   fundsDaily: "/api/v1/reports/funds-daily",
   reportCost: "/api/v1/reports/cost",
+  expenses: "/api/v1/expenses",
+  targets: "/api/v1/targets",
+  reportOverview: "/api/v1/reports/overview",
   stockPurchases: "/api/v1/stock/purchases",
   stockPurchasesRead: "/api/v1/stock/purchases",
   /** 库存盘点（盘点单）：桌面端录入 + 管理端核对，同用本码；数据范围由 store.scope 控制 */
@@ -140,6 +149,10 @@ export const PAGE_VISIBILITY = {
   ),
   /** 成本分析：店外管理端只读（真实加权成本来自库存业务事件），仅财务与超管可见 */
   reportCost: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 经营总览：总部跨店一表看全（营收 / 成本 / 期间费用 / 净利 / 目标达成），财务与超管可见 */
+  reportOverview: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 期间费用录入：费用直接归属门店，总部财务与超管维护（门店账号不参与，避免自报费用） */
+  expenses: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 库存台账：超管/财务跨店只读，门店管理层本店可见（数据范围由后端控制） */
   stockInventories: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],

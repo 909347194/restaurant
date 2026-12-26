@@ -33,6 +33,8 @@ import { notificationRouter } from "./modules/notification/notification.index.js
 import { operationLogRouter } from "./modules/operation-log/operation-log.index.js";
 import { printRouter } from "./modules/print/print.index.js";
 import { rbacRouter } from "./modules/rbac/rbac.route.js";
+import { expenseRouter } from "./modules/expense/expense.index.js";
+import { targetRouter } from "./modules/target/target.index.js";
 import { reportRouter } from "./modules/report/report.index.js";
 import { scheduleRouter } from "./modules/schedule/schedule.index.js";
 import { payrollRouter } from "./modules/payroll/payroll.index.js";
@@ -122,6 +124,8 @@ export function createApp(): Express {
   app.use(`${api}/order-adjustments`, orderAdjustmentRouter);
   app.use(`${api}/kds`, kdsRouter);
   app.use(`${api}/reports`, reportRouter);
+  app.use(`${api}/expenses`, expenseRouter);
+  app.use(`${api}/targets`, targetRouter);
   app.use(`${api}/stock`, stockRouter);
   app.use(`${api}/print`, printRouter);
   app.use(`${api}/settlements`, settlementRouter);

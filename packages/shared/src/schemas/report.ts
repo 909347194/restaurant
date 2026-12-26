@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PAYMENT_METHODS } from "../constants/order.js";
 import { ORDER_ADJUSTMENT_TYPES } from "../constants/order-adjustment.js";
+import { storeTargetSchema } from "./target.js";
 
 /**
  * 真实日历日校验：正则先挡格式，回读再挡 2026-02-30 这类被 JS 自动规整的伪日期。
@@ -284,8 +285,14 @@ const costMetricsShape = {
   laborCost: z.number(),
   /** 在职人数（ACTIVE 且挂门店；总部职能岗不挂门店，不计入） */
   staffCount: z.number().int(),
-  /** 贡献毛利 = 净销售额 − 食材成本 − 人员成本（期间费用未接入，不是净利润） */
+  /** 贡献毛利 = 净销售额 − 食材成本 − 人员成本（= prime cost 之外的经营毛利，未扣期间费用） */
   grossProfit: z.number(),
+  /** 期间费用（直接归属门店：房租/水电燃气/折旧/平台抽佣/营销推广/其他，按费用归属日落区间） */
+  expenseAmount: z.number(),
+  /** 门店净利润 = 贡献毛利 − 期间费用（不含所得税与折旧外摊销，口径固定为直接归属） */
+  netProfit: z.number(),
+  /** 净利率（%）= 净利润 ÷ 净销售额；净额 ≤ 0 记 0 */
+  netProfitRate: z.number(),
   /** 食材成本率（%），餐饮口径的「原价率」 */
   foodCostRate: z.number(),
   /** 人工成本率（%），餐饮口径的「人件费率」 */
@@ -318,3 +325,67 @@ export const costReportSchema = z.object({
   byStore: z.array(costStoreSchema),
 });
 export type CostReport = z.infer<typeof costReportSchema>;
+
+/** 经营总览查询：按自然月（YYYY-MM）看各店一表全貌 + 目标达成。 */
+export const overviewQuerySchema = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "月份格式须为 YYYY-MM（如 2026-12）"),
+});
+export type OverviewQuery = z.infer<typeof overviewQuerySchema>;
+
+export const OVERVIEW_ALERT_CODES = [
+  "NO_TARGET",
+  "REVENUE_BEHIND",
+  "NET_PROFIT_BEHIND",
+  "NET_LOSS",
+  "FOOD_RATE_OVER",
+  "LABOR_RATE_OVER",
+  "NOT_COUNTED",
+] as const;
+export type OverviewAlertCode = (typeof OVERVIEW_ALERT_CODES)[number];
+
+/** 门店异常/提示：总部经营总览的「待关注」清单（只提示，不改任何数字）。 */
+export const overviewAlertSchema = z.object({
+  code: z.enum(OVERVIEW_ALERT_CODES),
+  severity: z.enum(["warn", "info"]),
+  text: z.string(),
+});
+export type OverviewAlert = z.infer<typeof overviewAlertSchema>;
+
+/** 单店总览行：成本分析一行的全部指标 + 本月目标与达成（未设目标时 target 为 null）。 */
+export const overviewStoreSchema = costStoreSchema.extend({
+  target: storeTargetSchema.nullable(),
+  /** 净销售额达成率（%）= 净销售额 ÷ 营收目标；未设目标或有目标为 0 → null */
+  revenueAchievementPct: z.number().nullable(),
+  /** 净利达成率（%）= 净利润 ÷ 净利目标；目标为 0 或未设 → null（亏损目标负数也按实际 ÷ 目标算） */
+  netProfitAchievementPct: z.number().nullable(),
+  /** 食材率是否达标（实际 ≤ 目标）；未设目标 → null */
+  foodCostRateOnTarget: z.boolean().nullable(),
+  /** 人工率是否达标（实际 ≤ 目标）；未设目标 → null */
+  laborRateOnTarget: z.boolean().nullable(),
+  alerts: z.array(overviewAlertSchema),
+});
+export type OverviewStore = z.infer<typeof overviewStoreSchema>;
+
+/** 全公司目标汇总：只统计「已设目标的门店」，未设目标的店不拉低达成率。 */
+export const overviewTargetSummarySchema = z.object({
+  configuredStores: z.number().int(),
+  revenueTarget: z.number().nullable(),
+  revenueAchievementPct: z.number().nullable(),
+  netProfitTarget: z.number().nullable(),
+  netProfitAchievementPct: z.number().nullable(),
+  foodCostRateOverStores: z.number().int(),
+  laborRateOverStores: z.number().int(),
+});
+export type OverviewTargetSummary = z.infer<typeof overviewTargetSummarySchema>;
+
+export const overviewReportSchema = z.object({
+  month: z.string(),
+  range: z.object({ startDate: z.string(), endDate: z.string() }),
+  /** 本月时间进度（%）：已过天数 ÷ 本月天数（北京自然日；未来月份 0，已结束 100） */
+  monthProgressPct: z.number(),
+  summary: z.object(costMetricsShape),
+  targetSummary: overviewTargetSummarySchema,
+  stores: z.array(overviewStoreSchema),
+});
+export type OverviewReport = z.infer<typeof overviewReportSchema>;
+

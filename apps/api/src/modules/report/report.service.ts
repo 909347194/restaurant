@@ -8,7 +8,14 @@ import { COST_DAYS_PER_MONTH } from "@restaurant/shared";
 import type {
   CostReport,
   CostReportQuery,
+  CostStore,
   CostTrendPoint,
+  OverviewAlert,
+  OverviewQuery,
+  OverviewReport,
+  OverviewStore,
+  OverviewTargetSummary,
+  StoreTarget,
   FundsDailyDetail,
   FundsDailyDetailsQuery,
   FundsDailyDetailsReport,
@@ -24,6 +31,8 @@ import type {
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { adjustmentRepo } from "../order/order-adjustment.repo.js";
 import { storeRepo } from "../store/store.repo.js";
+import { expenseRepo } from "../expense/expense.index.js";
+import { targetRepo, toStoreTarget } from "../target/target.index.js";
 import { reportRepo, type SalesReportRange } from "./report.repo.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -399,6 +408,9 @@ function emptyCostMetrics() {
     laborCost: 0,
     staffCount: 0,
     grossProfit: 0,
+    expenseAmount: 0,
+    netProfit: 0,
+    netProfitRate: 0,
     foodCostRate: 0,
     laborRate: 0,
     costRate: 0,
@@ -440,6 +452,7 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     purchaseRows,
     openingRows,
     closingRows,
+    expenseRows,
   ] = await Promise.all([
     reportRepo.aggregateByStore(range, storeIds),
     adjustmentRepo.aggregateByStore(range, storeIds),
@@ -451,6 +464,8 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     reportRepo.aggregatePurchases(range, storeIds),
     reportRepo.inventoryValueAt(range.start, storeIds),
     reportRepo.inventoryValueAt(range.endExclusive, storeIds),
+    // 期间费用按「费用归属日」落区间（date 列与 YYYY-MM-DD 字符串同口径），直接归属门店不做分摊
+    expenseRepo.sumByStore({ from: startDate, to: endDate, storeIds }),
   ]);
 
   const allStoreIds = [
@@ -462,6 +477,7 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       ...purchaseRows.map((r) => r.storeId),
       ...openingRows.map((r) => r.storeId),
       ...closingRows.map((r) => r.storeId),
+      ...expenseRows.map((r) => r.storeId),
     ]),
   ];
   const storeNames = new Map((await storeRepo.listByIds(allStoreIds)).map((s) => [s.id, s.name]));
@@ -472,6 +488,7 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
   const purchaseByStore = new Map(purchaseRows.map((r) => [r.storeId, money(Number(r.purchaseAmount))]));
   const openingByStore = new Map(openingRows.map((r) => [r.storeId, money(Number(r.value))]));
   const closingByStore = new Map(closingRows.map((r) => [r.storeId, money(Number(r.value))]));
+  const expenseByStore = new Map(expenseRows.map((r) => [r.storeId, money(Number(r.amount))]));
   // 人员成本按「月薪 ÷ 30 × 区间天数」折算：月薪是包月固定支出，短区间必须摊薄，
   // 否则查一天就等于整月工资（曾出现单日成本率 6000%）；长区间按天数等比累计，等于多个月的工资。
   const dayCount = Math.max(
@@ -509,6 +526,9 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     const openingInventory = openingByStore.get(storeId) ?? 0;
     const closingInventory = closingByStore.get(storeId) ?? 0;
     const laborCost = laborByStore.get(storeId) ?? 0;
+    const expenseAmount = expenseByStore.get(storeId) ?? 0;
+    const grossProfit = money(netAmount - goodsCost - laborCost);
+    const netProfit = money(grossProfit - expenseAmount);
     return {
       storeId,
       storeName: storeNames.get(storeId) ?? "—",
@@ -528,7 +548,10 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       inventoryTurnoverDays: turnoverDaysOf(closingInventory, goodsCost),
       staffCount: staffByStore.get(storeId) ?? 0,
       laborCost,
-      grossProfit: money(netAmount - goodsCost - laborCost),
+      grossProfit,
+      expenseAmount,
+      netProfit,
+      netProfitRate: costRateOf(netProfit, netAmount),
       foodCostRate: costRateOf(goodsCost, netAmount),
       laborRate: costRateOf(laborCost, netAmount),
       costRate: costRateOf(goodsCost + laborCost, netAmount),
@@ -577,6 +600,9 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
   const openingInventory = money(byStore.reduce((s, r) => s + r.openingInventory, 0));
   const closingInventory = money(byStore.reduce((s, r) => s + r.closingInventory, 0));
   const laborCost = money(byStore.reduce((s, r) => s + r.laborCost, 0));
+  const expenseAmount = money(byStore.reduce((s, r) => s + r.expenseAmount, 0));
+  const grossProfit = money(netAmount - goodsCost - laborCost);
+  const netProfit = money(grossProfit - expenseAmount);
 
   return {
     range: { startDate, endDate },
@@ -597,7 +623,10 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
       inventoryTurnoverDays: turnoverDaysOf(closingInventory, goodsCost),
       laborCost,
       staffCount: byStore.reduce((sum, r) => sum + r.staffCount, 0),
-      grossProfit: money(netAmount - goodsCost - laborCost),
+      grossProfit,
+      expenseAmount,
+      netProfit,
+      netProfitRate: costRateOf(netProfit, netAmount),
       foodCostRate: costRateOf(goodsCost, netAmount),
       laborRate: costRateOf(laborCost, netAmount),
       costRate: costRateOf(goodsCost + laborCost, netAmount),
@@ -605,4 +634,198 @@ export async function getCostReport(query: CostReportQuery): Promise<CostReport>
     trend,
     byStore,
   };
+}
+
+/** 自然月范围：YYYY-MM → 该月首日 ~ 末日（北京自然日，报表按日期字符串比较）。 */
+function monthRange(month: string): { startDate: string; endDate: string } {
+  const [y, m] = month.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y!, m!, 0)).getUTCDate();
+  return { startDate: `${month}-01`, endDate: `${month}-${String(lastDay).padStart(2, "0")}` };
+}
+
+/** 本月时间进度（%）：已过天数 ÷ 本月天数；未来月份 0，已结束 100。用来判断「达成率是否落后」。 */
+function monthProgressPct(startDate: string, endDate: string): number {
+  const today = toISODate(new Date());
+  if (today < startDate) return 0;
+  if (today >= endDate) return 100;
+  const total = new Date(`${endDate}T00:00:00Z`).getUTCDate();
+  const elapsed = new Date(`${today}T00:00:00Z`).getUTCDate();
+  return Math.round((elapsed / total) * 1000) / 10;
+}
+
+const pct1 = (n: number): number => Math.round((n + Number.EPSILON) * 10) / 10;
+
+/**
+ * 经营总览：一个自然月内「门店 × 指标」一表看全 + 目标达成 + 异常提示。
+ * 数字全部复用成本分析（同口径），目标只做对比展示、不改任何财务数字。
+ */
+export async function getOverviewReport(query: OverviewQuery): Promise<OverviewReport> {
+  const full = monthRange(query.month);
+  const startDate = full.startDate;
+  // 本月还没走完：实际数只算到今天（月薪按已过天数折算），否则拿整月 31 天的人工成本去比 26 天的营收，
+  // 当月净利会被系统性地算低；目标仍按整月对比，用「时间进度」衡量达成是否落后。
+  const today = toISODate(new Date());
+  const endDate = today <= full.startDate ? full.startDate : today < full.endDate ? today : full.endDate;
+  const cost = await getCostReport({ startDate, endDate });
+  const scope = await resolveStoreScope();
+  const targets = (await targetRepo.listByMonth(query.month, scope.storeIds)).map((t) =>
+    toStoreTarget(t, t.storeName),
+  );
+  const targetByStore = new Map<string, StoreTarget>(targets.map((t) => [t.storeId, t]));
+  // 时间进度按「整月」算（不是按已取数的区间）：endDate 已被截到今天，拿它算会永远是 100%
+  const progress = monthProgressPct(startDate, full.endDate);
+  // 设了目标但当月没有经营数据的店也要出现在总览里（否则「设了目标却没卖」看不见）
+  const costByStore = new Map(cost.byStore.map((s) => [s.storeId, s]));
+  const mergedStores: CostStore[] = [
+    ...cost.byStore,
+    ...targets
+      .filter((t) => !costByStore.has(t.storeId))
+      .map((t) => ({
+        storeId: t.storeId,
+        storeName: t.storeName,
+        ...emptyCostMetrics(),
+      })),
+  ];
+
+  const stores: OverviewStore[] = mergedStores.map((s) => {
+    const target = targetByStore.get(s.storeId) ?? null;
+    const revenueAchievementPct =
+      target && target.revenueTarget > 0
+        ? pct1((s.netAmount / target.revenueTarget) * 100)
+        : null;
+    const netProfitAchievementPct =
+      target && target.netProfitTarget !== null && target.netProfitTarget !== 0
+        ? pct1((s.netProfit / target.netProfitTarget) * 100)
+        : null;
+    const foodCostRateOnTarget =
+      target && target.foodCostRateTarget !== null && s.netAmount > 0
+        ? s.foodCostRate <= target.foodCostRateTarget
+        : null;
+    const laborRateOnTarget =
+      target && target.laborRateTarget !== null && s.netAmount > 0
+        ? s.laborRate <= target.laborRateTarget
+        : null;
+    const alerts = buildOverviewAlerts({
+      store: s,
+      target,
+      progress,
+      revenueAchievementPct,
+      netProfitAchievementPct,
+      foodCostRateOnTarget,
+      laborRateOnTarget,
+    });
+    return {
+      ...s,
+      target,
+      revenueAchievementPct,
+      netProfitAchievementPct,
+      foodCostRateOnTarget,
+      laborRateOnTarget,
+      alerts,
+    };
+  });
+
+  const targeted = stores.filter((s) => s.target !== null);
+  const revenueTargetSum = targeted.reduce((sum, s) => sum + (s.target?.revenueTarget ?? 0), 0);
+  const netProfitTargetSum = targeted.reduce(
+    (sum, s) => sum + (s.target?.netProfitTarget ?? 0),
+    0,
+  );
+  const hasNetProfitTarget = targeted.some((s) => s.target?.netProfitTarget !== null && s.target !== null);
+  const targetSummary: OverviewTargetSummary = {
+    configuredStores: targeted.length,
+    revenueTarget: targeted.length > 0 ? money(revenueTargetSum) : null,
+    revenueAchievementPct:
+      revenueTargetSum > 0
+        ? pct1((targeted.reduce((sum, s) => sum + s.netAmount, 0) / revenueTargetSum) * 100)
+        : null,
+    netProfitTarget: hasNetProfitTarget ? money(netProfitTargetSum) : null,
+    netProfitAchievementPct:
+      hasNetProfitTarget && netProfitTargetSum !== 0
+        ? pct1((targeted.reduce((sum, s) => sum + s.netProfit, 0) / netProfitTargetSum) * 100)
+        : null,
+    foodCostRateOverStores: targeted.filter((s) => s.foodCostRateOnTarget === false).length,
+    laborRateOverStores: targeted.filter((s) => s.laborRateOnTarget === false).length,
+  };
+
+  return {
+    month: query.month,
+    range: { startDate, endDate },
+    monthProgressPct: progress,
+    summary: cost.summary,
+    targetSummary,
+    stores,
+  };
+}
+
+function buildOverviewAlerts(input: {
+  store: CostStore;
+  target: StoreTarget | null;
+  progress: number;
+  revenueAchievementPct: number | null;
+  netProfitAchievementPct: number | null;
+  foodCostRateOnTarget: boolean | null;
+  laborRateOnTarget: boolean | null;
+}): OverviewAlert[] {
+  const { store: s, target, progress } = input;
+  const alerts: OverviewAlert[] = [];
+  if (!target) {
+    alerts.push({ code: "NO_TARGET", severity: "info", text: "未设本月目标" });
+  } else {
+    if (
+      input.revenueAchievementPct !== null &&
+      progress > 0 &&
+      progress < 100 &&
+      input.revenueAchievementPct + 1 < progress
+    ) {
+      const gap = pct1(progress - input.revenueAchievementPct);
+      alerts.push({
+        code: "REVENUE_BEHIND",
+        severity: "warn",
+        text: `营收达成 ${input.revenueAchievementPct}%，落后时间进度 ${gap}pp`,
+      });
+    }
+    if (
+      target.netProfitTarget !== null &&
+      target.netProfitTarget > 0 &&
+      input.netProfitAchievementPct !== null &&
+      progress > 0 &&
+      progress < 100 &&
+      input.netProfitAchievementPct + 1 < progress
+    ) {
+      const gap = pct1(progress - input.netProfitAchievementPct);
+      alerts.push({
+        code: "NET_PROFIT_BEHIND",
+        severity: "warn",
+        text: `净利达成 ${input.netProfitAchievementPct}%，落后时间进度 ${gap}pp`,
+      });
+    }
+    if (target.foodCostRateTarget !== null && input.foodCostRateOnTarget === false) {
+      const diff = pct1(s.foodCostRate - target.foodCostRateTarget);
+      alerts.push({
+        code: "FOOD_RATE_OVER",
+        severity: "warn",
+        text: `食材率 ${s.foodCostRate}% 超目标 ${target.foodCostRateTarget}%（+${diff}pp）`,
+      });
+    }
+    if (target.laborRateTarget !== null && input.laborRateOnTarget === false) {
+      const diff = pct1(s.laborRate - target.laborRateTarget);
+      alerts.push({
+        code: "LABOR_RATE_OVER",
+        severity: "warn",
+        text: `人工率 ${s.laborRate}% 超目标 ${target.laborRateTarget}%（+${diff}pp）`,
+      });
+    }
+  }
+  if (s.netAmount > 0 && s.netProfit < 0) {
+    alerts.push({ code: "NET_LOSS", severity: "warn", text: `本月净利润为负 ¥${s.netProfit.toFixed(2)}` });
+  }
+  if (s.netAmount > 0 && s.countAdjustCount === 0) {
+    alerts.push({
+      code: "NOT_COUNTED",
+      severity: "info",
+      text: "本月未盘过盘，损耗未计（损耗率显示「未盘点」）",
+    });
+  }
+  return alerts;
 }

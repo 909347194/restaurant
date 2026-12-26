@@ -12,6 +12,7 @@ import {
   getCostReportHandler,
   getFundsDailyDetailsHandler,
   getFundsDailyHandler,
+  getOverviewReportHandler,
   getSalesReportHandler,
 } from "./report.controller.js";
 
@@ -35,3 +36,9 @@ reportRouter.get(
 );
 /** 成本分析：店外管理端只读，与 PAGE_VISIBILITY.reportCost 一一对应。 */
 reportRouter.get("/cost", requirePermission(PERMISSIONS.REPORT_COST_READ), getCostReportHandler);
+/** 经营总览：按月「门店 × 指标」一表看全 + 目标达成 + 异常提示（与成本分析同一受众）。 */
+reportRouter.get(
+  "/overview",
+  requirePermission(PERMISSIONS.REPORT_OVERVIEW_READ),
+  getOverviewReportHandler,
+);

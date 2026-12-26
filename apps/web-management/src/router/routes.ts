@@ -233,6 +233,17 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: "finance/expenses",
+    name: "finance-expenses",
+    component: () => import("@/modules/finance/views/ExpenseView.vue"),
+    meta: {
+      title: "期间费用",
+      group: "财务与薪资",
+      roles: [...PAGE_VISIBILITY.expenses],
+      permissions: PAGE_ACCESS_PERMISSION.expenses,
+    },
+  },
+  {
     path: "finance/payroll",
     name: "finance-payroll",
     component: () => import("@/modules/finance/views/PayrollView.vue"),
@@ -307,6 +318,17 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
       group: "数据分析",
       roles: [...PAGE_VISIBILITY.reportCost],
       permissions: PAGE_ACCESS_PERMISSION.reportCost,
+    },
+  },
+  {
+    path: "reports/overview",
+    name: "report-overview",
+    component: () => import("@/modules/report/views/OverviewView.vue"),
+    meta: {
+      title: "经营总览",
+      group: "数据分析",
+      roles: [...PAGE_VISIBILITY.reportOverview],
+      permissions: PAGE_ACCESS_PERMISSION.reportOverview,
     },
   },
 ];

@@ -26,3 +26,4 @@ export * from "./announcement.js";
 export * from "./source.js";
 export * from "./attendance.js";
 export * from "./guest-chat.js";
+export * from "./finance.js";

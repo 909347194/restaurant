@@ -4,10 +4,17 @@ import {
   costReportQuerySchema,
   fundsDailyDetailsQuerySchema,
   fundsDailyQuerySchema,
+  overviewQuerySchema,
   salesReportQuerySchema,
 } from "@restaurant/shared";
 import { success } from "../../core/response/index.js";
-import { getCostReport, getFundsDaily, getFundsDailyDetails, getSalesReport } from "./report.service.js";
+import {
+  getCostReport,
+  getFundsDaily,
+  getFundsDailyDetails,
+  getOverviewReport,
+  getSalesReport,
+} from "./report.service.js";
 
 export async function getSalesReportHandler(req: Request, res: Response): Promise<void> {
   const query = salesReportQuerySchema.parse(req.query);
@@ -28,4 +35,8 @@ export async function getFundsDailyDetailsHandler(req: Request, res: Response): 
 export async function getCostReportHandler(req: Request, res: Response): Promise<void> {
   const query = costReportQuerySchema.parse(req.query);
   success(res, await getCostReport(query));
+}
+
+export async function getOverviewReportHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getOverviewReport(overviewQuerySchema.parse(req.query)));
 }
