@@ -13,6 +13,7 @@ export {
   listSessionIdsWithActiveOrders,
   moveOrdersToSessionInTx,
   pushKdsEvent,
+  completeSessionOrdersInTx,
   setSessionItemsServedInTx,
   setSessionKitchenHoldInTx,
   updateOrderStatus,

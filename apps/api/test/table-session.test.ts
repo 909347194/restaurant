@@ -407,6 +407,25 @@ describe("桌台会话：换桌 / 并台 / 结账 / 清台", () => {
     expect(settled.body.data.unpaidCount).toBe(0);
     expect(settled.body.data.paidAmount).toBe(90);
 
+    // 结账即订单完成：该会话已收款订单全部 COMPLETED（带完成时间），KDS 不再返回这些单
+    const afterSettle = await request(app)
+      .get(`/api/v1/table-sessions/${session.id}`)
+      .set(auth(superToken));
+    const settledOrders = afterSettle.body.data.orders as Array<{ status: string; completedAt: string | null }>;
+    expect(settledOrders.length).toBeGreaterThan(0);
+    for (const order of settledOrders) {
+      expect(order.status).toBe("COMPLETED");
+      expect(order.completedAt).toBeTruthy();
+    }
+    const kds = await request(app)
+      .get(`/api/v1/kds/tickets?storeId=${storeAId}`)
+      .set(auth(superToken));
+    expect(kds.status).toBe(200);
+    const kdsIds = (kds.body.data as Array<{ id: string }>).map((t) => t.id);
+    for (const order of afterSettle.body.data.orders as Array<{ id: string }>) {
+      expect(kdsIds).not.toContain(order.id);
+    }
+
     const idempotent = await request(app)
       .post(`/api/v1/table-sessions/${session.id}/settle`)
       .set(auth(tokenByRole.get(ROLE_CODES.STORE_MANAGER)!));

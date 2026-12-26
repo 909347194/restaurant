@@ -1518,6 +1518,36 @@ export async function setSessionKitchenHoldInTx(
 }
 
 /**
+ * 结账收口：整桌结账后把该会话「已收款 / 制作中」的订单推进 COMPLETED。
+ *
+ * 为什么要这一步：KDS 取数是 CREATED / PAID / PREPARING，结账不清单就会让已结账的单
+ * 一直以「已收款 · 等待 N 分钟」挂在大屏上（清台后才随会话状态消失）。结账即订单完成，
+ * 这条链才算闭环：落单 → 收款 → 结账 → 出屏，且订单终态可被报表/售后正确识别。
+ * 未收款单由调用方先拦（结账前必须收清），这里只处理可完成的两种状态。
+ */
+export async function completeSessionOrdersInTx(
+  tx: DbTx,
+  input: { sessionId: string; now: Date },
+): Promise<Array<Pick<Order, "id" | "storeId" | "status" | "orderNo">>> {
+  const rows = await tx
+    .update(orders)
+    .set({ status: "COMPLETED", completedAt: input.now, updatedAt: input.now })
+    .where(
+      and(
+        eq(orders.tableSessionId, input.sessionId),
+        inArray(orders.status, ["PAID", "PREPARING"]),
+      ),
+    )
+    .returning({
+      id: orders.id,
+      storeId: orders.storeId,
+      status: orders.status,
+      orderNo: orders.orderNo,
+    });
+  return rows.map((row) => ({ ...row, status: row.status as Order["status"] }));
+}
+
+/**
  * 并台：把源会话的全部订单迁移到目标会话（含桌号快照）。
  * 菜随桌走：订单 table_no 更新为目标桌名，KDS 与后厨单看到的是实际上菜桌。
  */

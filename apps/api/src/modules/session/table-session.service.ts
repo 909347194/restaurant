@@ -29,6 +29,7 @@ import { notifyGuestChatSessionClosed } from "../guest-chat/guest-chat.index.js"
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import {
   aggregateOrdersBySessions,
+  completeSessionOrdersInTx,
   countUnpaidOrdersInTx,
   emptySessionAggregate,
   listOrdersBySession,
@@ -339,6 +340,9 @@ export async function settleTableSession(id: string): Promise<TableSession> {
       );
     }
     await sessionRepo.updateInTx(tx, id, { status: "SETTLED", settledAt: new Date() });
+    // 结账即订单完成：同一事务里收口，KDS 出屏与「订单终态」不再等清台
+    const completed = await completeSessionOrdersInTx(tx, { sessionId: id, now: new Date() });
+    for (const order of completed) pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
   });
 
   const detail = await buildDetail(id);
