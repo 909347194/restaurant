@@ -63,6 +63,8 @@ const { data, isPending, isError, refetch } = useQuery({
   queryKey: computed(() => ['manager-settlements', props.storeId, params.value]),
   queryFn: () => api.list(params.value),
   enabled: computed(() => !!props.storeId),
+  // 总部（web 管理端）也可能锁定/反结：30s 轮询，本页「今日锁定状态」不会停在旧值
+  refetchInterval: 30_000,
 })
 const rows = computed<Settlement[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)
@@ -103,26 +105,47 @@ async function reloadAfterWrite(): Promise<void> {
 }
 
 // ---------- 锁定（未锁定 → 已锁定） ----------
+/**
+ * 锁定入口有两种：列表里已存在的未锁定单（反结过的），以及「今天还没有日结单」时首次锁定。
+ * 后者是打烊后的常规路径——日结行只在首次锁定时才创建，所以不能只从列表行进入。
+ */
 const lockOpen = ref(false)
-const lockTarget = ref<Settlement | null>(null)
+const lockBizDate = ref(beijingBizDate())
 const lockNote = ref('')
 const locking = ref(false)
+const todayBizDate = beijingBizDate()
+/** 今日日结单（未锁定过则不存在） */
+const todaySettlement = computed<Settlement | null>(
+  () => rows.value.find((r) => r.bizDate === todayBizDate) ?? null,
+)
+const todayLocked = computed(() => todaySettlement.value?.status === SETTLEMENT_STATUS.LOCKED)
 function openLock(row: Settlement): void {
-  lockTarget.value = row
+  lockBizDate.value = row.bizDate
+  lockNote.value = ''
+  lockOpen.value = true
+}
+function openLockToday(): void {
+  lockBizDate.value = todayBizDate
   lockNote.value = ''
   lockOpen.value = true
 }
 async function submitLock(): Promise<void> {
-  const target = lockTarget.value
-  if (!target) return
+  if (!lockBizDate.value) {
+    toast.error('请选择要锁定的营业日')
+    return
+  }
+  if (lockBizDate.value > todayBizDate) {
+    toast.error('不能锁定未来的营业日')
+    return
+  }
   locking.value = true
   try {
     await api.lock({
       storeId: props.storeId,
-      bizDate: target.bizDate,
+      bizDate: lockBizDate.value,
       note: lockNote.value.trim() || undefined,
     })
-    toast.success(`${target.bizDate} 日结已锁定`)
+    toast.success(`${lockBizDate.value} 日结已锁定`)
     lockOpen.value = false
     await reloadAfterWrite()
   } catch {
@@ -173,11 +196,26 @@ function canUnlock(row: Settlement): boolean {
 
 <template>
   <section class="space-y-4">
-    <div>
-      <h2 class="text-lg font-semibold">日结</h2>
-      <p class="mt-1 text-xs text-muted-foreground">
-        按门店 × 北京自然日锁定：锁定后该日不再接受收款与售后登记；反结须填写原因并留痕。本页只做本店日结，不产生收银动作。
-      </p>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-semibold">日结</h2>
+        <p class="mt-1 text-xs text-muted-foreground">
+          按门店 × 北京自然日锁定：锁定后该日不再接受收款与售后登记；反结须填写原因并留痕。本页只做本店日结，不产生收银动作。
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span
+          class="rounded-full border px-2.5 py-1 text-xs font-medium"
+          :class="todayLocked
+            ? 'border-destructive/40 bg-destructive/10 text-destructive'
+            : 'border-green-500/40 bg-green-500/10 text-green-700'"
+        >今日 {{ todayBizDate }} · {{ todayLocked ? '已锁定' : '未锁定' }}</span>
+        <button
+          v-if="canWrite && !todayLocked"
+          class="h-10 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
+          @click="openLockToday"
+        >锁定今日营业日</button>
+      </div>
     </div>
 
     <!-- 筛选：默认本月 -->
@@ -374,12 +412,22 @@ function canUnlock(row: Settlement): boolean {
     <!-- 锁定确认 -->
     <ConfirmDialog
       v-model:open="lockOpen"
-      :title="`锁定日结 · ${lockTarget?.bizDate ?? ''}`"
+      :title="`锁定日结 · ${lockBizDate}`"
       description="锁定后该门店该日不再接受收款与售后登记；如需写入须先反结。"
       confirm-text="确认锁定"
       :loading="locking"
       @confirm="submitLock"
     >
+      <label class="mt-3 flex flex-col gap-1 text-sm">
+        <span>营业日</span>
+        <input
+          v-model="lockBizDate"
+          type="date"
+          :max="todayBizDate"
+          class="h-10 rounded-lg border px-3"
+          aria-label="锁定营业日"
+        />
+      </label>
       <label class="mt-3 flex flex-col gap-1 text-sm">
         <span>锁定说明（可选，审计留痕）</span>
         <input v-model="lockNote" class="h-10 rounded-lg border px-3" placeholder="如：今日营业结束正常日结" />

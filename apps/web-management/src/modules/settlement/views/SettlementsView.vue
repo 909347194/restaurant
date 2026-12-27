@@ -57,6 +57,35 @@ const { data, isPending, isError, error, refetch } = useQuery({
 const rows = computed<Settlement[]>(() => data.value?.list ?? [])
 const total = computed(() => data.value?.total ?? 0)
 
+// ---------- 今日日结进度：日结行只在首次锁定时创建，光看「无行」分不清是没营业还是没锁 ----------
+const today = beijingBizDate()
+const todayLockedQuery = useQuery({
+  queryKey: computed(() => ['settlements-today-locked', today, storeId.value]),
+  queryFn: () =>
+    settlementApi.list({
+      page: 1,
+      pageSize: 100,
+      from: today,
+      to: today,
+      status: SETTLEMENT_STATUS.LOCKED,
+      ...(storeId.value ? { storeId: storeId.value } : {}),
+    }),
+  refetchInterval: 30_000,
+})
+/** 当前口径下的门店（选了单店就只看这家） */
+const todayStores = computed(() =>
+  storeId.value ? storeList.value.filter((s) => s.id === storeId.value) : storeList.value,
+)
+const todayLockedIds = computed(
+  () => new Set((todayLockedQuery.data.value?.list ?? []).map((r) => r.storeId)),
+)
+const todayUnlockedStores = computed(() =>
+  todayStores.value.filter((s) => !todayLockedIds.value.has(s.id)),
+)
+const todayLockedCount = computed(
+  () => todayStores.value.length - todayUnlockedStores.value.length,
+)
+
 function statusVariant(status: Settlement['status']): string {
   return status === SETTLEMENT_STATUS.LOCKED
     ? 'border-destructive/40 bg-destructive/10 text-destructive'
@@ -135,6 +164,24 @@ async function doUnlock(): Promise<void> {
     <div>
       <h2 class="text-lg font-semibold">日结单</h2>
       <p class="mt-1 text-xs text-muted-foreground">{{ SETTLEMENT_SCOPE_NOTE }}</p>
+    </div>
+
+    <div
+      v-if="todayStores.length > 0"
+      class="flex flex-wrap items-center gap-2 rounded-lg border px-4 py-2.5 text-sm"
+      :class="todayUnlockedStores.length === 0
+        ? 'border-green-500/40 bg-green-500/5'
+        : 'border-amber-500/40 bg-amber-500/5'"
+    >
+      <span class="font-medium">今日（{{ today }}）日结</span>
+      <span class="tabular-nums">{{ todayLockedCount }} / {{ todayStores.length }} 家已锁定</span>
+      <template v-if="todayUnlockedStores.length > 0">
+        <span class="text-muted-foreground">未锁定：</span>
+        <span v-for="s in todayUnlockedStores" :key="s.id" class="rounded border px-1.5 py-0.5 text-xs">
+          {{ s.name }}
+        </span>
+      </template>
+      <span v-else class="text-green-700">全部门店已锁定</span>
     </div>
 
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
