@@ -39,6 +39,11 @@ export const PERMISSIONS = {
   REPORT_OVERVIEW_READ: "report:overview:read",
   EXPENSE_MANAGE: "expense:manage",
   TARGET_MANAGE: "target:manage",
+  // 供应商主数据（总部维护；门店只读，采购单选供应商用）
+  SUPPLIER_MANAGE: "supplier:manage",
+  SUPPLIER_READ: "supplier:read",
+  // 应付账款（总部财务登记付款、看欠款；门店不写）
+  PAYABLE_MANAGE: "payable:manage",
   // 库存 / 采购
   STOCK_PURCHASE_WRITE: "stock:purchase:write",
   STOCK_PURCHASE_READ: "stock:purchase:read",
@@ -106,6 +111,9 @@ export const PAGE_ACCESS_PERMISSION: Record<PageAccessKey, PermissionCode> = {
   storeGoodsPrice: PERMISSIONS.MENU_PRICE_WRITE,
   dailySettlement: PERMISSIONS.SETTLEMENT_LOCK,
   dailySettlementRead: PERMISSIONS.SETTLEMENT_READ,
+  suppliers: PERMISSIONS.SUPPLIER_MANAGE,
+  suppliersRead: PERMISSIONS.SUPPLIER_READ,
+  payables: PERMISSIONS.PAYABLE_MANAGE,
 };
 
 export const POS_ACCESS_PERMISSION: Record<PosAccessKey, PermissionCode> = {
@@ -284,6 +292,9 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
   [PERMISSIONS.REPORT_OVERVIEW_READ]: "经营总览",
   [PERMISSIONS.EXPENSE_MANAGE]: "期间费用录入",
   [PERMISSIONS.TARGET_MANAGE]: "门店目标设定",
+  [PERMISSIONS.SUPPLIER_MANAGE]: "供应商维护",
+  [PERMISSIONS.SUPPLIER_READ]: "供应商查看",
+  [PERMISSIONS.PAYABLE_MANAGE]: "应付账款·付款登记",
   [PERMISSIONS.STOCK_PURCHASE_WRITE]: "采购入库·写",
   [PERMISSIONS.STOCK_PURCHASE_READ]: "采购入库·读",
   [PERMISSIONS.STOCK_ADJUST_WRITE]: "库存盘点调整",
@@ -330,6 +341,7 @@ export const PERMISSION_GROUPS = [
       PERMISSIONS.REPORT_OVERVIEW_READ,
       PERMISSIONS.EXPENSE_MANAGE,
       PERMISSIONS.TARGET_MANAGE,
+      PERMISSIONS.PAYABLE_MANAGE,
     ],
   },
   {
@@ -339,6 +351,8 @@ export const PERMISSION_GROUPS = [
       PERMISSIONS.STOCK_PURCHASE_READ,
       PERMISSIONS.STOCK_PURCHASE_WRITE,
       PERMISSIONS.STOCK_ADJUST_WRITE,
+      PERMISSIONS.SUPPLIER_READ,
+      PERMISSIONS.SUPPLIER_MANAGE,
     ],
   },
   {

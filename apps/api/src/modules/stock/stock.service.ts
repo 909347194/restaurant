@@ -28,6 +28,9 @@ import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
 import { employeeRepo } from "../employee/employee.repo.js";
+import { beijingBizDate } from "@restaurant/shared";
+import { createPayableForPurchaseTx } from "../payable/payable.index.js";
+import { payableRepo } from "../payable/payable.repo.js";
 import { assertStoreInScope, requireWritable, resolveStoreScope } from "../store/store.scope.js";
 import { goodsRepo, storeRepo } from "../store/store.repo.js";
 import { goods, stores } from "../store/store.table.js";
@@ -115,6 +118,7 @@ function toPurchase(row: PurchaseOrderRow, storeName?: string, items?: PurchaseO
     storeId: row.storeId,
     ...(storeName !== undefined ? { storeName } : {}),
     supplierName: row.supplierName,
+    supplierId: row.supplierId,
     status: row.status as PurchaseOrder["status"],
     totalAmount: Number(row.totalAmount),
     note: row.note,
@@ -199,13 +203,27 @@ export async function createPurchase(input: CreatePurchaseInput): Promise<Purcha
   );
   const orderNo = await nextOrderNo();
 
+  // 供应商主数据优先：传了 supplierId 就按主数据名称快照，避免同一家店写成两个名字
+  let supplierId: string | null = null;
+  let supplierName: string | null = input.supplierName ?? null;
+  if (input.supplierId) {
+    const supplier = await payableRepo.findSupplierById(input.supplierId);
+    if (!supplier) throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "供应商不存在", 400);
+    if (supplier.status !== "ACTIVE") {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "该供应商已停用，不可用于新采购单", 400);
+    }
+    supplierId = supplier.id;
+    supplierName = supplier.name;
+  }
+
   const created = await db.transaction(async (tx) => {
     const [order] = await tx
       .insert(purchaseOrders)
       .values({
         orderNo,
         storeId: input.storeId,
-        supplierName: input.supplierName ?? null,
+        supplierName,
+        supplierId,
         status: "DRAFT",
         totalAmount: centsToAmount(totalCents),
         note: input.note ?? null,
@@ -373,6 +391,18 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
       })
       .where(eq(purchaseOrders.id, id))
       .returning();
+
+    // 应付闭环：审核入库即生成一条应付（同事务，入库与欠款不会一半成功）
+    await createPayableForPurchaseTx(tx, {
+      storeId: locked.storeId,
+      supplierId: locked.supplierId,
+      supplierName: locked.supplierName,
+      purchaseOrderId: locked.id,
+      purchaseOrderNo: locked.orderNo,
+      amount: locked.totalAmount,
+      bizDate: beijingBizDate(approvedAt),
+      note: locked.note,
+    });
     return updated!;
   });
 

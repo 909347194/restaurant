@@ -34,6 +34,7 @@ import { operationLogRouter } from "./modules/operation-log/operation-log.index.
 import { printRouter } from "./modules/print/print.index.js";
 import { rbacRouter } from "./modules/rbac/rbac.route.js";
 import { expenseRouter } from "./modules/expense/expense.index.js";
+import { payableRouter, supplierRouter } from "./modules/payable/payable.index.js";
 import { targetRouter } from "./modules/target/target.index.js";
 import { reportRouter } from "./modules/report/report.index.js";
 import { scheduleRouter } from "./modules/schedule/schedule.index.js";
@@ -125,6 +126,8 @@ export function createApp(): Express {
   app.use(`${api}/kds`, kdsRouter);
   app.use(`${api}/reports`, reportRouter);
   app.use(`${api}/expenses`, expenseRouter);
+  app.use(`${api}/suppliers`, supplierRouter);
+  app.use(`${api}/payables`, payableRouter);
   app.use(`${api}/targets`, targetRouter);
   app.use(`${api}/stock`, stockRouter);
   app.use(`${api}/print`, printRouter);

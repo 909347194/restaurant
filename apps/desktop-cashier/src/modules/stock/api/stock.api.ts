@@ -18,6 +18,7 @@ import type {
   ListPurchasesQuery,
   PageData,
   PurchaseOrder,
+  SupplierList,
 } from "@restaurant/shared";
 import { http, type HttpClient } from "@/api/http";
 
@@ -29,6 +30,8 @@ export function createStockApi(client: HttpClient = http) {
     purchase: (id: string) => client.get<PurchaseOrder>(`/stock/purchases/${id}`),
     createPurchase: (input: CreatePurchaseInput) =>
       client.post<PurchaseOrder>("/stock/purchases", input),
+    /** 供应商主数据（只读）：建单时选，名称由主数据统一，应付才能按供应商合并 */
+    suppliers: () => client.get<SupplierList>("/suppliers", { params: { page: 1, pageSize: 100, status: "ACTIVE" } }),
 
     // 库存台账
     inventories: (params: Partial<ListInventoryQuery>) =>

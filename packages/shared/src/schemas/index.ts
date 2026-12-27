@@ -27,3 +27,4 @@ export * from "./notification.js";
 export * from "./guest-chat.js";
 export * from "./expense.js";
 export * from "./target.js";
+export * from "./payable.js";

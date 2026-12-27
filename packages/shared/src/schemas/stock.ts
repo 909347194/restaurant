@@ -29,6 +29,8 @@ export const createPurchaseSchema = z
   .object({
     storeId: z.string().uuid("门店 ID 须为 UUID"),
     supplierName: z.string().trim().min(1, "供应商名称不能为空").max(64).optional(),
+    /** 供应商主数据 ID（可选）：传了就以主数据名称快照为准，库存与应付都挂同一供应商 */
+    supplierId: z.string().uuid("供应商 ID 须为 UUID").optional(),
     note: z.string().trim().max(200).optional(),
     items: z.array(createPurchaseItemSchema).min(1, "至少填写一条入库明细"),
   })
@@ -72,6 +74,8 @@ export const purchaseOrderSchema = z.object({
   storeId: z.string(),
   storeName: z.string().optional(),
   supplierName: z.string().nullable(),
+  /** 供应商主数据 ID（可选：支持只填名称的历史/临时供应商，应付仍按名称快照生成） */
+  supplierId: z.string().nullable().optional(),
   status: z.enum(PURCHASE_ORDER_STATUSES),
   totalAmount: z.number(),
   note: z.string().nullable(),

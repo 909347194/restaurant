@@ -244,6 +244,28 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: "finance/suppliers",
+    name: "finance-suppliers",
+    component: () => import("@/modules/finance/views/SupplierView.vue"),
+    meta: {
+      title: "供应商",
+      group: "财务与薪资",
+      roles: [...PAGE_VISIBILITY.suppliers],
+      permissions: PAGE_ACCESS_PERMISSION.suppliers,
+    },
+  },
+  {
+    path: "finance/payables",
+    name: "finance-payables",
+    component: () => import("@/modules/finance/views/PayableView.vue"),
+    meta: {
+      title: "应付账款",
+      group: "财务与薪资",
+      roles: [...PAGE_VISIBILITY.payables],
+      permissions: PAGE_ACCESS_PERMISSION.payables,
+    },
+  },
+  {
     path: "finance/payroll",
     name: "finance-payroll",
     component: () => import("@/modules/finance/views/PayrollView.vue"),

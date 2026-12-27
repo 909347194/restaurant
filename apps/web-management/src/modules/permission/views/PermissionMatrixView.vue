@@ -277,6 +277,9 @@ const accessLabels: Record<keyof typeof PAGE_ACCESS, { label: string; note: stri
   diningTables: { label: "桌台档案配置", note: "店外配置桌台（读接口供店内开台，不设静态门槛）" },
   storeMenuWrite: { label: "门店菜品上架", note: "新增门店菜品（配置态）；沽清不在此列" },
   storeGoodsPrice: { label: "门店改价", note: "字段级：只拦 PATCH 的 price，沽清归前厅" },
+  suppliers: { label: "供应商维护", note: "总部维护主数据；门店只读，用于采购单选供应商" },
+  suppliersRead: { label: "供应商查看", note: "门店建采购单选供应商（只读）" },
+  payables: { label: "应付账款", note: "看欠款与登记付款（采购入库自动生成）" },
 };
 const visibilityLabels: Record<keyof typeof PAGE_VISIBILITY, { label: string; note: string }> = {
   storeOrg: { label: "组织与门店", note: "组织树与门店档案" },
@@ -288,6 +291,8 @@ const visibilityLabels: Record<keyof typeof PAGE_VISIBILITY, { label: string; no
   reportCost: { label: "成本分析", note: "店外只读" },
   reportOverview: { label: "经营总览", note: "店外只读" },
   expenses: { label: "期间费用", note: "总部财务录入，直接归属门店" },
+  suppliers: { label: "供应商", note: "总部维护，门店在采购单里选" },
+  payables: { label: "应付账款", note: "总部看欠款、登记付款" },
   stockInventories: { label: "库存台账", note: "按数据范围看本店或全店" },
   diningTables: { label: "桌台管理", note: "店外配置桌台，店内收银台只读消费" },
   kds: { label: "后厨大屏", note: "后厨职能线接单大屏" },

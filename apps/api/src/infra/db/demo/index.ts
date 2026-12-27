@@ -49,6 +49,11 @@ import {
   purchaseOrderItems,
   purchaseOrders,
 } from "../../../modules/stock/stock.table.js";
+import {
+  payablePayments,
+  payables,
+  suppliers,
+} from "../../../modules/payable/payable.table.js";
 import { storeTargets } from "../../../modules/target/target.table.js";
 import { orgClosure, orgUnits, stores } from "../../../modules/store/store.table.js";
 import {
@@ -883,6 +888,29 @@ export async function seedDemoData(): Promise<{
     // 采购单是 APPROVED 状态、带明细，成本页的「采购入库金额」与「期初/期末库存」才对得上；
     // 单价按售价 38% 反推的固定成本，移动平均因此恒等于该单价，恒等式只受分位舍入影响。
     const purchasers = staff[0]!;
+    // 供应商主数据 + 应付：演示库把采购单挂到主数据上，并生成对应应付（老批次已付清、近批次留欠款）
+    const demoSupNames = ["演示供应商", "生鲜直供（演示）", "粮油副食（演示）"];
+    const supplierIdByName = new Map<string, string>();
+    for (const name of demoSupNames) {
+      const [row] = await db
+        .insert(suppliers)
+        .values({
+          name,
+          contactName: name.includes("生鲜") ? "李经理" : name.includes("粮油") ? "赵经理" : "王经理",
+          phone: "027-8888" + String(1000 + demoSupNames.indexOf(name)),
+          note: "演示数据",
+          createdByName: "演示数据",
+        })
+        .onConflictDoNothing({ target: suppliers.name })
+        .returning();
+      if (row) supplierIdByName.set(name, row.id);
+    }
+    // onConflictDoNothing 命中时拿不到 returning，补查一次
+    for (const name of demoSupNames) {
+      if (supplierIdByName.has(name)) continue;
+      const [row] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.name, name)).limit(1);
+      if (row) supplierIdByName.set(name, row.id);
+    }
     // 按周到货铺满整段历史（首个批次日早于第一笔订单，第二至末批各覆盖一周），最后一批覆盖到 today。
     // 进货量 = 本周销量 × 1.03（最后一批 1.1，留出安全库存给盘点/期末账面演示），库存不会逐周累积成周转十几天的假象。
     const purchaseDays: number[] = [];
@@ -917,12 +945,15 @@ export async function seedDemoData(): Promise<{
       }
       if (itemRows.length === 0) continue;
       const totalAmount = itemRows.reduce((sum, r) => sum + Number(r.amount), 0).toFixed(2);
+      const supplierName = demoSupNames[(store.index + b) % demoSupNames.length]!;
+      const supplierId = supplierIdByName.get(supplierName) ?? null;
       const [po] = await db
         .insert(purchaseOrders)
         .values({
           orderNo: `PO-${batchDate.replaceAll("-", "")}-DEMO${store.index + 1}${b + 1}`,
           storeId: store.id,
-          supplierName: "演示供应商",
+          supplierName,
+          supplierId,
           status: "APPROVED",
           totalAmount,
           note: "演示数据：按周备货",
@@ -950,6 +981,41 @@ export async function seedDemoData(): Promise<{
           createdAt: batchAt,
         })),
       );
+      // 应付：每张审核入库的采购单一条；10 天前的批次视为已付清，近批次留未付/部分付款
+      const payableDay = shiftDate(today, batchDay);
+      const daysAgo = Math.abs(batchDay);
+      const payableStatus = daysAgo >= 10 ? "PAID" : daysAgo >= 6 ? "PARTIAL" : "UNPAID";
+      const [payable] = await db
+        .insert(payables)
+        .values({
+          storeId: store.id,
+          supplierId,
+          supplierName,
+          purchaseOrderId: po.id,
+          purchaseOrderNo: po.orderNo,
+          amount: totalAmount,
+          bizDate: payableDay,
+          status: payableStatus,
+          note: "演示数据：采购入库自动生成",
+          createdAt: batchAt,
+          updatedAt: batchAt,
+        })
+        .returning();
+      if (payable && payableStatus !== "UNPAID") {
+        const payDate = shiftDate(today, batchDay + 2);
+        const payAmount =
+          payableStatus === "PAID" ? totalAmount : (Number(totalAmount) * 0.5).toFixed(2);
+        await db.insert(payablePayments).values({
+          payableId: payable.id,
+          amount: payAmount,
+          paidOn: payDate,
+          method: "BANK",
+          note: payableStatus === "PAID" ? "演示数据：月结付款" : "演示数据：先付一半",
+          operatorName: "演示数据",
+          createdAt: at(payDate, "15:00"),
+        });
+      }
+
       const poMovements: Array<typeof inventoryMovements.$inferInsert> = itemRows.map((r) => ({
         storeId: store.id,
         goodsId: r.goodsId,

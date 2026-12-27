@@ -21,6 +21,8 @@ export const purchaseOrders = pgTable(
     orderNo: varchar("order_no", { length: 32 }).notNull().unique(),
     storeId: uuid("store_id").notNull().references(() => stores.id),
     supplierName: varchar("supplier_name", { length: 64 }),
+    /** 供应商主数据 ID（可空：允许只填名称的临时供应商；FK 由迁移 0067 建） */
+    supplierId: uuid("supplier_id"),
     status: varchar("status", { length: 16 }).notNull().default("DRAFT"),
     totalAmount: numeric("total_amount", { precision: 10, scale: 2 }).notNull().default("0"),
     note: varchar("note", { length: 200 }),

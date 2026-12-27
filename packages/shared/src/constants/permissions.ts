@@ -88,6 +88,18 @@ export const PAGE_ACCESS = {
   dailySettlementRead: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.STORE_MANAGER, ROLE_CODES.FINANCE] as readonly RoleCode[],
   ),
+  /**
+   * 供应商主数据写（新增/改名/停用）：总部财务与超管维护；
+   * 读（GET）放开门店管理层——门店建采购单要选供应商，但不能改主数据。
+   */
+  suppliers: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  suppliersRead: Object.freeze([
+    ROLE_CODES.FINANCE,
+    ROLE_CODES.SUPER_ADMIN,
+    ...STORE_MANAGEMENT_ROLES,
+  ] as readonly RoleCode[]),
+  /** 应付账款（看欠款 / 登记付款）：总部财务与超管；数据范围由 store.scope 控制 */
+  payables: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
 } as const;
 
 export type PageAccessKey = keyof typeof PAGE_ACCESS;
@@ -114,6 +126,9 @@ export const PAGE_ACCESS_ENDPOINTS: Record<PageAccessKey, string> = {
   storeGoodsPrice: "/api/v1/store/stores/:storeId/goods/:goodsId",
   dailySettlement: "/api/v1/settlements",
   dailySettlementRead: "/api/v1/settlements",
+  suppliers: "/api/v1/suppliers",
+  suppliersRead: "/api/v1/suppliers",
+  payables: "/api/v1/payables",
 };
 
 /**
@@ -153,6 +168,10 @@ export const PAGE_VISIBILITY = {
   reportOverview: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 期间费用录入：费用直接归属门店，总部财务与超管维护（门店账号不参与，避免自报费用） */
   expenses: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 供应商主数据：总部财务与超管维护（门店只在采购单选，不进管理端该页） */
+  suppliers: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
+  /** 应付账款：总部财务与超管看欠款 / 登记付款（门店不参与付款，避免门店自报已付） */
+  payables: Object.freeze([ROLE_CODES.FINANCE, ROLE_CODES.SUPER_ADMIN] as readonly RoleCode[]),
   /** 库存台账：超管/财务跨店只读，门店管理层本店可见（数据范围由后端控制） */
   stockInventories: Object.freeze(
     [ROLE_CODES.SUPER_ADMIN, ROLE_CODES.FINANCE, ...STORE_MANAGEMENT_ROLES] as readonly RoleCode[],

@@ -93,6 +93,7 @@ interface DraftItem {
   unitCost: number | undefined
 }
 const createOpen = ref(false)
+const supplierId = ref('')
 const supplierName = ref('')
 const note = ref('')
 const items = ref<DraftItem[]>([{ goodsId: '', quantity: undefined, unitCost: undefined }])
@@ -100,6 +101,19 @@ const createError = ref('')
 const creating = ref(false)
 
 /** 品牌商品库候选（选品，按关键词搜索分页累加）；建单门店锁死为宿主门店 */
+/** 供应商主数据（门店只读）：选中带 ID，名称由后端按主数据快照，应付按供应商合并才准 */
+const { data: supplierData } = useQuery({
+  queryKey: ['manager-suppliers'],
+  queryFn: () => stockApi.suppliers(),
+  enabled: computed(() => createOpen.value),
+})
+const supplierOptions = computed(() => supplierData.value?.list ?? [])
+function onPickSupplier(id: string): void {
+  supplierId.value = id
+  const hit = supplierOptions.value.find((s) => s.id === id)
+  supplierName.value = hit?.name ?? ''
+}
+
 const goodsKeyword = ref('')
 const goodsPage = ref(1)
 const allGoods = ref<Goods[]>([])
@@ -133,6 +147,7 @@ function loadMoreGoods(): void {
 }
 
 function openCreate(): void {
+  supplierId.value = ''
   supplierName.value = ''
   note.value = ''
   items.value = [{ goodsId: '', quantity: undefined, unitCost: undefined }]
@@ -171,7 +186,11 @@ async function submitCreate(): Promise<void> {
   try {
     await stockApi.createPurchase({
       storeId: props.storeId,
-      supplierName: supplierName.value.trim() || undefined,
+      ...(supplierId.value
+        ? { supplierId: supplierId.value }
+        : supplierName.value.trim()
+          ? { supplierName: supplierName.value.trim() }
+          : {}),
       note: note.value.trim() || undefined,
       items: cleaned,
     })
@@ -293,8 +312,23 @@ function statusClass(status: PurchaseOrderStatus): string {
           <div class="flex-1 space-y-3 overflow-y-auto px-6 py-5">
           <div class="flex flex-wrap gap-3">
             <label class="flex flex-1 flex-col gap-1 text-sm">
-              <span>供应商（选填）</span>
-              <input v-model="supplierName" class="h-10 rounded-lg border px-3" placeholder="供应商名称" />
+              <span>供应商（选填，总部维护的名单）</span>
+              <select
+                :value="supplierId"
+                class="h-10 rounded-lg border px-3"
+                aria-label="供应商"
+                @change="onPickSupplier(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">未指定供应商</option>
+                <option v-for="s in supplierOptions" :key="s.id" :value="s.id">{{ s.name }}</option>
+              </select>
+              <input
+                v-if="!supplierId"
+                v-model="supplierName"
+                class="h-10 rounded-lg border px-3"
+                placeholder="名单里没有？可手填临时供应商名称"
+                aria-label="临时供应商名称"
+              />
             </label>
           </div>
 
