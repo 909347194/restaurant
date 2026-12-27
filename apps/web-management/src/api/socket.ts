@@ -17,6 +17,9 @@ import {
   SOCKET_EVENTS,
   type KdsConfigEventPayload,
   type KdsTicketEventPayload,
+  type PurchaseApprovedEventPayload,
+  type PurchaseCreatedEventPayload,
+  type SettlementLockChangedEventPayload,
 } from '@restaurant/shared'
 import { readonly, ref, type Ref } from 'vue'
 import { isTransientError, onAccessTokenRefreshed, refreshSession } from './http'
@@ -29,15 +32,21 @@ let socket: Socket | null = null
 let handshakeToken: string | null = null
 /** 单飞标记：同一时刻只允许一个握手被拒后的续期恢复流程 */
 let recoveringUnauthorized = false
-/** 当前已订阅的门店（跨店账号切换用；单店账号由服务端进连自动加入） */
-let activeStoreId: string | null = null
+/** 当前已订阅的门店集合（跨店账号可订阅数据范围内多个门店 Room；单店账号由服务端进连自动加入） */
+let activeStoreIds: string[] = []
 
 type KdsHandler = (payload: KdsTicketEventPayload) => void
 type KdsConfigHandler = (payload: KdsConfigEventPayload) => void
+type PurchaseCreatedHandler = (payload: PurchaseCreatedEventPayload) => void
+type PurchaseApprovedHandler = (payload: PurchaseApprovedEventPayload) => void
+type SettlementLockChangedHandler = (payload: SettlementLockChangedEventPayload) => void
 const handlers = {
   newTicket: new Set<KdsHandler>(),
   ticketChanged: new Set<KdsHandler>(),
   configChanged: new Set<KdsConfigHandler>(),
+  purchaseCreated: new Set<PurchaseCreatedHandler>(),
+  purchaseApproved: new Set<PurchaseApprovedHandler>(),
+  settlementLockChanged: new Set<SettlementLockChangedHandler>(),
 }
 
 /** 连接状态（只读响应式，UI 可显示"实时/重连中"） */
@@ -54,7 +63,7 @@ function isUnauthorizedError(err: unknown): boolean {
   return typeof message === 'string' && message.startsWith('UNAUTHORIZED')
 }
 
-/** 彻底销毁当前实例（不触碰 UI 事件订阅集合与 activeStoreId，由调用方决定是否复位） */
+/** 彻底销毁当前实例（不触碰 UI 事件订阅集合与 activeStoreIds，由调用方决定是否复位） */
 function destroySocketInstance(): void {
   if (!socket) return
   socket.removeAllListeners()
@@ -98,8 +107,8 @@ export function connectSocket(): void {
   instance.on(SOCKET_EVENTS.READY, () => {
     serverReady.value = true
     // 唯一 join 入口：服务端已鉴权并完成初始 Room，此时显式加入目标门店 Room。
-    if (activeStoreId) {
-      instance.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId: activeStoreId })
+    for (const storeId of activeStoreIds) {
+      instance.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId })
     }
   })
 
@@ -111,6 +120,15 @@ export function connectSocket(): void {
   })
   instance.on(SOCKET_EVENTS.KDS_CONFIG_CHANGED, (payload: KdsConfigEventPayload) => {
     handlers.configChanged.forEach((h) => h(payload))
+  })
+  instance.on(SOCKET_EVENTS.PURCHASE_CREATED, (payload: PurchaseCreatedEventPayload) => {
+    handlers.purchaseCreated.forEach((h) => h(payload))
+  })
+  instance.on(SOCKET_EVENTS.PURCHASE_APPROVED, (payload: PurchaseApprovedEventPayload) => {
+    handlers.purchaseApproved.forEach((h) => h(payload))
+  })
+  instance.on(SOCKET_EVENTS.SETTLEMENT_LOCK_CHANGED, (payload: SettlementLockChangedEventPayload) => {
+    handlers.settlementLockChanged.forEach((h) => h(payload))
   })
 
   instance.on('disconnect', () => {
@@ -164,13 +182,20 @@ export function refreshSocketToken(): void {
   }
 }
 
-/** 订阅某门店的实时事件（跨店账号切换门店时调用；单店账号传本店 ID 亦可） */
-export function subscribeStore(storeId: string): void {
-  activeStoreId = storeId
+/** 订阅数据范围内多个门店的实时事件（总部待办中心按范围聚合时使用） */
+export function subscribeStores(storeIds: string[]): void {
+  activeStoreIds = [...new Set(storeIds.filter(Boolean))]
   // 只在服务端 READY 后才 join；若在握手完成前调用，交给 READY 处理器补订阅。
   if (serverReady.value && socket?.connected) {
-    socket.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId })
+    for (const storeId of activeStoreIds) {
+      socket.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId })
+    }
   }
+}
+
+/** 订阅某门店的实时事件（跨店账号切换门店时调用；单店账号传本店 ID 亦可） */
+export function subscribeStore(storeId: string): void {
+  subscribeStores([storeId])
 }
 
 /** 注册 KDS 事件处理器，返回取消订阅函数 */
@@ -194,10 +219,34 @@ export function onKdsConfigChanged(handler: KdsConfigHandler): () => void {
   }
 }
 
+/** 注册「门店新建采购单」处理器（总部待办即时刷新） */
+export function onPurchaseCreated(handler: PurchaseCreatedHandler): () => void {
+  handlers.purchaseCreated.add(handler)
+  return () => {
+    handlers.purchaseCreated.delete(handler)
+  }
+}
+
+/** 注册「采购单已核对入库」处理器（多管理端列表同步） */
+export function onPurchaseApproved(handler: PurchaseApprovedHandler): () => void {
+  handlers.purchaseApproved.add(handler)
+  return () => {
+    handlers.purchaseApproved.delete(handler)
+  }
+}
+
+/** 注册「日结锁定/反结」处理器（总部待办即时刷新） */
+export function onSettlementLockChanged(handler: SettlementLockChangedHandler): () => void {
+  handlers.settlementLockChanged.add(handler)
+  return () => {
+    handlers.settlementLockChanged.delete(handler)
+  }
+}
+
 /** 断开并清理（登出时调用：连接、凭证、门店订阅全部复位） */
 export function disconnectSocket(): void {
   destroySocketInstance()
-  activeStoreId = null
+  activeStoreIds = []
   recoveringUnauthorized = false
 }
 

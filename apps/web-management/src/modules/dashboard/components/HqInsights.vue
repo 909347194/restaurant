@@ -10,11 +10,24 @@
  *   日结项口径与日结单页的「今日进度」一致：数据范围内门店数 − 今日已锁定日结的门店数（日结行只在首次锁定时创建，
  *   所以「没行」= 未锁定；今日未营业的门店也计入，仅作催办提示）。
  */
-import { computed } from "vue";
+import { computed, onMounted, onUnmounted, watch } from "vue";
 import { useRouter } from "vue-router";
-import { useQuery } from "@tanstack/vue-query";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import { toast } from "vue-sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@restaurant/ui";
-import { beijingBizDate, SETTLEMENT_STATUS, type SalesReport } from "@restaurant/shared";
+import {
+  beijingBizDate,
+  SETTLEMENT_STATUS,
+  type PurchaseCreatedEventPayload,
+  type SalesReport,
+  type SettlementLockChangedEventPayload,
+} from "@restaurant/shared";
+import {
+  connectSocket,
+  onPurchaseCreated,
+  onSettlementLockChanged,
+  subscribeStores,
+} from "@/api/socket";
 import { lastNDaysISO, todayISO } from "@/shared/utils/date";
 import { useCanVisit } from "@/router/useCanVisit";
 import { reportApi } from "@/modules/report/api/report.api";
@@ -37,6 +50,7 @@ const props = defineProps<{
 }>();
 
 const router = useRouter();
+const queryClient = useQueryClient();
 const canVisit = useCanVisit();
 const today = todayISO();
 const last30 = lastNDaysISO(30);
@@ -223,6 +237,35 @@ const todos = computed(() => {
 function openTodo(t: { name: string; status: string }) {
   void router.push({ name: t.name, query: t.status ? { status: t.status } : {} });
 }
+
+// ---------- 待办实时刷新：门店建单/日结锁定事件即时失效，60s 轮询仅作断线兜底 ----------
+let stopPurchaseCreated: (() => void) | null = null;
+let stopLockChanged: (() => void) | null = null;
+
+onMounted(() => {
+  connectSocket();
+  subscribeStores(storeList.value.map((s) => s.id));
+  stopPurchaseCreated = onPurchaseCreated((payload: PurchaseCreatedEventPayload) => {
+    void queryClient.invalidateQueries({ queryKey: ["hq-todo-purchases"] });
+    toast.info("门店新建采购单", {
+      description: `采购单 ${payload.orderNo} 待核对入库`,
+    });
+  });
+  stopLockChanged = onSettlementLockChanged((payload: SettlementLockChangedEventPayload) => {
+    if (payload.bizDate !== todayBiz) return;
+    void queryClient.invalidateQueries({ queryKey: ["hq-todo-settlement-locked", todayBiz] });
+  });
+});
+
+watch(
+  () => storeList.value.map((s) => s.id).join(","),
+  () => subscribeStores(storeList.value.map((s) => s.id)),
+);
+
+onUnmounted(() => {
+  stopPurchaseCreated?.();
+  stopLockChanged?.();
+});
 </script>
 
 <template>

@@ -7,7 +7,7 @@
  * （后端另有来源端硬拦：桌面端令牌调审核接口 403）。
  * 看本店：storeId 由宿主注入；建单按钮由 canWrite（stock:purchase:write）控制。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@restaurant/ui'
@@ -23,6 +23,8 @@ import type { HttpClient } from '@/api/http'
 import { formatDateTime } from '@/shared/utils/date'
 import { formatMoney } from '@/shared/utils/money'
 import ErrorState from '@/shared/feedback/ErrorState.vue'
+import { subscribeStoreRealtime } from '@/api/realtime'
+import { managerDevice } from '@/modules/store/api/manager.adapter'
 import { createStoreApi } from '@/modules/store/api/store.api'
 import { createStockApi } from '../api/stock.api'
 
@@ -66,6 +68,33 @@ async function invalidate(): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: ['manager-purchases', props.storeId] })
   await queryClient.invalidateQueries({ queryKey: ['manager-inventories', props.storeId] })
 }
+
+/** 总部核对入库后即时回音：门店建单不必靠手动刷新才知道结果 */
+let unsubscribeApproved: (() => void) | null = null
+watch(
+  () => managerDevice.token,
+  (token) => {
+    unsubscribeApproved?.()
+    unsubscribeApproved = null
+    if (!token) return
+    unsubscribeApproved = subscribeStoreRealtime(
+      token,
+      {
+        onPurchaseApproved: (payload) => {
+          if (payload.storeId !== props.storeId) return
+          toast.success(`采购单 ${payload.orderNo} 已由 ${payload.approvedByName} 核对入库`)
+          void invalidate()
+        },
+      },
+      props.storeId,
+    )
+  },
+  { immediate: true },
+)
+onUnmounted(() => {
+  unsubscribeApproved?.()
+  unsubscribeApproved = null
+})
 
 // ---------- 详情 ----------
 const detailOpen = ref(false)

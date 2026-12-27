@@ -25,6 +25,16 @@ function fakeClient() {
 }
 
 describe("createSettlementApi", () => {
+  it("今日锁定最小状态按门店查询", async () => {
+    const { client, calls } = fakeClient();
+    await createSettlementApi(client).todayLock("s1");
+    expect(calls[0]).toMatchObject({
+      method: "get",
+      url: "/settlements/today-lock",
+      config: { params: { storeId: "s1" } },
+    });
+  });
+
   it("列表按门店 + 日期区间 + 状态查询", async () => {
     const { client, calls } = fakeClient();
     await createSettlementApi(client).list({

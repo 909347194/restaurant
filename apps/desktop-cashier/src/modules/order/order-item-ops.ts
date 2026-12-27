@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/vue-query";
 import { toast } from "vue-sonner";
 import { orderNetAmount, type Order, type OrderItem } from "@restaurant/shared";
 import { formatMoney } from "@/shared/utils/money";
+import { useSettlementLockStore } from "@/stores/settlement-lock.store";
 import { orderApi } from "./api/order.api";
 import { orderAdjustmentApi } from "./api/adjustment.api";
 import { returnableQuantity, voidableQuantity } from "./order-ops";
@@ -33,6 +34,14 @@ export interface FundAdjustPayload {
 
 export function useOrderItemOps(sessionId: Ref<string>) {
   const queryClient = useQueryClient();
+  const settlementLock = useSettlementLockStore();
+
+  /** 日结锁定后禁止划菜/售后调整；后端 settlement.guard 仍兜底跨日单 */
+  function guardDayLocked(): boolean {
+    if (!settlementLock.isLocked) return false;
+    toast.error(settlementLock.lockedHint || "今日已日结锁定，不可调整订单");
+    return true;
+  }
   const opOpen = ref(false);
   const opMode = ref<ItemOpMode>("void");
   const opOrder = ref<Order | null>(null);
@@ -54,6 +63,7 @@ export function useOrderItemOps(sessionId: Ref<string>) {
   }
 
   function askVoid(order: Order, item: OrderItem): void {
+    if (guardDayLocked()) return;
     const qty = voidableQuantity(item);
     if (qty <= 0) {
       toast.info(`「${item.goodsName}」已全部退菜`);
@@ -67,6 +77,7 @@ export function useOrderItemOps(sessionId: Ref<string>) {
   }
 
   function askReturn(order: Order, item: OrderItem): void {
+    if (guardDayLocked()) return;
     const qty = returnableQuantity(order, item);
     if (qty <= 0) {
       toast.info(`「${item.goodsName}」暂无可退数量`);
@@ -80,6 +91,7 @@ export function useOrderItemOps(sessionId: Ref<string>) {
   }
 
   async function confirmOp(payload: { quantity: number; reason: string }): Promise<void> {
+    if (guardDayLocked()) return;
     const order = opOrder.value;
     const item = opItem.value;
     if (!order || !item || opSubmitting.value) return;
@@ -118,6 +130,7 @@ export function useOrderItemOps(sessionId: Ref<string>) {
   }
 
   function openFundDialog(order: Order, comp: boolean): void {
+    if (guardDayLocked()) return;
     const remaining = orderNetAmount(order);
     if (remaining <= 0) {
       toast.info(comp ? "该订单已无可免金额" : "该订单已无可退金额");
@@ -143,6 +156,7 @@ export function useOrderItemOps(sessionId: Ref<string>) {
    * - 两者都必须带复核经理 11 位工号 + 4-6 位资金 PIN，由后端校验资格与「非本人」原则。
    */
   async function confirmFund(payload: FundAdjustPayload): Promise<void> {
+    if (guardDayLocked()) return;
     const order = refundTarget.value;
     if (!order || refundSubmitting.value) return;
     const comp = compMode.value;

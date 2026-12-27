@@ -12,11 +12,15 @@ import {
   ERROR_CODES,
   SETTLEMENT_ACTION,
   SETTLEMENT_STATUS,
+  SOCKET_EVENTS,
+  beijingBizDate,
   type ListSettlementsQuery,
   type LockSettlementInput,
   type Settlement,
   type SettlementEvent,
+  type SettlementLockChangedEventPayload,
   type SettlementSummary,
+  type TodaySettlementLock,
   type UnlockSettlementInput,
 } from "@restaurant/shared";
 import { and, eq } from "drizzle-orm";
@@ -24,6 +28,7 @@ import { currentWriteSource } from "../../core/auth/token-source.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { db } from "../../infra/db/client.js";
+import { emitToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { getFundsDaily } from "../report/report.service.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
@@ -91,7 +96,41 @@ async function currentOperator(): Promise<{ id: string; name: string }> {
   return { id: operator.id, name: operator.name };
 }
 
+/** 锁定状态变化后向本店员工 Room 广播（不含金额/审计）。事务提交后调用，避免回滚后误报。 */
+function broadcastLockChanged(row: DailySettlementRow): void {
+  const payload: SettlementLockChangedEventPayload = {
+    storeId: row.storeId,
+    bizDate: row.bizDate,
+    status: row.status as SettlementLockChangedEventPayload["status"],
+    lockedAt: iso(row.lockedAt),
+    lockedByName: row.lockedByName,
+    unlockedByName: row.status === SETTLEMENT_STATUS.OPEN ? row.unlockedByName : null,
+    at: new Date().toISOString(),
+  };
+  emitToStore(row.storeId, SOCKET_EVENTS.SETTLEMENT_LOCK_CHANGED, payload);
+}
+
 // ---------- 查询 ----------
+
+/**
+ * 前厅最小只读状态：仅返回本店今日（北京自然日）是否锁定与锁定人摘要。
+ * 普通收银员没有 settlement:read，不能复用列表/详情接口（那些含金额与审计）；
+ * 门店范围由 assertStoreInScope 强制校验，不会跨店泄露。
+ */
+export async function getTodayLock(storeId: string): Promise<TodaySettlementLock> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, storeId);
+  const bizDate = beijingBizDate();
+  const row = await settlementRepo.findByStoreDate(storeId, bizDate);
+  const locked = row?.status === SETTLEMENT_STATUS.LOCKED;
+  return {
+    storeId,
+    bizDate,
+    locked,
+    lockedAt: locked ? iso(row!.lockedAt) : null,
+    lockedByName: locked ? row!.lockedByName : null,
+  };
+}
 
 export async function listSettlements(
   query: ListSettlementsQuery,
@@ -133,7 +172,7 @@ export async function lockSettlement(input: LockSettlementInput): Promise<Settle
   assertStoreInScope(scope, input.storeId);
   const operator = await currentOperator();
 
-  return db.transaction(async (tx: DbTx) => {
+  const result = await db.transaction(async (tx: DbTx) => {
     // 与收款/售后守卫取同一把 (门店, 业务日) advisory lock，杜绝并发锁定时收款插队
     await lockSettlementDay(tx, input.storeId, input.bizDate);
     const [current] = await tx
@@ -147,9 +186,9 @@ export async function lockSettlement(input: LockSettlementInput): Promise<Settle
       )
       .limit(1);
 
-    // 幂等：已锁定直接返回，不重复写审计
+    // 幂等：已锁定直接返回，不重复写审计、不重复广播
     if (current?.status === SETTLEMENT_STATUS.LOCKED) {
-      return toSettlement(current);
+      return { settlement: toSettlement(current), row: current, broadcast: false };
     }
 
     let row: DailySettlementRow;
@@ -194,8 +233,10 @@ export async function lockSettlement(input: LockSettlementInput): Promise<Settle
       // 来源端：桌面店长工作台 = desktop-workbench，网页总部/财务兜底 = web（同表留痕，按来源端可查）
       source: currentWriteSource(),
     });
-    return toSettlement(row);
+    return { settlement: toSettlement(row), row, broadcast: true };
   });
+  if (result.broadcast) broadcastLockChanged(result.row);
+  return result.settlement;
 }
 
 // ---------- 反结 ----------
@@ -211,7 +252,7 @@ export async function unlockSettlement(
   if (!outside) throw new BusinessError(ERROR_CODES.NOT_FOUND, "日结单不存在", 404);
   assertStoreInScope(scope, outside.storeId);
 
-  return db.transaction(async (tx: DbTx) => {
+  const updated = await db.transaction(async (tx: DbTx) => {
     // 状态检查与反结在同一事务 + 同一 advisory lock 内，杜绝并发重复反结 / 与收款交错
     await lockSettlementDay(tx, outside.storeId, outside.bizDate);
     const [current] = await tx
@@ -243,6 +284,8 @@ export async function unlockSettlement(
       actorName: operator.name,
       source: currentWriteSource(),
     });
-    return toSettlement(updated!);
+    return updated!;
   });
+  broadcastLockChanged(updated);
+  return toSettlement(updated);
 }

@@ -83,3 +83,22 @@ export const unlockSettlementSchema = z.object({
   reason: z.string().trim().min(1, "请填写反结原因").max(200),
 });
 export type UnlockSettlementInput = z.infer<typeof unlockSettlementSchema>;
+
+/**
+ * 前厅今日日结锁定状态（最小只读契约）：
+ * 普通收银员没有 settlement:read（会看到金额/审计），因此单独提供只含锁定状态与操作人摘要的接口，
+ * 供收银台常驻横幅与写入口前置拦截使用；数据范围由服务端 assertStoreInScope 强制校验。
+ */
+export const todaySettlementLockQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+});
+export type TodaySettlementLockQuery = z.infer<typeof todaySettlementLockQuerySchema>;
+
+export const todaySettlementLockSchema = z.object({
+  storeId: z.string(),
+  bizDate: z.string(),
+  locked: z.boolean(),
+  lockedAt: z.string().nullable(),
+  lockedByName: z.string().nullable(),
+});
+export type TodaySettlementLock = z.infer<typeof todaySettlementLockSchema>;

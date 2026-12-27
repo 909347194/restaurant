@@ -1,16 +1,32 @@
 /**
- * 收银台渲染层实时通道：订阅门店级「顾客扫码新单」提醒。
- * - 与打印桥各自独立连接；渲染层只读事件 → 提示 + 失效 TanStack Query 缓存；
- * - 生产通过 VITE_API_BASE_URL 指向云端，开发期留空走同源 Vite 代理。
+ * 门店端渲染层实时通道：单连接订阅门店级只读事件。
+ * - 顾客扫码新单 → 提醒 + 失效缓存；
+ * - 日结锁定/反结 → 前厅同步常驻横幅与写入口前置拦截；
+ * - 采购审核入库 → 门店采购建单端收到回音。
+ * - 与打印桥各自独立连接；生产通过 VITE_API_BASE_URL 指向云端，开发期留空走同源 Vite 代理。
  */
 import { io } from "socket.io-client";
-import { SOCKET_EVENTS, type ConsumerOrderCreatedEventPayload } from "@restaurant/shared";
+import {
+  SOCKET_CLIENT_EVENTS,
+  SOCKET_EVENTS,
+  type ConsumerOrderCreatedEventPayload,
+  type PurchaseApprovedEventPayload,
+  type SettlementLockChangedEventPayload,
+} from "@restaurant/shared";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 
-export function subscribeConsumerOrders(
+export interface StoreRealtimeHandlers {
+  onConsumerOrderCreated?: (payload: ConsumerOrderCreatedEventPayload) => void;
+  onSettlementLockChanged?: (payload: SettlementLockChangedEventPayload) => void;
+  onPurchaseApproved?: (payload: PurchaseApprovedEventPayload) => void;
+}
+
+export function subscribeStoreRealtime(
   token: string,
-  handler: (payload: ConsumerOrderCreatedEventPayload) => void,
+  handlers: StoreRealtimeHandlers,
+  /** 当前门店：单店账号进连已自动加入本店 Room；跨店账号需显式 JOIN_STORE（服务端二次校验范围） */
+  storeId?: string,
 ): () => void {
   const socket = io(API_BASE || undefined, {
     path: "/socket.io",
@@ -22,9 +38,27 @@ export function subscribeConsumerOrders(
     reconnectionDelay: 1000,
     reconnectionDelayMax: 8000,
   });
-  socket.on(SOCKET_EVENTS.CONSUMER_ORDER_CREATED, (payload: ConsumerOrderCreatedEventPayload) => {
-    handler(payload);
-  });
+  if (storeId) {
+    // 握手完成（含每次重连）后订阅当前门店 Room；切店由调用方重建连接
+    socket.on(SOCKET_EVENTS.READY, () => {
+      socket.emit(SOCKET_CLIENT_EVENTS.JOIN_STORE, { storeId });
+    });
+  }
+  if (handlers.onConsumerOrderCreated) {
+    socket.on(SOCKET_EVENTS.CONSUMER_ORDER_CREATED, (payload: ConsumerOrderCreatedEventPayload) => {
+      handlers.onConsumerOrderCreated?.(payload);
+    });
+  }
+  if (handlers.onSettlementLockChanged) {
+    socket.on(SOCKET_EVENTS.SETTLEMENT_LOCK_CHANGED, (payload: SettlementLockChangedEventPayload) => {
+      handlers.onSettlementLockChanged?.(payload);
+    });
+  }
+  if (handlers.onPurchaseApproved) {
+    socket.on(SOCKET_EVENTS.PURCHASE_APPROVED, (payload: PurchaseApprovedEventPayload) => {
+      handlers.onPurchaseApproved?.(payload);
+    });
+  }
   return () => {
     socket.removeAllListeners();
     socket.disconnect();

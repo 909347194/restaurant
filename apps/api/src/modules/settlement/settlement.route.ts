@@ -8,6 +8,7 @@ import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   getSettlementHandler,
+  getTodayLockHandler,
   listSettlementsHandler,
   lockSettlementHandler,
   unlockSettlementHandler,
@@ -15,6 +16,11 @@ import {
 
 export const settlementRouter: Router = Router();
 settlementRouter.use(authenticate, requirePasswordChanged);
+
+// 前厅最小只读状态：普通收银员无 settlement:read（列表/详情含金额与审计），
+// 这里只返回 locked/bizDate/lockedAt/lockedByName，且按 resolveStoreScope 校验门店范围。
+// 必须注册在 /:id 之前，否则会被动态路由吞掉。
+settlementRouter.get("/today-lock", getTodayLockHandler);
 
 // 读：财务可核对
 settlementRouter.get("/", requirePermission(PERMISSIONS.SETTLEMENT_READ), listSettlementsHandler);

@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type Order, type PaymentMethod } from "@restaurant/shared";
 import { calcChange, formatAmount, formatMoney, isPaymentSufficient } from "@/shared/utils/money";
 import { orderApi } from "@/modules/order/api/order.api";
+import { useSettlementLockStore } from "@/stores/settlement-lock.store";
 
 const props = defineProps<{
   open: boolean;
@@ -19,6 +20,9 @@ const emit = defineEmits<{
   "update:open": [value: boolean];
   paid: [];
 }>();
+
+const settlementLock = useSettlementLockStore();
+const dayLocked = computed(() => settlementLock.isLocked);
 
 const method = ref<PaymentMethod>("CASH");
 const receivedText = ref("0");
@@ -46,7 +50,12 @@ const received = computed(() => {
 const change = computed(() => calcChange(received.value, total.value));
 const sufficient = computed(() => isPaymentSufficient(received.value, total.value));
 const canSubmit = computed(
-  () => Boolean(props.order) && sufficient.value && received.value > 0 && !submitting.value,
+  () =>
+    Boolean(props.order) &&
+    sufficient.value &&
+    received.value > 0 &&
+    !submitting.value &&
+    !dayLocked.value,
 );
 
 function chooseMethod(next: PaymentMethod) {
@@ -86,6 +95,10 @@ const quickAmounts = computed(() => {
 });
 
 async function submit() {
+  if (dayLocked.value) {
+    toast.error(settlementLock.lockedHint || "今日已日结锁定，不可收款");
+    return;
+  }
   if (!props.order || !canSubmit.value) return;
   submitting.value = true;
   try {
@@ -137,6 +150,9 @@ function onKeydown(event: KeyboardEvent): void {
       </DialogHeader>
 
       <div class="space-y-4 py-1">
+        <p v-if="dayLocked" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          {{ settlementLock.lockedHint }}
+        </p>
         <div>
           <div class="mb-2 text-sm font-medium">支付方式</div>
           <div class="grid grid-cols-5 gap-2">

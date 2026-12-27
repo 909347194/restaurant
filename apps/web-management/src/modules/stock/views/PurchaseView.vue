@@ -5,7 +5,7 @@
  * 后端另有来源端硬拦：桌面端令牌调审核接口 403；本端不建单（建单走工作台）。
  * 金额由服务端按数量×单价计算，前端不提交金额。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
@@ -17,6 +17,12 @@ import {
   type PurchaseOrder,
   type PurchaseOrderStatus,
 } from '@restaurant/shared'
+import {
+  connectSocket,
+  onPurchaseApproved,
+  onPurchaseCreated,
+  subscribeStores,
+} from '@/api/socket'
 import ConfirmDialog from '@/shared/feedback/ConfirmDialog.vue'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
@@ -59,6 +65,29 @@ async function invalidate(): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: ['purchases'] })
   await queryClient.invalidateQueries({ queryKey: ['inventories'] })
 }
+
+// ---------- 门店建单/入库实时同步：不必等手动查询或 60s 轮询 ----------
+let stopCreated: (() => void) | null = null
+let stopApproved: (() => void) | null = null
+onMounted(() => {
+  connectSocket()
+  subscribeStores(storeList.value.map((s) => s.id))
+  stopCreated = onPurchaseCreated((payload) => {
+    void invalidate()
+    toast.info('门店新建采购单', { description: `采购单 ${payload.orderNo} 待核对入库` })
+  })
+  stopApproved = onPurchaseApproved(() => {
+    void invalidate()
+  })
+})
+watch(
+  () => storeList.value.map((s) => s.id).join(','),
+  () => subscribeStores(storeList.value.map((s) => s.id)),
+)
+onUnmounted(() => {
+  stopCreated?.()
+  stopApproved?.()
+})
 
 // ---------- 核对入库（统一 ConfirmDialog） ----------
 const approveTarget = ref<PurchaseOrder | null>(null)

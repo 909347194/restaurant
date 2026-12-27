@@ -6,8 +6,11 @@
  */
 import {
   ERROR_CODES,
+  SOCKET_EVENTS,
   WRITE_SOURCE,
   type CreateInventoryCountInput,
+  type PurchaseApprovedEventPayload,
+  type PurchaseCreatedEventPayload,
   type CreatePurchaseInput,
   type Inventory,
   type InventoryCount,
@@ -27,6 +30,7 @@ import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { db } from "../../infra/db/client.js";
+import { emitToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { beijingBizDate } from "@restaurant/shared";
 import { createPayableForPurchaseTx } from "../payable/payable.index.js";
@@ -246,6 +250,16 @@ export async function createPurchase(input: CreatePurchaseInput): Promise<Purcha
     );
     return order;
   });
+  // 事务提交后广播「门店新建采购单」：总部待办中心按数据范围订阅门店 Room，即时刷新待核对计数
+  const createdPayload: PurchaseCreatedEventPayload = {
+    storeId: input.storeId,
+    purchaseOrderId: created.id,
+    orderNo: created.orderNo,
+    operatorName: operator.name,
+    totalAmount: Number(created.totalAmount),
+    at: new Date().toISOString(),
+  };
+  emitToStore(input.storeId, SOCKET_EVENTS.PURCHASE_CREATED, createdPayload);
   return toPurchase(created, store.name, await getPurchaseItems(created.id));
 }
 
@@ -406,6 +420,15 @@ export async function approvePurchase(id: string): Promise<PurchaseOrder> {
     return updated!;
   });
 
+  // 事务提交后广播「采购单已核对入库」：门店建单端收到回音，失效列表与库存台账缓存
+  const approvedPayload: PurchaseApprovedEventPayload = {
+    storeId: result.storeId,
+    purchaseOrderId: result.id,
+    orderNo: result.orderNo,
+    approvedByName: operator.name,
+    at: new Date().toISOString(),
+  };
+  emitToStore(result.storeId, SOCKET_EVENTS.PURCHASE_APPROVED, approvedPayload);
   return toPurchase(result, undefined, await getPurchaseItems(result.id));
 }
 

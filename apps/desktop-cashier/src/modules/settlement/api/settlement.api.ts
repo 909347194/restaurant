@@ -11,12 +11,15 @@ import type {
   LockSettlementInput,
   PageData,
   Settlement,
+  TodaySettlementLock,
   UnlockSettlementInput,
 } from "@restaurant/shared";
 import { http, type HttpClient } from "@/api/http";
 
 export function createSettlementApi(client: HttpClient = http) {
   return {
+    todayLock: (storeId: string) =>
+      client.get<TodaySettlementLock>("/settlements/today-lock", { params: { storeId } }),
     list: (query: Partial<ListSettlementsQuery>) =>
       client.get<PageData<Settlement>>("/settlements", { params: query }),
     detail: (id: string) => client.get<Settlement>(`/settlements/${id}`),

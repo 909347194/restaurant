@@ -14,10 +14,14 @@ import { desktop } from "@/shared/bridge";
 import { storeApi } from "@/modules/store/api/store.api";
 import { useAuthStore } from "@/modules/auth/stores/auth.store";
 import { usePosStore } from "@/stores/pos.store";
+import { useSettlementLockStore } from "@/stores/settlement-lock.store";
 import { posChildrenRoutes } from "@/router/routes";
 import { session } from "@/api/session";
-import { playNewOrderChime, subscribeConsumerOrders } from "@/api/realtime";
-import type { ConsumerOrderCreatedEventPayload } from "@restaurant/shared";
+import { playNewOrderChime, subscribeStoreRealtime } from "@/api/realtime";
+import type {
+  ConsumerOrderCreatedEventPayload,
+  SettlementLockChangedEventPayload,
+} from "@restaurant/shared";
 import LockScreen from "@/modules/auth/components/LockScreen.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import type { BridgeStatus } from "@ipc/ipc";
@@ -26,6 +30,7 @@ const IDLE_LIMIT_MS = 10 * 60 * 1000;
 
 const authStore = useAuthStore();
 const posStore = usePosStore();
+const settlementLock = useSettlementLockStore();
 const queryClient = useQueryClient();
 const router = useRouter();
 const route = useRoute();
@@ -168,8 +173,8 @@ function onUnlocked(): void {
   void refreshPermissions(true);
 }
 
-// ---------- 顾客扫码新单实时提醒 ----------
-let unsubscribeConsumerOrders: (() => void) | null = null;
+// ---------- 门店实时事件：扫码新单 + 日结锁定/反结 ----------
+let unsubscribeStoreRealtime: (() => void) | null = null;
 
 function onConsumerOrderCreated(payload: ConsumerOrderCreatedEventPayload): void {
   if (payload.storeId !== posStore.storeId) return;
@@ -185,13 +190,48 @@ function onConsumerOrderCreated(payload: ConsumerOrderCreatedEventPayload): void
   void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
 }
 
+function onSettlementLockChanged(payload: SettlementLockChangedEventPayload): void {
+  if (payload.storeId !== posStore.storeId) return;
+  const changed = settlementLock.applyEvent(payload);
+  if (!changed) return;
+  if (payload.status === "LOCKED") {
+    toast.error("本店今日已日结锁定", {
+      description: "收款与售后调整已暂停；如需继续请先由店长/总部反结",
+      duration: 8000,
+    });
+  } else {
+    toast.success("本店今日已反结，可恢复收款与售后调整");
+  }
+}
+
 watch(
-  () => session.accessToken.value,
-  (token) => {
-    unsubscribeConsumerOrders?.();
-    unsubscribeConsumerOrders = null;
-    if (!token) return;
-    unsubscribeConsumerOrders = subscribeConsumerOrders(token, onConsumerOrderCreated);
+  [() => session.accessToken.value, () => posStore.storeId],
+  ([token, storeId]) => {
+    unsubscribeStoreRealtime?.();
+    unsubscribeStoreRealtime = null;
+    if (!token) {
+      settlementLock.reset();
+      return;
+    }
+    unsubscribeStoreRealtime = subscribeStoreRealtime(
+      token,
+      { onConsumerOrderCreated, onSettlementLockChanged },
+      storeId || undefined,
+    );
+  },
+  { immediate: true },
+);
+
+// 初始 / 切店后拉取本店今日锁定态；后端 409 兜底跨日单与广播延迟
+watch(
+  [() => posStore.storeId, () => session.accessToken.value],
+  ([storeId, token]) => {
+    if (!token || !storeId) {
+      settlementLock.reset();
+      return;
+    }
+    settlementLock.reset();
+    void settlementLock.refresh(storeId);
   },
   { immediate: true },
 );
@@ -248,8 +288,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  unsubscribeConsumerOrders?.();
-  unsubscribeConsumerOrders = null;
+  unsubscribeStoreRealtime?.();
+  unsubscribeStoreRealtime = null;
   if (clockTimer) clearInterval(clockTimer);
   if (idleTimer) clearInterval(idleTimer);
   if (permissionTimer) clearInterval(permissionTimer);
@@ -342,6 +382,16 @@ async function onSwitchAccount() {
         </div>
       </div>
     </header>
+
+    <!-- 今日日结锁定常驻横幅：前厅所有页面可见，收款/售后入口同步前置拦截 -->
+    <div
+      v-if="settlementLock.isLockedFor(posStore.storeId)"
+      class="flex shrink-0 items-center gap-2 border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800"
+      role="alert"
+    >
+      <Lock class="size-4 shrink-0" />
+      <span class="font-semibold">{{ settlementLock.lockedHint }}</span>
+    </div>
 
     <div class="flex min-h-0 flex-1">
       <!-- 侧边导航 -->

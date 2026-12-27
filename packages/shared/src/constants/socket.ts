@@ -60,6 +60,21 @@ export const SOCKET_EVENTS = Object.freeze({
   STORE_GUEST_CHAT_RESET: "store:guest-chat:reset",
   /** 顾客端：04:00 sweep 清空了本桌旧会话缓存 → consumer-session:{sessionId} */
   CONSUMER_CHAT_RESET: "consumer:chat:reset",
+  /**
+   * 门店员工端：本店某北京自然日日结锁定/反结 → store:{storeId}。
+   * 前厅据此同步常驻横幅与收款/售后前置拦截，避免门店改了才发现被锁；只带状态摘要，不含金额/审计。
+   */
+  SETTLEMENT_LOCK_CHANGED: "settlement:lock:changed",
+  /**
+   * 总部/门店：门店新建采购单（DRAFT）→ store:{storeId}。
+   * 总部待办中心按数据范围订阅门店 Room，收到即刷新待核对计数并提示。
+   */
+  PURCHASE_CREATED: "purchase:created",
+  /**
+   * 门店员工端：采购单已被管理端核对入库（APPROVED）→ store:{storeId}。
+   * 门店建单后据此收到审核回音，刷新采购单列表与库存台账。
+   */
+  PURCHASE_APPROVED: "purchase:approved",
 } as const);
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
 
@@ -250,4 +265,34 @@ export interface ConsumerChatResetEventPayload {
   sessionId: string;
   dayKey: string;
   resetEpoch: number;
+}
+
+/** 日结锁定/反结事件载荷（最小信息；不含金额与审计明细） */
+export interface SettlementLockChangedEventPayload {
+  storeId: string;
+  bizDate: string;
+  status: "LOCKED" | "OPEN";
+  lockedAt: string | null;
+  lockedByName: string | null;
+  unlockedByName: string | null;
+  at: string;
+}
+
+/** 采购单新建事件载荷（仅对待办提示，不含明细） */
+export interface PurchaseCreatedEventPayload {
+  storeId: string;
+  purchaseOrderId: string;
+  orderNo: string;
+  operatorName: string;
+  totalAmount: number;
+  at: string;
+}
+
+/** 采购单审核入库事件载荷（门店建单后的往返回音） */
+export interface PurchaseApprovedEventPayload {
+  storeId: string;
+  purchaseOrderId: string;
+  orderNo: string;
+  approvedByName: string;
+  at: string;
 }

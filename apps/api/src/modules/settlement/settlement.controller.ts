@@ -2,11 +2,13 @@ import type { Request, Response } from "express";
 import {
   listSettlementsQuerySchema,
   lockSettlementSchema,
+  todaySettlementLockQuerySchema,
   unlockSettlementSchema,
 } from "./settlement.schema.js";
 import { page, success } from "../../core/response/index.js";
 import {
   getSettlement,
+  getTodayLock,
   listSettlements,
   lockSettlement,
   unlockSettlement,
@@ -19,6 +21,11 @@ export async function listSettlementsHandler(req: Request, res: Response): Promi
 
 export async function getSettlementHandler(req: Request, res: Response): Promise<void> {
   success(res, await getSettlement(String(req.params.id)));
+}
+
+/** 前厅今日锁定状态（最小只读，不需 settlement:read；门店范围由 service 校验） */
+export async function getTodayLockHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getTodayLock(todaySettlementLockQuerySchema.parse(req.query).storeId));
 }
 
 /** 日结锁定：幂等，已锁定直接返回当前单。 */
