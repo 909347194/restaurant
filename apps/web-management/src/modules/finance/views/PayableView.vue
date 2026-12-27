@@ -4,7 +4,7 @@
  * 总部财务在这里看「还欠供应商多少、本期付了多少现金」，并登记付款（可分次）。
  * 口径见 PAYABLE_SCOPE_NOTE：应付不重复进损益，食材成本在入库时已计入。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
@@ -27,6 +27,11 @@ const storeId = ref(typeof route.query.storeId === 'string' ? route.query.storeI
 const startDate = ref(lastNDaysISO(30))
 const endDate = ref(todayISO())
 const status = ref<'' | PayableStatus>('')
+const page = ref(1)
+const pageSize = 100 // 后端 pageQuerySchema 上限 100，超了会 400
+watch([storeId, startDate, endDate, status], () => {
+  page.value = 1
+})
 
 const { data: stores } = useQuery({ queryKey: ['stores'], queryFn: () => storeApi.stores() })
 const storeList = computed(() => stores.value ?? [])
@@ -44,18 +49,20 @@ const summary = useQuery({
 })
 
 const listQuery = useQuery({
-  queryKey: computed(() => ['payables', query.value.storeId ?? '', startDate.value, endDate.value, status.value]),
+  queryKey: computed(() => ['payables', query.value.storeId ?? '', startDate.value, endDate.value, status.value, page.value]),
   queryFn: () =>
     payableApi.list({
       ...query.value,
-      page: 1,
-      pageSize: 200,
+      page: page.value,
+      pageSize,
       ...(status.value ? { status: status.value } : {}),
     }),
 })
 
 const money = (n: number) => `¥${n.toFixed(2)}`
 const rows = computed(() => listQuery.data.value?.list ?? [])
+const total = computed(() => listQuery.data.value?.total ?? 0)
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const openRows = computed(() => rows.value.filter((r) => r.status !== 'PAID'))
 /** 区间内未付 vs 累计未付的差额：差额是区间之前遗留的欠款，提示财务把业务日往前调 */
 const inRangeOpen = computed(() => openRows.value.reduce((sum, r) => sum + r.balance, 0))
@@ -212,24 +219,24 @@ async function submitPay() {
               <th class="px-3 py-2 text-right font-medium">已付</th>
               <th class="px-3 py-2 text-right font-medium">余额</th>
               <th class="px-3 py-2 text-left font-medium">状态</th>
-              <th class="px-3 py-2 text-left font-medium">付款记录</th>
               <th class="px-3 py-2 text-right font-medium">操作</th>
+              <th class="px-3 py-2 text-left font-medium">付款记录</th>
             </tr>
           </thead>
           <tbody class="divide-y">
             <tr v-for="row in rows" :key="row.id">
-              <td class="px-3 py-2 tabular-nums">{{ row.bizDate }}</td>
-              <td class="px-3 py-2">{{ row.storeName }}</td>
-              <td class="px-3 py-2">{{ row.supplierName }}</td>
-              <td class="px-3 py-2 text-muted-foreground">{{ row.purchaseOrderNo || '—' }}</td>
-              <td class="px-3 py-2 text-right tabular-nums">{{ money(row.amount) }}</td>
-              <td class="px-3 py-2 text-right tabular-nums text-emerald-700">{{ money(row.paidAmount) }}</td>
-              <td class="px-3 py-2 text-right tabular-nums" :class="row.balance > 0 ? 'font-medium text-destructive' : 'text-muted-foreground'">
+              <td class="whitespace-nowrap px-3 py-2 tabular-nums">{{ row.bizDate }}</td>
+              <td class="whitespace-nowrap px-3 py-2">{{ row.storeName }}</td>
+              <td class="whitespace-nowrap px-3 py-2">{{ row.supplierName }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-muted-foreground">{{ row.purchaseOrderNo || '—' }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(row.amount) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-emerald-700">{{ money(row.paidAmount) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums" :class="row.balance > 0 ? 'font-medium text-destructive' : 'text-muted-foreground'">
                 {{ money(row.balance) }}
               </td>
-              <td class="px-3 py-2">
+              <td class="whitespace-nowrap px-3 py-2">
                 <span
-                  class="rounded px-2 py-0.5 text-xs"
+                  class="whitespace-nowrap rounded px-2 py-0.5 text-xs"
                   :class="
                     row.status === 'PAID'
                       ? 'bg-emerald-50 text-emerald-700'
@@ -241,20 +248,20 @@ async function submitPay() {
                   {{ PAYABLE_STATUS_LABELS[row.status] }}
                 </span>
               </td>
-              <td class="px-3 py-2 text-xs text-muted-foreground">
-                <span v-if="row.payments.length === 0">—</span>
-                <span v-else>
-                  {{ row.payments.map((p) => `${p.paidOn} ${PAYABLE_PAYMENT_METHOD_LABELS[p.method as PayablePaymentMethod] ?? p.method} ${money(p.amount)}`).join('；') }}
-                </span>
-              </td>
-              <td class="px-3 py-2 text-right">
+              <td class="whitespace-nowrap px-3 py-2 text-right">
                 <button
-                  class="rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-40"
+                  class="whitespace-nowrap rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-40"
                   :disabled="row.balance <= 0"
                   @click="openPay(row)"
                 >
                   登记付款
                 </button>
+              </td>
+              <td class="max-w-[260px] whitespace-normal break-words px-3 py-2 text-xs text-muted-foreground">
+                <span v-if="row.payments.length === 0">—</span>
+                <span v-else>
+                  {{ row.payments.map((p) => `${p.paidOn} ${PAYABLE_PAYMENT_METHOD_LABELS[p.method as PayablePaymentMethod] ?? p.method} ${money(p.amount)}`).join('；') }}
+                </span>
               </td>
             </tr>
             <tr v-if="rows.length === 0">
@@ -264,6 +271,12 @@ async function submitPay() {
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="listQuery.data.value" class="flex items-center justify-end gap-2 text-xs text-muted-foreground">
+        <span>共 {{ total }} 条</span>
+        <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page <= 1" @click="page -= 1">上一页</button>
+        <span>第 {{ page }} / {{ totalPages }} 页</span>
+        <button class="rounded border px-2 py-1 disabled:opacity-40" :disabled="page >= totalPages" @click="page += 1">下一页</button>
       </div>
     </template>
 
