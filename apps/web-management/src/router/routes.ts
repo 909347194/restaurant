@@ -159,7 +159,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/print/views/PrintersView.vue"),
     meta: {
       title: "打印设备",
-      group: "门店运营",
+      group: "打印管理",
       roles: [...PAGE_ACCESS.printManagement],
       permissions: PAGE_ACCESS_PERMISSION.printManagement,
     },
@@ -170,7 +170,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/print/views/PrintTemplateView.vue"),
     meta: {
       title: "打印模板",
-      group: "门店运营",
+      group: "打印管理",
       roles: [...PAGE_ACCESS.printManagement],
       permissions: PAGE_ACCESS_PERMISSION.printManagement,
     },
@@ -181,7 +181,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/print/views/PrintRoutingView.vue"),
     meta: {
       title: "分厨路由",
-      group: "门店运营",
+      group: "打印管理",
       roles: [...PAGE_ACCESS.printManagement],
       permissions: PAGE_ACCESS_PERMISSION.printManagement,
     },
@@ -192,7 +192,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/print/views/PrintTasksView.vue"),
     meta: {
       title: "打印任务",
-      group: "门店运营",
+      group: "打印管理",
       roles: [...PAGE_ACCESS.printManagement],
       permissions: PAGE_ACCESS_PERMISSION.printManagement,
     },
@@ -304,7 +304,7 @@ export const adminChildrenRoutes: RouteRecordRaw[] = [
     component: () => import("@/modules/finance/views/AdjustmentView.vue"),
     meta: {
       title: "售后调整",
-      group: "财务与薪资",
+      group: "门店运营",
       roles: [...PAGE_ACCESS.orderAdjustments],
       permissions: PAGE_ACCESS_PERMISSION.orderAdjustments,
     },
