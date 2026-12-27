@@ -5,19 +5,23 @@
  * - 环比：今日营业额/订单数 对比昨日，近 30 天营业额 对比前 30 天（上一等长周期，两次请求、端上算差值）；
  *   上期无基期（≤ 0）显示「—」。口径见 hq-math.ts（与移动端总部数据 Tab 对齐）。
  * - 门店排行：取今日销售报表的 byStore，按净销售额降序、占比分母为全部门店合计净额；单店账号不展示。
- * - 待办中心：采购待核对 / 盘点待核对 / 打印结果未知待确认 / 打印失败待补打，按数据范围聚合计数；
+ * - 待办中心：采购待核对 / 盘点待核对 / 打印结果未知待确认 / 打印失败待补打 / 今日日结未锁定门店，按数据范围聚合计数；
  *   无目标页权限的项不请求、不展示（useCanVisit 与菜单/守卫同源）；空白即「暂无待处理」。
+ *   日结项口径与日结单页的「今日进度」一致：数据范围内门店数 − 今日已锁定日结的门店数（日结行只在首次锁定时创建，
+ *   所以「没行」= 未锁定；今日未营业的门店也计入，仅作催办提示）。
  */
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@restaurant/ui";
-import type { SalesReport } from "@restaurant/shared";
+import { beijingBizDate, SETTLEMENT_STATUS, type SalesReport } from "@restaurant/shared";
 import { lastNDaysISO, todayISO } from "@/shared/utils/date";
 import { useCanVisit } from "@/router/useCanVisit";
 import { reportApi } from "@/modules/report/api/report.api";
 import { stockApi } from "@/modules/stock/api/stock.api";
 import { printApi } from "@/modules/print/api/print.api";
+import { settlementApi } from "@/modules/settlement/api/settlement.api";
+import { useStoreContext } from "@/modules/store/store-context";
 import {
   deltaPct,
   deltaTone,
@@ -109,6 +113,9 @@ const showRanking = computed(() => ranking.value.length > 1);
 const canPurchase = computed(() => canVisit("stock-purchases"));
 const canCount = computed(() => canVisit("stock-inventory-counts"));
 const canPrint = computed(() => canVisit("print-tasks"));
+const canSettlement = computed(() => canVisit("finance-settlements"));
+const { storeList } = useStoreContext();
+const todayBiz = beijingBizDate();
 
 const purchaseTodo = useQuery({
   queryKey: ["hq-todo-purchases"],
@@ -135,8 +142,40 @@ const printFailedTodo = useQuery({
   refetchInterval: 60_000,
 });
 
+const settlementLockedTodo = useQuery({
+  queryKey: ["hq-todo-settlement-locked", todayBiz],
+  queryFn: () =>
+    settlementApi.list({
+      page: 1,
+      pageSize: 100,
+      from: todayBiz,
+      to: todayBiz,
+      status: SETTLEMENT_STATUS.LOCKED,
+    }),
+  enabled: canSettlement,
+  refetchInterval: 60_000,
+});
+/** 今日未锁定日结的门店数：数据范围内门店数 − 今日已锁定门店数（与日结单页今日进度同口径） */
+const settlementUnlockedCount = computed(() => {
+  if (!canSettlement.value) return null;
+  const locked = new Set((settlementLockedTodo.data.value?.list ?? []).map((r) => r.storeId));
+  const total = storeList.value.length;
+  if (total === 0) return null;
+  return Math.max(total - locked.size, 0);
+});
+
 const todos = computed(() => {
   const rows = [
+    {
+      key: "settlement",
+      label: "今日日结 · 未锁定门店",
+      desc: "门店还没锁今日日结（今日未营业门店也计入）",
+      visible: canSettlement.value,
+      count: settlementUnlockedCount.value,
+      pending: settlementLockedTodo.isPending.value || storeList.value.length === 0,
+      name: "finance-settlements",
+      status: "",
+    },
     {
       key: "purchase",
       label: "采购入库 · 待核对",
@@ -182,7 +221,7 @@ const todos = computed(() => {
 });
 
 function openTodo(t: { name: string; status: string }) {
-  void router.push({ name: t.name, query: { status: t.status } });
+  void router.push({ name: t.name, query: t.status ? { status: t.status } : {} });
 }
 </script>
 
