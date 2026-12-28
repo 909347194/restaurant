@@ -28,8 +28,15 @@ export const GUEST_CHAT_CLIENT_MSG_ID_MAX = 64;
 
 /** 默认每日 sweep 时间：Asia/Shanghai 04:00（只清已结束/已废弃会话，活跃桌台豁免） */
 export const GUEST_CHAT_DEFAULT_SWEEP_CRON = "0 4 * * *";
-/** Redis 中会话/消息键的兜底 TTL（秒，48 小时；每次读写滑动刷新） */
+/** Redis 中桌台会话/消息键的兜底 TTL（秒，48 小时；每次读写滑动刷新） */
 export const GUEST_CHAT_REDIS_TTL_SECONDS = 48 * 60 * 60;
+
+/** 门店咨询线程无消息滑动 TTL（秒，30 天）：跨天订座咨询不随桌聊 48 小时过期 */
+export const STORE_INQUIRY_REDIS_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+/** 聊天线程作用域：TABLE=扫码桌台会话（默认），STORE=门店咨询（不占桌、不随桌关闭） */
+export const GUEST_CHAT_SCOPES = ["TABLE", "STORE"] as const;
+export type GuestChatScope = (typeof GUEST_CHAT_SCOPES)[number];
 /** 媒体状态：已上传待绑定消息 / 已绑定消息 */
 export const GUEST_CHAT_MEDIA_STATUSES = ["PENDING", "ATTACHED"] as const;
 export type GuestChatMediaStatus = (typeof GUEST_CHAT_MEDIA_STATUSES)[number];
@@ -46,4 +53,20 @@ export const GUEST_CHAT_API_PATHS = Object.freeze({
   state: "/consumer/chat",
   messages: "/consumer/chat/messages",
   media: "/consumer/chat/media",
+} as const);
+
+/** 门店咨询接口路径（挂在 /api/v1/consumer 下；需门店咨询令牌） */
+export const STORE_INQUIRY_API_PATHS = Object.freeze({
+  threads: "/consumer/store-chat/threads",
+  state: "/consumer/store-chat",
+  messages: "/consumer/store-chat/messages",
+  media: "/consumer/store-chat/media",
+} as const);
+
+/** 员工端门店咨询接口路径（挂在 /api/v1/chat/guest/inquiry 下） */
+export const STORE_INQUIRY_STAFF_API_PATHS = Object.freeze({
+  overview: "/chat/guest/overview",
+  messages: "/chat/guest/inquiry/messages",
+  read: "/chat/guest/inquiry/read",
+  media: "/chat/guest/inquiry/media",
 } as const);

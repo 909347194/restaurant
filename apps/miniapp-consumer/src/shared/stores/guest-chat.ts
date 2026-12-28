@@ -65,6 +65,8 @@ export interface GuestChatStoreState {
   snapshots: Record<string, GuestChatSnapshot>;
   ensure: (sessionId: string) => GuestChatController;
   getController: (sessionId: string) => GuestChatController | undefined;
+  /** 登记外部控制器（门店咨询页复用同一气泡/图片缓存） */
+  registerController: (sessionId: string, controller: GuestChatController) => void;
   dispose: (sessionId: string) => void;
 }
 
@@ -94,6 +96,17 @@ export const useGuestChatStore = create<GuestChatStoreState>((set) => ({
 
   getController(sessionId) {
     return controllers.get(sessionId);
+  },
+
+  registerController(sessionId, controller) {
+    controller.subscribe(() => {
+      set((state) => ({
+        snapshots: { ...state.snapshots, [sessionId]: controller.getSnapshot() },
+      }));
+    });
+    controllers.set(sessionId, controller);
+    set((state) => ({ snapshots: { ...state.snapshots, [sessionId]: controller.getSnapshot() } }));
+    bindNetworkMonitor();
   },
 
   dispose(sessionId) {

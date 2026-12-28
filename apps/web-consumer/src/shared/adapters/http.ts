@@ -9,7 +9,7 @@ const client = axios.create({
 })
 
 let authToken = ''
-let authKind: 'guest' | 'member' | null = null
+let authKind: 'guest' | 'member' | 'inquiry' | null = null
 let onUnauthorized: (() => void) | null = null
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
@@ -23,7 +23,7 @@ function isConsumerAuthEndpoint(url: string): boolean {
 function toApiError(
   err: unknown,
   url: string,
-  requestAuthKind: 'guest' | 'member' | null,
+  requestAuthKind: 'guest' | 'member' | 'inquiry' | null,
 ): ConsumerApiError {
   if (err instanceof ConsumerApiError) return err
   if (err instanceof AxiosError) {

@@ -5,7 +5,7 @@ import {
   consumerErrorMessage,
   type GuestChatMediaAdapter,
 } from "@restaurant/consumer-core";
-import { GUEST_CHAT_API_PATHS, SUCCESS_CODE } from "@restaurant/shared/constants";
+import { GUEST_CHAT_API_PATHS, STORE_INQUIRY_API_PATHS, SUCCESS_CODE } from "@restaurant/shared/constants";
 import type { ApiResponse, GuestChatMediaUploadResult } from "@restaurant/shared";
 
 import { API_BASE_URL } from "@/shared/config/env";
@@ -27,8 +27,8 @@ function joinUrl(path: string): string {
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-function mediaUrl(mediaId?: string): string {
-  const base = `${joinUrl(`/api/v1${GUEST_CHAT_API_PATHS.media}`)}`;
+function mediaUrl(mediaPath: string, mediaId?: string): string {
+  const base = `${joinUrl(`/api/v1${mediaPath}`)}`;
   return mediaId ? `${base}/${encodeURIComponent(mediaId)}` : base;
 }
 
@@ -40,13 +40,15 @@ function asImagePath(file: unknown): string {
   return path;
 }
 
-export const guestChatMediaAdapter: GuestChatMediaAdapter = {
+export function createMiniProgramChatMediaAdapter(options?: { mediaPath?: string }): GuestChatMediaAdapter {
+  const mediaPath = options?.mediaPath ?? GUEST_CHAT_API_PATHS.media;
+  return {
   async upload(token, file) {
     const filePath = asImagePath(file);
     let res: Taro.uploadFile.SuccessCallbackResult;
     try {
       res = await Taro.uploadFile({
-        url: mediaUrl(),
+        url: mediaUrl(mediaPath),
         filePath,
         name: "file",
         header: { Authorization: `Bearer ${token}` },
@@ -78,7 +80,7 @@ export const guestChatMediaAdapter: GuestChatMediaAdapter = {
   resolve(token, mediaId) {
     return new Promise<string>((resolve, reject) => {
       void Taro.downloadFile({
-        url: mediaUrl(mediaId),
+        url: mediaUrl(mediaPath, mediaId),
         header: { Authorization: `Bearer ${token}` },
         success(res) {
           if (res.statusCode === 200 && res.tempFilePath) {
@@ -100,3 +102,9 @@ export const guestChatMediaAdapter: GuestChatMediaAdapter = {
     });
   },
 };
+}
+
+export const guestChatMediaAdapter = createMiniProgramChatMediaAdapter();
+export const storeInquiryMediaAdapter = createMiniProgramChatMediaAdapter({
+  mediaPath: STORE_INQUIRY_API_PATHS.media,
+});

@@ -9,6 +9,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   CONSUMER_ENTRY_TICKET_TTL_SECONDS,
   CONSUMER_GUEST_TOKEN_TTL_SECONDS,
+  CONSUMER_STORE_INQUIRY_TOKEN_TTL_SECONDS,
   isConsumerClientPlatform,
   type ConsumerClientPlatform,
 } from "@restaurant/shared";
@@ -186,6 +187,74 @@ export function verifyEntryTicket(ticket: string): EntryTicketClaims | null {
       return null;
     }
     return claims as EntryTicketClaims;
+  } catch {
+    return null;
+  }
+}
+
+
+/** 门店咨询令牌（typ=store_inquiry）：仅允许访问本人本线程的售前咨询接口 */
+export interface StoreInquiryTokenClaims {
+  typ: "store_inquiry";
+  sub: string;
+  storeId: string;
+  threadId: string;
+  mid?: string;
+  channel?: ConsumerClientPlatform;
+  iat: number;
+  exp: number;
+}
+
+export function signStoreInquiryToken(input: {
+  guestId: string;
+  storeId: string;
+  threadId: string;
+  memberId?: string | null;
+  channel?: ConsumerClientPlatform;
+}): { token: string; expiresAt: string } {
+  const iat = nowSeconds();
+  const exp = iat + CONSUMER_STORE_INQUIRY_TOKEN_TTL_SECONDS;
+  const claims: StoreInquiryTokenClaims = {
+    typ: "store_inquiry",
+    sub: input.guestId,
+    storeId: input.storeId,
+    threadId: input.threadId,
+    ...(input.memberId ? { mid: input.memberId } : {}),
+    ...(input.channel ? { channel: input.channel } : {}),
+    iat,
+    exp,
+  };
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const token = `${HEADER}.${payload}.${sign(`${HEADER}.${payload}`)}`;
+  return { token, expiresAt: new Date(exp * 1000).toISOString() };
+}
+
+/** 校验门店咨询令牌；任何异常返回 null */
+export function verifyStoreInquiryToken(token: string): StoreInquiryTokenClaims | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [header, payload, signature] = parts as [string, string, string];
+  if (header !== HEADER) return null;
+  const expected = Buffer.from(sign(`${header}.${payload}`));
+  const actual = Buffer.from(signature);
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
+  try {
+    const claims = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    ) as Partial<StoreInquiryTokenClaims>;
+    if (
+      claims.typ !== "store_inquiry" ||
+      typeof claims.sub !== "string" ||
+      typeof claims.storeId !== "string" ||
+      typeof claims.threadId !== "string" ||
+      typeof claims.exp !== "number" ||
+      claims.exp <= nowSeconds() ||
+      (claims.mid !== undefined && typeof claims.mid !== "string") ||
+      (claims.channel !== undefined && !isConsumerClientPlatform(claims.channel))
+    ) {
+      return null;
+    }
+    return claims as StoreInquiryTokenClaims;
   } catch {
     return null;
   }

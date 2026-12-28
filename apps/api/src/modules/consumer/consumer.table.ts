@@ -64,6 +64,7 @@ export const storeConsumerSettings = pgTable("store_consumer_settings", {
   orderingEnabled: boolean("ordering_enabled").notNull().default(false),
   acceptingOrders: boolean("accepting_orders").notNull().default(true),
   allowSelfOpen: boolean("allow_self_open").notNull().default(true),
+  inquiryEnabled: boolean("inquiry_enabled").notNull().default(false),
   announcement: varchar("announcement", { length: 200 }),
   themePreset: varchar("theme_preset", { length: 20 }).notNull().default("CLASSIC"),
   templateKey: varchar("template_key", { length: 20 }).notNull().default("QUICK_ORDER"),

@@ -10,3 +10,4 @@ export * from "./templates.js";
 export * from "./theme.js";
 export * from "./guest-chat.js";
 export * from "./guest-chat-session.js";
+export * from "./store-inquiry.js";

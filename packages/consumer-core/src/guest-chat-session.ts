@@ -88,6 +88,8 @@ export interface GuestChatControllerDeps {
   /** 每次请求时现取令牌（令牌刷新后无需重建控制器） */
   getToken: () => string | null;
   sessionId: string;
+  /** 线程类型：TABLE=扫码桌会话（默认），STORE=门店咨询（复用同一套状态机，走 store-chat 接口） */
+  chatKind?: "TABLE" | "STORE";
   /** 测试可注入的时钟；默认 new Date().toISOString() */
   now?: () => string;
   /** 释放本地图片预览资源（H5 注入 URL.revokeObjectURL；小程序无需） */
@@ -148,10 +150,30 @@ interface PersistedOutboxItem {
 
 export function createGuestChatController(deps: GuestChatControllerDeps): GuestChatController {
   const { api, storage, getToken, sessionId } = deps;
+  const storeMode = deps.chatKind === "STORE";
   const nowIso = deps.now ?? (() => new Date().toISOString());
+  const chatApi = {
+    getState: (token: string) =>
+      storeMode ? api.getStoreInquiryChat(token) : api.getGuestChat(token),
+    listMessages: (token: string, query: { beforeSeq?: number; limit?: number }) =>
+      storeMode
+        ? api.listStoreInquiryMessages(token, query)
+        : api.listGuestChatMessages(token, query),
+    sendMessage: (token: string, input: GuestChatSendInput) =>
+      storeMode
+        ? api.sendStoreInquiryMessage(token, input)
+        : api.sendGuestChatMessage(token, input),
+    uploadMedia: (token: string, file: unknown) =>
+      storeMode ? api.uploadStoreInquiryMedia(token, file) : api.uploadGuestChatMedia(token, file),
+    resolveMedia: (token: string, mediaId: string) =>
+      storeMode
+        ? api.resolveStoreInquiryMedia(token, mediaId)
+        : api.resolveGuestChatMedia(token, mediaId),
+    supportsMedia: () => (storeMode ? api.supportsStoreInquiryMedia : api.supportsGuestChatMedia),
+  };
 
   const mediaCache = createGuestChatMediaCache({
-    resolve: (token, mediaId) => api.resolveGuestChatMedia(token, mediaId),
+    resolve: (token, mediaId) => chatApi.resolveMedia(token, mediaId),
     release: deps.releaseMedia,
   });
 
@@ -341,7 +363,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
   }
 
   async function reloadLatest(token: string): Promise<void> {
-    const page = await api.listGuestChatMessages(token, {
+    const page = await chatApi.listMessages(token, {
       limit: GUEST_CHAT_PAGE_SIZE_DEFAULT,
     });
     bubbles = mergeGuestChatBubbles(bubbles, page.messages);
@@ -367,7 +389,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         emit();
       }
       try {
-        const st = await api.getGuestChat(token);
+        const st = await chatApi.getState(token);
         if (disposed) return;
         state = st;
         enabled = st.enabled;
@@ -414,7 +436,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     const token = getToken();
     if (!token) return;
     try {
-      const st = await api.getGuestChat(token);
+      const st = await chatApi.getState(token);
       if (disposed) return;
       state = st;
       enabled = st.enabled;
@@ -462,7 +484,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     loadingOlder = true;
     emit();
     try {
-      const page = await api.listGuestChatMessages(token, {
+      const page = await chatApi.listMessages(token, {
         beforeSeq: oldestSeq,
         limit: GUEST_CHAT_PAGE_SIZE_DEFAULT,
       });
@@ -494,7 +516,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       return false;
     }
     try {
-      const up = await api.uploadGuestChatMedia(token, file);
+      const up = await chatApi.uploadMedia(token, file);
       // 上传期间会话被关闭/清空：不要复活 pending，也不要覆盖已清掉的 outbox
       if (closed || !pending.has(clientMsgId)) return false;
       const media: GuestChatMedia = {
@@ -609,7 +631,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         payload.kind === "TEXT"
           ? { kind: "TEXT", content: payload.content, clientMsgId }
           : { kind: "IMAGE", mediaId: payload.mediaId, clientMsgId };
-      const res: GuestChatMessage = await api.sendGuestChatMessage(token, input);
+      const res: GuestChatMessage = await chatApi.sendMessage(token, input);
       pending.delete(clientMsgId);
       retryFiles.delete(clientMsgId);
       persistOutbox();
@@ -668,7 +690,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
   ): Promise<GuestChatSendOutcome> {
     if (closed) return "CLOSED";
     if (!getToken()) return "NO_TOKEN";
-    if (enabled === false || !api.supportsGuestChatMedia) return "DISABLED";
+    if (enabled === false || !chatApi.supportsMedia()) return "DISABLED";
     const clientMsgId = createGuestClientMsgId("GUEST");
     const localPreview = opts?.localPreview ?? null;
     pending.set(clientMsgId, { kind: "IMAGE", localPreview });

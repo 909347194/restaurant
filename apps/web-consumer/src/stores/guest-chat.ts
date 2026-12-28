@@ -79,6 +79,14 @@ export const useGuestChatStore = defineStore('guest-chat', () => {
     return controller
   }
 
+  /** 登记外部创建的控制器（门店咨询页复用同一套聊天状态机与气泡/图片缓存） */
+  function registerController(sessionId: string, controller: GuestChatController): void {
+    controllers.set(sessionId, controller)
+    controller.subscribe(() => writeSnapshot(sessionId, controller.getSnapshot()))
+    writeSnapshot(sessionId, controller.getSnapshot())
+    bindNetworkMonitor(controllers)
+  }
+
   function getController(sessionId: string): GuestChatController | undefined {
     return controllers.get(sessionId)
   }
@@ -106,6 +114,7 @@ export const useGuestChatStore = defineStore('guest-chat', () => {
 
   return {
     ensure,
+    registerController,
     getController,
     snapshot,
     dispose,

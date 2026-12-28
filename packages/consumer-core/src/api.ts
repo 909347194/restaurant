@@ -26,6 +26,8 @@ import type {
   ConsumerStorePublic,
   ConsumerSubmitOrderInput,
   ConsumerSubmitOrderResult,
+  StoreInquiryCreateThreadInput,
+  StoreInquiryThreadResult,
 } from "@restaurant/shared";
 import { ERROR_CODES } from "@restaurant/shared/constants";
 import type { ConsumerAuthKind, GuestChatMediaAdapter, HttpAdapter } from "./adapters.js";
@@ -101,11 +103,32 @@ export interface ConsumerApi {
   resolveGuestChatMedia(token: string, mediaId: string): Promise<string>;
   /** 当前壳是否具备图片收发能力（未注入媒体适配器 = false，壳层应隐藏图片按钮） */
   readonly supportsGuestChatMedia: boolean;
+
+  // ---------- 门店咨询（联系门店，未扫码即可发起） ----------
+
+  /** 按门店创建咨询线程；带会员令牌时服务端记录会员归属，便于后续跨设备恢复 */
+  createStoreInquiryThread(
+    input: StoreInquiryCreateThreadInput,
+    options?: { memberToken?: string | null },
+  ): Promise<StoreInquiryThreadResult>;
+  /** 本咨询线程状态（复用 GuestChatState 结构；sessionId 填 threadId、tableName 为访客标签） */
+  getStoreInquiryChat(token: string): Promise<GuestChatState>;
+  listStoreInquiryMessages(
+    token: string,
+    query?: { beforeSeq?: number; limit?: number },
+  ): Promise<GuestChatMessagesPage>;
+  sendStoreInquiryMessage(token: string, input: GuestChatSendInput): Promise<GuestChatMessage>;
+  uploadStoreInquiryMedia(token: string, file: unknown): Promise<GuestChatMediaUploadResult>;
+  resolveStoreInquiryMedia(token: string, mediaId: string): Promise<string>;
+  readonly supportsStoreInquiryMedia: boolean;
 }
 
 /** createConsumerApi 可选依赖：聊天图片适配器由各壳注入 */
 export interface ConsumerApiOptions {
+  /** 桌台聊天图片适配器（默认 /consumer/chat/media） */
   media?: GuestChatMediaAdapter;
+  /** 门店咨询图片适配器（/consumer/store-chat/media）；未注入时咨询页隐藏图片按钮 */
+  inquiryMedia?: GuestChatMediaAdapter;
 }
 
 /**
@@ -250,6 +273,49 @@ export function createConsumerApi(http: HttpAdapter, options?: ConsumerApiOption
       return options.media.resolve(token, mediaId);
     },
     supportsGuestChatMedia: Boolean(options?.media),
+
+    createStoreInquiryThread(input, options) {
+      const memberToken = options?.memberToken ?? "";
+      auth(memberToken, memberToken ? "member" : null);
+      return http.post<StoreInquiryThreadResult>(`${CONSUMER_API_PREFIX}/store-chat/threads`, input);
+    },
+    getStoreInquiryChat(token) {
+      auth(token, "inquiry");
+      return http.get<GuestChatState>(`${CONSUMER_API_PREFIX}/store-chat`);
+    },
+    listStoreInquiryMessages(token, query) {
+      auth(token, "inquiry");
+      const params = new URLSearchParams();
+      if (query?.beforeSeq !== undefined) params.set("beforeSeq", String(query.beforeSeq));
+      if (query?.limit !== undefined) params.set("limit", String(query.limit));
+      const qs = params.toString();
+      return http.get<GuestChatMessagesPage>(
+        `${CONSUMER_API_PREFIX}/store-chat/messages${qs ? `?${qs}` : ""}`,
+      );
+    },
+    sendStoreInquiryMessage(token, input) {
+      auth(token, "inquiry");
+      return http.post<GuestChatMessage>(`${CONSUMER_API_PREFIX}/store-chat/messages`, input);
+    },
+    uploadStoreInquiryMedia(token, file) {
+      auth(token, "inquiry");
+      if (!options?.inquiryMedia) {
+        return Promise.reject(
+          new ConsumerApiError("当前版本暂不支持图片消息", ERROR_CODES.GUEST_CHAT_MEDIA_INVALID, 400),
+        );
+      }
+      return options.inquiryMedia.upload(token, file);
+    },
+    resolveStoreInquiryMedia(token, mediaId) {
+      auth(token, "inquiry");
+      if (!options?.inquiryMedia) {
+        return Promise.reject(
+          new ConsumerApiError("当前版本暂不支持图片消息", ERROR_CODES.GUEST_CHAT_MEDIA_INVALID, 400),
+        );
+      }
+      return options.inquiryMedia.resolve(token, mediaId);
+    },
+    supportsStoreInquiryMedia: Boolean(options?.inquiryMedia),
   };
 }
 

@@ -22,7 +22,9 @@ import { Redis } from "ioredis";
 import {
   ERROR_CODES,
   GUEST_CHAT_REDIS_TTL_SECONDS,
+  STORE_INQUIRY_REDIS_TTL_SECONDS,
   type GuestChatKind,
+  type GuestChatScope,
   type GuestChatMediaMime,
   type GuestChatSenderType,
 } from "@restaurant/shared";
@@ -83,6 +85,10 @@ export interface StoredGuestChatMessage {
 
 export interface StoredGuestChatSessionMeta {
   storeId: string;
+  /** 线程作用域：TABLE=扫码桌台（默认）；STORE=门店咨询 */
+  scope: GuestChatScope;
+  /** 门店咨询员工端访客标签（如“访客 3F2A”）；桌聊为 null */
+  guestLabel: string | null;
   closed: boolean;
   closedAt: string | null;
   status: string | null;
@@ -226,6 +232,8 @@ end
 redis.call('SET', KEYS[5], ARGV[1], 'EX', ARGV[10])
 redis.call('HSET', KEYS[1],
   'storeId', ARGV[3],
+  'scope', ARGV[14],
+  'guestLabel', ARGV[15],
   'closed', '0',
   'lastKind', ARGV[5],
   'lastPreview', ARGV[6],
@@ -346,12 +354,15 @@ async function fetchMessagesByIds(redis: Redis, ids: string[]): Promise<StoredGu
 
 async function touchSession(redis: Redis, sessionId: string): Promise<void> {
   try {
+    // 门店咨询线程跨天保留 30 天；桌台聊天仍沿用 48 小时兜底 TTL
+    const scope = await redis.hget(metaKey(sessionId), "scope");
+    const ttl = scope === "STORE" ? STORE_INQUIRY_REDIS_TTL_SECONDS : TTL_SECONDS;
     const pipeline = redis.pipeline();
-    pipeline.expire(metaKey(sessionId), TTL_SECONDS);
-    pipeline.expire(msgsKey(sessionId), TTL_SECONDS);
-    pipeline.expire(guestMsgsKey(sessionId), TTL_SECONDS);
-    pipeline.expire(readKey(sessionId), TTL_SECONDS);
-    pipeline.expire(mediaSetKey(sessionId), TTL_SECONDS);
+    pipeline.expire(metaKey(sessionId), ttl);
+    pipeline.expire(msgsKey(sessionId), ttl);
+    pipeline.expire(guestMsgsKey(sessionId), ttl);
+    pipeline.expire(readKey(sessionId), ttl);
+    pipeline.expire(mediaSetKey(sessionId), ttl);
     await pipeline.exec();
   } catch {
     // 滑动 TTL 失败不影响本次读取
@@ -453,7 +464,16 @@ export const guestChatStore = {
    */
   async appendMessage(
     message: Omit<StoredGuestChatMessage, "seq">,
-    options: { sessionMsgDailyLimit: number; dayKey: string },
+    options: {
+      sessionMsgDailyLimit: number;
+      dayKey: string;
+      /** 缺省 TABLE（兼容现有桌聊调用） */
+      scope?: GuestChatScope;
+      /** 缺省 GUEST_CHAT_REDIS_TTL_SECONDS；门店咨询传 30 天 */
+      ttlSeconds?: number;
+      /** 门店咨询访客标签 */
+      guestLabel?: string | null;
+    },
   ): Promise<AppendGuestChatResult> {
     return withRedis(async (redis) => {
       const preview =
@@ -479,10 +499,12 @@ export const guestChatStore = {
         message.senderType,
         message.createdAt,
         String(lastAtMs),
-        String(TTL_SECONDS),
+        String(options.ttlSeconds ?? TTL_SECONDS),
         options.dayKey,
         message.senderType === "GUEST" ? "1" : "0",
         message.sessionId,
+        options.scope ?? "TABLE",
+        options.guestLabel ?? "",
       )) as unknown[];
       const status = String(result?.[0] ?? "");
       if (status === "DUPLICATE") {
@@ -500,6 +522,33 @@ export const guestChatStore = {
     });
   },
 
+  /**
+   * 门店咨询线程建档（空线程即可出现在状态接口；无消息不会进入员工总览）。
+   * 同 threadId 已存在时不覆盖 storeId/scope，返回 false 表示冲突或已存在。
+   */
+  async ensureSessionMeta(
+    sessionId: string,
+    input: { storeId: string; scope: GuestChatScope; guestLabel: string | null; ttlSeconds?: number },
+  ): Promise<boolean> {
+    return withRedis(async (redis) => {
+      const existingStore = await redis.hget(metaKey(sessionId), "storeId");
+      if (existingStore) return existingStore === input.storeId;
+      const ttl = input.ttlSeconds ?? TTL_SECONDS;
+      await redis
+        .multi()
+        .hset(metaKey(sessionId), {
+          storeId: input.storeId,
+          scope: input.scope,
+          guestLabel: input.guestLabel ?? "",
+          closed: "0",
+          seq: "0",
+        })
+        .expire(metaKey(sessionId), ttl)
+        .exec();
+      return true;
+    });
+  },
+
   async getSessionMeta(sessionId: string): Promise<StoredGuestChatSessionMeta | null> {
     return withRedis(async (redis) => {
       await touchSession(redis, sessionId);
@@ -509,6 +558,8 @@ export const guestChatStore = {
       const lastAtMs = raw.lastAtMs ? Number(raw.lastAtMs) : null;
       return {
         storeId: raw.storeId,
+        scope: raw.scope === "STORE" ? "STORE" : "TABLE",
+        guestLabel: raw.guestLabel || null,
         closed: raw.closed === "1",
         closedAt: raw.closedAt ?? null,
         status: raw.status ?? null,
@@ -546,6 +597,8 @@ export const guestChatStore = {
       const meta = await redis.hgetall(metaKey(sessionId));
       return {
         storeId: meta.storeId ?? storeId,
+        scope: meta.scope === "STORE" ? "STORE" : "TABLE",
+        guestLabel: meta.guestLabel || null,
         closed: true,
         closedAt: meta.closedAt ?? closedAt,
         status: meta.status ?? status,

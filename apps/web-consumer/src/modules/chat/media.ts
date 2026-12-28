@@ -73,7 +73,10 @@ export async function compressGuestChatImage(file: File): Promise<Blob> {
   }
 }
 
-export function createH5GuestChatMediaAdapter(): GuestChatMediaAdapter {
+export function createH5GuestChatMediaAdapter(
+  options?: { mediaPath?: string },
+): GuestChatMediaAdapter {
+  const mediaPath = options?.mediaPath ?? '/api/v1/consumer/chat/media'
   return {
     async upload(token, file) {
       const blob = file instanceof Blob ? file : new Blob([file as BlobPart])
@@ -82,7 +85,7 @@ export function createH5GuestChatMediaAdapter(): GuestChatMediaAdapter {
       form.append('file', blob, filename)
       try {
         const res = await axios.post<ApiResponse<GuestChatMediaUploadResult>>(
-          '/api/v1/consumer/chat/media',
+          mediaPath,
           form,
           { headers: { Authorization: `Bearer ${token}` }, timeout: 30_000 },
         )
@@ -116,7 +119,7 @@ export function createH5GuestChatMediaAdapter(): GuestChatMediaAdapter {
     async resolve(token, mediaId) {
       try {
         const res = await axios.get<Blob>(
-          `/api/v1/consumer/chat/media/${encodeURIComponent(mediaId)}`,
+          `${mediaPath}/${encodeURIComponent(mediaId)}`,
           {
             responseType: 'blob',
             headers: { Authorization: `Bearer ${token}` },

@@ -60,6 +60,9 @@ export const SOCKET_EVENTS = Object.freeze({
   STORE_GUEST_CHAT_RESET: "store:guest-chat:reset",
   /** 顾客端：04:00 sweep 清空了本桌旧会话缓存 → consumer-session:{sessionId} */
   CONSUMER_CHAT_RESET: "consumer:chat:reset",
+  /** 门店员工端：门店咨询有新消息（顾客新消息 / 员工回复）→ store:{storeId} */
+  STORE_INQUIRY_CHAT_MESSAGE: "store:inquiry-chat:message",
+  /** 顾客端：本咨询线程有新消息 → consumer-inquiry:{threadId} */
   /**
    * 门店员工端：本店某北京自然日日结锁定/反结 → store:{storeId}。
    * 前厅据此同步常驻横幅与收款/售后前置拦截，避免门店改了才发现被锁；只带状态摘要，不含金额/审计。
@@ -122,6 +125,12 @@ export function consumerSessionRoom(sessionId: string): string {
 export const CONSUMER_STORE_ROOM_PREFIX = "consumer-store:";
 export function consumerStoreRoom(storeId: string): string {
   return `${CONSUMER_STORE_ROOM_PREFIX}${storeId}`;
+}
+
+/** 顾客门店咨询 Room：只接收本人咨询线程的新消息，不加入门店员工 Room */
+export const CONSUMER_INQUIRY_ROOM_PREFIX = "consumer-inquiry:";
+export function consumerInquiryRoom(threadId: string): string {
+  return `${CONSUMER_INQUIRY_ROOM_PREFIX}${threadId}`;
 }
 
 /** KDS 实时事件 payload 里携带的最小工单摘要（前端据此 invalidate 或直接更新） */

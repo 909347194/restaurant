@@ -49,6 +49,10 @@ import {
 } from "./guest-chat.store.js";
 import { guestChatDayKey } from "./guest-chat.time.js";
 import { resetGuestChatPushState, scheduleGuestChatPush } from "./guest-chat.push.js";
+import {
+  buildStoreInquiryOverview,
+  type StaffStoreInquiryThreadSummary,
+} from "../store-inquiry/store-inquiry.overview.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -113,6 +117,10 @@ export interface StaffGuestChatOverview {
   threads: StaffGuestChatThreadSummary[];
   totalUnread: number;
   waitingCount: number;
+  /** 本店门店咨询线程（scope=STORE，按当前员工所属门店隔离） */
+  inquiryThreads: StaffStoreInquiryThreadSummary[];
+  inquiryUnread: number;
+  inquiryWaitingCount: number;
   dayKey: string;
   resetEpoch: number;
 }
@@ -184,7 +192,7 @@ function toConsumerMedia(media: GuestChatMediaSnapshot | null): GuestChatMedia |
   return { id: media.id, mime: media.mime as GuestChatMedia["mime"], width: media.width, height: media.height };
 }
 
-function toConsumerMessageDto(
+export function toConsumerMessageDto(
   message: StoredGuestChatMessage,
   fallbackStoreName?: string | null,
 ): ConsumerGuestChatMessage {
@@ -214,7 +222,7 @@ function toConsumerMessageDto(
   };
 }
 
-function toStaffMessageDto(
+export function toStaffMessageDto(
   message: StoredGuestChatMessage,
   tableName: string,
   partySize: number,
@@ -307,7 +315,7 @@ async function pageMessages(
   return guestChatStore.listMessagesPage(sessionId, query.beforeSeq, query.limit);
 }
 
-async function timelineMeta(): Promise<{ dayKey: string; resetEpoch: number }> {
+export async function timelineMeta(): Promise<{ dayKey: string; resetEpoch: number }> {
   const resetEpoch = await guestChatStore.getResetEpoch();
   return { dayKey: guestChatDayKey(), resetEpoch };
 }
@@ -407,7 +415,7 @@ function mediaQuotaError(result: {
  * 图片上传统一落盘：磁盘水位熔断 → 原子预占会话/门店日配额 → 写对象存储 → 写 Redis PENDING 元数据。
  * 任一步失败回滚已写对象与已预占配额，避免泄漏存储空间或额度。
  */
-async function persistGuestChatUpload(input: {
+export async function persistGuestChatUpload(input: {
   storeId: string;
   sessionId: string;
   uploaderType: "GUEST" | "STAFF";
@@ -666,7 +674,14 @@ export async function getGuestChatOverview(): Promise<StaffGuestChatOverview> {
     timelineMeta(),
   ]);
   if (sessionIds.length === 0) {
-    return { threads: [], totalUnread: 0, waitingCount: 0, ...timeline };
+    const inquiry = await buildStoreInquiryOverview(staff);
+    return {
+      threads: [],
+      totalUnread: 0,
+      waitingCount: 0,
+      ...inquiry,
+      ...timeline,
+    };
   }
 
   const rows = await sessionRepo.listWithTableByIds(sessionIds);
@@ -718,10 +733,12 @@ export async function getGuestChatOverview(): Promise<StaffGuestChatOverview> {
     return a.sessionId.localeCompare(b.sessionId);
   });
   const activeThreads = threads.filter((thread) => thread.state === "ACTIVE");
+  const inquiry = await buildStoreInquiryOverview(staff);
   return {
     threads,
     totalUnread: activeThreads.reduce((sum, thread) => sum + thread.unreadCount, 0),
     waitingCount: activeThreads.filter((thread) => thread.waitingForReply).length,
+    ...inquiry,
     ...timeline,
   };
 }

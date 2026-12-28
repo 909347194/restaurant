@@ -23,6 +23,7 @@ import {
   printClientRoom,
   registerPrintClientSchema,
   sendStoreChatVoiceSchema,
+  consumerInquiryRoom,
   consumerSessionRoom,
   consumerStoreRoom,
   storeRoom,
@@ -32,12 +33,13 @@ import {
   type StoreChatVoiceSendAck,
 } from "@restaurant/shared";
 import { verifyAccessToken } from "../../core/auth/jwt.js";
-import { verifyGuestToken } from "../../core/auth/guest-jwt.js";
+import { verifyGuestToken, verifyStoreInquiryToken } from "../../core/auth/guest-jwt.js";
 import { verifyKdsEmbedToken } from "../../core/auth/kds-embed-jwt.js";
 import { als, type RequestContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { getAuthState } from "../../modules/employee/employee.service.js";
 import { resolveStoreChatSender } from "../../modules/chat/chat.auth.js";
+import { guestChatStore } from "../../modules/guest-chat/guest-chat.store.js";
 import {
   dispatchPending,
   findTaskStoreByTaskNo,
@@ -190,6 +192,24 @@ export function initSocket(httpServer: HttpServer): SocketServer {
         socket.data.guestIdentity = guestIdentity;
         await socket.join(consumerSessionRoom(guestIdentity.sessionId));
         await socket.join(consumerStoreRoom(guestIdentity.storeId));
+        next();
+        return;
+      }
+
+      // 门店咨询令牌（typ=store_inquiry）：只加入本咨询线程 Room，不进入员工/桌会话房间
+      const inquiryClaims = verifyStoreInquiryToken(token);
+      if (inquiryClaims) {
+        const meta = await guestChatStore.getSessionMeta(inquiryClaims.threadId);
+        if (!meta || meta.storeId !== inquiryClaims.storeId || meta.scope !== "STORE") {
+          next(new Error("UNAUTHORIZED: 咨询已过期，请重新联系门店"));
+          return;
+        }
+        socket.data.inquiryIdentity = {
+          guestId: inquiryClaims.sub,
+          storeId: inquiryClaims.storeId,
+          threadId: inquiryClaims.threadId,
+        };
+        await socket.join(consumerInquiryRoom(inquiryClaims.threadId));
         next();
         return;
       }
@@ -482,6 +502,12 @@ export function emitToConsumerSession(sessionId: string, event: string, payload:
 export function emitToConsumerStore(storeId: string, event: string, payload: unknown): void {
   if (!io) return;
   io.to(consumerStoreRoom(storeId)).emit(event, payload);
+}
+
+/** 向某条门店咨询线程的顾客推送新消息（只投递到本人线程 Room） */
+export function emitToConsumerInquiry(threadId: string, event: string, payload: unknown): void {
+  if (!io) return;
+  io.to(consumerInquiryRoom(threadId)).emit(event, payload);
 }
 
 /** 向门店员工 Room 推送「顾客自助新下单」提醒（desktop 响铃/刷新） */

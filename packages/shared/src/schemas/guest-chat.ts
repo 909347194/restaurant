@@ -9,6 +9,7 @@ import {
   GUEST_CHAT_SENDER_TYPES,
 } from "../constants/guest-chat.js";
 import { TABLE_SESSION_STATUSES } from "../constants/table-session.js";
+import { CONSUMER_CLIENT_PLATFORMS } from "../constants/consumer.js";
 
 /**
  * 顾客桌台聊天契约（设计 §5–§6）：顾客视图 DTO 只暴露本桌需要的字段。
@@ -179,3 +180,41 @@ export const guestChatMediaUploadResultSchema = z.object({
   height: z.number().int().positive().nullable(),
 });
 export type GuestChatMediaUploadResult = z.infer<typeof guestChatMediaUploadResultSchema>;
+
+/** `POST /consumer/store-chat/threads`：按门店发起门店咨询线程（未扫码也可用） */
+export const storeInquiryCreateThreadSchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  /** 壳层渠道：H5 / WECHAT_MINI / ...；缺省按 H5 */
+  channel: z.enum(CONSUMER_CLIENT_PLATFORMS).optional(),
+});
+export type StoreInquiryCreateThreadInput = z.infer<typeof storeInquiryCreateThreadSchema>;
+
+/** 发起门店咨询线程返回：threadId + 仅用于本线程的 30 天咨询令牌 */
+export const storeInquiryThreadResultSchema = z.object({
+  threadId: z.string().uuid(),
+  storeId: z.string(),
+  guestLabel: z.string(),
+  token: z.string().min(1),
+  expiresAt: z.string(),
+});
+export type StoreInquiryThreadResult = z.infer<typeof storeInquiryThreadResultSchema>;
+
+/** 员工端门店咨询线程摘要（并入门店顾客总览，避免 App 多一次轮询） */
+export const storeInquiryStaffThreadSchema = z.object({
+  threadId: z.string().uuid(),
+  guestLabel: z.string(),
+  state: z.enum(["ACTIVE", "CLOSED"]),
+  closedAt: z.string().nullable(),
+  lastMessage: z
+    .object({
+      kind: z.enum(["TEXT", "IMAGE"]),
+      preview: z.string(),
+      senderType: z.enum(["GUEST", "STAFF", "SYSTEM"]),
+      createdAt: z.string(),
+    })
+    .nullable(),
+  unreadCount: z.number().int().nonnegative(),
+  waitingForReply: z.boolean(),
+  lastAt: z.string(),
+});
+export type StoreInquiryStaffThread = z.infer<typeof storeInquiryStaffThreadSchema>;

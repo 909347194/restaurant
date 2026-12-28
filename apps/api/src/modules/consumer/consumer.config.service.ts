@@ -33,6 +33,7 @@ import { storeRepo } from "../store/store.repo.js";
 import { storeConsumerSettings, storeConsumerSettingsRevisions, type StoreConsumerSettingsRow } from "./consumer.table.js";
 
 const BRAND_FIELD_KEYS = [
+  "inquiryEnabled",
   "announcement",
   "themePreset",
   "templateKey",
@@ -58,6 +59,7 @@ export function mapStoreConsumerSettingsRow(
     orderingEnabled: row.orderingEnabled,
     acceptingOrders: row.acceptingOrders,
     allowSelfOpen: row.allowSelfOpen,
+    inquiryEnabled: row.inquiryEnabled,
     announcement: row.announcement,
     themePreset: (row.themePreset as StoreConsumerSettings["themePreset"]) ?? "CLASSIC",
     templateKey: (row.templateKey as StoreConsumerSettings["templateKey"]) ?? "QUICK_ORDER",
@@ -80,6 +82,7 @@ function toSnapshot(settings: StoreConsumerSettings): ConsumerSettingsSnapshot {
     orderingEnabled: settings.orderingEnabled,
     acceptingOrders: settings.acceptingOrders,
     allowSelfOpen: settings.allowSelfOpen,
+    inquiryEnabled: settings.inquiryEnabled,
     announcement: settings.announcement,
     themePreset: settings.themePreset,
     templateKey: settings.templateKey,
@@ -98,6 +101,7 @@ function buildNextSnapshot(
     orderingEnabled: input.orderingEnabled ?? before.orderingEnabled,
     acceptingOrders: input.acceptingOrders ?? before.acceptingOrders,
     allowSelfOpen: input.allowSelfOpen ?? before.allowSelfOpen,
+    inquiryEnabled: input.inquiryEnabled ?? before.inquiryEnabled,
     announcement:
       input.announcement === undefined
         ? before.announcement

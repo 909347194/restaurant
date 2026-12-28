@@ -8,6 +8,8 @@ export const STORE_CONSUMER_SETTINGS_DEFAULTS = Object.freeze({
   orderingEnabled: false,
   acceptingOrders: true,
   allowSelfOpen: true,
+  /** 门店咨询（未扫码也能联系门店；默认关闭，管理端逐店开启） */
+  inquiryEnabled: false,
   announcement: null as string | null,
   themePreset: "CLASSIC" as const,
   templateKey: "QUICK_ORDER" as const,
@@ -54,6 +56,12 @@ export const CONSUMER_HERO_TITLE_MAX_LENGTH = 40;
 
 /** 顾客游客令牌有效期（秒）：覆盖一顿正餐 + 加菜；会话结束由服务端状态校验兜底 */
 export const CONSUMER_GUEST_TOKEN_TTL_SECONDS = 4 * 60 * 60;
+
+/**
+ * 门店咨询令牌有效期（秒）：未到店咨询可能跨天，且不随桌会话关闭。
+ * 仅允许访问本线程的售前咨询接口，不能用于点单或桌会话。
+ */
+export const CONSUMER_STORE_INQUIRY_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * 员工换票（entry ticket）有效期（秒）：只够 WebView 打开并兑换一次。
@@ -137,3 +145,11 @@ export const CONSUMER_MEMBER_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 /** 顾客会员状态 */
 export const CONSUMER_MEMBER_STATUSES = ["ACTIVE", "DISABLED"] as const;
 export type ConsumerMemberStatus = (typeof CONSUMER_MEMBER_STATUSES)[number];
+
+/** 门店咨询页快捷话术：只填入草稿不自动发送，帮助顾客说清订座信息 */
+export const STORE_INQUIRY_QUICK_PHRASES = Object.freeze([
+  "想咨询订座",
+  "今晚还有包间吗？",
+  "请问营业时间",
+  "请问地址和停车",
+]);

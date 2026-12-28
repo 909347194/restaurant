@@ -24,7 +24,7 @@ import {
   type ModifierSnapshot,
   type StoreConsumerSettings,
 } from "@restaurant/shared";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { signGuestToken } from "../../core/auth/guest-jwt.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
@@ -71,6 +71,7 @@ function toConsumerStorePublic(
     phone: store.phone,
     businessHours: store.businessHours,
     orderingEnabled: settings.orderingEnabled,
+    inquiryEnabled: settings.inquiryEnabled,
     themePreset: settings.themePreset,
     templateKey: settings.templateKey,
     logoUrl: settings.logoUrl,
@@ -87,7 +88,15 @@ export async function listConsumerPublicStores(): Promise<ConsumerStorePublic[]>
     .select({ store: stores, settings: storeConsumerSettings })
     .from(stores)
     .innerJoin(storeConsumerSettings, eq(storeConsumerSettings.storeId, stores.id))
-    .where(and(eq(stores.status, "ACTIVE"), eq(storeConsumerSettings.orderingEnabled, true)))
+    .where(
+      and(
+        eq(stores.status, "ACTIVE"),
+        or(
+          eq(storeConsumerSettings.orderingEnabled, true),
+          eq(storeConsumerSettings.inquiryEnabled, true),
+        ),
+      ),
+    )
     .orderBy(asc(stores.name));
   return rows.map((r) =>
     toConsumerStorePublic(r.store, mapStoreConsumerSettingsRow(r.store.id, r.settings)),

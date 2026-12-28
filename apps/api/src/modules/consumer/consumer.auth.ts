@@ -11,11 +11,16 @@ import {
   ERROR_CODES,
   type ConsumerClientPlatform,
 } from "@restaurant/shared";
-import { verifyGuestToken, type GuestTokenClaims } from "../../core/auth/guest-jwt.js";
+import {
+  verifyGuestToken,
+  verifyStoreInquiryToken,
+  type GuestTokenClaims,
+} from "../../core/auth/guest-jwt.js";
 import { verifyMemberToken } from "../../core/auth/member-jwt.js";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { sessionRepo } from "../session/table-session.repo.js";
+import { guestChatStore } from "../guest-chat/guest-chat.store.js";
 import { consumerMemberRepo } from "./consumer-member.repo.js";
 
 export interface GuestSessionInfo {
@@ -136,4 +141,59 @@ export function requireMemberContext(): { memberId: string } {
     throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "请先登录", 401);
   }
   return { memberId: ctx.memberId };
+}
+
+
+export interface StoreInquirySessionInfo {
+  guestId: string;
+  storeId: string;
+  threadId: string;
+  memberId?: string;
+  channel: ConsumerClientPlatform;
+}
+
+/**
+ * 门店咨询鉴权：只接受 typ=store_inquiry 的 30 天咨询令牌。
+ * 校验线程存在、同店且 scope=STORE；不注入 guestSessionId，因此无法访问点单/桌会话接口。
+ */
+export async function authenticateStoreInquiry(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const token = bearerToken(req.headers.authorization);
+  if (!token) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "请先联系门店", 401);
+  }
+  const claims = verifyStoreInquiryToken(token);
+  if (!claims) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "咨询已过期，请重新联系门店", 401);
+  }
+  const meta = await guestChatStore.getSessionMeta(claims.threadId);
+  if (!meta || meta.storeId !== claims.storeId || meta.scope !== "STORE") {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "咨询已过期，请重新联系门店", 401);
+  }
+  const member = claims.mid ? await consumerMemberRepo.findById(claims.mid) : null;
+  const ctx = getContext();
+  ctx.identityType = "customer";
+  ctx.guestId = claims.sub;
+  ctx.storeId = claims.storeId;
+  ctx.guestInquiryThreadId = claims.threadId;
+  ctx.memberId = member?.status === "ACTIVE" ? member.id : undefined;
+  ctx.guestChannel = claims.channel ?? CONSUMER_DEFAULT_CLIENT_PLATFORM;
+  next();
+}
+
+export function requireStoreInquiryContext(): StoreInquirySessionInfo {
+  const ctx = getContext();
+  if (ctx.identityType !== "customer" || !ctx.guestId || !ctx.guestInquiryThreadId || !ctx.storeId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "请先联系门店", 401);
+  }
+  return {
+    guestId: ctx.guestId,
+    storeId: ctx.storeId,
+    threadId: ctx.guestInquiryThreadId,
+    memberId: ctx.memberId,
+    channel: ctx.guestChannel ?? CONSUMER_DEFAULT_CLIENT_PLATFORM,
+  };
 }

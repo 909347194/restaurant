@@ -37,6 +37,8 @@ export const storeConsumerSettingsSchema = z.object({
   orderingEnabled: z.boolean(),
   acceptingOrders: z.boolean(),
   allowSelfOpen: z.boolean(),
+  /** 门店咨询开关：开启后顾客未扫码也能“联系门店” */
+  inquiryEnabled: z.boolean(),
   announcement: z.string().nullable(),
   themePreset: z.enum(CONSUMER_THEME_PRESETS),
   templateKey: z.enum(CONSUMER_TEMPLATE_KEYS),
@@ -53,6 +55,7 @@ export const updateStoreConsumerSettingsSchema = z
     orderingEnabled: z.boolean().optional(),
     acceptingOrders: z.boolean().optional(),
     allowSelfOpen: z.boolean().optional(),
+    inquiryEnabled: z.boolean().optional(),
     announcement: z.string().trim().max(200, "公告最多 200 字").nullable().optional(),
     themePreset: z.enum(CONSUMER_THEME_PRESETS).optional(),
     templateKey: z.enum(CONSUMER_TEMPLATE_KEYS).optional(),
@@ -112,6 +115,8 @@ export const consumerStorePublicSchema = z.object({
   businessHours: z.string().nullable(),
   /** 门店是否开放顾客扫码点单（关闭时仅展示门店信息，不引导点单） */
   orderingEnabled: z.boolean(),
+  /** 门店是否开启“联系门店”售前咨询 */
+  inquiryEnabled: z.boolean().default(false),
   themePreset: z.enum(CONSUMER_THEME_PRESETS),
   templateKey: z.enum(CONSUMER_TEMPLATE_KEYS),
   logoUrl: z.string().nullable(),

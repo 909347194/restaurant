@@ -22,6 +22,7 @@ import { authRouter } from "./modules/auth/auth.index.js";
 import { cashShiftRouter } from "./modules/cash-shift/cash-shift.index.js";
 import { chatRouter, serveChatMediaHandler } from "./modules/chat/chat.index.js";
 import { guestChatStaffRouter } from "./modules/guest-chat/guest-chat.index.js";
+import { storeInquiryStaffRouter } from "./modules/store-inquiry/store-inquiry.index.js";
 import { dishRouter } from "./modules/dish/dish.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
 import { consumerRouter } from "./modules/consumer/consumer.index.js";
@@ -138,6 +139,7 @@ export function createApp(): Express {
   app.use(`${api}/operation-logs`, operationLogRouter);
   // 顾客接待聊天（员工端）必须先于通用 /chat 挂载，避免 /chat/guest/* 落入门店群路由
   app.use(`${api}/chat/guest`, guestChatStaffRouter);
+  app.use(`${api}/chat/guest/inquiry`, storeInquiryStaffRouter);
   app.use(`${api}/chat`, chatRouter);
   app.use(`${api}/schedules`, scheduleRouter);
   app.use(`${api}/payroll`, payrollRouter);

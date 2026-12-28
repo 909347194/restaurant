@@ -31,6 +31,8 @@ export interface RequestContext {
   /** 顾客游客身份（consumer 模块 authenticateGuest 注入；与员工 userId 互斥） */
   guestId?: string;
   guestSessionId?: string;
+  /** 门店咨询线程 id（authenticateStoreInquiry 注入；与 guestSessionId 互斥，不参与点单） */
+  guestInquiryThreadId?: string;
   /** 顾客登录会员 id：会话令牌 mid（游客鉴权）或账号令牌 sub（会员鉴权） */
   memberId?: string;
   /** 顾客会话渠道（来自会话令牌 channel；旧令牌默认 H5） */

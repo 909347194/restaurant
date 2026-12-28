@@ -3,7 +3,7 @@
  * H5 壳（web-consumer）与未来小程序壳各自注入实现。
  */
 
-export type ConsumerAuthKind = "guest" | "member";
+export type ConsumerAuthKind = "guest" | "member" | "inquiry";
 
 export interface HttpAdapter {
   get<T>(path: string): Promise<T>;
@@ -50,3 +50,6 @@ export interface GuestChatMediaAdapter {
   resolve(token: string, mediaId: string): Promise<string>;
   release?(src: string): void;
 }
+
+/** 可按接口路径实例化的图片适配器（桌聊图片走 /consumer/chat/media，门店咨询走 /consumer/store-chat/media） */
+export type ChatMediaAdapterFactory = (options?: { mediaPath?: string }) => GuestChatMediaAdapter;

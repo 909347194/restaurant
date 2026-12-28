@@ -16,6 +16,7 @@ import { createRedisRateLimitStore } from "../../core/middleware/rate-limit.js";
 import { fail } from "../../core/response/index.js";
 import { authenticateGuest, authenticateMember } from "./consumer.auth.js";
 import { guestChatConsumerRouter } from "../guest-chat/guest-chat.index.js";
+import { storeInquiryPublicRouter, storeInquiryConsumerRouter } from "../store-inquiry/store-inquiry.index.js";
 import {
   getConsumerMeHandler,
   listConsumerMemberOrdersHandler,
@@ -111,6 +112,11 @@ consumerRouter.get("/stores/:storeId", qrResolveRateLimiter, getConsumerStoreHan
 consumerRouter.post("/events", analyticsRateLimiter, trackConsumerEventsHandler);
 consumerRouter.post("/auth/login", loginRateLimiter, loginConsumerHandler);
 consumerRouter.post("/auth/logout", loginRateLimiter, logoutConsumerHandler);
+
+// 门店咨询：创建线程公开（按 IP 限流）；状态/消息/图片由 store_inquiry 专用令牌鉴权。
+// 必须在 authenticateGuest 之前挂载，避免咨询令牌/公开建线程被桌台游客中间件拦截。
+consumerRouter.use("/store-chat", storeInquiryPublicRouter);
+consumerRouter.use("/store-chat", storeInquiryConsumerRouter);
 
 // 会员账号令牌路由（必须先于 authenticateGuest 注册）
 consumerRouter.get("/me", authenticateMember, getConsumerMeHandler);
