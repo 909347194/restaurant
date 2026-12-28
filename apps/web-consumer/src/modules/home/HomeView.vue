@@ -134,13 +134,25 @@ onMounted(() => {
           <p class="mt-3.5 max-w-[230px] text-[13px] leading-[1.8] text-[var(--c-on-primary)]/74">
             选择您所在的门店，或扫描桌台二维码，慢慢享用一餐。
           </p>
-          <button
-            class="press mt-6 inline-flex items-center gap-2 rounded-xl bg-[var(--c-on-primary)] px-4 py-3 text-[13px] font-semibold tracking-[0.06em] text-[var(--c-primary)]"
-            @click="router.push('/scan')"
-          >
-            <AppIcon name="scan" :size="16" />
-            扫桌台二维码
-          </button>
+          <div class="mt-6 flex flex-wrap items-center gap-2.5">
+            <button
+              class="press inline-flex items-center gap-2 rounded-xl bg-[var(--c-on-primary)] px-4 py-3 text-[13px] font-semibold tracking-[0.06em] text-[var(--c-primary)]"
+              @click="router.push('/scan')"
+            >
+              <AppIcon name="scan" :size="16" />
+              扫桌台二维码
+            </button>
+            <button
+              class="press inline-flex items-center gap-2 rounded-xl border border-[var(--c-on-primary)]/40 bg-[var(--c-on-primary)]/10 px-4 py-3 text-[13px] font-semibold tracking-[0.04em] text-[var(--c-on-primary)]"
+              @click="router.push('/contact')"
+            >
+              <AppIcon name="service" :size="16" />
+              联系门店
+            </button>
+          </div>
+          <p class="mt-2.5 text-[11px] leading-relaxed text-[var(--c-on-primary)]/64">
+            订座 · 包间 · 菜单咨询，可先在线联系门店
+          </p>
         </div>
       </div>
     </section>
@@ -236,7 +248,10 @@ onMounted(() => {
             {{ store.name.slice(0, 1) }}
           </div>
           <div class="min-w-0 flex-1">
-            <p class="text-[10px] font-medium tracking-[0.18em] text-[var(--c-accent)]">堂食 · 扫码点单</p>
+            <p class="text-[10px] font-medium tracking-[0.18em] text-[var(--c-accent)]">
+              {{ store.orderingEnabled ? '堂食 · 扫码点单' : '订座 · 联系门店' }}
+              <template v-if="store.orderingEnabled && store.inquiryEnabled"> · 可联系门店</template>
+            </p>
             <h3 class="type-serif mt-1.5 line-clamp-1 text-[18px] leading-snug">{{ store.name }}</h3>
             <div class="mt-2 space-y-1">
               <p class="flex items-center gap-1.5 text-[12px] text-[var(--c-muted)]">

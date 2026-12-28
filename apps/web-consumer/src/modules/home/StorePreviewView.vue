@@ -99,7 +99,10 @@ onBeforeUnmount(() => {
       <section v-if="!store.orderingEnabled" class="mt-4 px-4">
         <div class="notice notice-warn">
           <AppIcon name="warning" :size="15" class="mt-0.5 shrink-0" />
-          <p>本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。</p>
+          <p>
+            本店暂未开放扫码点单，请直接联系门店服务员点餐；
+            {{ store.inquiryEnabled ? '订座、包间或菜单问题可点击下方「联系门店」在线咨询。' : '如需了解营业信息可先致电门店。' }}
+          </p>
         </div>
       </section>
 
@@ -165,10 +168,20 @@ onBeforeUnmount(() => {
       v-if="store"
       class="bottom-bar fixed bottom-0 left-1/2 z-30 w-full max-w-[480px] -translate-x-1/2 px-4 pt-3 safe-bottom"
     >
-      <button v-if="store.orderingEnabled" class="press btn-primary" @click="router.push('/scan')">
-        <AppIcon name="scan" :size="17" />
-        我已到店，扫桌台二维码
-      </button>
+      <div v-if="store.orderingEnabled || store.inquiryEnabled" class="flex items-center gap-2.5">
+        <button
+          v-if="store.inquiryEnabled"
+          class="press btn-secondary h-[50px] !w-auto shrink-0 px-4"
+          @click="router.push(`/store-chat/${store.id}`)"
+        >
+          <AppIcon name="service" :size="17" />
+          联系门店
+        </button>
+        <button v-if="store.orderingEnabled" class="press btn-primary min-w-0 flex-1" @click="router.push('/scan')">
+          <AppIcon name="scan" :size="17" />
+          扫码点单
+        </button>
+      </div>
       <button v-else class="press btn-secondary h-[50px]" @click="router.replace('/')">
         <AppIcon name="store" :size="17" />
         返回选择其他门店

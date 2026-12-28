@@ -132,7 +132,8 @@ export default function StorePreviewPage() {
           {!store.orderingEnabled ? (
             <View className="c-notice c-notice-warn mx-4 mt-4">
               <Text className="text-[25rpx] leading-relaxed">
-                本店暂未开放扫码点单，请直接联系门店服务员点餐；如需了解营业信息可先致电门店。
+                本店暂未开放扫码点单，请直接联系门店服务员点餐；
+                {store.inquiryEnabled ? "订座、包间或菜单问题可点击下方「联系门店」在线咨询。" : "如需了解营业信息可先致电门店。"}
               </Text>
             </View>
           ) : null}
@@ -200,10 +201,25 @@ export default function StorePreviewPage() {
                 <GlyphIcon name="arrow-left" className="text-[32rpx]" />
                 <Text>返回菜单</Text>
               </View>
-            ) : store.orderingEnabled ? (
-              <View className="c-press c-btn-primary" onClick={handleScan}>
-                <GlyphIcon name="scan" className="text-[32rpx]" />
-                <Text>扫码点单 · 扫描桌台二维码</Text>
+            ) : store.orderingEnabled || store.inquiryEnabled ? (
+              <View className="flex items-center gap-2.5">
+                {store.inquiryEnabled ? (
+                  <View
+                    className="c-press c-btn-secondary h-[50px] min-h-[50px] !w-auto shrink-0 px-4"
+                    onClick={() =>
+                      void Taro.navigateTo({ url: `/modules/store-chat/index?storeId=${store.id}` })
+                    }
+                  >
+                    <GlyphIcon name="chat" className="text-[30rpx]" />
+                    <Text>联系门店</Text>
+                  </View>
+                ) : null}
+                {store.orderingEnabled ? (
+                  <View className="c-press c-btn-primary min-w-0 flex-1" onClick={handleScan}>
+                    <GlyphIcon name="scan" className="text-[32rpx]" />
+                    <Text>扫码点单</Text>
+                  </View>
+                ) : null}
               </View>
             ) : (
               <View

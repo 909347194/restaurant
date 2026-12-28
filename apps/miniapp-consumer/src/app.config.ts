@@ -14,6 +14,8 @@ export default defineAppConfig({
     "modules/orders/index",
     "modules/history/index",
     "modules/chat/index",
+    "modules/store-contact/index",
+    "modules/store-chat/index",
   ],
   window: {
     backgroundTextStyle: "light",

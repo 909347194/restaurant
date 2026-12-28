@@ -162,13 +162,25 @@ export default function HomePage() {
             >
               选择您所在的门店，或扫描桌台二维码，慢慢享用一餐。
             </Text>
-            <Button
-              variant="secondary"
-              className="mt-6 inline-flex h-auto w-auto rounded-[24rpx] border-0 bg-[var(--c-on-primary)] px-4 py-3 text-[26rpx] font-semibold tracking-[0.06em] text-[var(--c-primary)] shadow-none"
-              onClick={() => void handleScan()}
-            >
-              扫桌台二维码
-            </Button>
+            <View className="mt-6 flex flex-wrap items-center gap-2.5">
+              <Button
+                variant="secondary"
+                className="inline-flex h-auto w-auto rounded-[24rpx] border-0 bg-[var(--c-on-primary)] px-4 py-3 text-[26rpx] font-semibold tracking-[0.06em] text-[var(--c-primary)] shadow-none"
+                onClick={() => void handleScan()}
+              >
+                扫桌台二维码
+              </Button>
+              <Button
+                variant="secondary"
+                className="inline-flex h-auto w-auto rounded-[24rpx] border border-[rgba(251,246,236,0.4)] bg-[rgba(251,246,236,0.1)] px-4 py-3 text-[26rpx] font-semibold tracking-[0.04em] text-[var(--c-on-primary)] shadow-none"
+                onClick={() => void Taro.navigateTo({ url: "/modules/store-contact/index" })}
+              >
+                联系门店
+              </Button>
+            </View>
+            <Text className="mt-2.5 block text-[22rpx] leading-relaxed text-[var(--c-on-primary)] opacity-65">
+              订座 · 包间 · 菜单咨询，可先在线联系门店
+            </Text>
           </View>
         </View>
       </View>
@@ -357,7 +369,8 @@ export default function HomePage() {
                   )}
                   <View className="min-w-0 flex-1">
                     <Text className="block text-[20rpx] font-medium tracking-[0.18em] text-[var(--c-accent)]">
-                      堂食 · 扫码点单
+                      {store.orderingEnabled ? "堂食 · 扫码点单" : "订座 · 联系门店"}
+                      {store.orderingEnabled && store.inquiryEnabled ? " · 可联系门店" : ""}
                     </Text>
                     <Text className="c-serif mt-1.5 block line-clamp-1 text-[35rpx] leading-snug">
                       {store.name}

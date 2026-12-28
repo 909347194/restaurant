@@ -33,6 +33,19 @@ const router = createRouter({
       meta: { title: "代客点单" },
     },
     {
+      // 联系门店：未扫码也能按门店发起售前咨询（订座/包间/菜单）
+      path: "/contact",
+      name: "store-contact-picker",
+      component: () => import("@/modules/store-chat/StorePickerView.vue"),
+      meta: { title: "联系门店" },
+    },
+    {
+      path: "/store-chat/:storeId",
+      name: "store-chat",
+      component: () => import("@/modules/store-chat/StoreChatView.vue"),
+      meta: { title: "联系门店" },
+    },
+    {
       path: "/scan",
       name: "scan",
       component: () => import("@/modules/scan/ScanView.vue"),
