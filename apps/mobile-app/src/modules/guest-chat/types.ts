@@ -24,7 +24,11 @@ export const GUEST_CHAT_SOCKET_EVENTS = {
   CLOSED: SOCKET_EVENTS.STORE_GUEST_CHAT_CLOSED,
   /** 04:00 sweep 清理已结束会话后服务端广播：客户端清空 guest-chat 缓存并重拉 */
   RESET: SOCKET_EVENTS.STORE_GUEST_CHAT_RESET,
+  /** 门店咨询（scope=STORE 的独立售前聊天）新消息 */
+  INQUIRY_MESSAGE: SOCKET_EVENTS.STORE_INQUIRY_CHAT_MESSAGE,
 } as const;
+
+export type GuestChatChannel = "TABLE" | "INQUIRY";
 
 export type GuestChatThreadState = "ACTIVE" | "CLOSED";
 
@@ -99,6 +103,8 @@ export interface GuestChatThreadLastMessage {
 
 export interface GuestChatThreadSummary {
   sessionId: string;
+  /** TABLE=在店桌台会话；INQUIRY=顾客扫码前「联系门店」独立咨询 */
+  channel?: GuestChatChannel;
   tableName: string;
   partySize: number;
   /** ACTIVE=接待中（OPEN/SETTLED）；CLOSED=已结束（当天未清理，只读） */
@@ -114,6 +120,10 @@ export interface GuestChatOverview {
   threads: GuestChatThreadSummary[];
   totalUnread: number;
   waitingCount: number;
+  /** 门店咨询线程（与在店桌聊分开；每店独立、30 天滑动保留） */
+  inquiryThreads?: GuestChatThreadSummary[];
+  inquiryUnread?: number;
+  inquiryWaitingCount?: number;
   /** 服务端业务日（Asia/Shanghai 04:00 切分）与清空纪元 */
   dayKey?: string;
   resetEpoch?: number;

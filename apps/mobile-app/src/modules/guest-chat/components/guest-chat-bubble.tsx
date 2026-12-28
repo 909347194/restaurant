@@ -15,10 +15,10 @@ import {
 } from "../lib/format";
 import { resolveGuestChatMediaSource } from "../lib/media";
 import { cachedImageSource } from "@/src/modules/chat/lib/image-cache";
-import type { GuestChatReplyPreview } from "../types";
+import type { GuestChatChannel, GuestChatReplyPreview } from "../types";
 
-function quoteSenderName(reply: GuestChatReplyPreview): string {
-  if (reply.senderType === "GUEST") return "本桌顾客";
+function quoteSenderName(reply: GuestChatReplyPreview, channel: GuestChatChannel): string {
+  if (reply.senderType === "GUEST") return channel === "INQUIRY" ? "顾客" : "本桌顾客";
   if (reply.senderType === "SYSTEM") return "系统";
   return reply.senderName?.trim() || "同事";
 }
@@ -26,13 +26,15 @@ function quoteSenderName(reply: GuestChatReplyPreview): string {
 function QuoteBlock({
   replyTo,
   align,
+  channel,
 }: {
   replyTo: GuestChatReplyPreview;
   align: "left" | "right";
+  channel: GuestChatChannel;
 }) {
   const quoteMedia = replyTo.media;
   const quoteImageSource = quoteMedia
-    ? resolveGuestChatMediaSource(quoteMedia, env.apiBaseUrl, peekAccessToken(), "thumb")
+    ? resolveGuestChatMediaSource(quoteMedia, env.apiBaseUrl, peekAccessToken(), "thumb", channel)
     : null;
   const text = replyTo.kind === "IMAGE" ? "[图片]" : replyTo.content?.trim() || "";
   return (
@@ -56,7 +58,7 @@ function QuoteBlock({
         className="text-muted-foreground max-w-[210px] text-[11px] leading-4"
         numberOfLines={1}
       >
-        {quoteSenderName(replyTo)}：{text || "[图片]"}
+        {quoteSenderName(replyTo, channel)}：{text || "[图片]"}
       </Text>
     </View>
   );
@@ -72,6 +74,7 @@ export interface GuestChatBubbleProps {
   onRetry?: () => void;
   /** 重试失败气泡时禁用重复点击 */
   retrying?: boolean;
+  channel?: GuestChatChannel;
 }
 
 export const GuestChatBubble = memo(function GuestChatBubble({
@@ -82,6 +85,7 @@ export const GuestChatBubble = memo(function GuestChatBubble({
   onLongPress,
   onRetry,
   retrying = false,
+  channel = "TABLE",
 }: GuestChatBubbleProps) {
   if (message.senderType === "SYSTEM") {
     return (
@@ -103,14 +107,14 @@ export const GuestChatBubble = memo(function GuestChatBubble({
   const storeLabel = isStaff
     ? (message.senderStoreName?.trim() || fallbackStoreName?.trim() || null)
     : null;
-  const senderLabel = guestChatSenderName(message);
+  const senderLabel = guestChatSenderName(message, channel);
   const pending = Boolean(message.localStatus);
   const failed = message.localStatus === "failed";
 
   const localImageUri = message.localImageUri;
   const imageSource = localImageUri
     ? { uri: localImageUri }
-    : resolveGuestChatMediaSource(message.media, env.apiBaseUrl, peekAccessToken(), "thumb");
+    : resolveGuestChatMediaSource(message.media, env.apiBaseUrl, peekAccessToken(), "thumb", channel);
   const imageSize = computeChatImageDisplaySize(message.media?.width, message.media?.height);
   const isImage = message.kind === "IMAGE";
   const text = message.content?.trim() ?? "";
@@ -135,7 +139,7 @@ export const GuestChatBubble = memo(function GuestChatBubble({
 
         <View className={cn("max-w-[84%]", isStaff ? "items-end" : "items-start")}>
           {message.replyTo ? (
-            <QuoteBlock replyTo={message.replyTo} align={isStaff ? "right" : "left"} />
+            <QuoteBlock replyTo={message.replyTo} align={isStaff ? "right" : "left"} channel={channel} />
           ) : null}
 
           {isImage ? (

@@ -44,6 +44,7 @@ const form = ref({
   orderingEnabled: false,
   acceptingOrders: true,
   allowSelfOpen: true,
+  inquiryEnabled: false,
   announcement: '',
   themePreset: 'CLASSIC' as ConsumerThemePreset,
   templateKey: 'QUICK_ORDER' as ConsumerTemplateKey,
@@ -97,6 +98,7 @@ function applySettings(settings: StoreConsumerSettings): void {
     orderingEnabled: settings.orderingEnabled,
     acceptingOrders: settings.acceptingOrders,
     allowSelfOpen: settings.allowSelfOpen,
+    inquiryEnabled: settings.inquiryEnabled,
     announcement: settings.announcement ?? '',
     themePreset: settings.themePreset,
     templateKey: settings.templateKey,
@@ -155,6 +157,7 @@ async function save(): Promise<void> {
       orderingEnabled: form.value.orderingEnabled,
       acceptingOrders: form.value.acceptingOrders,
       allowSelfOpen: form.value.allowSelfOpen,
+      inquiryEnabled: form.value.inquiryEnabled,
       announcement: form.value.announcement.trim() || null,
       themePreset: form.value.themePreset,
       templateKey: form.value.templateKey,
@@ -187,6 +190,7 @@ function revisionSummary(rev: ConsumerSettingsRevision): string {
   if (s.coverUrl) parts.push('有封面')
   if (s.heroTitle) parts.push(`主标题「${s.heroTitle}」`)
   parts.push(s.orderingEnabled ? '扫码已开启' : '扫码未开启')
+  if (s.inquiryEnabled) parts.push('联系门店已开启')
   parts.push(s.acceptingOrders ? '正常接单' : '暂停接单')
   return parts.join(' · ')
 }
@@ -295,6 +299,13 @@ async function confirmRollback(): Promise<void> {
                   <span class="mt-0.5 block text-xs text-muted-foreground">关闭后需服务员先开台，顾客扫码才能加入点单</span>
                 </span>
                 <input v-model="form.allowSelfOpen" type="checkbox" class="h-4 w-4" />
+              </label>
+              <label class="flex items-center justify-between gap-3">
+                <span>
+                  <span class="font-medium">开启「联系门店」在线咨询</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">开启后顾客无需扫码，可在顾客端选择本店咨询订座、包间、菜单，员工在 App「门店咨询」回复</span>
+                </span>
+                <input v-model="form.inquiryEnabled" type="checkbox" class="h-4 w-4" />
               </label>
             </section>
 

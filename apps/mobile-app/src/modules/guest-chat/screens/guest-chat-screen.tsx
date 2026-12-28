@@ -58,10 +58,20 @@ import {
 } from "../lib/format";
 import { setActiveGuestChatSession } from "../lib/active-session";
 import { resolveGuestChatMediaSource } from "../lib/media";
-import { GUEST_CHAT_CONTENT_MAX, type GuestChatMessage } from "../types";
+import {
+  GUEST_CHAT_CONTENT_MAX,
+  type GuestChatChannel,
+  type GuestChatMessage,
+} from "../types";
 import { usePersistentDraft } from "@/src/modules/chat/hooks/use-persistent-draft";
 
 const QUICK_PHRASES = ["收到", "马上来", "请稍等", "好的"] as const;
+const INQUIRY_QUICK_PHRASES = [
+  "您好，请问想订哪天的位置？",
+  "请问大概几位用餐？",
+  "包间需要门店确认，稍后回复您",
+  "收到，我们尽快为您确认",
+] as const;
 
 const CONNECTION_META: Record<string, { label: string; dot: string }> = {
   connecting: { label: "连接中", dot: "#F59E0B" },
@@ -84,12 +94,15 @@ export function GuestChatScreen() {
     sessionId?: string | string[];
     tableName?: string;
     partySize?: string;
+    channel?: string;
   }>();
   const sessionId = Array.isArray(params.sessionId)
     ? params.sessionId[0]
     : params.sessionId;
   const tableNameParam = typeof params.tableName === "string" ? params.tableName : null;
   const partySizeParam = Number(params.partySize) > 0 ? Number(params.partySize) : null;
+  const channel: GuestChatChannel = params.channel === "inquiry" ? "INQUIRY" : "TABLE";
+  const isInquiry = channel === "INQUIRY";
 
   const [composerError, setComposerError] = useState<string | null>(null);
   const user = useSessionStore((state) => state.user);
@@ -100,14 +113,33 @@ export function GuestChatScreen() {
       ? resolvedStoreName
       : null;
   const scope = useGuestChatScope();
-  const thread = useGuestChatThread(sessionId, {
-    tableName: tableNameParam,
-    partySize: partySizeParam,
-  });
-  const { mutate: markRead } = useMarkGuestChatRead();
+  const thread = useGuestChatThread(
+    sessionId,
+    {
+      tableName: tableNameParam,
+      partySize: partySizeParam,
+    },
+    channel,
+  );
+  const { mutate: markRead } = useMarkGuestChatRead(channel);
   const connection = useStaffRealtimeStatus();
   const { takePhoto, pickFromLibrary, saveImageToAlbum, savingId } =
-    useGuestChatImage(setComposerError);
+    useGuestChatImage(setComposerError, channel);
+
+  // 多门店隔离：当前门店切换（或账号切店）时关闭旧店对话页，避免在旧页面继续操作串店
+  const activeStoreId = scope.storeId;
+  const lastStoreIdRef = useRef<string | null>(activeStoreId);
+  useEffect(() => {
+    if (lastStoreIdRef.current !== activeStoreId) {
+      lastStoreIdRef.current = activeStoreId;
+      setReplyTarget(null);
+      setMenuMessage(null);
+      setPreviewImage(null);
+      setPendingImage(null);
+      if (router.canGoBack()) router.back();
+      else router.replace("/store");
+    }
+  }, [activeStoreId]);
 
   const draftStorageKey = user?.id && sessionId ? `u:${user.id}:g:${sessionId}` : null;
   const { value: draft, setValue: setDraft, clear: clearDraft } = usePersistentDraft(draftStorageKey);
@@ -199,7 +231,9 @@ export function GuestChatScreen() {
   const firstMessage = thread.serverMessages[0];
   const resolvedTableName = firstMessage?.tableName ?? tableNameParam;
   const resolvedPartySize = firstMessage?.partySize ?? partySizeParam;
-  const headerTitle = guestChatTableViewTitle(resolvedTableName, resolvedPartySize);
+  const headerTitle = isInquiry
+    ? `门店咨询${resolvedTableName ? ` · ${resolvedTableName}` : ""}`
+    : guestChatTableViewTitle(resolvedTableName, resolvedPartySize);
   const connectionMeta = CONNECTION_META[connection] ?? CONNECTION_META.disconnected!;
   const errorText = composerError ?? thread.sendError;
   const trimmedDraft = draft.trim();
@@ -345,6 +379,7 @@ export function GuestChatScreen() {
           item.localStatus === "failed" ? () => void handleRetryLocal(item) : undefined
         }
         retrying={retryingId === item.clientMsgId}
+        channel={channel}
       />
     );
   };
@@ -357,6 +392,7 @@ export function GuestChatScreen() {
           env.apiBaseUrl,
           peekAccessToken(),
           "full",
+          channel,
         )
     : null;
 
@@ -423,7 +459,13 @@ export function GuestChatScreen() {
               {headerTitle}
             </Text>
             <Text className="text-muted-foreground text-[11px] leading-4" numberOfLines={1}>
-              {thread.closed ? "本桌已结束 · 只读记录" : "仅本桌可见 · 回复直达顾客 · 次日 04:00 清理"}
+              {thread.closed
+                ? isInquiry
+                  ? "门店咨询已结束 · 只读记录"
+                  : "本桌已结束 · 只读记录"
+                : isInquiry
+                  ? "顾客扫码前咨询 · 仅本店可见 · 回复直达顾客"
+                  : "仅本桌可见 · 回复直达顾客 · 次日 04:00 清理"}
             </Text>
           </View>
           <View className="bg-muted flex-row items-center gap-1.5 rounded-full px-2.5 py-1">
@@ -442,7 +484,7 @@ export function GuestChatScreen() {
         {thread.closed ? (
           <View className="bg-muted/70 border-border/60 border-b px-4 py-2">
             <Text className="text-muted-foreground text-center text-[12px]">
-              本桌已结束，当前为只读记录，无法继续回复
+              {isInquiry ? "本次门店咨询已结束，当前为只读记录，无法继续回复" : "本桌已结束，当前为只读记录，无法继续回复"}
             </Text>
           </View>
         ) : null}
@@ -521,8 +563,9 @@ export function GuestChatScreen() {
                       暂无消息记录
                     </Text>
                     <Text className="text-muted-foreground mt-1.5 text-center text-[13px] leading-5">
-                      回复会直接发到本桌顾客；顾客只能在「本桌」看到这条对话。
-                      {"\n"}已结束会话仅当日保留，次日 04:00 自动清理。
+                      {isInquiry
+                        ? "顾客在扫码前通过「联系门店」发起的咨询；回复只对这位顾客可见，请在回复中确认订座、包间与到店时间。"
+                        : "回复会直接发到本桌顾客；顾客只能在「本桌」看到这条对话。\n已结束会话仅当日保留，次日 04:00 自动清理。"}
                     </Text>
                   </View>
                 )
@@ -565,7 +608,7 @@ export function GuestChatScreen() {
               className="border-border/70 bg-card border-t px-5 pt-3"
             >
               <Text className="text-muted-foreground text-center text-[12px] leading-5">
-                本桌已结束，无法继续回复。
+                {isInquiry ? "本次门店咨询已结束，无法继续回复。" : "本桌已结束，无法继续回复。"}
               </Text>
             </View>
           ) : (
@@ -579,12 +622,12 @@ export function GuestChatScreen() {
               onSend={handleSendDraft}
               canSend={Boolean(trimmedDraft) && !thread.closed}
               editable={!thread.closed}
-              placeholder="回复本桌顾客…"
+              placeholder={isInquiry ? "回复门店咨询顾客…" : "回复本桌顾客…"}
               maxLength={GUEST_CHAT_CONTENT_MAX}
               inputAccessibilityLabel="回复顾客输入框"
               paddingBottom={keyboardVisible ? 8 : Math.max(insets.bottom, 10) + 4}
               errorText={errorText}
-              quickPhrases={QUICK_PHRASES}
+              quickPhrases={isInquiry ? INQUIRY_QUICK_PHRASES : QUICK_PHRASES}
               quickPhraseA11yPrefix="快捷回复"
               quickPhrasesDisabled={!sessionId || thread.closed}
               onQuickPhrase={handleQuickPhrase}
@@ -598,7 +641,7 @@ export function GuestChatScreen() {
                       className="text-muted-foreground flex-1 text-[11.5px] leading-4"
                       numberOfLines={1}
                     >
-                      回复 {guestChatSenderName(replyTarget)}：
+                      回复 {guestChatSenderName(replyTarget, channel)}：
                       {guestChatMessagePreview(replyTarget)}
                     </Text>
                     <Pressable

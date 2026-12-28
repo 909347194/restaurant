@@ -46,6 +46,7 @@ const rows = computed<Row[]>(() => {
           orderingEnabled: false,
           acceptingOrders: true,
           allowSelfOpen: true,
+          inquiryEnabled: false,
           announcement: null,
           themePreset: 'CLASSIC',
           templateKey: 'QUICK_ORDER',

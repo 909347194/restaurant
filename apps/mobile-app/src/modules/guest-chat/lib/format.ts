@@ -1,6 +1,7 @@
 import { ERROR_CODES } from "@restaurant/shared";
 
 import type {
+  GuestChatChannel,
   GuestChatKind,
   GuestChatLocalMessage,
   GuestChatMedia,
@@ -155,8 +156,11 @@ export function guestChatLastMessageOf(message: GuestChatMessage): GuestChatThre
   };
 }
 
-export function guestChatSenderName(message: Pick<GuestChatMessage, "senderType" | "senderName">): string {
-  if (message.senderType === "GUEST") return "本桌顾客";
+export function guestChatSenderName(
+  message: Pick<GuestChatMessage, "senderType" | "senderName">,
+  channel: GuestChatChannel = "TABLE",
+): string {
+  if (message.senderType === "GUEST") return channel === "INQUIRY" ? "顾客" : "本桌顾客";
   if (message.senderType === "SYSTEM") return "系统";
   return message.senderName?.trim() || "同事";
 }
@@ -265,18 +269,45 @@ export function summarizeGuestChatThreads(
 }
 
 /** 拆分接待中 / 已结束两列（门店页分段筛选使用） */
-export function splitGuestChatThreads(overview: GuestChatOverview | undefined): {
+export function splitGuestChatThreads(
+  overview: GuestChatOverview | undefined,
+  channel: GuestChatChannel = "TABLE",
+): {
   active: GuestChatThreadSummary[];
   closed: GuestChatThreadSummary[];
 } {
-  const threads = overview?.threads ?? [];
+  const threads = (channel === "INQUIRY" ? overview?.inquiryThreads : overview?.threads) ?? [];
   return {
     active: threads.filter((thread) => thread.state !== "CLOSED"),
     closed: threads.filter((thread) => thread.state === "CLOSED"),
   };
 }
 
-function normalizeThread(raw: GuestChatThreadSummary): GuestChatThreadSummary {
+function summarizeInquiry(
+  threads: readonly GuestChatThreadSummary[],
+  prev: GuestChatOverview,
+): GuestChatOverview {
+  const sorted = sortGuestChatThreads(threads);
+  const active = sorted.filter((thread) => thread.state !== "CLOSED");
+  return {
+    ...prev,
+    inquiryThreads: sorted,
+    inquiryUnread: active.reduce((sum, thread) => sum + Math.max(0, thread.unreadCount), 0),
+    inquiryWaitingCount: active.filter((thread) => thread.waitingForReply).length,
+  };
+}
+
+function listOfChannel(
+  overview: GuestChatOverview,
+  channel: GuestChatChannel,
+): GuestChatThreadSummary[] {
+  return channel === "INQUIRY" ? (overview.inquiryThreads ?? []) : overview.threads;
+}
+
+function normalizeThread(
+  raw: GuestChatThreadSummary,
+  channel: GuestChatChannel = "TABLE",
+): GuestChatThreadSummary {
   const record = raw as unknown as Record<string, unknown>;
   const lastRaw = asRecord(record.lastMessage);
   const lastMessage: GuestChatThreadLastMessage | null = lastRaw
@@ -290,8 +321,15 @@ function normalizeThread(raw: GuestChatThreadSummary): GuestChatThreadSummary {
   const state = record.state === "CLOSED" ? "CLOSED" : "ACTIVE";
   const closedAt = state === "CLOSED" ? (asString(record.closedAt) ?? null) : null;
   return {
-    sessionId: asString(record.sessionId) ?? "",
-    tableName: asString(record.tableName) ?? "本桌",
+    sessionId:
+      asString(record.sessionId) ??
+      asString(record.threadId) ??
+      "",
+    channel,
+    tableName:
+      asString(record.tableName) ??
+      asString(record.guestLabel) ??
+      (channel === "INQUIRY" ? "门店访客" : "本桌"),
     partySize: asNumber(record.partySize) ?? 0,
     state,
     closedAt,
@@ -306,15 +344,23 @@ function normalizeThread(raw: GuestChatThreadSummary): GuestChatThreadSummary {
 }
 
 export function normalizeGuestChatOverview(raw: GuestChatOverview | null | undefined): GuestChatOverview {
-  if (!raw) return { threads: [], totalUnread: 0, waitingCount: 0 };
+  if (!raw) {
+    return { threads: [], totalUnread: 0, waitingCount: 0, inquiryThreads: [], inquiryUnread: 0, inquiryWaitingCount: 0 };
+  }
   const record = raw as unknown as Record<string, unknown>;
-  const threads = Array.isArray(raw.threads) ? raw.threads.map(normalizeThread) : [];
+  const threads = Array.isArray(raw.threads)
+    ? raw.threads.map((thread) => normalizeThread(thread, "TABLE"))
+    : [];
+  const inquiryThreads = Array.isArray(raw.inquiryThreads)
+    ? raw.inquiryThreads.map((thread) => normalizeThread(thread, "INQUIRY"))
+    : [];
   const dayKey = asString(record.dayKey);
   const resetEpoch = asNumber(record.resetEpoch);
-  return summarizeGuestChatThreads(threads, {
+  const base = summarizeGuestChatThreads(threads, {
     ...(dayKey ? { dayKey } : {}),
     ...(resetEpoch !== null ? { resetEpoch } : {}),
   });
+  return summarizeInquiry(inquiryThreads, base);
 }
 
 export function normalizeGuestChatMessagesPage(
@@ -360,11 +406,13 @@ export function isGuestChatTimelineStale(
 export function applyGuestChatMessageToOverview(
   prev: GuestChatOverview | undefined,
   rawMessage: GuestChatMessage,
+  channel: GuestChatChannel = "TABLE",
 ): GuestChatOverview | undefined {
   if (!prev) return prev;
   const message = normalizeGuestChatMessage(rawMessage);
   if (!message.sessionId) return prev;
-  const existing = prev.threads.find((thread) => thread.sessionId === message.sessionId);
+  const threads = listOfChannel(prev, channel);
+  const existing = threads.find((thread) => thread.sessionId === message.sessionId);
   const isGuest = message.senderType === "GUEST";
   const existingClosed = existing?.state === "CLOSED";
   const unreadIncrement = isGuest && !existingClosed ? 1 : 0;
@@ -380,6 +428,7 @@ export function applyGuestChatMessageToOverview(
   const updated: GuestChatThreadSummary = existing
     ? {
         ...existing,
+        channel,
         tableName: message.tableName ?? existing.tableName,
         partySize: message.partySize ?? existing.partySize,
         lastMessage: isNewer ? guestChatLastMessageOf(message) : existing.lastMessage,
@@ -393,7 +442,8 @@ export function applyGuestChatMessageToOverview(
       }
     : {
         sessionId: message.sessionId,
-        tableName: message.tableName ?? "本桌",
+        channel,
+        tableName: message.tableName ?? (channel === "INQUIRY" ? "门店访客" : "本桌"),
         partySize: message.partySize ?? 0,
         state: "ACTIVE",
         closedAt: null,
@@ -403,70 +453,80 @@ export function applyGuestChatMessageToOverview(
         lastAt: message.createdAt,
       };
 
-  return summarizeGuestChatThreads(
-    [...prev.threads.filter((thread) => thread.sessionId !== message.sessionId), updated],
-    { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
-  );
+  const nextList = [...threads.filter((thread) => thread.sessionId !== message.sessionId), updated];
+  if (channel === "INQUIRY") return summarizeInquiry(nextList, prev);
+  return {
+    ...prev,
+    ...summarizeGuestChatThreads(nextList, { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch }),
+  };
 }
 
 /** 员工自己回复成功后同步 overview 摘要（不增未读，清待回复） */
 export function applyOwnGuestChatReplyToOverview(
   prev: GuestChatOverview | undefined,
   rawMessage: GuestChatMessage,
+  channel: GuestChatChannel = "TABLE",
 ): GuestChatOverview | undefined {
   if (!prev) return prev;
   const message = normalizeGuestChatMessage(rawMessage);
   if (!message.sessionId) return prev;
-  const existing = prev.threads.find((thread) => thread.sessionId === message.sessionId);
-  if (!existing) {
-    return summarizeGuestChatThreads(
-      [
-        ...prev.threads,
+  const threads = listOfChannel(prev, channel);
+  const existing = threads.find((thread) => thread.sessionId === message.sessionId);
+  const fallbackName = channel === "INQUIRY" ? "门店访客" : "本桌";
+  const nextList = existing
+    ? [
+        ...threads.filter((thread) => thread.sessionId !== message.sessionId),
+        {
+          ...existing,
+          channel,
+          tableName: message.tableName ?? existing.tableName,
+          partySize: message.partySize ?? existing.partySize,
+          lastMessage: guestChatLastMessageOf(message),
+          lastAt: message.createdAt,
+          waitingForReply: false,
+        },
+      ]
+    : [
+        ...threads,
         {
           sessionId: message.sessionId,
-          tableName: message.tableName ?? "本桌",
+          channel,
+          tableName: message.tableName ?? fallbackName,
           partySize: message.partySize ?? 0,
-          state: "ACTIVE",
+          state: "ACTIVE" as const,
           closedAt: null,
           lastMessage: guestChatLastMessageOf(message),
           unreadCount: 0,
           waitingForReply: false,
           lastAt: message.createdAt,
         },
-      ],
-      { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
-    );
-  }
-  return summarizeGuestChatThreads(
-    [
-      ...prev.threads.filter((thread) => thread.sessionId !== message.sessionId),
-      {
-        ...existing,
-        tableName: message.tableName ?? existing.tableName,
-        partySize: message.partySize ?? existing.partySize,
-        lastMessage: guestChatLastMessageOf(message),
-        lastAt: message.createdAt,
-        waitingForReply: false,
-      },
-    ],
-    { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
-  );
+      ];
+  if (channel === "INQUIRY") return summarizeInquiry(nextList, prev);
+  return {
+    ...prev,
+    ...summarizeGuestChatThreads(nextList, { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch }),
+  };
 }
 
 /** 进入单桌对话页标记已读后：该线程未读清零，重算总未读与待回复 */
 export function applyGuestChatReadToOverview(
   prev: GuestChatOverview | undefined,
   sessionId: string,
+  channel: GuestChatChannel = "TABLE",
 ): GuestChatOverview | undefined {
   if (!prev) return prev;
   let changed = false;
-  const threads = prev.threads.map((thread) => {
+  const threads = listOfChannel(prev, channel).map((thread) => {
     if (thread.sessionId !== sessionId || thread.unreadCount === 0) return thread;
     changed = true;
     return { ...thread, unreadCount: 0 };
   });
   if (!changed) return prev;
-  return summarizeGuestChatThreads(threads, { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch });
+  if (channel === "INQUIRY") return summarizeInquiry(threads, prev);
+  return {
+    ...prev,
+    ...summarizeGuestChatThreads(threads, { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch }),
+  };
 }
 
 /** 会话关闭：线程保留在「已结束」列，只读；未读/待回复清零并从角标移除 */
@@ -474,25 +534,29 @@ export function markGuestChatThreadClosed(
   prev: GuestChatOverview | undefined,
   sessionId: string,
   info?: { closedAt?: string | null },
+  channel: GuestChatChannel = "TABLE",
 ): GuestChatOverview | undefined {
   if (!prev) return prev;
-  const existing = prev.threads.find((thread) => thread.sessionId === sessionId);
+  const threads = listOfChannel(prev, channel);
+  const existing = threads.find((thread) => thread.sessionId === sessionId);
   if (!existing) return prev;
   const closedAt = info?.closedAt ?? existing.closedAt ?? new Date().toISOString();
-  return summarizeGuestChatThreads(
-    prev.threads.map((thread) =>
-      thread.sessionId === sessionId
-        ? {
-            ...thread,
-            state: "CLOSED",
-            closedAt,
-            unreadCount: 0,
-            waitingForReply: false,
-          }
-        : thread,
-    ),
-    { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch },
+  const nextList = threads.map((thread) =>
+    thread.sessionId === sessionId
+      ? {
+          ...thread,
+          state: "CLOSED" as const,
+          closedAt,
+          unreadCount: 0,
+          waitingForReply: false,
+        }
+      : thread,
   );
+  if (channel === "INQUIRY") return summarizeInquiry(nextList, prev);
+  return {
+    ...prev,
+    ...summarizeGuestChatThreads(nextList, { dayKey: prev.dayKey, resetEpoch: prev.resetEpoch }),
+  };
 }
 
 export function markGuestChatMessagesClosed(

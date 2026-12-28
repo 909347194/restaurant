@@ -22,6 +22,7 @@ import { prepareGuestChatImageFile } from "../lib/media";
 import {
   GUEST_CHAT_CONTENT_MAX,
   GUEST_CHAT_PAGE_SIZE,
+  type GuestChatChannel,
   type GuestChatLocalMessage,
   type GuestChatMessage,
   type GuestChatMessagesPage,
@@ -53,9 +54,11 @@ export interface GuestChatImageInput {
 export function useGuestChatThread(
   sessionId: string | undefined,
   meta?: { tableName?: string | null; partySize?: number | null },
+  channel: GuestChatChannel = "TABLE",
 ) {
   const queryClient = useQueryClient();
   const { user, storeId } = useGuestChatScope();
+  const isInquiry = channel === "INQUIRY";
 
   const [outbox, setOutbox] = useState<GuestChatLocalMessage[]>([]);
   const [older, setOlder] = useState<GuestChatMessage[]>([]);
@@ -64,10 +67,12 @@ export function useGuestChatThread(
   const [sendError, setSendError] = useState<string | null>(null);
   const [closedByError, setClosedByError] = useState(false);
 
-  const messagesQuery = useGuestChatMessages(sessionId);
+  const messagesQuery = useGuestChatMessages(sessionId, channel);
 
   const metaTableName =
-    messagesQuery.data?.messages[0]?.tableName ?? meta?.tableName ?? "本桌";
+    messagesQuery.data?.messages[0]?.tableName ??
+    meta?.tableName ??
+    (isInquiry ? "门店访客" : "本桌");
   const metaPartySize =
     messagesQuery.data?.messages[0]?.partySize ?? meta?.partySize ?? null;
 
@@ -154,10 +159,10 @@ export function useGuestChatThread(
       );
       queryClient.setQueryData<GuestChatOverview | undefined>(
         guestChatKeys.overview(storeId ?? "none"),
-        (prev) => markGuestChatThreadClosed(prev, sessionId, { closedAt }),
+        (prev) => markGuestChatThreadClosed(prev, sessionId, { closedAt }, channel),
       );
     },
-    [queryClient, sessionId, storeId],
+    [channel, queryClient, sessionId, storeId],
   );
 
   const cacheServerMessage = useCallback(
@@ -177,10 +182,10 @@ export function useGuestChatThread(
       );
       queryClient.setQueryData<GuestChatOverview | undefined>(
         guestChatKeys.overview(storeId ?? "none"),
-        (prev) => applyOwnGuestChatReplyToOverview(prev, normalized),
+        (prev) => applyOwnGuestChatReplyToOverview(prev, normalized, channel),
       );
     },
-    [metaPartySize, metaTableName, queryClient, sessionId, storeId],
+    [channel, metaPartySize, metaTableName, queryClient, sessionId, storeId],
   );
 
   const deliver = useCallback(
@@ -206,11 +211,17 @@ export function useGuestChatThread(
               image.width,
               image.height,
             );
-            const uploaded = await guestChatApi.uploadMedia(sessionId, {
-              uri: prepared.uri,
-              name: prepared.fileName,
-              type: prepared.mimeType,
-            });
+            const uploaded = await (isInquiry
+              ? guestChatApi.inquiryUploadMedia(sessionId, {
+                  uri: prepared.uri,
+                  name: prepared.fileName,
+                  type: prepared.mimeType,
+                })
+              : guestChatApi.uploadMedia(sessionId, {
+                  uri: prepared.uri,
+                  name: prepared.fileName,
+                  type: prepared.mimeType,
+                }));
             mediaId = uploaded.mediaId;
             patchOutbox(local.clientMsgId, {
               uploadedMediaId: mediaId,
@@ -234,7 +245,9 @@ export function useGuestChatThread(
             : { mediaId: mediaId as string }),
           ...(local.replyToMessageId ? { replyToMessageId: local.replyToMessageId } : {}),
         };
-        const saved = await guestChatApi.send(input);
+        const saved = await (isInquiry
+          ? guestChatApi.inquirySend({ ...input, threadId: sessionId })
+          : guestChatApi.send(input));
         removeOutboxItem(local.clientMsgId);
         cacheServerMessage(saved);
         setSendError(null);
@@ -243,8 +256,9 @@ export function useGuestChatThread(
         if (isTableSessionClosedError(error)) {
           removeOutboxItem(local.clientMsgId);
           markClosed();
-          setSendError("本桌已结束，回复未发送");
-          return { ok: false, closed: true, error: "本桌已结束，回复未发送" };
+          const closedMessage = isInquiry ? "本次门店咨询已结束，回复未发送" : "本桌已结束，回复未发送";
+          setSendError(closedMessage);
+          return { ok: false, closed: true, error: closedMessage };
         }
         const message = readableMessage(error);
         patchOutbox(local.clientMsgId, { localStatus: "failed", localError: message });
@@ -255,6 +269,7 @@ export function useGuestChatThread(
     [
       cacheServerMessage,
       closed,
+      isInquiry,
       markClosed,
       patchOutbox,
       removeOutboxItem,
@@ -397,11 +412,17 @@ export function useGuestChatThread(
     setLoadingOlder(true);
     try {
       const page = normalizeGuestChatMessagesPage(
-        await guestChatApi.messages({
-          sessionId,
-          beforeSeq: oldest.seq,
-          limit: GUEST_CHAT_PAGE_SIZE,
-        }),
+        isInquiry
+          ? await guestChatApi.inquiryMessages({
+              threadId: sessionId,
+              beforeSeq: oldest.seq,
+              limit: GUEST_CHAT_PAGE_SIZE,
+            })
+          : await guestChatApi.messages({
+              sessionId,
+              beforeSeq: oldest.seq,
+              limit: GUEST_CHAT_PAGE_SIZE,
+            }),
       );
       setOlder((prev) => {
         const byId = new Map<string, GuestChatMessage>();
@@ -414,7 +435,7 @@ export function useGuestChatThread(
     } finally {
       setLoadingOlder(false);
     }
-  }, [allServerMessages, hasMore, loadingOlder, sessionId]);
+  }, [allServerMessages, hasMore, isInquiry, loadingOlder, sessionId]);
 
   const clearSendError = useCallback(() => setSendError(null), []);
 

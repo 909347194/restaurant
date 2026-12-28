@@ -1,4 +1,5 @@
 import { http } from "@/src/core/http/client";
+import { STORE_INQUIRY_STAFF_API_PATHS } from "@restaurant/shared";
 import type {
   GuestChatMessagesPage,
   GuestChatOverview,
@@ -40,6 +41,33 @@ export const guestChatApi = {
     // React Native 的 FormData 附件对象不是 DOM Blob，TS 侧显式断言
     form.append("file", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
     return http.uploadMultipart<GuestChatUploadResult>("/chat/guest/media", form);
+  },
+
+  /** 门店咨询（扫码前售前咨询）消息：与在店桌聊分开的独立接口，按当前员工门店隔离 */
+  inquiryMessages: (query: { threadId: string; beforeSeq?: number; limit?: number }) =>
+    http.get<GuestChatMessagesPage>(STORE_INQUIRY_STAFF_API_PATHS.messages, {
+      params: { ...query },
+    }),
+
+  inquirySend: (input: SendGuestChatMessageInput & { threadId: string }) => {
+    const { sessionId: _sessionId, ...body } = input;
+    return http.post<GuestChatMessage>(STORE_INQUIRY_STAFF_API_PATHS.messages, body, {
+      timeoutMs: 30_000,
+    });
+  },
+
+  inquiryMarkRead: (threadId: string) =>
+    http.post<GuestChatReadResult>(STORE_INQUIRY_STAFF_API_PATHS.read, { threadId }),
+
+  inquiryUploadMedia: (threadId: string, file: GuestChatImageUploadFile) => {
+    const form = new FormData();
+    // 后端 multipart 解析沿用 sessionId 字段承载线程 ID
+    form.append("sessionId", threadId);
+    form.append("file", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+    return http.uploadMultipart<GuestChatUploadResult>(
+      STORE_INQUIRY_STAFF_API_PATHS.media,
+      form,
+    );
   },
 };
 

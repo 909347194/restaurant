@@ -2,7 +2,7 @@ import { manipulateAsync, SaveFormat, type Action } from "expo-image-manipulator
 import { Directory, File, Paths } from "expo-file-system";
 
 import { resolveChatMediaUrl } from "@/src/modules/chat/lib/chat-media";
-import { GUEST_CHAT_IMAGE_MAX_BYTES, type GuestChatMedia } from "../types";
+import { GUEST_CHAT_IMAGE_MAX_BYTES, type GuestChatChannel, type GuestChatMedia } from "../types";
 
 export interface GuestChatPreparedImage {
   uri: string;
@@ -68,6 +68,7 @@ export function resolveGuestChatMediaSource(
   apiBaseUrl: string,
   accessToken: string | null,
   variant: "thumb" | "full" = "thumb",
+  channel: GuestChatChannel = "TABLE",
 ): GuestChatMediaSource | null {
   if (!media) return null;
   const direct =
@@ -81,7 +82,8 @@ export function resolveGuestChatMediaSource(
   if (!media.id) return null;
   const origin = apiBaseUrl.replace(/\/+$/, "");
   const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
-  return { uri: `${origin}/chat/guest/media/${encodeURIComponent(media.id)}`, headers };
+  const path = channel === "INQUIRY" ? "/chat/guest/inquiry/media" : "/chat/guest/media";
+  return { uri: `${origin}${path}/${encodeURIComponent(media.id)}`, headers };
 }
 
 /**

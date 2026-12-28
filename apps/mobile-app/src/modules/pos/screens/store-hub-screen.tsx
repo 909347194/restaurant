@@ -30,7 +30,7 @@ function rememberedTabKey(
 /**
  * 门店页（底部「门店」Tab，门店员工/店长视角）。
  *
- * - 顶部等宽三列 Tab：「现场」（经营/桌态大盘）、「顾客」（本店顾客桌台接待）、「后厨」（本店 KDS 待上工单只读看板）；
+ * - 顶部等宽三列 Tab：「现场」（经营/桌态大盘）、「顾客」（本店顾客桌台接待 + 扫码前门店咨询）、「后厨」（本店 KDS 待上工单只读看板）；
  * - 顶部 Tab 背景透明，内容区支持左右滑动切换相邻列；左边缘 26pt 留给系统/全局侧滑返回，不抢返回手势；
  * - 「首页」仍是同事群，顾客入口不放在首页；
  * - 「顾客」列带接待中未读总数角标；切换列不清未读，进入单桌对话页才标该桌已读；
@@ -58,7 +58,8 @@ export function StoreHubScreen() {
   const kdsPersistent = Platform.OS !== "android";
   const kdsMounted = tab === "kds" || (kdsPersistent && kdsWarm);
   const overviewQuery = useGuestChatOverview();
-  const totalUnread = overviewQuery.data?.totalUnread ?? 0;
+  const totalUnread =
+    (overviewQuery.data?.totalUnread ?? 0) + (overviewQuery.data?.inquiryUnread ?? 0);
   const badge = guestChatThreadUnreadBadge(totalUnread);
   /** 与 FloatingTabBar 同口径：64pt 胶囊 + 底部安全区（至少 10pt），给 WebView 让出完整可视高度 */
   const kdsBottomReserve = 64 + Math.max(insets.bottom, 10);

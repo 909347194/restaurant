@@ -5,7 +5,7 @@ import { File } from "expo-file-system";
 
 import { env } from "@/src/core/config/env";
 import { peekAccessToken } from "@/src/core/auth/token-store";
-import type { GuestChatMessage } from "../types";
+import type { GuestChatChannel, GuestChatMessage } from "../types";
 import { downloadGuestChatMediaToCache, resolveGuestChatMediaSource } from "../lib/media";
 
 export interface GuestChatPickedImage {
@@ -25,7 +25,10 @@ export interface GuestImageSaveOutcome {
  * - 拍照 / 从相册选择：权限在动作触发时申请，拒绝给出可读提示；
  * - 长按/预览保存到手机相册：只申请写入权限，下载完整文件（带鉴权头，如需）后写入相册，不二次压缩。
  */
-export function useGuestChatImage(onError: (message: string) => void) {
+export function useGuestChatImage(
+  onError: (message: string) => void,
+  channel: GuestChatChannel = "TABLE",
+) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const savingRef = useRef(false);
 
@@ -96,6 +99,7 @@ export function useGuestChatImage(onError: (message: string) => void) {
           env.apiBaseUrl,
           peekAccessToken(),
           "full",
+          channel,
         );
         if (!source) throw new Error("图片不存在或已过期");
         const permission = await MediaLibrary.requestPermissionsAsync(true, ["photo"]);
@@ -131,7 +135,7 @@ export function useGuestChatImage(onError: (message: string) => void) {
         setSavingId(null);
       }
     },
-    [],
+    [channel],
   );
 
   return { takePhoto, pickFromLibrary, saveImageToAlbum, savingId };

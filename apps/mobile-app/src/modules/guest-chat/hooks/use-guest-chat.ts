@@ -13,7 +13,7 @@ import {
   normalizeGuestChatMessagesPage,
   normalizeGuestChatOverview,
 } from "../lib/format";
-import { GUEST_CHAT_PAGE_SIZE, type GuestChatOverview } from "../types";
+import { GUEST_CHAT_PAGE_SIZE, type GuestChatChannel, type GuestChatOverview } from "../types";
 
 /** 轮询间隔：60s ±10s 随机抖动（50–70s），避免多端同时打点 */
 export function guestChatPollInterval(): number {
@@ -70,17 +70,25 @@ export function useGuestChatUnread(): number {
   const { enabled } = useGuestChatScope();
   const query = useGuestChatOverview();
   if (!enabled) return 0;
-  return query.data?.totalUnread ?? 0;
+  return (query.data?.totalUnread ?? 0) + (query.data?.inquiryUnread ?? 0);
 }
 
 /** 单桌最新一页消息（历史翻页由对话页维护 older 状态） */
-export function useGuestChatMessages(sessionId: string | undefined) {
+export function useGuestChatMessages(
+  sessionId: string | undefined,
+  channel: GuestChatChannel = "TABLE",
+) {
   const { enabled } = useGuestChatScope();
   return useQuery({
     queryKey: guestChatKeys.messages(sessionId ?? "none"),
     queryFn: async () =>
       normalizeGuestChatMessagesPage(
-        await guestChatApi.messages({ sessionId: sessionId as string, limit: GUEST_CHAT_PAGE_SIZE }),
+        channel === "INQUIRY"
+          ? await guestChatApi.inquiryMessages({
+              threadId: sessionId as string,
+              limit: GUEST_CHAT_PAGE_SIZE,
+            })
+          : await guestChatApi.messages({ sessionId: sessionId as string, limit: GUEST_CHAT_PAGE_SIZE }),
       ),
     enabled: enabled && Boolean(sessionId),
     // 服务端每日 04:00 sweep 清理；缓存失效由 resetEpoch/dayKey 与 reset 事件驱动
@@ -92,17 +100,20 @@ export function useGuestChatMessages(sessionId: string | undefined) {
 }
 
 /** 进入单桌对话页标记该桌已读：成功后立即清零该线程未读并重算总未读 */
-export function useMarkGuestChatRead() {
+export function useMarkGuestChatRead(channel: GuestChatChannel = "TABLE") {
   const { storeId } = useGuestChatScope();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (sessionId: string) => guestChatApi.markRead(sessionId),
+    mutationFn: (sessionId: string) =>
+      channel === "INQUIRY"
+        ? guestChatApi.inquiryMarkRead(sessionId)
+        : guestChatApi.markRead(sessionId),
     onSuccess: (result, sessionId) => {
       queryClient.setQueryData<GuestChatOverview | undefined>(
         guestChatKeys.overview(storeId ?? "none"),
         (prev) => {
           if (result?.overview) return normalizeGuestChatOverview(result.overview);
-          return applyGuestChatReadToOverview(prev, sessionId);
+          return applyGuestChatReadToOverview(prev, sessionId, channel);
         },
       );
     },
