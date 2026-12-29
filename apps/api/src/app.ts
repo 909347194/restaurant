@@ -25,6 +25,7 @@ import { guestChatStaffRouter } from "./modules/guest-chat/guest-chat.index.js";
 import { storeInquiryStaffRouter } from "./modules/store-inquiry/store-inquiry.index.js";
 import { dishRouter } from "./modules/dish/dish.index.js";
 import { employeeRouter } from "./modules/employee/employee.index.js";
+import { employeeGroupRouter } from "./modules/employee-group/employee-group.index.js";
 import { consumerRouter } from "./modules/consumer/consumer.index.js";
 import { financeRouter } from "./modules/finance/finance.index.js";
 import { kdsRouter } from "./modules/kds/kds.index.js";
@@ -142,6 +143,7 @@ export function createApp(): Express {
   app.use(`${api}/chat/guest/inquiry`, storeInquiryStaffRouter);
   app.use(`${api}/chat`, chatRouter);
   app.use(`${api}/schedules`, scheduleRouter);
+  app.use(`${api}/employee-groups`, employeeGroupRouter);
   app.use(`${api}/payroll`, payrollRouter);
   app.use(`${api}/announcements`, announcementRouter);
   app.use(`${api}/notifications`, notificationRouter);

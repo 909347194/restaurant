@@ -1,5 +1,6 @@
 export * from "./api.js";
 export * from "./employee.js";
+export * from "./employee-group.js";
 export * from "./auth.js";
 export * from "./source.js";
 export * from "./order-adjustment.js";

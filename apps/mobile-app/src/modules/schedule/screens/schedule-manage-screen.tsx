@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, RefreshCw, ShieldAlert } from "lucide-react-native";
+import { Check, RefreshCw, Settings2, ShieldAlert } from "lucide-react-native";
 import {
   PERMISSIONS,
   ROLE_LABELS,
+  type EmployeeGroup,
   type RoleCode,
   type ScheduleEntry,
   type ScheduleShiftCode,
@@ -13,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { cn } from "@/lib/utils";
 import { useSessionStore } from "@/src/core/auth/session.store";
 import { hasPermission } from "@/src/core/permissions/access";
 import { InlineError } from "@/src/core/ui/inline-error";
@@ -23,7 +25,8 @@ import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { ScreenHeader } from "@/src/core/ui/screen-header";
 import { useStoreName } from "@/src/modules/profile/api";
 import { readableError } from "@/src/modules/pos/lib/format";
-import { scheduleApi, scheduleKeys } from "../api";
+import { employeeGroupApi, scheduleApi, scheduleKeys } from "../api";
+import { GroupManagerSheet } from "../components/group-manager-sheet";
 import { MonthCalendar, type CalendarMarker } from "../components/month-calendar";
 import {
   buildMonthGrid,
@@ -75,6 +78,12 @@ export function ScheduleManageScreen() {
   const [pending, setPending] = useState<Record<string, ShiftValue>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  /**
+   * 快捷名单筛选：按「名单名」而不是 id 记住当前选中（保存名单是整店整体替换，id 每次都会重新生成；
+   * 名单名门店内唯一，是稳定的业务 key）。null = 全部（不筛选）。
+   */
+  const [activeGroupName, setActiveGroupName] = useState<string | null>(null);
+  const [groupManagerOpen, setGroupManagerOpen] = useState(false);
 
   // 查询区间 = 当前月历 42 格首尾（≤ 62 天上限）
   const grid = useMemo(() => buildMonthGrid(month), [month]);
@@ -87,10 +96,38 @@ export function ScheduleManageScreen() {
     enabled: sessionStatus === "authenticated" && allowed && Boolean(storeId),
     staleTime: 30_000,
   });
-  useRefreshOnFocus(storeQuery.refetch, sessionStatus === "authenticated" && allowed && Boolean(storeId));
+  useRefreshOnFocus(
+    storeQuery.refetch,
+    sessionStatus === "authenticated" && allowed && Boolean(storeId),
+  );
 
+  // 快捷名单：只是显示筛选（读失败不影响排班本身，静默退回「全部」即可）
+  const groupsQuery = useQuery({
+    queryKey: scheduleKeys.groups(storeId ?? "none"),
+    queryFn: () => employeeGroupApi.list(storeId as string),
+    enabled: sessionStatus === "authenticated" && allowed && Boolean(storeId),
+    staleTime: 60_000,
+  });
 
   const employees = useMemo(() => storeQuery.data?.employees ?? [], [storeQuery.data]);
+  const groups = useMemo<EmployeeGroup[]>(() => groupsQuery.data?.groups ?? [], [groupsQuery.data]);
+  const activeGroup = useMemo(
+    () =>
+      activeGroupName === null ? null : (groups.find((g) => g.name === activeGroupName) ?? null),
+    [groups, activeGroupName],
+  );
+  const activeGroupMemberIds = useMemo(
+    () => (activeGroup ? new Set(activeGroup.employeeIds) : null),
+    [activeGroup],
+  );
+  // 快捷名单只决定「显示哪些人」：暂存改动（pending）仍按全店员工保存，切名单不会丢改动
+  const visibleEmployees = useMemo(
+    () =>
+      activeGroupMemberIds
+        ? employees.filter((employee) => activeGroupMemberIds.has(employee.id))
+        : employees,
+    [employees, activeGroupMemberIds],
+  );
 
   /** 服务端排班：key → 行 */
   const serverMap = useMemo(() => {
@@ -146,6 +183,19 @@ export function ScheduleManageScreen() {
       setSaveError(readableError(error, "保存失败，请检查网络后重试"));
     },
   });
+
+  const handleGroupsSaved = (groups: EmployeeGroup[]): void => {
+    setGroupManagerOpen(false);
+    // 保存接口返回的就是服务端最新名单（整店整体替换后的结果），直接写缓存，不再多打一次读请求
+    queryClient.setQueryData(scheduleKeys.groups(storeId as string), {
+      storeId: storeId as string,
+      groups,
+    });
+    // 当前选中的名单被改名/删掉 → 回到「全部」，不把用户困在空列表
+    if (activeGroupName !== null && !groups.some((group) => group.name === activeGroupName)) {
+      setActiveGroupName(null);
+    }
+  };
 
   const chooseShift = (employeeId: string, date: string, value: ShiftValue): void => {
     const key = keyOf(employeeId, date);
@@ -212,10 +262,7 @@ export function ScheduleManageScreen() {
 
   return (
     <Screen edges={["top", "left", "right", "bottom"]}>
-      <ScreenHeader
-        title="排班与休息安排"
-        description={`${storeName} · 点员工班次后统一保存`}
-      />
+      <ScreenHeader title="排班与休息安排" description={`${storeName} · 点员工班次后统一保存`} />
 
       <ScrollView
         className="flex-1"
@@ -260,12 +307,78 @@ export function ScheduleManageScreen() {
 
         {!storeQuery.isLoading && !errorMessage ? (
           <>
+            {/* 快捷名单：只筛选显示哪些人（选中名单按名字记，保存后 id 变了也不丢选中） */}
+            {employees.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                className="mt-4"
+                contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: activeGroup === null }}
+                  onPress={() => setActiveGroupName(null)}
+                  className={cn(
+                    "rounded-full border px-3 py-1.5 active:opacity-80",
+                    activeGroup === null ? "border-primary bg-primary" : "border-border bg-card",
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "text-[12px] font-semibold",
+                      activeGroup === null ? "text-primary-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    全部 {employees.length}
+                  </Text>
+                </Pressable>
+                {groups.map((group) => {
+                  const active = activeGroup?.name === group.name;
+                  return (
+                    <Pressable
+                      key={group.name}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setActiveGroupName(group.name)}
+                      className={cn(
+                        "rounded-full border px-3 py-1.5 active:opacity-80",
+                        active ? "border-primary bg-primary" : "border-border bg-card",
+                      )}
+                    >
+                      <Text
+                        className={cn(
+                          "text-[12px] font-semibold",
+                          active ? "text-primary-foreground" : "text-muted-foreground",
+                        )}
+                      >
+                        {group.name} {group.employeeIds.length}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="管理快捷名单"
+                  onPress={() => setGroupManagerOpen(true)}
+                  className="border-border bg-card flex-row items-center gap-1 rounded-full border px-3 py-1.5 active:opacity-80"
+                >
+                  <Icon as={Settings2} size={13} className="text-foreground" />
+                  <Text className="text-foreground text-[12px] font-semibold">管理名单</Text>
+                </Pressable>
+              </ScrollView>
+            ) : null}
+
             <View className="mt-4 mb-2 flex-row items-center justify-between px-1">
               <Text className="text-foreground text-[15px] font-bold">
                 {formatDayTitle(selectedDate)}
                 {selectedDate === today ? " · 今天" : ""}
               </Text>
-              <Text className="text-muted-foreground text-[12px]">在职 {employees.length} 人</Text>
+              <Text className="text-muted-foreground text-[12px]">
+                {activeGroup
+                  ? `显示 ${visibleEmployees.length}/${employees.length} 人`
+                  : `在职 ${employees.length} 人`}
+              </Text>
             </View>
 
             {employees.length === 0 ? (
@@ -274,9 +387,16 @@ export function ScheduleManageScreen() {
                   本店暂无在职员工，无法排班。请先在管理端维护员工归属。
                 </Text>
               </View>
+            ) : visibleEmployees.length === 0 ? (
+              <View className="border-border/70 bg-card rounded-3xl border px-4 py-6">
+                <Text className="text-muted-foreground text-center text-[13px] leading-5">
+                  「{activeGroup?.name}
+                  」里还没有在职员工。点上方「管理名单」调整，或切回「全部」排班。
+                </Text>
+              </View>
             ) : (
               <View className="border-border/70 bg-card overflow-hidden rounded-3xl border">
-                {employees.map((employee, index) => {
+                {visibleEmployees.map((employee, index) => {
                   const key = keyOf(employee.id, selectedDate);
                   const value = valueOf(key);
                   const isDirty = dirty.some(([dirtyKey]) => dirtyKey === key);
@@ -415,6 +535,16 @@ export function ScheduleManageScreen() {
             </View>
           ) : null}
         </View>
+      ) : null}
+
+      {groupManagerOpen ? (
+        <GroupManagerSheet
+          storeId={storeId as string}
+          groups={groups}
+          employees={employees}
+          onClose={() => setGroupManagerOpen(false)}
+          onSaved={handleGroupsSaved}
+        />
       ) : null}
     </Screen>
   );

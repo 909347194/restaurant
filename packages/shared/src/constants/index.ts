@@ -4,6 +4,7 @@ export * from "./permissions.js";
 export * from "./rbac.js";
 export * from "./domain.js";
 export * from "./employee.js";
+export * from "./employee-group.js";
 export * from "./org.js";
 export * from "./order.js";
 export * from "./kds.js";

@@ -1,5 +1,7 @@
 import type {
+  EmployeeGroupListResponse,
   MyScheduleResponse,
+  SaveEmployeeGroupsInput,
   ScheduleBatchUpsertInput,
   ScheduleBatchUpsertResponse,
   StoreScheduleResponse,
@@ -23,10 +25,24 @@ export const scheduleApi = {
     http.put<ScheduleBatchUpsertResponse>("/schedules", input),
 };
 
+/**
+ * 门店员工分组（排班页「快捷名单」）接口：
+ * - list：读本店名单（已按当前在职过滤）；
+ * - save：整店整体保存（全量覆盖，客户端把整份名单当一份文档提交）。
+ */
+export const employeeGroupApi = {
+  list: (storeId: string) =>
+    http.get<EmployeeGroupListResponse>("/employee-groups", { params: { storeId } }),
+
+  save: (input: SaveEmployeeGroupsInput) =>
+    http.put<EmployeeGroupListResponse>("/employee-groups", input),
+};
+
 export const scheduleKeys = {
   all: ["schedule"] as const,
   my: (employeeId: string, from: string, to: string) =>
     [...scheduleKeys.all, "my", employeeId, from, to] as const,
   store: (storeId: string, from: string, to: string) =>
     [...scheduleKeys.all, "store", storeId, from, to] as const,
+  groups: (storeId: string) => [...scheduleKeys.all, "groups", storeId] as const,
 };
