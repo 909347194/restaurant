@@ -115,6 +115,22 @@ const envSchema = z.object({
   GUEST_CHAT_STORE_MEDIA_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(5000),
   /** 单店每日图片总字节上限（默认 500MB） */
   GUEST_CHAT_STORE_MEDIA_DAILY_BYTES: z.coerce.number().int().nonnegative().default(500 * 1024 * 1024),
+  /** 联系门店：同一 IP 每分钟最多新建咨询线程数（防单机脚本建线程；默认 5） */
+  STORE_INQUIRY_CREATE_PER_MINUTE: z.coerce.number().int().positive().default(5),
+  /** 联系门店：同一 IP 每小时最多新建咨询线程数（默认 30） */
+  STORE_INQUIRY_CREATE_PER_HOUR: z.coerce.number().int().positive().default(30),
+  /** 联系门店：单门店每日最多新建咨询线程数（兜底防刷线程占内存；默认 300） */
+  STORE_INQUIRY_CREATE_PER_STORE_DAY: z.coerce.number().int().positive().default(300),
+  /** 联系门店：同一 IP 跨线程 10 秒内最多发送消息数（默认 20） */
+  STORE_INQUIRY_IP_SEND_BURST: z.coerce.number().int().positive().default(20),
+  /** 联系门店：同一 IP 跨线程每分钟最多发送消息数（默认 60） */
+  STORE_INQUIRY_IP_SEND_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  /** 联系门店：同一 IP 跨线程每分钟最多上传图片数（默认 15） */
+  STORE_INQUIRY_IP_MEDIA_PER_MINUTE: z.coerce.number().int().positive().default(15),
+  /** 联系门店：单店推送窗口内最多推送次数（防批量咨询轰炸员工手机；默认 8） */
+  STORE_INQUIRY_PUSH_STORE_BURST: z.coerce.number().int().positive().default(8),
+  /** 联系门店：单店推送限流窗口（毫秒；默认 5 分钟） */
+  STORE_INQUIRY_PUSH_STORE_WINDOW_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
   /** 媒体盘可用空间熔断比例（剩余空间低于 15% 拒绝新图片上传） */
   GUEST_CHAT_DISK_MIN_FREE_RATIO: z.coerce.number().min(0).max(1).default(0.15),
   /** 未绑定消息的 PENDING 媒体回收时长（毫秒，默认 30 分钟） */

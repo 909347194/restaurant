@@ -17,6 +17,7 @@ import {
 } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
+import { consumeRateLimit } from "../../core/middleware/rate-limit.js";
 import { createRedisConnection, getGuestChatRedis } from "../../infra/cache/redis.client.js";
 import { db } from "../../infra/db/client.js";
 import { loadStoreConsumerSettings } from "../consumer/consumer.config.service.js";
@@ -55,6 +56,7 @@ export type GuestChatPushStatus =
   | "SKIPPED"
   | "THROTTLED"
   | "NO_RECIPIENTS"
+  | "SUPPRESSED"
   | "DISABLED";
 
 export interface GuestChatPushJobResult {
@@ -267,6 +269,29 @@ export async function runGuestChatPushJob(
   const body = (
     data.kind === "ESCALATE" ? "已等待 2 分钟，请尽快回复" : preview || "新消息"
   ).slice(0, 300);
+  // 门店咨询按「门店」再做一层推送预算：攻击者轮换 IP/批量建线程时，员工手机不会被无上限轰炸；
+  // 被抑制的消息仍会正常入库、实时事件与未读角标照常生效，员工打开 App 仍能看到。
+  if (channel === "STORE") {
+    const storeBudget = await consumeRateLimit(
+      "store-inquiry-push-store",
+      meta.storeId,
+      env.STORE_INQUIRY_PUSH_STORE_BURST,
+      env.STORE_INQUIRY_PUSH_STORE_WINDOW_MS,
+    );
+    if (!storeBudget.allowed) {
+      pinoLogger.warn(
+        {
+          event: "guest_chat_push_store_suppressed",
+          storeId: meta.storeId,
+          sessionId: data.sessionId,
+          kind: data.kind,
+        },
+        "store inquiry push suppressed by store-level budget",
+      );
+      return { status: "SUPPRESSED" };
+    }
+  }
+
   const route =
     channel === "STORE"
       ? `${STORE_INQUIRY_ROUTE_PREFIX}${data.sessionId}`

@@ -44,7 +44,18 @@ function inquiryRateLimitKey(prefix: string, req: Request): string {
   return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
 }
 
-function createInquiryRateLimiter(prefix: string, limit: number, windowMs = 60_000, message = "操作过于频繁，请稍后再试") {
+/** 跨线程按出口 IP 聚合：键不取咨询令牌/线程，避免攻击者批量建线程后绕过单线程限流 */
+function inquiryIpRateLimitKey(prefix: string, req: Request): string {
+  return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+}
+
+function createInquiryRateLimiter(
+  prefix: string,
+  limit: number,
+  windowMs = 60_000,
+  message = "操作过于频繁，请稍后再试",
+  keyOf: (prefix: string, req: Request) => string = inquiryRateLimitKey,
+) {
   return rateLimit({
     windowMs,
     limit,
@@ -52,7 +63,7 @@ function createInquiryRateLimiter(prefix: string, limit: number, windowMs = 60_0
     legacyHeaders: false,
     store: createRedisRateLimitStore(prefix),
     passOnStoreError: true,
-    keyGenerator: (req) => inquiryRateLimitKey(prefix, req),
+    keyGenerator: (req) => keyOf(prefix, req),
     handler: (_req, res, _next, options) => {
       res.setHeader("Retry-After", String(Math.max(1, Math.ceil(options.windowMs / 1000))));
       fail(res, ERROR_CODES.RATE_LIMITED, message, 429);
@@ -61,10 +72,49 @@ function createInquiryRateLimiter(prefix: string, limit: number, windowMs = 60_0
   });
 }
 
-/** 新建线程按 IP 限流（无令牌）：每分钟 10 次，避免刷空线程 */
-const createThreadLimiter = createInquiryRateLimiter("store-inquiry-create", 10);
+/**
+ * 新建线程按 IP 双窗口限流（无令牌）：每分钟 + 每小时各一个桶，叠加挡住脚本批量建线程。
+ * 单店每日新建总量在 service 内再做一层兜底（防多 IP 轮换刷空线程占 Redis 内存）。
+ */
+const createThreadMinuteLimiter = createInquiryRateLimiter(
+  "store-inquiry-create-minute",
+  env.STORE_INQUIRY_CREATE_PER_MINUTE,
+  60_000,
+  "发起咨询过于频繁，请稍后再试",
+  inquiryIpRateLimitKey,
+);
+const createThreadHourLimiter = createInquiryRateLimiter(
+  "store-inquiry-create-hour",
+  env.STORE_INQUIRY_CREATE_PER_HOUR,
+  60 * 60 * 1000,
+  "发起咨询过于频繁，请稍后再试",
+  inquiryIpRateLimitKey,
+);
+/** 同一 IP 跨线程发送聚合限流：批量建线程后每条线程单独发仍会被 IP 桶拦住 */
+const guestSendIpBurstLimiter = createInquiryRateLimiter(
+  "store-inquiry-send-ip-burst",
+  env.STORE_INQUIRY_IP_SEND_BURST,
+  10_000,
+  "消息发送太快，请稍后再试",
+  inquiryIpRateLimitKey,
+);
+const guestSendIpLimiter = createInquiryRateLimiter(
+  "store-inquiry-send-ip",
+  env.STORE_INQUIRY_IP_SEND_PER_MINUTE,
+  60_000,
+  "操作过于频繁，请稍后再试",
+  inquiryIpRateLimitKey,
+);
 const guestSendBurstLimiter = createInquiryRateLimiter("store-inquiry-send-burst", 10, 10_000, "消息发送太快，请稍后再试");
 const guestSendLimiter = createInquiryRateLimiter("store-inquiry-send", 30);
+/** 同一 IP 跨线程图片上传聚合限流 */
+const guestMediaIpLimiter = createInquiryRateLimiter(
+  "store-inquiry-media-ip",
+  env.STORE_INQUIRY_IP_MEDIA_PER_MINUTE,
+  60_000,
+  "图片发送太频繁，请稍后再试",
+  inquiryIpRateLimitKey,
+);
 const guestMediaBurstLimiter = createInquiryRateLimiter("store-inquiry-media-burst", 4, 10_000, "图片发送太频繁，请稍后再试");
 const guestMediaLimiter = createInquiryRateLimiter("store-inquiry-media", 10);
 const staffSendBurstLimiter = createInquiryRateLimiter("store-inquiry-staff-send-burst", 10, 10_000, "回复发送太快，请稍后再试");
@@ -74,7 +124,12 @@ const staffMediaLimiter = createInquiryRateLimiter("store-inquiry-staff-media", 
 
 /** 公开：创建门店咨询线程（须挂在 authenticateGuest 之前） */
 export const storeInquiryPublicRouter: Router = Router();
-storeInquiryPublicRouter.post("/threads", createThreadLimiter, createStoreInquiryThreadHandler);
+storeInquiryPublicRouter.post(
+  "/threads",
+  createThreadMinuteLimiter,
+  createThreadHourLimiter,
+  createStoreInquiryThreadHandler,
+);
 
 /** 顾客端：咨询令牌鉴权后的本线程接口（挂 /consumer/store-chat） */
 export const storeInquiryConsumerRouter: Router = Router();
@@ -83,12 +138,15 @@ storeInquiryConsumerRouter.get("/", getStoreInquiryStateHandler);
 storeInquiryConsumerRouter.get("/messages", listStoreInquiryMessagesHandler);
 storeInquiryConsumerRouter.post(
   "/messages",
+  guestSendIpBurstLimiter,
+  guestSendIpLimiter,
   guestSendBurstLimiter,
   guestSendLimiter,
   sendStoreInquiryMessageHandler,
 );
 storeInquiryConsumerRouter.post(
   "/media",
+  guestMediaIpLimiter,
   guestMediaBurstLimiter,
   guestMediaLimiter,
   uploadStoreInquiryMediaHandler,

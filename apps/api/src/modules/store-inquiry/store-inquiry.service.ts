@@ -20,6 +20,7 @@ import { env } from "../../core/config/env.js";
 import { signStoreInquiryToken } from "../../core/auth/guest-jwt.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
+import { consumeRateLimit } from "../../core/middleware/rate-limit.js";
 import { emitToConsumerInquiry, emitToStore } from "../../infra/socket/socket.gateway.js";
 import { loadStoreConsumerSettings } from "../consumer/consumer.config.service.js";
 import { requireStoreInquiryContext } from "../consumer/consumer.auth.js";
@@ -175,6 +176,23 @@ export async function createStoreInquiryThread(input: {
   }
   const settings = await loadStoreConsumerSettings(store.id);
   if (!settings.inquiryEnabled) throw disabledError();
+
+  // 单店每日新建线程兜底上限：即使攻击者轮换出口 IP，也不能把单店线程无上限写入 Redis
+  if (env.GUEST_CHAT_RATE_LIMIT_ENABLED) {
+    const dailyBudget = await consumeRateLimit(
+      "store-inquiry-create-store",
+      store.id,
+      env.STORE_INQUIRY_CREATE_PER_STORE_DAY,
+      24 * 60 * 60 * 1000,
+    );
+    if (!dailyBudget.allowed) {
+      pinoLogger.warn(
+        { event: "store_inquiry_store_create_limit", storeId: store.id },
+        "store inquiry daily thread creation limit reached",
+      );
+      throw new BusinessError(ERROR_CODES.RATE_LIMITED, "当前咨询人数较多，请稍后再试", 429);
+    }
+  }
 
   const threadId = randomUUID();
   const guestId = randomUUID();

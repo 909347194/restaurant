@@ -563,4 +563,100 @@ describe("门店咨询（联系门店）", () => {
       .set(auth(staffAToken));
     expect(staffPageOn.body.data).toMatchObject({ closed: false, state: "ACTIVE" });
   });
+
+  it("恶意大量咨询防护：新建线程 IP 双窗口、单店每日兜底、跨线程发消息 IP 聚合、单店推送预算", async () => {
+    const redis = await getGuestChatRedis();
+    const ip = "203.0.113.55";
+    const created: Array<{ threadId: string; token: string }> = [];
+
+    // 1) 同一 IP 每分钟最多 5 个新线程，第 6 个返回 429 + Retry-After
+    for (let i = 0; i < 5; i += 1) {
+      const res = await request(app)
+        .post("/api/v1/consumer/store-chat/threads")
+        .set("X-Forwarded-For", ip)
+        .send({ storeId: storeAId });
+      expect(res.status).toBe(201);
+      created.push({ threadId: res.body.data.threadId, token: res.body.data.token });
+    }
+    const blocked = await request(app)
+      .post("/api/v1/consumer/store-chat/threads")
+      .set("X-Forwarded-For", ip)
+      .send({ storeId: storeAId });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.code).toBe(ERROR_CODES.RATE_LIMITED);
+    expect(blocked.headers["retry-after"]).toBeTruthy();
+
+    // 2) 跨线程发消息也按 IP 聚合：3 条线程各发 7 条共 21 条，超出 IP 10 秒 20 条上限后 429
+    let sent = 0;
+    let ipSendBlocked: request.Response | null = null;
+    for (let round = 0; round < 7 && !ipSendBlocked; round += 1) {
+      for (let t = 0; t < 3; t += 1) {
+        const res = await request(app)
+          .post("/api/v1/consumer/store-chat/messages")
+          .set("X-Forwarded-For", ip)
+          .set(auth(created[t]!.token))
+          .send({ kind: "TEXT", content: `刷屏消息 ${sent}`, clientMsgId: `inq:rl:${sent}` });
+        if (res.status === 429) {
+          ipSendBlocked = res;
+          break;
+        }
+        expect(res.status).toBe(201);
+        sent += 1;
+      }
+    }
+    expect(ipSendBlocked).not.toBeNull();
+    expect(ipSendBlocked!.status).toBe(429);
+    expect(ipSendBlocked!.body.code).toBe(ERROR_CODES.RATE_LIMITED);
+    expect(sent).toBe(20);
+
+    // 3) 单店每日新建线程兜底：即使换 IP，达到当日上限后也拒绝新建
+    const dayWindow = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+    const storeDayKey = `ratelimit:store-inquiry-create-store:${storeAId}:${dayWindow}`;
+    await redis.set(storeDayKey, "999", "PX", 60_000);
+    const storeCapped = await request(app)
+      .post("/api/v1/consumer/store-chat/threads")
+      .set("X-Forwarded-For", "203.0.113.56")
+      .send({ storeId: storeAId });
+    expect(storeCapped.status).toBe(429);
+    expect(storeCapped.body.code).toBe(ERROR_CODES.RATE_LIMITED);
+    await redis.del(storeDayKey);
+
+    // 4) 单店推送预算：达到窗口上限后不再给员工发推送（消息仍入库/实时事件照常），返回 SUPPRESSED
+    const pushWindowMs = 5 * 60 * 1000;
+    const pushWindow = Math.floor(Date.now() / pushWindowMs);
+    const storePushKey = `ratelimit:store-inquiry-push-store:${storeAId}:${pushWindow}`;
+    await redis.set(storePushKey, "999", "PX", 60_000);
+    const freshMsg = await request(app)
+      .post("/api/v1/consumer/store-chat/messages")
+      .set("X-Forwarded-For", "203.0.113.57")
+      .set(auth(created[0]!.token))
+      .send({ kind: "TEXT", content: "再来一条 bombardment", clientMsgId: "inq:rl:push" });
+    expect(freshMsg.status).toBe(201);
+    const messages: PushMessage[][] = [];
+    const suppressed = await runGuestChatPushJob(
+      {
+        sessionId: created[0]!.threadId,
+        storeId: storeAId,
+        kind: "INITIAL",
+        seq: freshMsg.body.data.seq as number,
+        channel: "STORE",
+      },
+      {
+        now: new Date(),
+        sendPush: async (items) => {
+          messages.push([...items]);
+          return { sent: items.length, invalidTokens: [] };
+        },
+      },
+    );
+    expect(suppressed.status).toBe("SUPPRESSED");
+    expect(messages).toHaveLength(0);
+    await redis.del(storePushKey);
+
+    const page = await request(app)
+      .get("/api/v1/consumer/store-chat/messages")
+      .set(auth(created[0]!.token));
+    expect(page.status).toBe(200);
+    expect(page.body.data.messages.some((m: { content?: string | null }) => m.content === "再来一条 bombardment")).toBe(true);
+  });
 });
