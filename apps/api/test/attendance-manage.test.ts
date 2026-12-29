@@ -40,6 +40,8 @@ let staffA2Id = "";
 let staffCId = "";
 let staffPunchToken = "";
 let staffPunchId = "";
+let staffPunchEmployeeNo = "";
+let managerAEmployeeNo = "";
 let financeToken = "";
 
 /** 门店时区的今天（与服务端口径一致） */
@@ -79,7 +81,7 @@ async function activeEmployee(
   name: string,
   role: string,
   storeId: string | null,
-): Promise<{ token: string; id: string }> {
+): Promise<{ token: string; id: string; employeeNo: string }> {
   const phone = `136${String(Date.now()).slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
   const created = await request(app)
     .post("/api/v1/employees")
@@ -102,7 +104,7 @@ async function activeEmployee(
     .set(auth(first))
     .send({ oldPassword: "Init@123456", newPassword: "Active@123456" });
   expect(changed.status).toBe(200);
-  return { token: await login(employeeNo, "Active@123456"), id };
+  return { token: await login(employeeNo, "Active@123456"), id, employeeNo };
 }
 
 async function newStore(code: string, name: string): Promise<string> {
@@ -199,7 +201,9 @@ beforeAll(async () => {
   expect(patched.status).toBe(200);
 
   financeToken = (await activeEmployee("考勤财务", ROLE_CODES.FINANCE, null)).token;
-  managerAToken = (await activeEmployee("考勤店长A", ROLE_CODES.STORE_MANAGER, storeAId)).token;
+  const managerA = await activeEmployee("考勤店长A", ROLE_CODES.STORE_MANAGER, storeAId);
+  managerAToken = managerA.token;
+  managerAEmployeeNo = managerA.employeeNo;
   managerBToken = (await activeEmployee("考勤店长B", ROLE_CODES.STORE_MANAGER, storeBId)).token;
   const staffA = await activeEmployee("考勤员工甲", ROLE_CODES.STAFF, storeAId);
   staffAToken = staffA.token;
@@ -209,6 +213,7 @@ beforeAll(async () => {
   const staffPunch = await activeEmployee("考勤员工丁", ROLE_CODES.STAFF, storeAId);
   staffPunchToken = staffPunch.token;
   staffPunchId = staffPunch.id;
+  staffPunchEmployeeNo = staffPunch.employeeNo;
 });
 
 afterAll(async () => {
@@ -607,9 +612,13 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
     let recordId = "";
     try {
       vi.setSystemTime(new Date(`${today}T09:25:00+08:00`));
+      // access token 有效期 15 分钟且校验用 Date.now()：冻结时间后必须按冻结时刻重新登录，
+      // 否则在凌晨/上午跑测试时，真实时间签发的 token 会被判为已过期（401）。
+      const fakeStaffToken = await login(staffPunchEmployeeNo, "Active@123456");
+      const fakeManagerToken = await login(managerAEmployeeNo, "Active@123456");
       const punch = await request(app)
         .post("/api/v1/attendance/clock-in")
-        .set(auth(staffPunchToken))
+        .set(auth(fakeStaffToken))
         .send(INSIDE);
       expect(punch.status).toBe(201);
       expect(["NORMAL", "LATE"]).toContain(punch.body.data.status);
@@ -619,7 +628,7 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
 
       const reviewNormal = await request(app)
         .post("/api/v1/attendance/manage/review")
-        .set(auth(managerAToken))
+        .set(auth(fakeManagerToken))
         .send({ recordId });
       expect(reviewNormal.status).toBe(400);
     } finally {

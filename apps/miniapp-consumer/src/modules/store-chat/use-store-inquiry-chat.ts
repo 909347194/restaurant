@@ -119,7 +119,7 @@ export function useStoreInquiryChat(storeId: string): {
       if (activeThread) useGuestChatStore.getState().dispose(activeThread);
       threadIdRef.current = "";
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // 仅随 storeId 重新初始化：boot 内部依赖 ref/storeId，不放进依赖数组，避免每次渲染重建连接
   }, [storeId]);
 
   const retryInit = useCallback(async () => {

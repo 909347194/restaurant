@@ -1,6 +1,6 @@
 # 餐饮管理系统 · 单仓（Monorepo）
 
-技术栈：TypeScript / Node 全栈，pnpm workspace + Turborepo，Express 5 + Drizzle/PostgreSQL，设计依据见项目资产《餐饮管理系统架构设计》（`docs/系统设计文档/01-餐饮管理系统架构设计.md`，v5.0）等文档。
+技术栈：TypeScript / Node 全栈，pnpm workspace + Turborepo，Express 5 + Drizzle/PostgreSQL，设计依据见项目资产《餐饮管理系统架构设计》（`docs/系统设计文档/01-餐饮管理系统架构设计.md`，v5.6）等文档。
 
 ## 结构
 
@@ -9,24 +9,32 @@ apps/
   api/              后端服务（Express 5，模块竖切：route/controller/service/repo/schema/index）
   web-management/   管理后台 + KDS（Vue3 + Vite + Pinia + TanStack Query + Axios，按业务域分模块）
   desktop-cashier/  收银端（Electron + Vue3：前厅操作台 + 门店打印桥）
-  web-consumer/     顾客扫码点单 H5（Vue3 + Vite，公开入口 /scan；移动端「点单模式」以 WebView 承载它）
+  web-consumer/     顾客点单 H5（Vue3 + Vite，公开入口 /scan 与门店列表/联系门店；移动端「点单模式」以 WebView 承载它）
+  miniapp-consumer/ 顾客端小程序（Taro + React + TypeScript，微信首发，预留支付宝/抖音构建；与 web-consumer 共用 consumer-core）
   mobile-app/       员工移动端（React Native + Expo SDK 58，expo-router + NativeWind + RN Reusables，EAS 分发）
 packages/
-  shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单）
-  consumer-core/    顾客点单领域核心（API/领域/Query key/实时失效，纯 TS，web-consumer 与未来小程序共用）
+  shared/           跨端共享唯一事实源：constants（API 版本/成功码/错误码/角色/业务常量）、types（ApiResponse/PageData/PageQuery）、schemas（Zod：响应信封/分页/登录/下单/咨询等）
+  consumer-core/    顾客点单领域核心（API/领域/Query key/实时失效/聊天与联系门店，纯 TS，web-consumer 与 miniapp-consumer 共用）
   kds/              后厨展示共享包（web-management 只读查看 + desktop-cashier 第二屏共用）
-  api-client/       前端 API 客户端（占位）
+  api-client/       前端 API 客户端（占位，待 OpenAPI 生成）
   ui/               跨端 UI 基础组件（shadcn-vue，Web 管理端 / 桌面收银台共用）
+  ui-react/         跨端 React UI 基础组件（shadcn/taro-shadcn，miniapp-consumer 使用）
   agent/            AI Agent 相关（占位）
 docs/
   design/           设计/方案文档（按日期 YYYY-MM-DD-主题.md 命名，含方案、审查反思、待办梳理）
   devlog/           开发记录（按日期 YYYY-MM-DD.md 累积：决策 / 已做 / 遗留）
+  ops/              上线运维、部署与备份恢复手册
   系统设计文档/      项目资产中的系统设计定稿（架构 / 业务领域 / 组织权限 / 前后端规范 / AI Agent）+ images/ 配图
 ```
 
-后端模块（apps/api/src/modules/）：`auth`（鉴权）、`employee`（员工档案）、`store`（组织树/门店/菜品/桌台档案 + scope）、`order`（下单/收款/售后调整）、`kds`（后厨大屏）、`report`（销售/净额/资金日报/成本）、`finance`（薪资）、`stock`（库存成本）、`print`（打印任务与设备）、`settlement`（日结锁定）、`session`（桌台会话）、`cash-shift`（交班记录）。门店接口挂 `/api/v1/store/*`，桌台会话 `/api/v1/table-sessions/*`，交班 `/api/v1/cash-shifts/*`。
+后端模块（apps/api/src/modules/）：
+- 组织与权限：`auth`（鉴权/令牌）、`employee`（员工档案）、`employee-group`（员工分组）、`rbac`（角色权限）、`store`（组织树/门店/菜品/桌台档案 + scope）、`operation-log`（操作日志）；
+- 点餐与履约：`consumer`（顾客扫码/菜单/购物车/下单/公开门店）、`order`（下单/收款/售后调整）、`session`（桌台会话）、`kds`（后厨大屏）、`print`（打印任务与设备）、`cash-shift`（交班记录）；
+- 顾客沟通：`guest-chat`（桌台聊天 + 推送）、`store-inquiry`（联系门店售前咨询）、`chat`（门店群聊）、`notification`（站内通知/设备推送）；
+- 经营与财务：`settlement`（日结锁定/对账）、`dish`（菜品档案）、`stock`（库存成本）、`finance`（薪资）、`payroll`（工资条）、`report`（销售/净额/资金/成本）、`expense`（费用）、`payable`（供应商应付）、`target`（目标）、`announcement`（公告）、`schedule`（排班/休息）、`attendance`（考勤与打卡）。
+门店接口挂 `/api/v1/store/*`，桌台会话 `/api/v1/table-sessions/*`，交班 `/api/v1/cash-shifts/*`。
 
-### 共享工程配置（四端继承，不各配一套，见《客户端工程规范》§2）
+### 共享工程配置（各端继承，不各配一套，见《客户端工程规范》§2）
 
 | 文件 | 用途 |
 | --- | --- |
@@ -47,6 +55,8 @@ docs/
 | `pnpm run dev` | 本地开发（不含移动端，Expo dev server 需单独起） |
 
 移动端单独的命令（`cd apps/mobile-app`，不进根 turbo 流水线）：`pnpm start`（Expo dev server）、`pnpm typecheck`、`pnpm lint`、`pnpm build`（`expo export` 双端验证 bundle）、`pnpm eas:dev|preview|prod`（EAS 出包）。移动端是原生工程（Metro + EAS），不纳入根 `build` / `dev`：`build` 是全仓 Web/Node 产物构建，`dev` 是常驻服务；但 `typecheck` / `lint` 仍覆盖移动端。
+
+顾客端小程序（单独构建，微信首发）：`pnpm --filter @restaurant/miniapp-consumer dev:weapp`（开发监听）、`build:weapp`（微信产物）、`build:alipay` / `build:tt`（预留平台构建）、`typecheck` / `lint`。
 
 ## 关键约定
 

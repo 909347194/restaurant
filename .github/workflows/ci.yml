@@ -63,7 +63,7 @@ jobs:
           done
 
   build:
-    name: 构建产物（web-management + desktop-cashier + web-consumer）
+    name: 构建产物（web-management + desktop-cashier + web-consumer + miniapp-consumer）
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +87,9 @@ jobs:
       - name: 构建 web-consumer（vite build）
         run: pnpm --filter "$(node -p "require('./apps/web-consumer/package.json').name")" build
 
+      - name: 构建 miniapp-consumer（Taro 微信产物）
+        run: pnpm --filter "$(node -p "require('./apps/miniapp-consumer/package.json').name")" build:weapp
+
   integration:
     name: API 集成测试 + 来源端巡检
     runs-on: ubuntu-24.04
@@ -103,9 +106,18 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U restaurant -d restaurant_test"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        # 顾客聊天/联系门店/推送/限流强依赖 Redis（不是宿主机碰运气启动的服务）
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       TEST_DATABASE_URL: postgres://restaurant:restaurant@127.0.0.1:5432/restaurant_test
       DATABASE_URL: postgres://restaurant:restaurant@127.0.0.1:5432/restaurant_test
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

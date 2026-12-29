@@ -90,7 +90,7 @@ export const FEATURES: Record<FeatureKey, FeatureState> = {
     label: "顾客接待",
     app: "ready",
     backend: "ready",
-    note: "前后端已完成（2026-12-22）：门店页顶部等宽两列 Tab「现场 / 顾客」，顾客列按本店活跃桌台展示待回复/未读（GET /chat/guest/overview），单桌对话支持文本、图片（拍照/相册，上传压缩、保存服务端当天图片）、引用回复、快捷短语、乐观发送/失败重试与长按保存相册；进入单桌标已读（POST /chat/guest/read），Socket 监听 store:guest-chat:message / store:guest-chat:closed。仅本店在职员工可读写；总部、财务、跨店 403；关闭会话只读。存储口径（2026-12-22 更新）：聊天信息无需入库，服务端仅驻留 API 进程内存（不新增 DB 表/迁移），图片写入 uploads/guest-chat 当天临时目录，每日凌晨 02:00（Asia/Shanghai）全量清空并删除临时图片，进程重启也清空；App 列表/对话页提示仅当日保留，overview 与单桌 messages 均 30 秒兜底轮询，服务端返回空页时清理 older 缓存并回到空态。后端已落位 apps/api/src/modules/guest-chat：顾客 /api/v1/consumer/chat/* 与员工 /api/v1/chat/guest/*，上传 multipart 字段 sessionId + file，关闭/发送冲突返回 409（GUEST_CHAT_SESSION_CLOSED，客户端兼容 TABLE_SESSION_CLOSED 兜底）。",
+    note: "前后端已完成：门店页「现场 / 顾客」两列，顾客列展示本店活跃桌台与门店咨询（在店/门店咨询筛选，GET /chat/guest/overview）；单桌与咨询对话支持文本、图片（拍照/相册，上传压缩）、引用回复、快捷短语、乐观发送/失败重试与长按保存相册；进入标已读（POST /chat/guest/read 或咨询 read），Socket 监听 store:guest-chat:message / store:guest-chat:closed 与 store:inquiry-chat:message。仅本店在职员工可读写；总部、财务、跨店 403/404；关闭会话或门店关闭咨询开关后只读。存储口径（2026-12-29 对齐）：聊天信息存 Redis（scope=TABLE 为桌台聊天，scope=STORE 为联系门店咨询，互不串用；不新增业务表），30 天滑动 TTL，每日 04:00 sweep 清理过期/已关闭线程；图片落 uploads/guest-chat 并受媒体配额与磁盘水位保护；overview 与消息页 30 秒兜底轮询。新消息/员工回复会触发 Expo 推送（桌聊与咨询分别走独立深链 /guest-chat/:id、/guest-chat-inquiry/:id，咨询 10 秒合并 + 2 分钟升级提醒 + 单店推送预算）。后端模块 apps/api/src/modules/guest-chat 与 store-inquiry：顾客 /api/v1/consumer/chat/*、/api/v1/consumer/store-chat/*，员工 /api/v1/chat/guest/*、/api/v1/chat/guest/inquiry/*；上传 multipart 字段 sessionId + file，关闭/发送冲突返回 409（GUEST_CHAT_SESSION_CLOSED，客户端兼容 TABLE_SESSION_CLOSED 兜底）。",
   },
   notifications: {
     label: "通知中心",
