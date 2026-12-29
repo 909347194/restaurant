@@ -13,8 +13,10 @@ export { guestChatStore } from "./guest-chat.store.js";
 export {
   resolveGuestChatPushRecipients,
   resetGuestChatPushState,
+  resetStoreInquiryPushState,
   runGuestChatPushJob,
   scheduleGuestChatPush,
+  scheduleStoreInquiryPush,
   startGuestChatPushWorker,
   stopGuestChatPushWorker,
   type GuestChatPushJobData,

@@ -1,8 +1,9 @@
 /**
- * 顾客接待推送（Expo Push，复用 device_tokens / sendExpoPush）：
+ * 顾客接待 / 门店咨询推送（Expo Push，复用 device_tokens / sendExpoPush）：
  * - 仅推本店在职、非总部职能域、已注册设备的员工；排除当天 REST_FULL；
  * - 有排班数据时只推当前班次内员工；没有排班数据的小店推全部在职本店员工；
  * - 顾客新消息后 10s 合并推送（15s 节流），2 分钟仍待回复补发一次升级提醒；
+ * - 桌聊（scope=TABLE）走桌会话校验；门店咨询（scope=STORE）走咨询线程与 inquiryEnabled 校验；
  * - 营业桌台（OPEN/SETTLED）的顾客聊天不受 21:30–09:00 安静时段限制（只发当班员工）；
  * - 推送失败不阻塞消息；BullMQ 重试最多 3 次；无效 token 由现有逻辑清理。
  */
@@ -11,12 +12,14 @@ import { Queue, Worker, type ConnectionOptions } from "bullmq";
 import {
   GUEST_CHAT_PUSH_TYPE,
   GUEST_CHAT_ROUTE_PREFIX,
+  STORE_INQUIRY_ROUTE_PREFIX,
   isHqRole,
 } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
 import { createRedisConnection, getGuestChatRedis } from "../../infra/cache/redis.client.js";
 import { db } from "../../infra/db/client.js";
+import { loadStoreConsumerSettings } from "../consumer/consumer.config.service.js";
 import { employees } from "../employee/employee.table.js";
 import { notificationRepo } from "../notification/notification.repo.js";
 import { deviceTokens } from "../notification/notification.table.js";
@@ -37,11 +40,14 @@ import { SHANGHAI_OFFSET_MS, shanghaiDateKey } from "./guest-chat.time.js";
 export const GUEST_CHAT_PUSH_QUEUE_NAME = "guest-chat-push";
 
 export interface GuestChatPushJobData {
+  /** 桌聊为 sessionId；门店咨询为 threadId（同一队列，按 channel 区分目标类型） */
   sessionId: string;
   storeId: string;
   kind: "INITIAL" | "ESCALATE";
   /** 触发本次任务的顾客消息 seq：升级任务只对同一等待周期生效 */
   seq: number;
+  /** 缺省 TABLE：历史/桌聊任务保持兼容；STORE：门店咨询线程 */
+  channel?: "TABLE" | "STORE";
 }
 
 export type GuestChatPushStatus =
@@ -69,8 +75,10 @@ export interface GuestChatPushRecipient {
   tokens: string[];
 }
 
-const throttleKey = (sessionId: string) => `gc:push:throttle:${sessionId}`;
-const escalateKey = (sessionId: string) => `gc:push:escalate:${sessionId}`;
+const throttleKey = (targetId: string, channel: "TABLE" | "STORE" = "TABLE") =>
+  channel === "STORE" ? `gc:push:inquiry:throttle:${targetId}` : `gc:push:throttle:${targetId}`;
+const escalateKey = (targetId: string, channel: "TABLE" | "STORE" = "TABLE") =>
+  channel === "STORE" ? `gc:push:inquiry:escalate:${targetId}` : `gc:push:escalate:${targetId}`;
 /** 升级提醒去重 TTL：10 分钟（覆盖一个等待周期） */
 const ESCALATE_TTL_MS = 10 * 60 * 1000;
 
@@ -182,8 +190,13 @@ export async function runGuestChatPushJob(
     return { status: "DISABLED" };
   }
 
-  const meta = await guestChatStore.getSessionMeta(data.sessionId);
+  const channel: "TABLE" | "STORE" = data.channel ?? "TABLE";
+  // 推送任务属于巡检/延迟触发，只读 peek 不续期 TTL（避免被反复推送的旧会话永不过期）
+  const meta = await guestChatStore.peekSessionMeta(data.sessionId);
   if (!meta || meta.storeId !== data.storeId || meta.closed) {
+    return { status: "SKIPPED" };
+  }
+  if ((channel === "STORE") !== (meta.scope === "STORE")) {
     return { status: "SKIPPED" };
   }
   // 员工已回复 / 最后一条不是顾客消息：无需推送
@@ -195,31 +208,44 @@ export async function runGuestChatPushJob(
     return { status: "SKIPPED" };
   }
 
-  // 桌台已关闭/清台：不推送（营业桌台顾客聊天才允许绕过安静时段）
-  const session = await sessionRepo.findWithTable(data.sessionId);
-  if (
-    !session ||
-    (session.session.status !== "OPEN" && session.session.status !== "SETTLED")
-  ) {
-    return { status: "SKIPPED" };
+  let tableName: string;
+  let storeName = "";
+  if (channel === "STORE") {
+    const [settings, store] = await Promise.all([
+      loadStoreConsumerSettings(data.storeId),
+      storeRepo.findById(data.storeId),
+    ]);
+    if (!settings.inquiryEnabled || !store) return { status: "SKIPPED" };
+    tableName = meta.guestLabel ?? "门店访客";
+    storeName = store.name;
+  } else {
+    // 桌台已关闭/清台：不推送（营业桌台顾客聊天才允许绕过安静时段）
+    const session = await sessionRepo.findWithTable(data.sessionId);
+    if (
+      !session ||
+      (session.session.status !== "OPEN" && session.session.status !== "SETTLED")
+    ) {
+      return { status: "SKIPPED" };
+    }
+    tableName = session.tableName;
   }
 
   const redis = await getGuestChatRedis(1000);
   if (data.kind === "INITIAL") {
     const acquired = await redis.set(
-      throttleKey(data.sessionId),
+      throttleKey(data.sessionId, channel),
       "1",
       "PX",
       env.GUEST_CHAT_PUSH_THROTTLE_MS,
       "NX",
     );
     if (!acquired) {
-      const pttl = await redis.pttl(throttleKey(data.sessionId));
+      const pttl = await redis.pttl(throttleKey(data.sessionId, channel));
       return { status: "THROTTLED", retryAfterMs: pttl > 0 ? pttl : 1000 };
     }
   } else {
     const first = await redis.set(
-      escalateKey(data.sessionId),
+      escalateKey(data.sessionId, channel),
       "1",
       "PX",
       ESCALATE_TTL_MS,
@@ -233,11 +259,18 @@ export async function runGuestChatPushJob(
     return { status: "NO_RECIPIENTS" };
   }
 
-  const title = `${session.tableName} 桌顾客消息`.slice(0, 80);
+  const title =
+    channel === "STORE"
+      ? `门店咨询 · ${tableName}`.slice(0, 80)
+      : `${tableName} 桌顾客消息`.slice(0, 80);
   const preview = meta.lastKind === "IMAGE" ? "[图片]" : (meta.lastPreview ?? "").trim();
   const body = (
     data.kind === "ESCALATE" ? "已等待 2 分钟，请尽快回复" : preview || "新消息"
   ).slice(0, 300);
+  const route =
+    channel === "STORE"
+      ? `${STORE_INQUIRY_ROUTE_PREFIX}${data.sessionId}`
+      : `${GUEST_CHAT_ROUTE_PREFIX}${data.sessionId}`;
 
   const messages: PushMessage[] = [];
   for (const recipient of recipients) {
@@ -251,10 +284,17 @@ export async function runGuestChatPushJob(
         body,
         data: {
           type: GUEST_CHAT_PUSH_TYPE,
-          route: `${GUEST_CHAT_ROUTE_PREFIX}${data.sessionId}`,
+          ...(channel === "STORE"
+            ? {
+                channel: "INQUIRY",
+                threadId: data.sessionId,
+                storeName,
+              }
+            : {}),
+          route,
           sessionId: data.sessionId,
           storeId: meta.storeId,
-          tableName: session.tableName,
+          tableName,
           unreadCount,
           kind: data.kind,
         },
@@ -271,8 +311,11 @@ export async function runGuestChatPushJob(
     result = await sender(messages);
   } catch (err) {
     // 让 BullMQ 按默认退避重试；松开本次节流/升级去重键，避免重试被自己挡住
-    if (data.kind === "INITIAL") await redis.del(throttleKey(data.sessionId)).catch(() => {});
-    else await redis.del(escalateKey(data.sessionId)).catch(() => {});
+    if (data.kind === "INITIAL") {
+      await redis.del(throttleKey(data.sessionId, channel)).catch(() => {});
+    } else {
+      await redis.del(escalateKey(data.sessionId, channel)).catch(() => {});
+    }
     throw err;
   }
   if (result.invalidTokens.length > 0) {
@@ -285,6 +328,7 @@ export async function runGuestChatPushJob(
       event: "guest_chat_push_sent",
       storeId: meta.storeId,
       sessionId: data.sessionId,
+      channel,
       kind: data.kind,
       recipientCount: recipients.length,
       sent: result.sent,
@@ -344,6 +388,60 @@ export async function resetGuestChatPushState(sessionId: string): Promise<void> 
   }
 }
 
+/**
+ * 门店咨询：顾客发来新咨询后调度（10s 合并 + 2 分钟升级提醒，与桌聊同一套节流策略）。
+ * 队列未启动（单测 / 非 server 入口）时静默跳过，不影响发消息。
+ */
+export async function scheduleStoreInquiryPush(input: {
+  threadId: string;
+  storeId: string;
+  seq: number;
+}): Promise<void> {
+  const queue = queueAvailable();
+  if (!queue) return;
+  try {
+    const redis = await getGuestChatRedis(1000);
+    await redis.del(escalateKey(input.threadId, "STORE"));
+    await queue.add(
+      "inquiry-initial",
+      {
+        sessionId: input.threadId,
+        storeId: input.storeId,
+        kind: "INITIAL",
+        seq: input.seq,
+        channel: "STORE",
+      },
+      { delay: env.GUEST_CHAT_PUSH_DELAY_MS, jobId: `gi-init-${input.threadId}` },
+    );
+    await queue.add(
+      "inquiry-escalate",
+      {
+        sessionId: input.threadId,
+        storeId: input.storeId,
+        kind: "ESCALATE",
+        seq: input.seq,
+        channel: "STORE",
+      },
+      {
+        delay: env.GUEST_CHAT_PUSH_ESCALATE_MS,
+        jobId: `gi-esc-${input.threadId}-${input.seq}`,
+      },
+    );
+  } catch (err) {
+    pinoLogger.warn({ err, threadId: input.threadId }, "store inquiry push schedule failed");
+  }
+}
+
+/** 员工已回复门店咨询：重置升级提醒状态（延迟任务执行时会因最后一条非顾客消息自动跳过） */
+export async function resetStoreInquiryPushState(threadId: string): Promise<void> {
+  try {
+    const redis = await getGuestChatRedis(1000);
+    await redis.del(escalateKey(threadId, "STORE"));
+  } catch (err) {
+    pinoLogger.warn({ err, threadId }, "store inquiry push reset failed");
+  }
+}
+
 async function startGuestChatPushWorkerInternal(): Promise<void> {
   if (pushWorker) return;
   const connectionOptions = { maxRetriesPerRequest: null, enableReadyCheck: false };
@@ -374,7 +472,7 @@ async function startGuestChatPushWorkerInternal(): Promise<void> {
           job.data,
           {
             delay: Math.max(result.retryAfterMs ?? 1000, 500) + 50,
-            jobId: `gd-init-retry-${job.data.sessionId}-${Date.now()}`,
+            jobId: `${job.data.channel === "STORE" ? "gi" : "gd"}-init-retry-${job.data.sessionId}-${Date.now()}`,
           },
         );
       }
@@ -387,7 +485,13 @@ async function startGuestChatPushWorkerInternal(): Promise<void> {
   );
   pushWorker.on("failed", (job, err) => {
     pinoLogger.warn(
-      { err, jobId: job?.id, kind: job?.data?.kind, sessionId: job?.data?.sessionId },
+      {
+        err,
+        jobId: job?.id,
+        channel: job?.data?.channel ?? "TABLE",
+        kind: job?.data?.kind,
+        sessionId: job?.data?.sessionId,
+      },
       "guest chat push job failed",
     );
   });

@@ -87,7 +87,14 @@ const CONNECTION_META: Record<string, { label: string; dot: string }> = {
  * 支持文本、图片（微信式「＋」面板里的照片/拍摄）、引用回复、快捷短语、乐观发送/失败重试；
  * 点击图片全屏放大（可捏合/双击缩放），保存到相册只用 Toast 提示。
  */
-export function GuestChatScreen() {
+export function GuestChatScreen({
+  sessionIdOverride,
+  channelOverride,
+}: {
+  /** 通知深链等固定入口可直接指定目标，避免依赖页面路由参数名 */
+  sessionIdOverride?: string;
+  channelOverride?: GuestChatChannel;
+} = {}) {
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const params = useLocalSearchParams<{
@@ -96,12 +103,13 @@ export function GuestChatScreen() {
     partySize?: string;
     channel?: string;
   }>();
-  const sessionId = Array.isArray(params.sessionId)
-    ? params.sessionId[0]
-    : params.sessionId;
+  const sessionId =
+    sessionIdOverride ??
+    (Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId);
   const tableNameParam = typeof params.tableName === "string" ? params.tableName : null;
   const partySizeParam = Number(params.partySize) > 0 ? Number(params.partySize) : null;
-  const channel: GuestChatChannel = params.channel === "inquiry" ? "INQUIRY" : "TABLE";
+  const channel: GuestChatChannel =
+    channelOverride ?? (params.channel === "inquiry" ? "INQUIRY" : "TABLE");
   const isInquiry = channel === "INQUIRY";
 
   const [composerError, setComposerError] = useState<string | null>(null);

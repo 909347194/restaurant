@@ -23,8 +23,13 @@ import { pool } from "../src/infra/db/client.js";
 import { seedHq, seedSuperAdmin } from "../src/infra/db/seed.js";
 import { closeSocket, initSocket } from "../src/infra/socket/socket.gateway.js";
 import { closeRedis, getGuestChatRedis } from "../src/infra/cache/redis.client.js";
-import { runGuestChatSweep } from "../src/modules/guest-chat/guest-chat.index.js";
+import {
+  resetStoreInquiryPushState,
+  runGuestChatPushJob,
+  runGuestChatSweep,
+} from "../src/modules/guest-chat/guest-chat.index.js";
 import { guestChatStore } from "../src/modules/guest-chat/guest-chat.store.js";
+import type { PushMessage } from "../src/modules/notification/notification.push.js";
 
 const app = createApp();
 const SUPER_PASSWORD = "Admin@123456";
@@ -37,6 +42,8 @@ let staffAToken = "";
 let staffBToken = "";
 let threadAId = "";
 let threadAToken = "";
+let threadGuestLabel = "";
+let threadSeq = 0;
 let guestMsgId = "";
 let seq = 0;
 
@@ -196,6 +203,7 @@ describe("门店咨询（联系门店）", () => {
     expect(created.token.length).toBeGreaterThan(20);
     threadAId = created.threadId;
     threadAToken = created.token;
+    threadGuestLabel = created.guestLabel;
 
     const first = await request(app)
       .get("/api/v1/consumer/store-chat")
@@ -230,6 +238,7 @@ describe("门店咨询（联系门店）", () => {
       .send({ kind: "TEXT", content: "想订周六晚上的包间", clientMsgId: "inq:g:1" });
     expect(send.status).toBe(201);
     guestMsgId = send.body.data.id;
+    threadSeq = send.body.data.seq as number;
     const dup = await request(app)
       .post("/api/v1/consumer/store-chat/messages")
       .set(auth(threadAToken))
@@ -363,6 +372,115 @@ describe("门店咨询（联系门店）", () => {
       .get(`/api/v1/chat/guest/inquiry/media/${staffMediaId}`)
       .set(auth(staffBToken));
     expect(crossStoreRead.status).toBe(404);
+  });
+
+  it("顾客咨询推送：只推本店有设备员工，带咨询标题与独立深链；10s 合并/15s 节流、2 分钟升级、员工回复后跳过", async () => {
+    for (const [token, staffToken] of [
+      ["ExponentPushToken[push-inquiry-a]", staffAToken],
+      ["ExponentPushToken[push-inquiry-b]", staffBToken],
+    ] as const) {
+      const reg = await request(app)
+        .post("/api/v1/notifications/device-tokens")
+        .set(auth(staffToken))
+        .send({ token, platform: "ios" });
+      expect(reg.status).toBe(200);
+    }
+
+    const send = await request(app)
+      .post("/api/v1/consumer/store-chat/messages")
+      .set(auth(threadAToken))
+      .send({ kind: "TEXT", content: "包间可以坐 8 个人吗", clientMsgId: "inq:g:push1" });
+    expect(send.status).toBe(201);
+    threadSeq = send.body.data.seq as number;
+
+    const captured: PushMessage[][] = [];
+    const mockSend = async (messages: readonly PushMessage[]) => {
+      captured.push([...messages]);
+      return { sent: messages.length, invalidTokens: [] };
+    };
+    const now = new Date();
+
+    const first = await runGuestChatPushJob(
+      { sessionId: threadAId, storeId: storeAId, kind: "INITIAL", seq: threadSeq, channel: "STORE" },
+      { now, sendPush: mockSend },
+    );
+    expect(first).toMatchObject({ status: "SENT", recipientCount: 1 });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toHaveLength(1);
+    const message = captured[0]![0]!;
+    expect(message.to).toBe("ExponentPushToken[push-inquiry-a]");
+    expect(message.title).toBe(`门店咨询 · ${threadGuestLabel}`);
+    expect(message.body).toBe("包间可以坐 8 个人吗");
+    expect(message.channelId).toBe("guest_chat");
+    expect(message.sound).toBe("guest_chat_alert.wav");
+    expect(message.priority).toBe("high");
+    expect(message.data).toMatchObject({
+      type: "GUEST_CHAT_WAITING",
+      channel: "INQUIRY",
+      route: `/guest-chat-inquiry/${threadAId}`,
+      sessionId: threadAId,
+      threadId: threadAId,
+      storeId: storeAId,
+      tableName: threadGuestLabel,
+      kind: "INITIAL",
+    });
+
+    const throttled = await runGuestChatPushJob(
+      { sessionId: threadAId, storeId: storeAId, kind: "INITIAL", seq: threadSeq, channel: "STORE" },
+      { now, sendPush: mockSend },
+    );
+    expect(throttled.status).toBe("THROTTLED");
+    expect(captured).toHaveLength(1);
+
+    const escalate = await runGuestChatPushJob(
+      {
+        sessionId: threadAId,
+        storeId: storeAId,
+        kind: "ESCALATE",
+        seq: threadSeq,
+        channel: "STORE",
+      },
+      { now: new Date(now.getTime() + 120_000), sendPush: mockSend },
+    );
+    expect(escalate.status).toBe("SENT");
+    expect(captured).toHaveLength(2);
+    expect(captured[1]![0]!.body).toBe("已等待 2 分钟，请尽快回复");
+    const escalateAgain = await runGuestChatPushJob(
+      {
+        sessionId: threadAId,
+        storeId: storeAId,
+        kind: "ESCALATE",
+        seq: threadSeq,
+        channel: "STORE",
+      },
+      { now: new Date(now.getTime() + 130_000), sendPush: mockSend },
+    );
+    expect(escalateAgain.status).toBe("SKIPPED");
+
+    // 员工回复后待执行升级任务自动跳过，并清掉升级去重键允许下一轮
+    const reply = await request(app)
+      .post("/api/v1/chat/guest/inquiry/messages")
+      .set(auth(staffAToken))
+      .send({
+        threadId: threadAId,
+        kind: "TEXT",
+        content: "可以的，8 人包间有的",
+        clientMsgId: "inq:s:push-reply",
+      });
+    expect(reply.status).toBe(201);
+    await resetStoreInquiryPushState(threadAId);
+    const afterReply = await runGuestChatPushJob(
+      {
+        sessionId: threadAId,
+        storeId: storeAId,
+        kind: "ESCALATE",
+        seq: threadSeq,
+        channel: "STORE",
+      },
+      { now, sendPush: mockSend },
+    );
+    expect(afterReply.status).toBe("SKIPPED");
+    expect(captured).toHaveLength(2);
   });
 
   it("员工总览与 sweep 只读不续期：咨询线程 30 天 TTL 不会被巡检无限延长", async () => {

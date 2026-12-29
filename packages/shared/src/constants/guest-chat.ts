@@ -45,6 +45,8 @@ export const GUEST_CHAT_THREAD_STATES = ["ACTIVE", "CLOSED"] as const;
 export type GuestChatThreadState = (typeof GUEST_CHAT_THREAD_STATES)[number];
 /** 推送深链前缀：/guest-chat/[sessionId] */
 export const GUEST_CHAT_ROUTE_PREFIX = "/guest-chat/";
+/** 员工端「门店咨询」对话深链前缀（与桌聊对话分开路由，App 据此强制以 INQUIRY 通道打开） */
+export const STORE_INQUIRY_ROUTE_PREFIX = "/guest-chat-inquiry/";
 /** 顾客等待回复推送类型（仅远程推送 + App 内提示，不写 notifications 通知中心） */
 export const GUEST_CHAT_PUSH_TYPE = "GUEST_CHAT_WAITING" as const;
 

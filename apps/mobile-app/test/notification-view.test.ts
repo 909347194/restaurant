@@ -73,6 +73,19 @@ describe("通知展示纯函数", () => {
     expect(resolveNotificationRoute({ route: "/guest-chat/../../admin" })).toBeNull();
     expect(resolveNotificationRoute({ route: "/guest-chat/short" })).toBeNull();
     expect(resolveNotificationRoute({ route: "/guest-chat/abc?x=1" })).toBeNull();
+    // 门店咨询独立深链：仅放行 /guest-chat-inquiry/<安全 threadId>
+    expect(
+      resolveNotificationRoute({
+        route: "/guest-chat-inquiry/11111111-2222-3333-4444-555555555555",
+      }),
+    ).toBe("/guest-chat-inquiry/11111111-2222-3333-4444-555555555555");
+    expect(resolveNotificationRoute({ route: "/guest-chat-inquiry/../../admin" })).toBeNull();
+    expect(resolveNotificationRoute({ route: "/guest-chat-inquiry/short" })).toBeNull();
+    expect(
+      resolveNotificationRoute({
+        route: "/guest-chat-inquiry/11111111-2222-3333-4444-555555555555?x=1",
+      }),
+    ).toBeNull();
   });
 
   it("GUEST_CHAT_WAITING 推送解析会话 ID（当前会话去重 / 深链）", () => {
@@ -84,6 +97,14 @@ describe("通知展示纯函数", () => {
     ).toBe("11111111-2222-3333-4444-555555555555");
     expect(resolveGuestChatSessionIdFromPush({ type: "SCHEDULE_CHANGED", sessionId: "x" })).toBeNull();
     expect(resolveGuestChatSessionIdFromPush({ type: "GUEST_CHAT_WAITING" })).toBeNull();
+    // 咨询推送走独立深链（无 sessionId 时也能解析 threadId）
+    expect(
+      resolveGuestChatSessionIdFromPush({
+        type: "GUEST_CHAT_WAITING",
+        channel: "INQUIRY",
+        route: "/guest-chat-inquiry/11111111-2222-3333-4444-555555555555",
+      }),
+    ).toBe("11111111-2222-3333-4444-555555555555");
   });
 
   it("未读角标：0 不显示，>99 显示 99+", () => {

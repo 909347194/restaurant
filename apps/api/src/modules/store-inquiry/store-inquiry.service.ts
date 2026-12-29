@@ -36,6 +36,10 @@ import {
   type StaffGuestChatMessageDto,
 } from "../guest-chat/guest-chat.service.js";
 import {
+  resetStoreInquiryPushState,
+  scheduleStoreInquiryPush,
+} from "../guest-chat/guest-chat.push.js";
+import {
   guestChatStore,
   type StoredGuestChatMessage,
   type StoredGuestChatReply,
@@ -310,6 +314,11 @@ export async function sendStoreInquiryMessage(
   }
   const store = await storeRepo.findById(guest.storeId);
   emitInquiryMessage(message, meta, store?.name ?? "");
+  void scheduleStoreInquiryPush({ threadId, storeId: guest.storeId, seq: message.seq }).catch(
+    (err) => {
+      pinoLogger.warn({ err, threadId }, "store inquiry push schedule failed (ignored)");
+    },
+  );
   pinoLogger.info(
     { event: "store_inquiry_message_sent", storeId: guest.storeId, threadId, messageId: message.id },
     "store inquiry message sent",
@@ -497,6 +506,9 @@ export async function sendStoreInquiryStaffMessage(
     });
   }
   emitInquiryMessage(message, meta, staff.senderStoreName);
+  void resetStoreInquiryPushState(threadId).catch((err) => {
+    pinoLogger.warn({ err, threadId }, "store inquiry push reset failed (ignored)");
+  });
   return toStaffMessageDto(message, meta.guestLabel ?? "门店访客", 0, staff.senderStoreName);
 }
 

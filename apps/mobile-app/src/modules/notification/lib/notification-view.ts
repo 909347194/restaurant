@@ -23,12 +23,15 @@ export const NOTIFICATION_ROUTE_WHITELIST = ["/schedule", "/attendance", "/annou
 
 /** 顾客接待单桌对话页：/guest-chat/<sessionId>（sessionId 仅允许安全字符，杜绝路径注入） */
 const GUEST_CHAT_ROUTE_RE = /^\/guest-chat\/([A-Za-z0-9-]{8,64})$/;
+/** 门店咨询对话页：/guest-chat-inquiry/<threadId>（独立路由，固定以 INQUIRY 通道打开） */
+const STORE_INQUIRY_ROUTE_RE = /^\/guest-chat-inquiry\/([A-Za-z0-9-]{8,64})$/;
 
 export function resolveNotificationRoute(data: Record<string, unknown> | undefined): string | null {
   const route = typeof data?.route === "string" ? data.route : null;
   if (!route) return null;
   if ((NOTIFICATION_ROUTE_WHITELIST as readonly string[]).includes(route)) return route;
   if (GUEST_CHAT_ROUTE_RE.test(route)) return route;
+  if (STORE_INQUIRY_ROUTE_RE.test(route)) return route;
   return null;
 }
 
@@ -40,7 +43,7 @@ export function resolveGuestChatSessionIdFromPush(
   const sessionId = typeof data.sessionId === "string" ? data.sessionId : null;
   if (sessionId && /^[A-Za-z0-9-]{8,64}$/.test(sessionId)) return sessionId;
   const route = typeof data.route === "string" ? data.route : "";
-  const match = GUEST_CHAT_ROUTE_RE.exec(route);
+  const match = GUEST_CHAT_ROUTE_RE.exec(route) ?? STORE_INQUIRY_ROUTE_RE.exec(route);
   return match ? (match[1] ?? null) : null;
 }
 
