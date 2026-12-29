@@ -8,6 +8,34 @@ import { RedisStore } from "rate-limit-redis";
 import { env } from "../config/env.js";
 import { getGuestChatRedis } from "../../infra/cache/redis.client.js";
 
+/**
+ * 限流 IP 归一化：IPv6 收敛到 /56 网段、IPv4-mapped 还原成 IPv4，避免攻击者轮换同网段 IPv6 地址绕过按 IP 限流。
+ * 等价于 express-rate-limit v8 的 ipKeyGenerator(ip, 56)（当前 API 装的是 v7，没有该导出）。
+ */
+export function normalizeIpForKey(input: string): string {
+  let ip = (input || "unknown").trim().toLowerCase();
+  const zoneAt = ip.indexOf("%");
+  if (zoneAt >= 0) ip = ip.slice(0, zoneAt);
+  if (ip.startsWith("::ffff:") && ip.includes(".")) return ip.slice("::ffff:".length);
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const headParts = head ? head.split(":") : [];
+  const tailParts = tail !== undefined && tail ? tail.split(":") : [];
+  // 内嵌 IPv4（如 2001:db8::192.0.2.1）按普通段计，只需要前 4 段
+  const missing = Math.max(0, 8 - headParts.length - tailParts.length);
+  const parts = [
+    ...headParts,
+    ...Array.from({ length: missing }, () => "0"),
+    ...tailParts,
+  ];
+  const first3 = parts
+    .slice(0, 3)
+    .map((part) => (part || "0").padStart(4, "0"))
+    .join(":");
+  const fourth = (parseInt(parts[3] || "0", 16) || 0) >> 8;
+  return `${first3}:${fourth.toString(16).padStart(2, "0")}::/56`;
+}
+
 export function createRedisRateLimitStore(prefix: string): RedisStore {
   // 测试环境每个 createApp 实例用独立前缀，避免同一进程多个测试 App 共享计数互相干扰
   const scope =

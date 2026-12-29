@@ -271,7 +271,7 @@ export async function runGuestChatPushJob(
   ).slice(0, 300);
   // 门店咨询按「门店」再做一层推送预算：攻击者轮换 IP/批量建线程时，员工手机不会被无上限轰炸；
   // 被抑制的消息仍会正常入库、实时事件与未读角标照常生效，员工打开 App 仍能看到。
-  if (channel === "STORE") {
+  if (channel === "STORE" && env.GUEST_CHAT_RATE_LIMIT_ENABLED) {
     const storeBudget = await consumeRateLimit(
       "store-inquiry-push-store",
       meta.storeId,

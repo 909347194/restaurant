@@ -621,6 +621,34 @@ describe("门店咨询（联系门店）", () => {
     expect(storeCapped.body.code).toBe(ERROR_CODES.RATE_LIMITED);
     await redis.del(storeDayKey);
 
+    // 3.5) IPv6 同 /56 网段轮换地址不能绕过建线程限流（第 6 次仍 429）
+    for (let i = 0; i < 5; i += 1) {
+      const v6 = i % 2 === 0 ? `2001:db8:1::${i + 1}` : `2001:db8:1:0:abcd::${i + 1}`;
+      const res = await request(app)
+        .post("/api/v1/consumer/store-chat/threads")
+        .set("X-Forwarded-For", v6)
+        .send({ storeId: storeAId });
+      expect(res.status).toBe(201);
+    }
+    const v6Blocked = await request(app)
+      .post("/api/v1/consumer/store-chat/threads")
+      .set("X-Forwarded-For", "2001:db8:1:0:ffff::9")
+      .send({ storeId: storeAId });
+    expect(v6Blocked.status).toBe(429);
+
+    // 3.8) 单店每分钟消息总量兜底：即使换 IP/换线程，达到单店阈值后也返回 429
+    const msgWindow = Math.floor(Date.now() / 60_000);
+    const storeSendKey = `ratelimit:store-inquiry-send-store:${storeAId}:${msgWindow}`;
+    await redis.set(storeSendKey, "999", "PX", 60_000);
+    const storeSendCapped = await request(app)
+      .post("/api/v1/consumer/store-chat/messages")
+      .set("X-Forwarded-For", "203.0.113.58")
+      .set(auth(created[4]!.token))
+      .send({ kind: "TEXT", content: "单店消息兜底", clientMsgId: "inq:rl:store-send" });
+    expect(storeSendCapped.status).toBe(429);
+    expect(storeSendCapped.body.code).toBe(ERROR_CODES.RATE_LIMITED);
+    await redis.del(storeSendKey);
+
     // 4) 单店推送预算：达到窗口上限后不再给员工发推送（消息仍入库/实时事件照常），返回 SUPPRESSED
     const pushWindowMs = 5 * 60 * 1000;
     const pushWindow = Math.floor(Date.now() / pushWindowMs);

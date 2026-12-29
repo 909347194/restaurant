@@ -283,6 +283,23 @@ export async function sendStoreInquiryMessage(
   if (!settings.inquiryEnabled) throw disabledError();
   if (meta.closed) throw closedError();
 
+  // 单店每分钟顾客消息总量：即使攻击者用多 IP 肉鸡绕过单 IP/单线程限流，也不能无上限刷爆单店收件箱
+  if (env.GUEST_CHAT_RATE_LIMIT_ENABLED) {
+    const storeSendBudget = await consumeRateLimit(
+      "store-inquiry-send-store",
+      guest.storeId,
+      env.STORE_INQUIRY_STORE_SEND_PER_MINUTE,
+      60_000,
+    );
+    if (!storeSendBudget.allowed) {
+      pinoLogger.warn(
+        { event: "store_inquiry_store_send_limit", storeId: guest.storeId, threadId },
+        "store inquiry per-store send limit reached",
+      );
+      throw new BusinessError(ERROR_CODES.RATE_LIMITED, "当前咨询消息较多，请稍后再试", 429);
+    }
+  }
+
   const content = input.kind === "TEXT" ? (input.content ?? "").trim() : null;
   if (input.kind === "TEXT" && !content) {
     throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "消息内容不能为空", 400);

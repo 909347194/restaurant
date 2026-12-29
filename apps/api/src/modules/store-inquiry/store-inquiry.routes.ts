@@ -11,7 +11,7 @@ import rateLimit from "express-rate-limit";
 import { ERROR_CODES } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { getContext } from "../../core/context/als.js";
-import { createRedisRateLimitStore } from "../../core/middleware/rate-limit.js";
+import { createRedisRateLimitStore, normalizeIpForKey } from "../../core/middleware/rate-limit.js";
 import { fail } from "../../core/response/index.js";
 import { authenticate, requirePasswordChanged } from "../auth/auth.middleware.js";
 import { authenticateStoreInquiry } from "../consumer/consumer.auth.js";
@@ -41,12 +41,15 @@ function inquiryRateLimitKey(prefix: string, req: Request): string {
       .slice(0, 16);
     return `${prefix}:token:${digest}`;
   }
-  return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+  return `${prefix}:ip:${normalizeIpForKey(req.ip ?? req.socket.remoteAddress ?? "unknown")}`;
 }
 
-/** 跨线程按出口 IP 聚合：键不取咨询令牌/线程，避免攻击者批量建线程后绕过单线程限流 */
+/**
+ * 跨线程按出口 IP 聚合：键不取咨询令牌/线程，避免攻击者批量建线程后绕过单线程限流。
+ * IPv6 归一到 /56 网段，避免轮换同网段地址绕过。
+ */
 function inquiryIpRateLimitKey(prefix: string, req: Request): string {
-  return `${prefix}:ip:${req.ip ?? req.socket.remoteAddress ?? "unknown"}`;
+  return `${prefix}:ip:${normalizeIpForKey(req.ip ?? req.socket.remoteAddress ?? "unknown")}`;
 }
 
 function createInquiryRateLimiter(
@@ -131,15 +134,19 @@ storeInquiryPublicRouter.post(
   createStoreInquiryThreadHandler,
 );
 
-/** 顾客端：咨询令牌鉴权后的本线程接口（挂 /consumer/store-chat） */
+/**
+ * 顾客端：咨询接口（挂 /consumer/store-chat）。
+ * POST 先过 IP 聚合限流再鉴权：超限请求不触发鉴权里的 Redis 读与会话 TTL 续期；
+ * 鉴权通过后再过单线程限流（键依赖上下文里的 threadId）。
+ */
 export const storeInquiryConsumerRouter: Router = Router();
-storeInquiryConsumerRouter.use(authenticateStoreInquiry);
-storeInquiryConsumerRouter.get("/", getStoreInquiryStateHandler);
-storeInquiryConsumerRouter.get("/messages", listStoreInquiryMessagesHandler);
+storeInquiryConsumerRouter.get("/", authenticateStoreInquiry, getStoreInquiryStateHandler);
+storeInquiryConsumerRouter.get("/messages", authenticateStoreInquiry, listStoreInquiryMessagesHandler);
 storeInquiryConsumerRouter.post(
   "/messages",
   guestSendIpBurstLimiter,
   guestSendIpLimiter,
+  authenticateStoreInquiry,
   guestSendBurstLimiter,
   guestSendLimiter,
   sendStoreInquiryMessageHandler,
@@ -147,11 +154,12 @@ storeInquiryConsumerRouter.post(
 storeInquiryConsumerRouter.post(
   "/media",
   guestMediaIpLimiter,
+  authenticateStoreInquiry,
   guestMediaBurstLimiter,
   guestMediaLimiter,
   uploadStoreInquiryMediaHandler,
 );
-storeInquiryConsumerRouter.get("/media/:id", readStoreInquiryMediaHandler);
+storeInquiryConsumerRouter.get("/media/:id", authenticateStoreInquiry, readStoreInquiryMediaHandler);
 
 /** 员工端：门店咨询接口（挂 /api/v1/chat/guest/inquiry） */
 export const storeInquiryStaffRouter: Router = Router();

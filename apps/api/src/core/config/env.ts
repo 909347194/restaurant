@@ -127,6 +127,8 @@ const envSchema = z.object({
   STORE_INQUIRY_IP_SEND_PER_MINUTE: z.coerce.number().int().positive().default(60),
   /** 联系门店：同一 IP 跨线程每分钟最多上传图片数（默认 15） */
   STORE_INQUIRY_IP_MEDIA_PER_MINUTE: z.coerce.number().int().positive().default(15),
+  /** 联系门店：单门店每分钟最多接收顾客消息数（防多 IP 肉鸡集中刷屏员工收件箱；默认 120） */
+  STORE_INQUIRY_STORE_SEND_PER_MINUTE: z.coerce.number().int().positive().default(120),
   /** 联系门店：单店推送窗口内最多推送次数（防批量咨询轰炸员工手机；默认 8） */
   STORE_INQUIRY_PUSH_STORE_BURST: z.coerce.number().int().positive().default(8),
   /** 联系门店：单店推送限流窗口（毫秒；默认 5 分钟） */
