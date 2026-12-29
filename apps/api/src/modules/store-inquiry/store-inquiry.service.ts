@@ -59,6 +59,8 @@ export interface StoreInquiryStaffMessagePage {
   threadId: string;
   guestLabel: string;
   state: "ACTIVE" | "CLOSED";
+  /** 统一只读标记：线程已被关闭，或门店已关闭「联系门店」开关（App 据此隐藏输入区并展示只读） */
+  closed: boolean;
   closedAt: string | null;
   messages: StaffGuestChatMessageDto[];
   hasMore: boolean;
@@ -66,7 +68,7 @@ export interface StoreInquiryStaffMessagePage {
   resetEpoch: number;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{3}-[0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function quotaExceededError(): BusinessError {
   return new BusinessError(
@@ -80,20 +82,12 @@ function mediaInvalidError(message = "图片格式或归属不符合要求，请
   return new BusinessError(ERROR_CODES.GUEST_CHAT_MEDIA_INVALID, message, 400);
 }
 
-function closedError(): BusinessError {
-  return new BusinessError(
-    ERROR_CODES.GUEST_CHAT_SESSION_CLOSED,
-    "本次门店咨询已结束，如需帮助请重新发起",
-    409,
-  );
+function closedError(message = "本次门店咨询已结束，如需帮助请重新发起"): BusinessError {
+  return new BusinessError(ERROR_CODES.GUEST_CHAT_SESSION_CLOSED, message, 409);
 }
 
-function disabledError(): BusinessError {
-  return new BusinessError(
-    ERROR_CODES.STORE_INQUIRY_DISABLED,
-    "门店暂未开放在线咨询，请直接致电门店",
-    409,
-  );
+function disabledError(message = "门店暂未开放在线咨询，请直接致电门店"): BusinessError {
+  return new BusinessError(ERROR_CODES.STORE_INQUIRY_DISABLED, message, 409);
 }
 
 function expiredError(): BusinessError {
@@ -383,16 +377,19 @@ export async function listStoreInquiryMessagesForStaff(query: {
 }): Promise<StoreInquiryStaffMessagePage> {
   const staff = await requireGuestChatStaff();
   const meta = await staffInquiryMeta(query.threadId, staff.storeId);
-  const [store, page, timeline] = await Promise.all([
+  const [store, settings, page, timeline] = await Promise.all([
     storeRepo.findById(staff.storeId),
+    loadStoreConsumerSettings(staff.storeId),
     guestChatStore.listMessagesPage(query.threadId, query.beforeSeq, query.limit),
     timelineMeta(),
   ]);
   const guestLabel = meta.guestLabel ?? "门店访客";
+  const closed = meta.closed || !settings.inquiryEnabled;
   return {
     threadId: query.threadId,
     guestLabel,
-    state: meta.closed ? "CLOSED" : "ACTIVE",
+    state: closed ? "CLOSED" : "ACTIVE",
+    closed,
     closedAt: meta.closedAt,
     messages: page.messages.map((message) =>
       toStaffMessageDto(message, guestLabel, 0, store?.name ?? staff.senderStoreName),
@@ -431,6 +428,10 @@ export async function sendStoreInquiryStaffMessage(
     return toStaffMessageDto(existing, meta.guestLabel ?? "门店访客", 0, staff.senderStoreName);
   }
   if (meta.closed) throw closedError();
+  const settings = await loadStoreConsumerSettings(staff.storeId);
+  if (!settings.inquiryEnabled) {
+    throw disabledError("门店已暂关在线咨询，仅可查看历史消息");
+  }
 
   const content = input.kind === "TEXT" ? (input.content ?? "").trim() : null;
   if (input.kind === "TEXT" && !content) {
@@ -518,6 +519,10 @@ export async function uploadStoreInquiryStaffMedia(
   if (!threadId) throw mediaInvalidError("缺少咨询线程 ID");
   const meta = await staffInquiryMeta(threadId, staff.storeId);
   if (meta.closed) throw closedError();
+  const settings = await loadStoreConsumerSettings(staff.storeId);
+  if (!settings.inquiryEnabled) {
+    throw disabledError("门店已暂关在线咨询，无法继续上传图片");
+  }
   return persistGuestChatUpload({
     storeId: staff.storeId,
     sessionId: threadId,

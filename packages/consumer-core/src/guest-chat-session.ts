@@ -242,6 +242,34 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
     );
   }
 
+  function isChatDisabled(): boolean {
+    return enabled === false;
+  }
+
+  function isInquiryDisabledError(err: unknown): boolean {
+    return (
+      err instanceof ConsumerApiError && err.code === ERROR_CODES.STORE_INQUIRY_DISABLED
+    );
+  }
+
+  /** 门店关闭「联系门店」：立即锁定输入区，把未发出的本机气泡标为不可重试的禁用态 */
+  function markInquiryDisabled(): void {
+    enabled = false;
+    closed = false;
+    if (state) {
+      state = { ...state, status: "CLOSED", canSend: false };
+    }
+    bubbles = bubbles.map((b) => {
+      if (b.delivery === "SENT") return b;
+      if (b.delivery === "FAILED" && b.failureReason && b.failureReason !== "CLOSED") return b;
+      return { ...b, delivery: "FAILED", failureReason: "DISABLED", uploading: false };
+    });
+    pending.clear();
+    retryFiles.clear();
+    persistOutbox();
+    emit();
+  }
+
   /** 切关闭态：锁定发送，把还在途/待发的乐观气泡标失败并清空 outbox（重试会被 closed 拦下） */
   function markClosed(status: TableSessionStatus, closedAt: string): void {
     closed = true;
@@ -541,6 +569,10 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         emit();
         return false;
       }
+      if (isInquiryDisabledError(err)) {
+        markInquiryDisabled();
+        return false;
+      }
       const reason = classifyGuestChatFailure(err);
       bubbles = updateGuestBubble(bubbles, clientMsgId, {
         uploading: false,
@@ -590,6 +622,16 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
 
   async function deliverPending(clientMsgId: string): Promise<GuestChatSendOutcome> {
     if (closed) return "CLOSED";
+    if (isChatDisabled()) {
+      if (pending.has(clientMsgId)) {
+        bubbles = markGuestBubble(bubbles, clientMsgId, "FAILED", "DISABLED");
+        pending.delete(clientMsgId);
+        retryFiles.delete(clientMsgId);
+        persistOutbox();
+        emit();
+      }
+      return "DISABLED";
+    }
     if (!online) {
       markQueued(clientMsgId);
       return "QUEUED";
@@ -617,6 +659,7 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
       const uploaded = await uploadForPending(clientMsgId);
       if (!uploaded) {
         if (closed) return "CLOSED";
+        if (isChatDisabled()) return "DISABLED";
         return online ? "FAILED" : "QUEUED";
       }
       if (closed) return "CLOSED";
@@ -643,6 +686,10 @@ export function createGuestChatController(deps: GuestChatControllerDeps): GuestC
         markClosed(state && !isGuestChatActive(state.status) ? state.status : "CLOSED", nowIso());
         emit();
         return "CLOSED";
+      }
+      if (isInquiryDisabledError(err)) {
+        markInquiryDisabled();
+        return "DISABLED";
       }
       const reason = classifyGuestChatFailure(err);
       bubbles = markGuestBubble(

@@ -686,7 +686,7 @@ export async function getGuestChatOverview(): Promise<StaffGuestChatOverview> {
 
   const rows = await sessionRepo.listWithTableByIds(sessionIds);
   const rowById = new Map(rows.map((row) => [row.session.id, row]));
-  const metas = await Promise.all(sessionIds.map((id) => guestChatStore.getSessionMeta(id)));
+  const metas = await Promise.all(sessionIds.map((id) => guestChatStore.peekSessionMeta(id)));
 
   const threads: StaffGuestChatThreadSummary[] = [];
   for (let i = 0; i < sessionIds.length; i += 1) {

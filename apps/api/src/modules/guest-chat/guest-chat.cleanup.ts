@@ -122,7 +122,8 @@ export async function runGuestChatSweep(now: Date = new Date()): Promise<GuestCh
     for (const [storeId, ids] of sessionsByStore) {
       for (const sessionId of ids) {
         // 门店咨询线程（scope=STORE）不绑定桌会话，按 30 天滑动 TTL 自然过期，不能被桌聊 sweep 清掉
-        const meta = await guestChatStore.getSessionMeta(sessionId);
+        // 巡检路径只读不续期；否则每次 sweep 都会把 STORE 线程的 30 天 TTL 重新续满
+        const meta = await guestChatStore.peekSessionMeta(sessionId);
         if (meta?.scope === "STORE") continue;
         const row = rowById.get(sessionId);
         // 活跃桌台豁免：OPEN（用餐中）/ SETTLED（待清台）一律保留

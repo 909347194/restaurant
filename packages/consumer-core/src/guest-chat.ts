@@ -60,6 +60,7 @@ export type GuestChatFailureReason =
   | "INVALID"
   | "SERVER"
   | "CLOSED"
+  | "DISABLED"
   | "UNKNOWN";
 
 /** 界面消费的气泡：服务端消息 + 本地投递状态（只存在于客户端，不进契约） */
@@ -335,6 +336,7 @@ export function classifyGuestChatFailure(err: unknown): GuestChatFailureReason {
   const code = err instanceof ConsumerApiError ? err.code : undefined;
   const status = err instanceof ConsumerApiError ? err.status : undefined;
   if (code === ERROR_CODES.GUEST_CHAT_SESSION_CLOSED) return "CLOSED";
+  if (code === ERROR_CODES.STORE_INQUIRY_DISABLED) return "DISABLED";
   if (status === 0) return "NETWORK";
   if (code === ERROR_CODES.GUEST_CHAT_QUOTA_EXCEEDED || code === ERROR_CODES.RATE_LIMITED) {
     return "RATE_LIMITED";
@@ -349,7 +351,7 @@ export function classifyGuestChatFailure(err: unknown): GuestChatFailureReason {
 
 /** 是否允许手动重试（关闭/内容非法不提供无效重试按钮） */
 export function isRetryableGuestChatFailure(reason: GuestChatFailureReason): boolean {
-  return reason !== "CLOSED" && reason !== "INVALID";
+  return reason !== "CLOSED" && reason !== "INVALID" && reason !== "DISABLED";
 }
 
 /** 是否允许自动重发（网络/服务端临时故障；限流、媒体格式、内容非法交给用户处理） */
@@ -395,6 +397,7 @@ export function guestChatDeliveryHint(
     SERVER: "服务繁忙，点击重试",
     UNKNOWN: "发送失败，点击重试",
     CLOSED: "本桌已结束，消息未发送",
+    DISABLED: "门店暂未开放在线咨询，未发送",
   };
   return {
     text: map[reason],

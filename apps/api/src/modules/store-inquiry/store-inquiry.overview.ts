@@ -3,6 +3,7 @@
  * 独立成叶模块，避免与 guest-chat.service 形成循环依赖。
  */
 import type { GuestChatKind, GuestChatSenderType, GuestChatThreadState } from "@restaurant/shared";
+import { loadStoreConsumerSettings } from "../consumer/consumer.config.service.js";
 import { guestChatStore } from "../guest-chat/guest-chat.store.js";
 
 export interface StaffStoreInquiryThreadSummary {
@@ -32,17 +33,23 @@ export async function buildStoreInquiryOverview(staff: {
   userId: string;
   storeId: string;
 }): Promise<StoreInquiryOverviewPart> {
-  const threadIds = await guestChatStore.listSessionIdsByStore(staff.storeId);
+  const [threadIds, settings] = await Promise.all([
+    guestChatStore.listSessionIdsByStore(staff.storeId),
+    loadStoreConsumerSettings(staff.storeId),
+  ]);
   if (threadIds.length === 0) {
     return { inquiryThreads: [], inquiryUnread: 0, inquiryWaitingCount: 0 };
   }
 
   const threads: StaffStoreInquiryThreadSummary[] = [];
   for (const threadId of threadIds) {
-    const meta = await guestChatStore.getSessionMeta(threadId);
+    // 总览是巡检路径：只读不续期，避免员工开着列表就让旧线程/桌聊的 TTL 无限滑动
+    const meta = await guestChatStore.peekSessionMeta(threadId);
     if (!meta || meta.storeId !== staff.storeId || meta.scope !== "STORE") continue;
     if (!meta.lastKind && (meta.seq ?? 0) === 0) continue;
-    const state: GuestChatThreadState = meta.closed ? "CLOSED" : "ACTIVE";
+    // 门店关闭「联系门店」后，已有线程按已结束处理（只读可查、不再计入未读/待回复）
+    const state: GuestChatThreadState =
+      meta.closed || !settings.inquiryEnabled ? "CLOSED" : "ACTIVE";
     const lastSenderType = meta.lastSenderType ?? "GUEST";
     const lastAt = meta.lastAt ?? new Date().toISOString();
     const waitingForReply = state === "ACTIVE" && lastSenderType === "GUEST";

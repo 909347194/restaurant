@@ -380,6 +380,26 @@ async function scanKeys(redis: Redis, pattern: string): Promise<string[]> {
   return keys;
 }
 
+function parseSessionMeta(raw: Record<string, string>): StoredGuestChatSessionMeta | null {
+  if (!raw || Object.keys(raw).length === 0 || !raw.storeId) return null;
+  const seq = Number(raw.seq ?? "0");
+  const lastAtMs = raw.lastAtMs ? Number(raw.lastAtMs) : null;
+  return {
+    storeId: raw.storeId,
+    scope: raw.scope === "STORE" ? "STORE" : "TABLE",
+    guestLabel: raw.guestLabel || null,
+    closed: raw.closed === "1",
+    closedAt: raw.closedAt ?? null,
+    status: raw.status ?? null,
+    seq: Number.isFinite(seq) ? seq : 0,
+    lastKind: (raw.lastKind as GuestChatKind | undefined) ?? null,
+    lastPreview: raw.lastPreview ?? null,
+    lastSenderType: (raw.lastSenderType as GuestChatSenderType | undefined) ?? null,
+    lastAt: raw.lastAt ?? null,
+    lastAtMs: lastAtMs !== null && Number.isFinite(lastAtMs) ? lastAtMs : null,
+  };
+}
+
 export const guestChatStore = {
   /** 当前清空纪元 */
   async getResetEpoch(): Promise<number> {
@@ -549,27 +569,23 @@ export const guestChatStore = {
     });
   },
 
+  /**
+   * 只读查看 meta（不续期 TTL）：列表/总览/定时清理等巡检路径必须用本方法，
+   * 否则轮询会把已经不再活跃的会话（包括 30 天到期的门店咨询）无限续命。
+   */
+  async peekSessionMeta(sessionId: string): Promise<StoredGuestChatSessionMeta | null> {
+    return withRedis(async (redis) => {
+      const raw = await redis.hgetall(metaKey(sessionId));
+      return parseSessionMeta(raw);
+    });
+  },
+
+  /** 读取 meta 并滑动续期（进入会话 / 鉴权 / 发消息等真实访问路径） */
   async getSessionMeta(sessionId: string): Promise<StoredGuestChatSessionMeta | null> {
     return withRedis(async (redis) => {
       await touchSession(redis, sessionId);
       const raw = await redis.hgetall(metaKey(sessionId));
-      if (!raw || Object.keys(raw).length === 0 || !raw.storeId) return null;
-      const seq = Number(raw.seq ?? "0");
-      const lastAtMs = raw.lastAtMs ? Number(raw.lastAtMs) : null;
-      return {
-        storeId: raw.storeId,
-        scope: raw.scope === "STORE" ? "STORE" : "TABLE",
-        guestLabel: raw.guestLabel || null,
-        closed: raw.closed === "1",
-        closedAt: raw.closedAt ?? null,
-        status: raw.status ?? null,
-        seq: Number.isFinite(seq) ? seq : 0,
-        lastKind: (raw.lastKind as GuestChatKind | undefined) ?? null,
-        lastPreview: raw.lastPreview ?? null,
-        lastSenderType: (raw.lastSenderType as GuestChatSenderType | undefined) ?? null,
-        lastAt: raw.lastAt ?? null,
-        lastAtMs: lastAtMs !== null && Number.isFinite(lastAtMs) ? lastAtMs : null,
-      };
+      return parseSessionMeta(raw);
     });
   },
 
