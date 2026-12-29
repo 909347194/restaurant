@@ -20,6 +20,7 @@ export const OPERATION_LOG_ACTION_TYPES = [
   "EMPLOYEE_CHANGE",
   "SCHEDULE_CHANGE",
   "EMPLOYEE_GROUP_CHANGE",
+  "CHANNEL_TXN_BACKFILL",
   "ATTENDANCE_CHANGE",
   "ANNOUNCEMENT_PUBLISH",
   "ANNOUNCEMENT_REVOKE",
@@ -42,6 +43,7 @@ export const OPERATION_LOG_ACTION_LABELS: Record<OperationLogActionType, string>
   EMPLOYEE_CHANGE: "员工档案变更",
   SCHEDULE_CHANGE: "排班变更",
   EMPLOYEE_GROUP_CHANGE: "排班快捷名单变更",
+  CHANNEL_TXN_BACKFILL: "补录渠道流水号",
   ATTENDANCE_CHANGE: "考勤变更（补卡/复核）",
   ANNOUNCEMENT_PUBLISH: "发布公告",
   ANNOUNCEMENT_REVOKE: "撤回公告",
@@ -81,4 +83,4 @@ export const OPERATION_LOG_TARGET_LABELS: Record<OperationLogTargetType, string>
 
 /** 操作日志范围口径说明（管理端页面提示用，与实现一致）。 */
 export const OPERATION_LOG_SCOPE_NOTE =
-  "仅登记关键操作：改价、免单、退款、售后退菜、划菜、取消订单、重新开台、沽清/售罄、切换门店、权限配置变更、员工档案变更与排班快捷名单变更；退款与免单记双人（操作人+复核人）；员工档案变更只记变更字段名，不记隐私字段值（手机号/银行卡号/身份证号等）；数据范围按门店归属控制。";
+  "仅登记关键操作：改价、免单、退款、售后退菜、划菜、取消订单、重新开台、沽清/售罄、切换门店、权限配置变更、员工档案变更、排班快捷名单变更与补录渠道流水号；退款与免单记双人（操作人+复核人）；员工档案变更只记变更字段名，不记隐私字段值（手机号/银行卡号/身份证号等）；数据范围按门店归属控制。";

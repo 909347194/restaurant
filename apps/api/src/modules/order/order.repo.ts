@@ -332,6 +332,20 @@ export const orderRepo = {
     return row ?? null;
   },
 
+  /** 补录渠道流水号（对账清单）：只改该列与 updatedAt；调用方先锁订单头并做好状态/日结校验 */
+  async updateChannelTxnNoInTx(
+    tx: Tx,
+    id: string,
+    channelTxnNo: string,
+  ): Promise<OrderRow | null> {
+    const [row] = await tx
+      .update(orders)
+      .set({ channelTxnNo, updatedAt: new Date() })
+      .where(eq(orders.id, id))
+      .returning();
+    return row ?? null;
+  },
+
   // ---------- 未收款划菜（退菜）事务单元：调用方须已锁订单头 ----------
 
   /** 事务内锁订单头：串行化同一订单的并发划菜/取消/收款 */

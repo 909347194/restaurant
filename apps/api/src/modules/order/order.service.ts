@@ -8,12 +8,15 @@ import {
   PRINT_BIZ_TYPE,
   SOCKET_EVENTS,
   beijingBizDate,
+  requiresChannelTxn,
+  type BackfillChannelTxnInput,
   type CreateOrderInput,
   type ListOrdersQuery,
   type ModifierSnapshot,
   type TableServingSummary,
   type Order,
   type OrderSource,
+  type PaymentMethod,
   type OrderStatus,
   type PayOrderInput,
   type ReprintOrderTicketInput,
@@ -716,6 +719,86 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
   notifyConsumerOrder(order);
   notifyStoreTakeoutChanged(order);
   return order;
+}
+
+/** 已收款订单状态：只有这些状态的订单存在收款流水，才谈得上补录渠道流水号 */
+const PAID_ORDER_STATUSES: readonly OrderStatus[] = ["PAID", "PREPARING", "COMPLETED"];
+
+/**
+ * 补录渠道流水号（日结对账清单的闭环入口）：
+ * - 仅已收款（PAID / PREPARING / COMPLETED）且为渠道收款（微信 / 支付宝 / 银行卡）的订单可补录；
+ *   未收款单 409；现金 / 其他线下方式 400（它们本就不参与渠道对账，requiresChannelTxn 口径唯一）；
+ * - 与收款 / 售后同一道日结闸门：按订单业务归属日（下单北京自然日）判断，已锁定 → 409；
+ * - 事务内锁订单头串行化并发补录；trim 后的值与库中一致 → 幂等返回，不写库、不记日志；
+ * - 真变更时写操作日志 CHANNEL_TXN_BACKFILL（before / after 只记流水号本身）。
+ */
+export async function backfillChannelTxnNo(
+  id: string,
+  input: BackfillChannelTxnInput,
+): Promise<Order> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+
+  const operatorId = getContext().userId;
+  if (!operatorId) {
+    throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "无法识别操作员工", 401);
+  }
+
+  const nextValue = input.channelTxnNo.trim();
+
+  const updatedRow = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+    if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+    const row = locked as OrderRow;
+    assertStoreInScope(scope, row.storeId);
+
+    // 日结闸门：与收款 / 售后登记同口径（订单业务归属日 = 下单北京自然日）
+    await assertDayWritable(row.storeId, tx, beijingBizDate(row.createdAt));
+
+    if (!PAID_ORDER_STATUSES.includes(row.status as OrderStatus)) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `订单当前状态「${row.status}」未收款，不能补录渠道流水号`,
+        409,
+      );
+    }
+    const method = (row.paymentMethod ?? null) as PaymentMethod | null;
+    if (!requiresChannelTxn(method)) {
+      throw new BusinessError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "仅微信 / 支付宝 / 银行卡收款的订单需要登记渠道流水号（现金无需补录）",
+        400,
+      );
+    }
+    if (row.channelTxnNo === nextValue) return row;
+
+    const [operator] = await tx
+      .select({ name: employees.name })
+      .from(employees)
+      .where(eq(employees.id, operatorId))
+      .limit(1);
+    if (!operator) {
+      throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "操作员工不存在或已注销", 401);
+    }
+
+    const updated = await orderRepo.updateChannelTxnNoInTx(tx, id, nextValue);
+    await recordOperationLogTx(tx, {
+      storeId: row.storeId,
+      action: "CHANNEL_TXN_BACKFILL",
+      targetType: "ORDER",
+      targetId: id,
+      targetLabel: `订单 ${row.orderNo} 补录渠道流水号`,
+      before: { channelTxnNo: row.channelTxnNo },
+      after: { channelTxnNo: nextValue },
+      reason: null,
+      operatorId,
+      operatorName: operator.name,
+    });
+    return updated ?? row;
+  });
+
+  const items = await orderRepo.listItems(id);
+  return toOrder(updatedRow, items);
 }
 
 /** 门店出单时机；门店不存在时按默认 ON_ORDER 处理（与库表默认值一致） */

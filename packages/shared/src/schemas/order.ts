@@ -207,3 +207,13 @@ export const payOrderSchema = z.object({
   channelTxnNo: z.string().trim().min(1, "渠道流水号不能为空白").max(64, "渠道流水号最长 64 位").optional(),
 });
 export type PayOrderInput = z.infer<typeof payOrderSchema>;
+
+/**
+ * 补录渠道流水号入参（对账清单里给已收款订单补登记）：
+ * 只有已收款（PAID / PREPARING / COMPLETED）且为渠道收款（微信 / 支付宝 / 银行卡）的订单可补录；
+ * 现金与其他线下方式无需补录。长度口径与收款时一致（trim 后 1–64 位）。
+ */
+export const backfillChannelTxnSchema = z.object({
+  channelTxnNo: z.string().trim().min(1, "渠道流水号不能为空白").max(64, "渠道流水号最长 64 位"),
+});
+export type BackfillChannelTxnInput = z.infer<typeof backfillChannelTxnSchema>;

@@ -9,6 +9,8 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
 import {
   PAGE_ACCESS_PERMISSION,
+  PAYMENT_METHOD_LABELS,
+  PERMISSIONS,
   SETTLEMENT_ACTION_LABELS,
   SETTLEMENT_SCOPE_NOTE,
   SETTLEMENT_STATUS,
@@ -16,6 +18,7 @@ import {
   beijingBizDate,
   type ListSettlementsQuery,
   type ReconciliationReport,
+  type ReconciliationRow,
   type Settlement,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
@@ -95,7 +98,7 @@ function statusVariant(status: Settlement['status']): string {
     : 'border-green-500/40 bg-green-500/10 text-green-700'
 }
 
-// ---------- 日结对账清单导出（轻量对账：收款流水 vs 渠道账单人工核对） ----------
+// ---------- 日结对账清单导出 + 缺流水号补录（轻量对账：收款流水 vs 渠道账单人工核对） ----------
 const reconStoreId = ref('')
 const reconBizDate = ref(beijingBizDate())
 const reconLoading = ref(false)
@@ -115,6 +118,23 @@ watch(
   { immediate: true },
 )
 
+/** 补录门槛与后端同口径：settlement:lock（日结写）或 order:adjust:write 任一命中 */
+const canBackfill = computed(
+  () =>
+    auth.hasPermission(PERMISSIONS.SETTLEMENT_LOCK) ||
+    auth.hasPermission(PERMISSIONS.ORDER_ADJUST_WRITE),
+)
+/** 当前清单里缺流水号的订单（只有渠道收款方式会出现） */
+const reconMissingRows = computed<ReconciliationRow[]>(
+  () => (reconResult.value?.rows ?? []).filter((row) => row.missingChannelTxn),
+)
+const reconLocked = computed(
+  () => reconResult.value?.settlementStatus === SETTLEMENT_STATUS.LOCKED,
+)
+/** 每行补录输入：orderId → 流水号草稿（只在本次清单结果内有意义） */
+const backfillInputs = ref<Record<string, string>>({})
+const backfillSavingId = ref<string | null>(null)
+
 async function exportReconciliation(): Promise<void> {
   if (!reconStoreId.value || !reconBizDate.value) return
   reconLoading.value = true
@@ -123,6 +143,7 @@ async function exportReconciliation(): Promise<void> {
       storeId: reconStoreId.value,
       bizDate: reconBizDate.value,
     })
+    backfillInputs.value = {}
     reconResult.value = report
     await exportExcel(reconciliationFileName(report), buildReconciliationSheets(report))
     if (report.summary.orderCount === 0) {
@@ -138,6 +159,27 @@ async function exportReconciliation(): Promise<void> {
     toast.error(err instanceof Error ? err.message : '导出对账清单失败')
   } finally {
     reconLoading.value = false
+  }
+}
+
+/** 补录成功后重新拉清单：该行 missingChannelTxn 变 false、缺流水号计数与导出内容同步更新 */
+async function saveBackfill(row: ReconciliationRow): Promise<void> {
+  const value = (backfillInputs.value[row.orderId] ?? '').trim()
+  if (!value || backfillSavingId.value) return
+  backfillSavingId.value = row.orderId
+  try {
+    await settlementApi.backfillChannelTxn(row.orderId, value)
+    toast.success(`订单 ${row.orderNo} 已补录渠道流水号`)
+    const report = await settlementApi.reconciliation({
+      storeId: reconStoreId.value,
+      bizDate: reconBizDate.value,
+    })
+    reconResult.value = report
+    delete backfillInputs.value[row.orderId]
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '补录流水号失败')
+  } finally {
+    backfillSavingId.value = null
   }
 }
 
@@ -287,13 +329,73 @@ async function doUnlock(): Promise<void> {
         :disabled="reconLoading || !reconStoreId || !reconBizDate"
         @click="exportReconciliation"
       >{{ reconLoading ? '导出中…' : '导出对账清单' }}</button>
-      <p v-if="reconResult" class="w-full text-xs text-muted-foreground">
-        最近导出：{{ reconResult.bizDate }} · {{ reconResult.storeName }} · {{ reconResult.summary.orderCount }} 笔 · 应收 {{ money(reconResult.summary.totalAmount) }}
-        <span v-if="reconResult.summary.missingChannelTxnCount > 0" class="text-destructive">
-          · 缺流水号 {{ reconResult.summary.missingChannelTxnCount }} 笔（需补录后核对）
-        </span>
-        <span v-else class="text-green-700">· 渠道流水号已齐</span>
-      </p>
+      <div v-if="reconResult" class="w-full border-t pt-3">
+        <p class="text-xs text-muted-foreground">
+          最近导出：{{ reconResult.bizDate }} · {{ reconResult.storeName }} · {{ reconResult.summary.orderCount }} 笔 · 应收 {{ money(reconResult.summary.totalAmount) }}
+          <span v-if="reconResult.summary.missingChannelTxnCount > 0" class="text-destructive">
+            · 缺流水号 {{ reconResult.summary.missingChannelTxnCount }} 笔（需补录后核对）
+          </span>
+          <span v-else class="text-green-700">· 渠道流水号已齐</span>
+        </p>
+
+        <!-- 缺流水号补录：对账闭环最后一环（仅渠道收款方式会出现；受日结锁定约束，锁定后需先反结） -->
+        <div v-if="canBackfill" class="mt-3">
+          <p v-if="reconMissingRows.length === 0" class="text-xs text-green-700">
+            这份清单渠道收款流水号已齐，无需补录。
+          </p>
+          <template v-else>
+            <p class="mb-2 text-xs text-muted-foreground">
+              缺流水号订单 {{ reconMissingRows.length }} 笔：补登记后清单汇总与再次导出会同步更新。
+              <span v-if="reconLocked" class="text-destructive">
+                该营业日已日结锁定，需先反结才能补录。
+              </span>
+            </p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs">
+                <thead class="border-b text-left text-muted-foreground">
+                  <tr>
+                    <th class="px-2 py-1.5 font-medium">订单号</th>
+                    <th class="px-2 py-1.5 font-medium">支付方式</th>
+                    <th class="px-2 py-1.5 text-right font-medium">应收</th>
+                    <th class="px-2 py-1.5 font-medium">收款人</th>
+                    <th class="px-2 py-1.5 font-medium">渠道流水号</th>
+                    <th class="px-2 py-1.5 text-right font-medium">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in reconMissingRows" :key="row.orderId" class="border-b last:border-0">
+                    <td class="px-2 py-1.5 font-mono">{{ row.orderNo }}</td>
+                    <td class="px-2 py-1.5">
+                      {{ row.paymentMethod ? PAYMENT_METHOD_LABELS[row.paymentMethod] : '—' }}
+                    </td>
+                    <td class="px-2 py-1.5 text-right tabular-nums">{{ money(row.totalAmount) }}</td>
+                    <td class="px-2 py-1.5">{{ row.paidByName ?? '—' }}</td>
+                    <td class="px-2 py-1.5">
+                      <input
+                        v-model="backfillInputs[row.orderId]"
+                        :disabled="reconLocked || backfillSavingId === row.orderId"
+                        maxlength="64"
+                        placeholder="输入/扫描渠道流水号"
+                        class="h-8 w-56 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
+                        :aria-label="`订单 ${row.orderNo} 渠道流水号`"
+                        @keyup.enter="saveBackfill(row)"
+                      />
+                    </td>
+                    <td class="px-2 py-1.5 text-right">
+                      <button
+                        type="button"
+                        class="h-8 rounded-md bg-primary px-3 text-primary-foreground disabled:opacity-50"
+                        :disabled="reconLocked || backfillSavingId === row.orderId || !(backfillInputs[row.orderId] ?? '').trim()"
+                        @click="saveBackfill(row)"
+                      >{{ backfillSavingId === row.orderId ? '保存中…' : '保存' }}</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </div>
+      </div>
     </div>
 
     <div class="rounded-lg border bg-card">

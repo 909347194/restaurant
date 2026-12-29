@@ -2,6 +2,7 @@
 import type { Request, Response } from "express";
 import { page, success } from "../../core/response/index.js";
 import {
+  backfillChannelTxnSchema,
   createOrderSchema,
   listOrdersQuerySchema,
   payOrderSchema,
@@ -11,6 +12,7 @@ import {
   voidOrderItemSchema,
 } from "./order.schema.js";
 import {
+  backfillChannelTxnNo,
   createOrder,
   getOrder,
   listOrders,
@@ -44,6 +46,16 @@ export async function updateOrderStatusHandler(req: Request, res: Response): Pro
 
 export async function payOrderHandler(req: Request, res: Response): Promise<void> {
   success(res, await payOrder(String(req.params.id), payOrderSchema.parse(req.body)));
+}
+
+export async function backfillChannelTxnHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await backfillChannelTxnNo(
+      String(req.params.id),
+      backfillChannelTxnSchema.parse(req.body),
+    ),
+  );
 }
 
 export async function voidOrderItemHandler(req: Request, res: Response): Promise<void> {
