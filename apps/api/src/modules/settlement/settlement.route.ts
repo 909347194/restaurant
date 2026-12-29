@@ -7,6 +7,7 @@ import { Router } from "express";
 import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
+  getReconciliationHandler,
   getSettlementHandler,
   getTodayLockHandler,
   listSettlementsHandler,
@@ -24,6 +25,12 @@ settlementRouter.get("/today-lock", getTodayLockHandler);
 
 // 读：财务可核对
 settlementRouter.get("/", requirePermission(PERMISSIONS.SETTLEMENT_READ), listSettlementsHandler);
+// 日结对账清单：与列表/详情同门槛（含金额），必须在 /:id 之前注册
+settlementRouter.get(
+  "/reconciliation",
+  requirePermission(PERMISSIONS.SETTLEMENT_READ),
+  getReconciliationHandler,
+);
 settlementRouter.get("/:id", requirePermission(PERMISSIONS.SETTLEMENT_READ), getSettlementHandler);
 
 // 写：资金闸门，仅超管 + 店长。SETTLEMENT_LOCK（管理端）与 POS_DAILY_WRITE（POS 端）任一命中即放行，

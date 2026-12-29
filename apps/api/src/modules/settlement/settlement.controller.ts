@@ -2,11 +2,13 @@ import type { Request, Response } from "express";
 import {
   listSettlementsQuerySchema,
   lockSettlementSchema,
+  reconciliationQuerySchema,
   todaySettlementLockQuerySchema,
   unlockSettlementSchema,
 } from "./settlement.schema.js";
 import { page, success } from "../../core/response/index.js";
 import {
+  getReconciliation,
   getSettlement,
   getTodayLock,
   listSettlements,
@@ -21,6 +23,11 @@ export async function listSettlementsHandler(req: Request, res: Response): Promi
 
 export async function getSettlementHandler(req: Request, res: Response): Promise<void> {
   success(res, await getSettlement(String(req.params.id)));
+}
+
+/** 日结对账清单：某店某营业日的收款明细 + 按支付方式小计 + 缺流水号统计（只读） */
+export async function getReconciliationHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getReconciliation(reconciliationQuerySchema.parse(req.query)));
 }
 
 /** 前厅今日锁定状态（最小只读，不需 settlement:read；门店范围由 service 校验） */

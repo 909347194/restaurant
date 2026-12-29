@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ORDER_DINE_TYPES, ORDER_SOURCES, PAYMENT_METHODS } from "../constants/order.js";
 import { SETTLEMENT_ACTION, SETTLEMENT_STATUS } from "../constants/settlement.js";
 import { pageQuerySchema } from "./api.js";
 import { writeSourceSchema } from "./source.js";
@@ -102,3 +103,71 @@ export const todaySettlementLockSchema = z.object({
   lockedByName: z.string().nullable(),
 });
 export type TodaySettlementLock = z.infer<typeof todaySettlementLockSchema>;
+
+// ---------- 日结对账清单（轻量对账：收款流水 vs 渠道账单人工核对） ----------
+
+/**
+ * 对账清单查询：单店 × 单一北京自然日。
+ * 收录口径与日结单 / 资金日报一致：按订单业务归属日（下单北京自然日）收录已收款订单
+ * （PAID / PREPARING / COMPLETED），跨日收款单仍归属下单日，保证与日结汇总能对上。
+ */
+export const reconciliationQuerySchema = z.object({
+  storeId: z.string().uuid("门店 ID 须为 UUID"),
+  bizDate: bizDateSchema,
+});
+export type ReconciliationQuery = z.infer<typeof reconciliationQuerySchema>;
+
+/** 对账明细行：一笔已收款订单一行 */
+export const reconciliationRowSchema = z.object({
+  orderId: z.string(),
+  orderNo: z.string(),
+  storeId: z.string(),
+  paidAt: z.string().nullable(),
+  paymentMethod: z.enum(PAYMENT_METHODS).nullable(),
+  dineType: z.enum(ORDER_DINE_TYPES),
+  tableNo: z.string().nullable(),
+  source: z.enum(ORDER_SOURCES),
+  /** 订单应收（订单金额） */
+  totalAmount: z.number(),
+  /** 实收（现金可能大于应收，找零另列；非现金=应收） */
+  receivedAmount: z.number().nullable(),
+  changeAmount: z.number().nullable(),
+  /** 渠道交易流水号；现金或未登记为 null */
+  channelTxnNo: z.string().nullable(),
+  /** 该笔属于渠道收款（requiresChannelTxn）但未登记流水号 → 对账时无法逐笔核对，需要补录 */
+  missingChannelTxn: z.boolean(),
+  paidByName: z.string().nullable(),
+});
+
+/** 按支付方式汇总（对账时的分组小计，金额口径 = 订单应收 totalAmount） */
+export const reconciliationMethodSummarySchema = z.object({
+  paymentMethod: z.enum(PAYMENT_METHODS),
+  orderCount: z.number().int(),
+  totalAmount: z.number(),
+  receivedAmount: z.number(),
+  missingChannelTxnCount: z.number().int(),
+});
+
+export const reconciliationSummarySchema = z.object({
+  orderCount: z.number().int(),
+  totalAmount: z.number(),
+  receivedAmount: z.number(),
+  missingChannelTxnCount: z.number().int(),
+  byMethod: z.array(reconciliationMethodSummarySchema),
+});
+
+export const reconciliationReportSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  bizDate: z.string(),
+  settlementStatus: z.enum([SETTLEMENT_STATUS.OPEN, SETTLEMENT_STATUS.LOCKED]),
+  lockedAt: z.string().nullable(),
+  lockedByName: z.string().nullable(),
+  /** 口径：按订单业务归属日（下单北京自然日）收录已收款订单，与日结单/资金日报同一取数口径 */
+  rows: z.array(reconciliationRowSchema),
+  summary: reconciliationSummarySchema,
+});
+export type ReconciliationRow = z.infer<typeof reconciliationRowSchema>;
+export type ReconciliationMethodSummary = z.infer<typeof reconciliationMethodSummarySchema>;
+export type ReconciliationSummary = z.infer<typeof reconciliationSummarySchema>;
+export type ReconciliationReport = z.infer<typeof reconciliationReportSchema>;

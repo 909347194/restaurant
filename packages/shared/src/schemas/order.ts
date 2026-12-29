@@ -110,6 +110,8 @@ export const orderSchema = z.object({
   paidByName: z.string().nullable(),
   receivedAmount: z.number().nullable(),
   changeAmount: z.number().nullable(),
+  /** 渠道交易流水号（微信/支付宝/银行卡等非现金收款的渠道凭证号）；现金或未登记为 null */
+  channelTxnNo: z.string().nullable().optional(),
   /** 最后一个菜品上桌时间；历史订单为空 */
   preparingAt: z.string().nullable(),
   /** 等叫开始时间：非空且 calledAt 为空=后厨暂不做（等叫）；历史订单为空 */
@@ -193,9 +195,15 @@ export const reprintOrderTicketSchema = z.object({
 });
 export type ReprintOrderTicketInput = z.infer<typeof reprintOrderTicketSchema>;
 
-/** 收款入参：一单一次全额收款；实收不得低于订单金额，找零由服务端算，不接受前端传入。 */
+/**
+ * 收款入参：一单一次全额收款；实收不得低于订单金额，找零由服务端算，不接受前端传入。
+ * channelTxnNo：非现金收款的渠道交易流水号（微信/支付宝/银行卡的凭证号），供日结对账；
+ * 服务端只做长度与去空白规范化，不校验与渠道的真实性（无支付网关时无法在线核验）。
+ * 现金收款会忽略该字段并落 null（避免前端切回现金后残留文本被误存）。
+ */
 export const payOrderSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS),
   receivedAmount: z.number().positive("实收金额须大于 0").max(999999.99, "实收金额超出上限"),
+  channelTxnNo: z.string().trim().min(1, "渠道流水号不能为空白").max(64, "渠道流水号最长 64 位").optional(),
 });
 export type PayOrderInput = z.infer<typeof payOrderSchema>;

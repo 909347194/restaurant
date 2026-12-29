@@ -597,6 +597,9 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       paidByName: operator.name,
       receivedAmount: String(received),
       changeAmount: String(money(received - total)),
+      // 现金没有渠道流水号：即使前端残留文本也不落库；非现金按去空白后的登记值落库（未登记为 null）
+      channelTxnNo:
+        input.paymentMethod === "CASH" ? null : (input.channelTxnNo?.trim() || null),
     });
 
     // 收款业务事件：同事务内按订单行扣减库存。库存是参考值，失败只回滚这一段、不影响收款。

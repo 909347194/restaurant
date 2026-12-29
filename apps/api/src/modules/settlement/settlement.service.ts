@@ -10,12 +10,19 @@
  */
 import {
   ERROR_CODES,
+  PAYMENT_METHODS,
   SETTLEMENT_ACTION,
   SETTLEMENT_STATUS,
   SOCKET_EVENTS,
   beijingBizDate,
+  requiresChannelTxn,
   type ListSettlementsQuery,
   type LockSettlementInput,
+  type PaymentMethod,
+  type ReconciliationMethodSummary,
+  type ReconciliationQuery,
+  type ReconciliationReport,
+  type ReconciliationRow,
   type Settlement,
   type SettlementEvent,
   type SettlementLockChangedEventPayload,
@@ -31,6 +38,7 @@ import { db } from "../../infra/db/client.js";
 import { emitToStore } from "../../infra/socket/socket.gateway.js";
 import { employeeRepo } from "../employee/employee.repo.js";
 import { getFundsDaily } from "../report/report.service.js";
+import { storeRepo } from "../store/store.repo.js";
 import { assertStoreInScope, resolveStoreScope } from "../store/store.scope.js";
 import { lockSettlementDay } from "./settlement.guard.js";
 import { settlementRepo } from "./settlement.repo.js";
@@ -288,4 +296,89 @@ export async function unlockSettlement(
   });
   broadcastLockChanged(updated);
   return toSettlement(updated);
+}
+
+// ---------- 日结对账清单（轻量对账：收款流水 vs 渠道账单人工核对） ----------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * 某店某北京自然日的对账清单：当日已收款订单逐笔明细（含渠道流水号 / 是否缺流水号）
+ * + 按支付方式小计 + 缺失流水号统计。
+ * 口径与日结单 / 资金日报一致：按订单业务归属日（下单北京自然日）收录已收款订单，
+ * 合计应收可与日结单 summary.grossAmount 交叉核对（售后调整不在本清单内，见日结单汇总）。
+ * 不做渠道在线核验（无支付网关）：只把收银员登记的流水号列出来供人工对账。
+ */
+export async function getReconciliation(query: ReconciliationQuery): Promise<ReconciliationReport> {
+  const scope = await resolveStoreScope();
+  assertStoreInScope(scope, query.storeId);
+
+  const start = new Date(`${query.bizDate}T00:00:00.000+08:00`);
+  const endExclusive = new Date(start.getTime() + DAY_MS);
+
+  const [stores, orderRows, settlement] = await Promise.all([
+    storeRepo.listByIds([query.storeId]),
+    settlementRepo.listDayPaidOrders(query.storeId, start, endExclusive),
+    settlementRepo.findByStoreDate(query.storeId, query.bizDate),
+  ]);
+
+  const rows: ReconciliationRow[] = orderRows.map((row) => {
+    const paymentMethod = (row.paymentMethod ?? null) as PaymentMethod | null;
+    const channelTxnNo = row.channelTxnNo ?? null;
+    return {
+      orderId: row.id,
+      orderNo: row.orderNo,
+      storeId: row.storeId,
+      paidAt: row.paidAt ? row.paidAt.toISOString() : null,
+      paymentMethod,
+      dineType: row.dineType as ReconciliationRow["dineType"],
+      tableNo: row.tableNo,
+      source: (row.source ?? "STAFF") as ReconciliationRow["source"],
+      totalAmount: roundMoney(Number(row.totalAmount)),
+      receivedAmount: row.receivedAmount === null ? null : roundMoney(Number(row.receivedAmount)),
+      changeAmount: row.changeAmount === null ? null : roundMoney(Number(row.changeAmount)),
+      channelTxnNo,
+      missingChannelTxn: requiresChannelTxn(paymentMethod) && !channelTxnNo,
+      paidByName: row.paidByName,
+    };
+  });
+
+  // 按支付方式小计：只列出现过的方式（顺序固定按 PAYMENT_METHODS，保证导出/展示稳定）
+  const byMethod: ReconciliationMethodSummary[] = [];
+  for (const method of PAYMENT_METHODS) {
+    const bucket = rows.filter((r) => r.paymentMethod === method);
+    if (bucket.length === 0) continue;
+    byMethod.push({
+      paymentMethod: method,
+      orderCount: bucket.length,
+      totalAmount: roundMoney(bucket.reduce((sum, r) => sum + r.totalAmount, 0)),
+      receivedAmount: roundMoney(bucket.reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0)),
+      missingChannelTxnCount: bucket.filter((r) => r.missingChannelTxn).length,
+    });
+  }
+
+  return {
+    storeId: query.storeId,
+    storeName: stores[0]?.name ?? "—",
+    bizDate: query.bizDate,
+    settlementStatus:
+      settlement?.status === SETTLEMENT_STATUS.LOCKED
+        ? SETTLEMENT_STATUS.LOCKED
+        : SETTLEMENT_STATUS.OPEN,
+    lockedAt: settlement?.lockedAt ? settlement.lockedAt.toISOString() : null,
+    lockedByName:
+      settlement?.status === SETTLEMENT_STATUS.LOCKED ? (settlement.lockedByName ?? null) : null,
+    rows,
+    summary: {
+      orderCount: rows.length,
+      totalAmount: roundMoney(rows.reduce((sum, r) => sum + r.totalAmount, 0)),
+      receivedAmount: roundMoney(rows.reduce((sum, r) => sum + (r.receivedAmount ?? 0), 0)),
+      missingChannelTxnCount: rows.filter((r) => r.missingChannelTxn).length,
+      byMethod,
+    },
+  };
 }

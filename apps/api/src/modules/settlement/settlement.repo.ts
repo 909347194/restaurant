@@ -2,9 +2,10 @@
  * settlement 数据访问：日结单 + 审计事件。
  * 读方法带门店范围 storeIds 强制过滤；写操作（锁定/反结）在 service 事务内直接用 tx 完成。
  */
-import { and, count, desc, eq, gte, inArray, lte } from "drizzle-orm";
-import type { ListSettlementsQuery } from "@restaurant/shared";
+import { and, asc, count, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { REVENUE_ORDER_STATUSES, type ListSettlementsQuery } from "@restaurant/shared";
 import { db } from "../../infra/db/client.js";
+import { orders } from "../order/order.table.js";
 import { stores } from "../store/store.table.js";
 import {
   dailySettlements,
@@ -67,5 +68,40 @@ export const settlementRepo = {
       .from(settlementEvents)
       .where(eq(settlementEvents.settlementId, settlementId))
       .orderBy(desc(settlementEvents.createdAt));
+  },
+
+  /**
+   * 日结对账清单的订单行：单店 × 北京自然日（按订单业务归属日 created_at 落在 [start, endExclusive)，
+   * 状态取营收口径 REVENUE_ORDER_STATUSES），与资金日报/日结汇总同一取数口径，便于两边交叉核对。
+   * 按收款时间升序（未收款的异常历史单排最后），再按单号稳定排序。
+   */
+  async listDayPaidOrders(storeId: string, start: Date, endExclusive: Date) {
+    return db
+      .select({
+        id: orders.id,
+        orderNo: orders.orderNo,
+        storeId: orders.storeId,
+        paidAt: orders.paidAt,
+        paymentMethod: orders.paymentMethod,
+        dineType: orders.dineType,
+        tableNo: orders.tableNo,
+        source: orders.source,
+        totalAmount: orders.totalAmount,
+        receivedAmount: orders.receivedAmount,
+        changeAmount: orders.changeAmount,
+        channelTxnNo: orders.channelTxnNo,
+        paidByName: orders.paidByName,
+        createdAt: orders.createdAt,
+      })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.storeId, storeId),
+          inArray(orders.status, [...REVENUE_ORDER_STATUSES]),
+          gte(orders.createdAt, start),
+          lt(orders.createdAt, endExclusive),
+        ),
+      )
+      .orderBy(asc(orders.paidAt), asc(orders.orderNo));
   },
 };

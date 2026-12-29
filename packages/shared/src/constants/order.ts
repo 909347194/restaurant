@@ -44,6 +44,19 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 };
 
 /**
+ * 渠道流水号必填的收款方式：这些方式由支付渠道/银行生成交易流水号，
+ * 日结对账时需要与渠道账单逐笔核对；未登记流水号的会在对账清单里标「缺流水号」。
+ * 现金没有渠道流水号；OTHER（代金券等线下方式）流水号选填。
+ */
+export const CHANNEL_TXN_REQUIRED_METHODS: readonly PaymentMethod[] = ["WECHAT", "ALIPAY", "CARD"];
+
+/** 该支付方式是否要求登记渠道流水号（同一判断用于收款端必填校验与对账清单缺失标记） */
+export function requiresChannelTxn(method: PaymentMethod | null | undefined): boolean {
+  if (method === null || method === undefined) return false;
+  return CHANNEL_TXN_REQUIRED_METHODS.includes(method);
+}
+
+/**
  * 通用状态接口的合法目标：不含 PAID。
  * PAID 必须走 POST /orders/:id/pay 以强制记录支付方式、收款人、实收与找零；
  * 若在这里放开 PAID，就会出现「已收款但查不到收款人」的脏订单。

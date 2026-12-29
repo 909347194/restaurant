@@ -15,13 +15,16 @@ import {
   SETTLEMENT_STATUS_LABELS,
   beijingBizDate,
   type ListSettlementsQuery,
+  type ReconciliationReport,
   type Settlement,
 } from '@restaurant/shared'
 import { useAuthStore } from '@/modules/auth/stores/auth.store'
 import { useStoreContext } from '@/modules/store/store-context'
 import { settlementApi } from '../api/settlement.api'
+import { buildReconciliationSheets, reconciliationFileName } from '../lib/reconciliation-export'
 import WriteSourceBadge from '@/shared/feedback/WriteSourceBadge.vue'
 import { formatBeijingDateTime } from '@/shared/utils/date'
+import { exportExcel } from '@/shared/utils/export-excel'
 
 const queryClient = useQueryClient()
 const auth = useAuthStore()
@@ -90,6 +93,52 @@ function statusVariant(status: Settlement['status']): string {
   return status === SETTLEMENT_STATUS.LOCKED
     ? 'border-destructive/40 bg-destructive/10 text-destructive'
     : 'border-green-500/40 bg-green-500/10 text-green-700'
+}
+
+// ---------- 日结对账清单导出（轻量对账：收款流水 vs 渠道账单人工核对） ----------
+const reconStoreId = ref('')
+const reconBizDate = ref(beijingBizDate())
+const reconLoading = ref(false)
+const reconResult = ref<ReconciliationReport | null>(null)
+watch(
+  storeId,
+  (value) => {
+    if (value) reconStoreId.value = value
+  },
+  { immediate: true },
+)
+watch(
+  storeList,
+  (list) => {
+    if (!reconStoreId.value && list.length > 0) reconStoreId.value = list[0]!.id
+  },
+  { immediate: true },
+)
+
+async function exportReconciliation(): Promise<void> {
+  if (!reconStoreId.value || !reconBizDate.value) return
+  reconLoading.value = true
+  try {
+    const report = await settlementApi.reconciliation({
+      storeId: reconStoreId.value,
+      bizDate: reconBizDate.value,
+    })
+    reconResult.value = report
+    await exportExcel(reconciliationFileName(report), buildReconciliationSheets(report))
+    if (report.summary.orderCount === 0) {
+      toast.info(`${report.bizDate} ${report.storeName} 没有已收款订单`)
+    } else if (report.summary.missingChannelTxnCount > 0) {
+      toast.warning(
+        `对账清单已导出 ${report.summary.orderCount} 笔，其中 ${report.summary.missingChannelTxnCount} 笔渠道收款缺流水号，请补录后再核对`,
+      )
+    } else {
+      toast.success(`对账清单已导出 ${report.summary.orderCount} 笔，渠道流水号已齐`)
+    }
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '导出对账清单失败')
+  } finally {
+    reconLoading.value = false
+  }
 }
 
 // ---------- 详情 ----------
@@ -213,6 +262,38 @@ async function doUnlock(): Promise<void> {
         class="ml-auto h-9 rounded-md bg-primary px-4 text-sm text-primary-foreground"
         @click="openLock"
       >锁定营业日</button>
+    </div>
+
+    <!-- 轻量对账：导出某店某营业日的收款明细 xlsx，与微信/支付宝/银行渠道账单逐笔核对 -->
+    <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
+      <div class="mr-2 max-w-xs">
+        <div class="text-sm font-medium">日结对账清单</div>
+        <div class="mt-0.5 text-xs text-muted-foreground">
+          导出 xlsx：按支付方式汇总 + 逐笔流水号，与渠道账单核对；口径同日结单（按下单业务日）
+        </div>
+      </div>
+      <label class="flex flex-col gap-1 text-xs">
+        <span>门店</span>
+        <select v-model="reconStoreId" class="h-9 w-44 rounded-md border bg-background px-2 text-sm" aria-label="对账门店">
+          <option v-for="s in storeList" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select>
+      </label>
+      <label class="flex flex-col gap-1 text-xs">
+        <span>营业日（北京自然日）</span>
+        <input v-model="reconBizDate" type="date" class="h-9 rounded-md border px-2 text-sm" aria-label="对账营业日" />
+      </label>
+      <button
+        class="ml-auto h-9 rounded-md border px-4 text-sm hover:bg-muted disabled:opacity-50"
+        :disabled="reconLoading || !reconStoreId || !reconBizDate"
+        @click="exportReconciliation"
+      >{{ reconLoading ? '导出中…' : '导出对账清单' }}</button>
+      <p v-if="reconResult" class="w-full text-xs text-muted-foreground">
+        最近导出：{{ reconResult.bizDate }} · {{ reconResult.storeName }} · {{ reconResult.summary.orderCount }} 笔 · 应收 {{ money(reconResult.summary.totalAmount) }}
+        <span v-if="reconResult.summary.missingChannelTxnCount > 0" class="text-destructive">
+          · 缺流水号 {{ reconResult.summary.missingChannelTxnCount }} 笔（需补录后核对）
+        </span>
+        <span v-else class="text-green-700">· 渠道流水号已齐</span>
+      </p>
     </div>
 
     <div class="rounded-lg border bg-card">

@@ -6,7 +6,13 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@restaurant/ui";
-import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type Order, type PaymentMethod } from "@restaurant/shared";
+import {
+  PAYMENT_METHODS,
+  PAYMENT_METHOD_LABELS,
+  requiresChannelTxn,
+  type Order,
+  type PaymentMethod,
+} from "@restaurant/shared";
 import { calcChange, formatAmount, formatMoney, isPaymentSufficient } from "@/shared/utils/money";
 import { orderApi } from "@/modules/order/api/order.api";
 import { useSettlementLockStore } from "@/stores/settlement-lock.store";
@@ -27,6 +33,8 @@ const dayLocked = computed(() => settlementLock.isLocked);
 const method = ref<PaymentMethod>("CASH");
 const receivedText = ref("0");
 const submitting = ref(false);
+/** 渠道交易流水号（微信/支付宝/银行卡必填，其他非现金方式选填；现金不使用） */
+const channelTxnNo = ref("");
 
 watch(
   () => props.open,
@@ -36,11 +44,19 @@ watch(
     if (!open || !props.order) return;
     method.value = "CASH";
     receivedText.value = formatAmount(props.order.totalAmount);
+    channelTxnNo.value = "";
   },
 );
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
 const isCash = computed(() => method.value === "CASH");
+const channelTxnRequired = computed(() => requiresChannelTxn(method.value));
+const channelTxnTrimmed = computed(() => channelTxnNo.value.trim());
+const channelTxnTooLong = computed(() => channelTxnTrimmed.value.length > 64);
+/** 渠道流水号是否已满足提交条件：必填方式须非空；任何方式不得超过 64 字 */
+const channelTxnOk = computed(
+  () => !channelTxnTooLong.value && (!channelTxnRequired.value || channelTxnTrimmed.value.length > 0),
+);
 const total = computed(() => props.order?.totalAmount ?? 0);
 const received = computed(() => {
   if (!isCash.value) return total.value;
@@ -54,11 +70,13 @@ const canSubmit = computed(
     Boolean(props.order) &&
     sufficient.value &&
     received.value > 0 &&
+    channelTxnOk.value &&
     !submitting.value &&
     !dayLocked.value,
 );
 
 function chooseMethod(next: PaymentMethod) {
+  if (next !== method.value) channelTxnNo.value = "";
   method.value = next;
   if (next !== "CASH") receivedText.value = formatAmount(total.value);
 }
@@ -105,6 +123,7 @@ async function submit() {
     const result = await orderApi.pay(props.order.id, {
       paymentMethod: method.value,
       receivedAmount: received.value,
+      ...(!isCash.value && channelTxnTrimmed.value ? { channelTxnNo: channelTxnTrimmed.value } : {}),
     });
     const changeText = result.changeAmount ? `，找零 ${formatMoney(result.changeAmount)}` : "";
     toast.success(`已收款 ${formatMoney(result.totalAmount)}（${PAYMENT_METHOD_LABELS[method.value]}）${changeText}`);
@@ -214,9 +233,32 @@ function onKeydown(event: KeyboardEvent): void {
             可直接用键盘输入数字与小数点，回车收款，Esc 取消
           </p>
         </template>
-        <p v-else class="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-          非现金方式按应收全额收款，无找零；收款人记录为当前登录账号。
-        </p>
+        <div v-else class="space-y-2">
+          <label class="block text-sm font-medium" for="pay-channel-txn-no">渠道流水号</label>
+          <input
+            id="pay-channel-txn-no"
+            v-model="channelTxnNo"
+            type="text"
+            maxlength="64"
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck="false"
+            class="h-11 w-full rounded-lg border px-3 text-sm"
+            :placeholder="channelTxnRequired ? '输入/扫描渠道交易流水号（必填）' : '选填，用于日结对账'"
+          />
+          <p class="text-xs" :class="channelTxnTooLong ? 'text-red-600' : 'text-muted-foreground'">
+            {{
+              channelTxnTooLong
+                ? "渠道流水号最长 64 位"
+                : channelTxnRequired
+                  ? "微信 / 支付宝 / 银行卡收款须登记渠道流水号，供日结对账清单与渠道账单逐笔核对。"
+                  : "其他方式可按需登记渠道流水号；不填不影响收款。"
+            }}
+          </p>
+          <p class="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            非现金方式按应收全额收款，无找零；收款人记录为当前登录账号。
+          </p>
+        </div>
       </div>
 
       <div class="flex justify-end gap-2">

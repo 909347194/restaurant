@@ -320,6 +320,8 @@ export const orderRepo = {
       paidByName: string;
       receivedAmount: string;
       changeAmount: string;
+      /** 渠道交易流水号；现金/未登记为 null */
+      channelTxnNo: string | null;
     },
   ): Promise<OrderRow | null> {
     const [row] = await tx

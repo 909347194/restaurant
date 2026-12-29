@@ -51,6 +51,8 @@ export const orders = pgTable(
     paidByName: varchar("paid_by_name", { length: 32 }),
     receivedAmount: numeric("received_amount", { precision: 10, scale: 2 }),
     changeAmount: numeric("change_amount", { precision: 10, scale: 2 }),
+    /** 渠道交易流水号（迁移 0068）：微信/支付宝/银行卡等非现金收款的渠道凭证号，供日结对账 */
+    channelTxnNo: varchar("channel_txn_no", { length: 64 }),
     preparingAt: timestamp("preparing_at", { withTimezone: true }),
     /** 等叫开始时间（迁移 0064）：非空且 calledAt 为空=后厨暂不做 */
     holdAt: timestamp("hold_at", { withTimezone: true }),

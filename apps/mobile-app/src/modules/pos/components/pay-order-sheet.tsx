@@ -47,6 +47,8 @@ export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
   const { isWide } = useResponsive();
   const [method, setMethod] = useState<PaymentMethod>("WECHAT");
   const [receivedText, setReceivedText] = useState("");
+  /** 渠道流水号（选填，非现金时填写；用于日结对账清单与渠道账单逐笔核对） */
+  const [channelTxnNo, setChannelTxnNo] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const orderId = order?.id ?? null;
@@ -56,6 +58,7 @@ export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
     if (!orderId) return;
     setMethod("WECHAT");
     setReceivedText(total.toFixed(2));
+    setChannelTxnNo("");
     setError(null);
     // 只在切换到另一张订单时重置表单，不随 total 抖动
   }, [orderId]);
@@ -70,7 +73,12 @@ export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
   const mutation = useMutation({
     mutationFn: () => {
       if (!orderId) throw new Error("没有待收款的订单");
-      return posApi.payOrder(orderId, { paymentMethod: method, receivedAmount: received ?? 0 });
+      const txn = channelTxnNo.trim();
+      return posApi.payOrder(orderId, {
+        paymentMethod: method,
+        receivedAmount: received ?? 0,
+        ...(method !== "CASH" && txn ? { channelTxnNo: txn } : {}),
+      });
     },
     onSuccess: (paid) => {
       setError(null);
@@ -136,6 +144,7 @@ export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
                 disabled={mutation.isPending}
                 onPress={() => {
                   setMethod(item);
+                  if (item === "CASH") setChannelTxnNo("");
                   setError(null);
                 }}
                 className={`h-10 items-center justify-center rounded-xl border px-4 active:opacity-80 ${
@@ -199,9 +208,25 @@ export function PayOrderSheet({ order, onClose, onPaid }: PayOrderSheetProps) {
             </View>
           </View>
         ) : (
-          <Text className="text-muted-foreground mt-3 text-[12px] leading-5">
-            {PAYMENT_METHOD_LABELS[method]}按订单金额全额收款，无需找零。
-          </Text>
+          <View className="mt-4">
+            <Text className="text-foreground text-[13px] font-semibold">渠道流水号（选填）</Text>
+            <Input
+              className="mt-2"
+              value={channelTxnNo}
+              onChangeText={(text) => {
+                setChannelTxnNo(text.slice(0, 64));
+                setError(null);
+              }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="粘贴/扫描渠道交易流水号，用于日结对账"
+              accessibilityLabel="渠道流水号"
+              editable={!mutation.isPending}
+            />
+            <Text className="text-muted-foreground mt-2 text-[12px] leading-5">
+              {PAYMENT_METHOD_LABELS[method]}按订单金额全额收款，无需找零；登记流水号后可在日结对账清单中与渠道账单核对。
+            </Text>
+          </View>
         )}
 
         <InlineError message={error} />
