@@ -8,11 +8,14 @@
  * - 门店关闭咨询开关后员工与顾客均不可继续发送，已有记录只读可查，重新开启恢复。
  */
 import { createServer, type Server as HttpServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { io as clientIo, type Socket as ClientSocket } from "socket.io-client";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ERROR_CODES,
   ROLE_CODES,
+  SOCKET_EVENTS,
   type ConsumerStorePublic,
   type GuestChatMessagesPage,
   type GuestChatState,
@@ -332,6 +335,89 @@ describe("门店咨询（联系门店）", () => {
       .set(auth(threadAToken));
     expect(guestPage.status).toBe(200);
     expect((guestPage.body.data as GuestChatMessagesPage).messages).toHaveLength(2);
+  });
+
+  it("咨询访客令牌连 Socket：握手成功收到 READY，实时收到本线程员工回复，串不到其他线程", async () => {
+    const port = (httpServer.address() as AddressInfo).port;
+    const open = (token: string) =>
+      new Promise<{ socket: ClientSocket; ready: Record<string, unknown> }>((resolve, reject) => {
+        const socket = clientIo(`http://127.0.0.1:${port}`, {
+          transports: ["websocket"],
+          auth: { token },
+          reconnection: false,
+          timeout: 4000,
+        });
+        const timer = setTimeout(() => {
+          socket.disconnect();
+          reject(new Error("socket connect timeout"));
+        }, 5000);
+        socket.once(SOCKET_EVENTS.READY, (ready: Record<string, unknown>) => {
+          clearTimeout(timer);
+          resolve({ socket, ready });
+        });
+        socket.once("connect_error", (err) => {
+          clearTimeout(timer);
+          socket.disconnect();
+          reject(err);
+        });
+      });
+
+    // 另建一条线程：验证消息不会广播到别的咨询线程
+    const other = await request(app)
+      .post("/api/v1/consumer/store-chat/threads")
+      .send({ storeId: storeAId });
+    expect(other.status).toBe(201);
+    const otherToken = other.body.data.token as string;
+
+    const guest = await open(threadAToken);
+    const stranger = await open(otherToken);
+    try {
+      // 咨询访客连接：只拿 READY（带 inquiry 标记），不走员工身份路径（此前会因 identity 为空把进程带崩）
+      expect(guest.ready).toMatchObject({
+        inquiry: true,
+        storeId: storeAId,
+        threadId: threadAId,
+      });
+      expect(stranger.ready).toMatchObject({ inquiry: true, threadId: other.body.data.threadId });
+
+      const strangerGot: string[] = [];
+      stranger.socket.on(SOCKET_EVENTS.CONSUMER_CHAT_MESSAGE, (payload: unknown) => {
+        strangerGot.push(JSON.stringify(payload));
+      });
+      const guestGot = new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timeout waiting inquiry message")), 3000);
+        guest.socket.once(SOCKET_EVENTS.CONSUMER_CHAT_MESSAGE, (payload: unknown) => {
+          clearTimeout(timer);
+          resolve(JSON.stringify(payload));
+        });
+      });
+
+      const reply = await request(app)
+        .post("/api/v1/chat/guest/inquiry/messages")
+        .set(auth(staffAToken))
+        .send({
+          threadId: threadAId,
+          kind: "TEXT",
+          content: "实时推送：周六晚 7 点包间已留好",
+          clientMsgId: "inq:s:socket-1",
+        });
+      expect(reply.status).toBe(201);
+
+      const received = await guestGot;
+      expect(received).toContain("实时推送：周六晚 7 点包间已留好");
+      expect(received).toContain(threadAId);
+      await new Promise((r) => setTimeout(r, 400));
+      expect(strangerGot).toEqual([]);
+
+      // 员工连接不受影响：仍拿到员工自己的 READY（storeIds 数据范围）
+      const staff = await open(staffAToken);
+      expect(Array.isArray(staff.ready.storeIds)).toBe(true);
+      expect(staff.ready.storeIds).toContain(storeAId);
+      staff.socket.disconnect();
+    } finally {
+      guest.socket.disconnect();
+      stranger.socket.disconnect();
+    }
   });
 
   it("咨询图片上传与读取：顾客/员工各传各读，他店员工不可读取本店图片", async () => {

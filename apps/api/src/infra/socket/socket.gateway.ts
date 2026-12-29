@@ -281,6 +281,20 @@ export function initSocket(httpServer: HttpServer): SocketServer {
       return;
     }
 
+    // 门店咨询访客连接：握手时已加入本线程 Room，只被动接收该线程消息；
+    // 不注册任何员工端事件（否则下面按 identity.storeIds 取数据范围会抛错把进程带崩）
+    const inquiryIdentity = socket.data.inquiryIdentity as
+      | { guestId: string; storeId: string; threadId: string }
+      | undefined;
+    if (inquiryIdentity) {
+      socket.emit(SOCKET_EVENTS.READY, {
+        inquiry: true,
+        storeId: inquiryIdentity.storeId,
+        threadId: inquiryIdentity.threadId,
+      });
+      return;
+    }
+
     const kdsEmbedStoreId = socket.data.kdsEmbedStoreId as string | undefined;
     if (kdsEmbedStoreId) {
       // 只读看板连接：不挂 JOIN_STORE / 打印 / 群语音等任何员工端事件，只被动接收 KDS 专属 Room 广播
