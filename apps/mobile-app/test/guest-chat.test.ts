@@ -15,6 +15,7 @@ import {
   mergeGuestChatFeed,
   newGuestChatClientMsgId,
   normalizeGuestChatMessage,
+  normalizeGuestChatMessagesPage,
   normalizeGuestChatOverview,
   splitGuestChatThreads,
   sortGuestChatThreads,
@@ -355,5 +356,157 @@ describe("会话关闭错误识别", () => {
     ).toBe(true);
     expect(isTableSessionClosedError({ status: 500, message: "服务异常" })).toBe(false);
     expect(isTableSessionClosedError({ status: 400, code: 40003, message: "图片不合法" })).toBe(false);
+  });
+});
+
+describe("多门店门店咨询（INQUIRY 通道）", () => {
+  function inquiryOverview(overrides: Partial<GuestChatOverview> = {}): GuestChatOverview {
+    return {
+      threads: [thread({ sessionId: "table-1", unreadCount: 1, waitingForReply: true })],
+      totalUnread: 1,
+      waitingCount: 1,
+      inquiryThreads: [
+        {
+          sessionId: "inquiry-1",
+          tableName: "访客 3BF2",
+          partySize: 0,
+          state: "ACTIVE",
+          closedAt: null,
+          lastMessage: {
+            kind: "TEXT",
+            preview: "想订周六包间",
+            senderType: "GUEST",
+            createdAt: "2026-12-29T10:00:00.000Z",
+          },
+          unreadCount: 2,
+          waitingForReply: true,
+          lastAt: "2026-12-29T10:00:00.000Z",
+        },
+      ],
+      inquiryUnread: 2,
+      inquiryWaitingCount: 1,
+      ...overrides,
+    };
+  }
+
+  it("后端 threadId/guestLabel 归一化为 sessionId/tableName，桌聊与咨询分开且未读不混算", () => {
+    const normalized = normalizeGuestChatOverview({
+      threads: [thread({ sessionId: "table-1", unreadCount: 1 })],
+      totalUnread: 1,
+      waitingCount: 1,
+      inquiryThreads: [
+        {
+          threadId: "inquiry-1",
+          guestLabel: "访客 3BF2",
+          state: "ACTIVE",
+          closedAt: null,
+          lastMessage: {
+            kind: "TEXT",
+            preview: "想订周六包间",
+            senderType: "GUEST",
+            createdAt: "2026-12-29T10:00:00.000Z",
+          },
+          unreadCount: 2,
+          waitingForReply: true,
+          lastAt: "2026-12-29T10:00:00.000Z",
+        },
+        {
+          threadId: "inquiry-2",
+          guestLabel: "访客 88AA",
+          state: "CLOSED",
+          closedAt: "2026-12-29T09:00:00.000Z",
+          lastMessage: null,
+          unreadCount: 5,
+          waitingForReply: true,
+          lastAt: "2026-12-29T09:00:00.000Z",
+        },
+      ],
+      inquiryUnread: 2,
+      inquiryWaitingCount: 1,
+    } as never);
+
+    expect(normalized.totalUnread).toBe(1);
+    expect(normalized.inquiryUnread).toBe(2);
+    expect(normalized.inquiryWaitingCount).toBe(1);
+    const inquiry = splitGuestChatThreads(normalized, "INQUIRY");
+    expect(inquiry.active.map((t) => t.sessionId)).toEqual(["inquiry-1"]);
+    expect(inquiry.active[0]).toMatchObject({ channel: "INQUIRY", tableName: "访客 3BF2" });
+    expect(inquiry.closed.map((t) => t.sessionId)).toEqual(["inquiry-2"]);
+    expect(inquiry.closed[0]).toMatchObject({ unreadCount: 0, waitingForReply: false });
+    // 桌聊列表不受咨询线程影响
+    expect(splitGuestChatThreads(normalized, "TABLE").active.map((t) => t.sessionId)).toEqual([
+      "table-1",
+    ]);
+  });
+
+  it("实时咨询消息只更新 inquiryThreads/inquiryUnread，不影响桌聊未读；回复/已读/关闭按通道生效", () => {
+    const prev = inquiryOverview();
+    const message = (overrides: Partial<GuestChatMessage> = {}) =>
+      normalizeGuestChatMessage({
+        id: "live-1",
+        sessionId: "inquiry-1",
+        tableName: "访客 3BF2",
+        partySize: 0,
+        senderType: "GUEST",
+        senderName: null,
+        senderRoles: [],
+        kind: "TEXT",
+        content: "请问今晚还有位吗",
+        media: null,
+        replyToMessageId: null,
+        replyTo: null,
+        clientMsgId: "g:live-1",
+        createdAt: "2026-12-29T10:05:00.000Z",
+        ...overrides,
+      });
+
+    const afterGuest = applyGuestChatMessageToOverview(prev, message(), "INQUIRY")!;
+    expect(afterGuest.totalUnread).toBe(1);
+    expect(afterGuest.inquiryUnread).toBe(3);
+    expect(afterGuest.waitingCount).toBe(1);
+    expect(afterGuest.inquiryThreads![0]!.unreadCount).toBe(3);
+
+    const afterOwn = applyOwnGuestChatReplyToOverview(
+      afterGuest,
+      message({
+        id: "live-2",
+        senderType: "STAFF",
+        senderName: "李店长",
+        content: "有的，7点可以",
+        clientMsgId: "s:live-2",
+        createdAt: "2026-12-29T10:06:00.000Z",
+      }),
+      "INQUIRY",
+    )!;
+    expect(afterOwn.inquiryWaitingCount).toBe(0);
+    expect(afterOwn.inquiryUnread).toBe(3);
+    expect(afterOwn.totalUnread).toBe(1);
+
+    const afterRead = applyGuestChatReadToOverview(afterOwn, "inquiry-1", "INQUIRY")!;
+    expect(afterRead.inquiryUnread).toBe(0);
+    expect(afterRead.inquiryThreads![0]!.unreadCount).toBe(0);
+    // 桌聊未读不受影响
+    expect(afterRead.totalUnread).toBe(1);
+
+    const afterClosed = markGuestChatThreadClosed(
+      afterRead,
+      "inquiry-1",
+      { closedAt: "2026-12-29T10:10:00.000Z" },
+      "INQUIRY",
+    )!;
+    expect(afterClosed.inquiryThreads![0]).toMatchObject({ state: "CLOSED", unreadCount: 0 });
+    expect(afterClosed.inquiryUnread).toBe(0);
+    expect(afterClosed.totalUnread).toBe(1);
+  });
+
+  it("员工门店咨询消息页读取服务端 closed 标记（门店关闭咨询开关后只读）", () => {
+    const page = normalizeGuestChatMessagesPage({
+      messages: [],
+      hasMore: false,
+      closed: true,
+      state: "CLOSED",
+      threadId: "inquiry-1",
+    } as never);
+    expect(page.closed).toBe(true);
   });
 });

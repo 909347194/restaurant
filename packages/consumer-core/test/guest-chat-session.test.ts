@@ -802,4 +802,26 @@ describe("顾客聊天会话控制器", () => {
     expect(sent.delivery).toBe("SENT");
     expect(sent.localPreview).toBe("blob:preview");
   });
+
+  it("门店已关闭咨询（40910）：立即切禁用只读，未发出气泡标记 DISABLED 且不再自动重发", async () => {
+    const api = makeApi({
+      sendGuestChatMessage: async () => {
+        throw new ConsumerApiError("门店暂未开放在线咨询，请直接致电门店", 40910, 409);
+      },
+    });
+    const { controller, storage } = makeController(api);
+    await controller.start();
+    await expect(controller.sendText("还能发吗")).resolves.toBe("DISABLED");
+    const snap = controller.getSnapshot();
+    expect(snap.enabled).toBe(false);
+    expect(snap.state?.canSend).toBe(false);
+    expect(snap.state?.status).toBe("CLOSED");
+    expect(snap.bubbles).toHaveLength(1);
+    expect(snap.bubbles[0]).toMatchObject({ delivery: "FAILED", failureReason: "DISABLED" });
+    expect(storage.getItem(chatOutboxKey(SESSION))).toBeNull();
+    await controller.setOnline(false);
+    await controller.setOnline(true);
+    expect(api.sendGuestChatMessage).toHaveBeenCalledTimes(1);
+    await expect(controller.sendText("仍然不能发")).resolves.toBe("DISABLED");
+  });
 });

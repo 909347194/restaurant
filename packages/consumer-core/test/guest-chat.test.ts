@@ -254,12 +254,14 @@ describe("顾客聊天纯函数", () => {
     expect(classifyGuestChatFailure(new ConsumerApiError("内容", 40002, 400))).toBe("INVALID");
     expect(classifyGuestChatFailure(new ConsumerApiError("繁忙", 50000, 503))).toBe("SERVER");
     expect(classifyGuestChatFailure(new ConsumerApiError("结束", 40909, 409))).toBe("CLOSED");
+    expect(classifyGuestChatFailure(new ConsumerApiError("门店暂关", 40910, 409))).toBe("DISABLED");
     expect(isAutoRetryGuestChatFailure("NETWORK")).toBe(true);
     expect(isAutoRetryGuestChatFailure("SERVER")).toBe(true);
     expect(isAutoRetryGuestChatFailure("RATE_LIMITED")).toBe(false);
     expect(isRetryableGuestChatFailure("RATE_LIMITED")).toBe(true);
     expect(isRetryableGuestChatFailure("INVALID")).toBe(false);
     expect(isRetryableGuestChatFailure("CLOSED")).toBe(false);
+    expect(isRetryableGuestChatFailure("DISABLED")).toBe(false);
   });
 
   it("投递提示文案：QUEUED/SENDING/各失败原因/关闭态，且只有可重试时 canRetry=true", () => {
