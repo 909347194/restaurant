@@ -449,7 +449,7 @@ describe("扫码解析与自助开台", () => {
 describe("菜单、共享购物车与下单", () => {
   let guestToken = "";
 
-  it("获取菜单：称重/售罄展示但不可点，规格与选项仅返回启用项", async () => {
+  it("获取菜单：称重/固定菜可点、售罄不可点，规格与选项仅返回启用项", async () => {
     const resolved = await resolveQr({});
     guestToken = resolved.body.data.guestToken;
     const res = await request(app).get("/api/v1/consumer/menu").set(auth(guestToken));
@@ -460,8 +460,14 @@ describe("菜单、共享购物车与下单", () => {
     const soldOut = items.find((i) => i.storeGoodsId === soldOutSgId);
     expect(fixed).toMatchObject({ name: "招牌小炒", price: 30, orderable: true, soldOut: false });
     expect((fixed!.optionGroups as unknown[]).length).toBe(2);
-    expect(weighted).toMatchObject({ orderable: false, soldOut: false });
-    expect(weighted!.orderableReason).toContain("称重");
+    // 称重菜顾客可下单：展示单价/单位与 WEIGHTED 计价类型，不再因称重被置为不可点
+    expect(weighted).toMatchObject({
+      pricingType: "WEIGHTED",
+      unit: "斤",
+      price: 88,
+      orderable: true,
+      soldOut: false,
+    });
     expect(soldOut).toMatchObject({ orderable: false, soldOut: true });
   });
 
@@ -480,17 +486,37 @@ describe("菜单、共享购物车与下单", () => {
       .send({ opId: "op-missing-001", storeGoodsId: fixedSgId, quantity: 1 });
     expect(missing.status).toBe(400);
 
-    // 称重/售罄不可加
+    // 称重菜可加购：待称重金额为 0、数量固定 1，不拉高购物车合计；重复加同款返回 409
     const weighted = await request(app)
       .post("/api/v1/consumer/cart/items")
       .set(auth(guestToken))
       .send({ opId: "op-weighted-01", storeGoodsId: weightedSgId, quantity: 1 });
-    expect(weighted.status).toBe(400);
+    expect(weighted.status).toBe(200);
+    expect(weighted.body.data.totalAmount).toBe(0);
+    expect(weighted.body.data.items[0]).toMatchObject({
+      pricingType: "WEIGHTED",
+      unit: "斤",
+      unitPrice: 88,
+      quantity: 1,
+      lineAmount: 0,
+    });
+    const weightedAgain = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({ opId: "op-weighted-02", storeGoodsId: weightedSgId, quantity: 1 });
+    expect(weightedAgain.status).toBe(409);
+    // 售罄不可加
     const soldOut = await request(app)
       .post("/api/v1/consumer/cart/items")
       .set(auth(guestToken))
       .send({ opId: "op-soldout-01", storeGoodsId: soldOutSgId, quantity: 1 });
     expect(soldOut.status).toBe(400);
+    // 清掉称重行，后续固定菜用例保持独立
+    const clearWeighted = await request(app)
+      .delete(`/api/v1/consumer/cart/items/${weighted.body.data.items[0].id as string}?opId=op-del-w-001`)
+      .set(auth(guestToken));
+    expect(clearWeighted.status).toBe(200);
+    expect(clearWeighted.body.data.items).toHaveLength(0);
 
     const addBody = {
       opId: "op-add-000001",
@@ -922,5 +948,188 @@ describe("员工操作后的顾客视图", () => {
       .send({ storeId: storeAId, tableId: table3Id, signature: qr3.body.data.signature, partySize: 2 });
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ERROR_CODES.SELF_OPEN_DISABLED);
+  });
+});
+
+describe("称重菜顾客下单、员工录入金额后才能收款", () => {
+  let guestToken = "";
+  let orderId = "";
+  let weightedItemId = "";
+
+  beforeAll(async () => {
+    // 重新允许自助开台，用新桌 W01 开一个独立会话，避免影响前序桌台断言
+    await request(app)
+      .patch(`/api/v1/store/stores/${storeAId}/consumer-settings`)
+      .set(auth(managerToken))
+      .send({ allowSelfOpen: true, acceptingOrders: true });
+    const tableRes = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/tables`)
+      .set(auth(superToken))
+      .send({ name: "W01", capacity: 2 });
+    expect(tableRes.status).toBe(201);
+    const wTableId = tableRes.body.data.id as string;
+    const qr = await request(app)
+      .get(`/api/v1/table-sessions/qr/${storeAId}/tables/${wTableId}`)
+      .set(auth(managerToken));
+    const resolved = await request(app)
+      .post("/api/v1/consumer/qr/resolve")
+      .send({
+        storeId: storeAId,
+        tableId: wTableId,
+        signature: qr.body.data.signature,
+        partySize: 2,
+      });
+    expect(resolved.status).toBe(201);
+    guestToken = resolved.body.data.guestToken as string;
+  });
+
+  it("顾客加购称重菜并提交：生成待称重行（weight=null, lineAmount=0），固定菜金额正常汇总", async () => {
+    const addWeighted = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({ opId: "op-w-cart-001", storeGoodsId: weightedSgId, quantity: 1 });
+    expect(addWeighted.status).toBe(200);
+    expect(addWeighted.body.data.items[0]).toMatchObject({
+      pricingType: "WEIGHTED",
+      unit: "斤",
+      unitPrice: 88,
+      quantity: 1,
+      lineAmount: 0,
+    });
+    const addFixed = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({
+        opId: "op-w-cart-002",
+        storeGoodsId: fixedSgId,
+        skuId,
+        optionIds: [requiredOptionId],
+        quantity: 1,
+      });
+    expect(addFixed.status).toBe(200);
+    expect(addFixed.body.data).toMatchObject({ itemCount: 2, totalAmount: 35 });
+
+    const submitted = await request(app)
+      .post("/api/v1/consumer/orders")
+      .set(auth(guestToken))
+      .send({ opId: "op-w-submit-001" });
+    expect(submitted.status).toBe(201);
+    const order = submitted.body.data.order as {
+      orderId: string;
+      totalAmount: number;
+      items: Array<Record<string, unknown>>;
+    };
+    orderId = order.orderId;
+    expect(order.totalAmount).toBe(35);
+    const weightedItem = order.items.find((i) => i.pricingType === "WEIGHTED");
+    expect(weightedItem).toMatchObject({
+      unitPrice: 88,
+      unit: "斤",
+      quantity: 1,
+      weight: null,
+      lineAmount: 0,
+      pricingType: "WEIGHTED",
+    });
+    weightedItemId = weightedItem!.id as string;
+  });
+
+  it("未录入称重金额前收款被 409 拦截", async () => {
+    const blocked = await request(app)
+      .post(`/api/v1/orders/${orderId}/pay`)
+      .set(auth(managerToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 500 });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.message).toContain("称重");
+  });
+
+  it("员工录入称重金额：金额必填、仅称重行可录，录入后订单应收与顾客视图同步", async () => {
+    const missingAmount = await request(app)
+      .patch(`/api/v1/orders/${orderId}/items/${weightedItemId}/weight`)
+      .set(auth(managerToken))
+      .send({});
+    expect(missingAmount.status).toBe(400);
+
+    const nonPositive = await request(app)
+      .patch(`/api/v1/orders/${orderId}/items/${weightedItemId}/weight`)
+      .set(auth(managerToken))
+      .send({ amount: 0 });
+    expect(nonPositive.status).toBe(400);
+
+    const fixedItemId = (
+      (await request(app).get(`/api/v1/orders/${orderId}`).set(auth(managerToken))).body.data.items as Array<{
+        id: string;
+        pricingType: string;
+      }>
+    ).find((i) => i.pricingType !== "WEIGHTED")!.id;
+    const wrongType = await request(app)
+      .patch(`/api/v1/orders/${orderId}/items/${fixedItemId}/weight`)
+      .set(auth(managerToken))
+      .send({ amount: 10 });
+    expect(wrongType.status).toBe(400);
+
+    const recorded = await request(app)
+      .patch(`/api/v1/orders/${orderId}/items/${weightedItemId}/weight`)
+      .set(auth(managerToken))
+      .send({ amount: 105.6, weight: 1.2 });
+    expect(recorded.status).toBe(200);
+    expect(recorded.body.data.totalAmount).toBe(140.6);
+    const updatedItem = (recorded.body.data.items as Array<Record<string, unknown>>).find(
+      (i) => i.id === weightedItemId,
+    );
+    expect(updatedItem).toMatchObject({ weight: 1.2, unit: "斤", lineAmount: 105.6 });
+
+    // 已录入后再录一次应拒绝（避免重复改价）
+    const twice = await request(app)
+      .patch(`/api/v1/orders/${orderId}/items/${weightedItemId}/weight`)
+      .set(auth(managerToken))
+      .send({ amount: 50 });
+    expect(twice.status).toBe(409);
+
+    const guestView = await request(app).get("/api/v1/consumer/session").set(auth(guestToken));
+    expect(guestView.status).toBe(200);
+    const guestOrder = (guestView.body.data.orders as Array<Record<string, unknown>>).find(
+      (o) => o.orderId === orderId,
+    );
+    expect(guestOrder).toMatchObject({ totalAmount: 140.6, unpaidAmount: 140.6 });
+  });
+
+  it("录入后不再待称重：已上菜/已收款不可改，正常收款成功", async () => {
+    // 上菜后不可再改称重金额（另建一单验证上菜拦截）
+    const addAgain = await request(app)
+      .post("/api/v1/consumer/cart/items")
+      .set(auth(guestToken))
+      .send({ opId: "op-w-cart-003", storeGoodsId: weightedSgId, quantity: 1 });
+    expect(addAgain.status).toBe(200);
+    const second = await request(app)
+      .post("/api/v1/consumer/orders")
+      .set(auth(guestToken))
+      .send({ opId: "op-w-submit-002" });
+    expect(second.status).toBe(201);
+    const secondOrder = second.body.data.order as { orderId: string; items: Array<Record<string, unknown>> };
+    const secondSessionId = second.body.data.session.id as string;
+    const secondWeightedId = secondOrder.items.find((i) => i.pricingType === "WEIGHTED")!.id as string;
+    const served = await request(app)
+      .patch(`/api/v1/table-sessions/${secondSessionId}/served-items`)
+      .set(auth(managerToken))
+      .send({ itemIds: [secondWeightedId], served: true });
+    expect(served.status).toBe(200);
+    const afterServe = await request(app)
+      .patch(`/api/v1/orders/${secondOrder.orderId}/items/${secondWeightedId}/weight`)
+      .set(auth(managerToken))
+      .send({ amount: 88 });
+    expect(afterServe.status).toBe(409);
+
+    // 第一单已录入金额，可正常收款；收款后不可再改
+    const paid = await request(app)
+      .post(`/api/v1/orders/${orderId}/pay`)
+      .set(auth(managerToken))
+      .send({ paymentMethod: "CASH", receivedAmount: 200 });
+    expect(paid.status).toBe(200);
+    expect(paid.body.data.status).toBe("PAID");
+    const afterPaid = await request(app)
+      .patch(`/api/v1/orders/${orderId}/items/${weightedItemId}/weight`)
+      .set(auth(managerToken))
+      .send({ amount: 66 });
+    expect(afterPaid.status).toBe(409);
   });
 });

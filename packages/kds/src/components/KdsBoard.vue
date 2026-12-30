@@ -361,7 +361,10 @@ const activeContentSignature = computed(() => {
   if (!group) return "";
   return [
     group.dishes
-      .map((dish) => `${dish.key}:${dish.goodsName}:${dish.spec}:${dish.remark ?? ""}`)
+      .map(
+        (dish) =>
+          `${dish.key}:${dish.goodsName}:${dish.spec}:${dish.quantityText}:${dish.remark ?? ""}`,
+      )
       .join("\u0001"),
     group.remarks.map((remark) => `${remark.key}:${remark.text}`).join("\u0002"),
   ].join("\u0003");

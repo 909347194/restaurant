@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { formatMoney, menuItemFromPrice } from '@restaurant/consumer-core'
+import { formatPricePerUnit, menuItemFromPrice } from '@restaurant/consumer-core'
 import type { ConsumerMenuItem } from '@restaurant/shared'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 
@@ -19,6 +19,7 @@ const emit = defineEmits<{ add: [] }>()
 
 const describe = computed(() => {
   const parts: string[] = []
+  if (props.item.pricingType === 'WEIGHTED') parts.push('称重计价')
   if (props.item.skus.length > 1) parts.push(`${props.item.skus.length} 种规格`)
   if (props.item.optionGroups.length > 0) {
     parts.push(props.item.optionGroups.some((g) => g.required) ? '需选口味' : '可选口味')
@@ -49,7 +50,7 @@ const describe = computed(() => {
       <div class="mt-3 flex items-end justify-between gap-2 border-t border-[var(--c-border)] pt-2.5">
         <div class="min-w-0">
           <p class="font-sans text-[13px] font-medium leading-none text-[var(--c-muted)]">
-            {{ formatMoney(menuItemFromPrice(item)) }}
+            {{ formatPricePerUnit(menuItemFromPrice(item), item.unit) }}
             <span v-if="item.skus.length > 1" class="ml-0.5 text-[10px] font-normal text-[var(--c-muted)]/85">起</span>
           </p>
           <p v-if="describe" class="mt-1.5 truncate text-[11px] tracking-[0.03em] text-[var(--c-muted)]">{{ describe }}</p>
@@ -98,7 +99,7 @@ const describe = computed(() => {
       <div class="mt-auto flex items-end justify-between gap-2 pt-2.5">
         <div class="min-w-0">
           <p class="font-sans text-[13px] font-medium leading-none text-[var(--c-muted)]">
-            {{ formatMoney(menuItemFromPrice(item)) }}
+            {{ formatPricePerUnit(menuItemFromPrice(item), item.unit) }}
             <span v-if="item.skus.length > 1" class="ml-0.5 text-[10px] font-normal text-[var(--c-muted)]/85">起</span>
           </p>
           <p v-if="describe" class="mt-1.5 truncate text-[11px] tracking-[0.03em] text-[var(--c-muted)]">

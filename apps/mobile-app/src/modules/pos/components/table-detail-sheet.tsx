@@ -44,6 +44,10 @@ import {
 } from "../lib/table-serving";
 import { serveMarkedTap, serveUndoTap } from "../lib/serve-feedback";
 import { ServingItemList } from "./serving-item-list";
+import {
+  isPendingWeightItem,
+  WeightEntrySheet,
+} from "./weight-entry-sheet";
 
 export interface SelectedTable {
   id: string;
@@ -84,17 +88,30 @@ const STATE_CHIP: Record<TableDisplayState, string> = {
 function OrderBlock({
   order,
   canServe,
+  canWeigh,
   savingIds,
   onServe,
   onUndoServe,
+  onWeigh,
 }: {
   order: Order;
   canServe: boolean;
+  canWeigh: boolean;
   savingIds: ReadonlySet<string>;
   onServe: (item: OrderItem) => void;
   onUndoServe: (item: OrderItem) => void;
+  onWeigh: (order: Order, item: OrderItem) => void;
 }) {
   const items = order.items ?? [];
+  const pendingWeighed =
+    order.status === "CREATED"
+      ? items.filter(
+          (item) =>
+            isPendingWeightItem(item) &&
+            Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 &&
+            !item.servedAt,
+        )
+      : [];
   const tone = ORDER_STATUS_TONE[order.status] ?? "bg-muted text-muted-foreground";
   const showPaymentTrail =
     order.status === "PAID" || order.status === "PREPARING" || order.status === "COMPLETED";
@@ -137,6 +154,34 @@ function OrderBlock({
           {formatMoney(order.totalAmount)}
         </Text>
       </View>
+
+      {pendingWeighed.length > 0 ? (
+        <View className="border-warning/30 bg-warning/10 mt-2.5 gap-1.5 rounded-xl border px-3 py-2.5">
+          <Text className="text-warning text-[12px] font-semibold">称重菜待录入金额</Text>
+          {pendingWeighed.map((item) => (
+            <View key={item.id} className="flex-row items-center justify-between gap-2">
+              <View className="min-w-0 flex-1">
+                <Text className="text-foreground text-[13px] font-medium" numberOfLines={1}>
+                  {item.goodsName}
+                </Text>
+                <Text className="text-muted-foreground text-[11px]">
+                  单价 {formatMoney(item.unitPrice)}/{item.unit} · 待称重
+                </Text>
+              </View>
+              {canWeigh ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`录入${item.goodsName}称重金额`}
+                  onPress={() => onWeigh(order, item)}
+                  className="border-warning/50 bg-card h-9 shrink-0 items-center justify-center rounded-lg border px-3 active:opacity-80"
+                >
+                  <Text className="text-foreground text-[12px] font-semibold">录入金额</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {items.length > 0 ? (
         <View className="border-border/60 mt-2.5 border-t pt-1">
@@ -218,6 +263,8 @@ export function TableDetailSheet({
   /** 上菜后 6 秒内可一键撤销（误触的主要兜底，比让员工在长菜单里找回那一行靠谱） */
   const [undo, setUndo] = useState<{ itemIds: string[]; label: string } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 称重菜录入金额目标（null 不显示浮层） */
+  const [weightTarget, setWeightTarget] = useState<{ order: Order; item: OrderItem } | null>(null);
 
   const markSaving = useCallback((ids: string[], on: boolean) => {
     for (const id of ids) {
@@ -250,6 +297,7 @@ export function TableDetailSheet({
     setSavingIds(new Set());
     clearUndo();
     lastDetailRef.current = null;
+    setWeightTarget(null);
   }, [sessionId, clearUndo]);
 
   useEffect(() => () => {
@@ -374,6 +422,10 @@ export function TableDetailSheet({
 
   const handleServeAll = () => {
     if (!canWriteServing || pendingItems.length === 0) return;
+    if (pendingItems.some(isPendingWeightItem)) {
+      Alert.alert("请先录入称重金额", "有称重菜尚未录入称重金额，请先录入后再标记上菜。");
+      return;
+    }
     if (hasHeldOrders) {
       confirmServeAll(
         pendingItems.map((item) => item.id),
@@ -418,15 +470,23 @@ export function TableDetailSheet({
 
   const itemLabel = (item: OrderItem) => {
     const qty =
-      item.weight === null || item.weight === undefined
-        ? `×${Math.max(0, item.quantity - (item.voidedQuantity ?? 0))}`
-        : `${item.weight}${item.unit}`;
+      item.pricingType === "WEIGHTED"
+        ? isPendingWeightItem(item)
+          ? "待称重"
+          : `${item.weight}${item.unit}`
+        : item.weight === null || item.weight === undefined
+          ? `×${Math.max(0, item.quantity - (item.voidedQuantity ?? 0))}`
+          : `${item.weight}${item.unit}`;
     return `${item.goodsName} ${qty}`;
   };
 
   /** 点一行 = 标记这一行已上（只有可上菜且未上的行可点，方向单一，不会把已上的菜点回未上） */
   const handleServeItem = (item: OrderItem) => {
     if (!canWriteServing || savingIds.has(item.id)) return;
+    if (isPendingWeightItem(item)) {
+      Alert.alert("请先录入称重金额", `「${item.goodsName}」是称重菜，请先录入称重金额后再上菜。`);
+      return;
+    }
     // 等叫单在叫起前后厨不制作，驳回误触；正常由菜品行置灰拦截
     const ownerOrder = (detail?.orders ?? []).find((order) =>
       (order.items ?? []).some((row) => row.id === item.id),
@@ -682,9 +742,13 @@ export function TableDetailSheet({
                             key={order.id}
                             order={order}
                             canServe={canWriteServing && order.status !== "CANCELLED"}
+                            canWeigh={canWriteServing && order.status === "CREATED"}
                             savingIds={savingIds}
                             onServe={handleServeItem}
                             onUndoServe={handleUndoServeItem}
+                            onWeigh={(targetOrder, item) =>
+                              setWeightTarget({ order: targetOrder, item })
+                            }
                           />
                         ))}
                       </View>
@@ -764,6 +828,27 @@ export function TableDetailSheet({
             </View>
           ) : null}
         </View>
+
+        {weightTarget ? (
+          <WeightEntrySheet
+            order={weightTarget.order}
+            item={weightTarget.item}
+            onClose={() => setWeightTarget(null)}
+            onSaved={(updatedOrder) => {
+              setWeightTarget(null);
+              Alert.alert(
+                "已录入称重金额",
+                `「${weightTarget.item.goodsName}」订单应收已更新为 ${formatMoney(updatedOrder.totalAmount)}`,
+              );
+              void queryClient.invalidateQueries({
+                queryKey: posKeys.sessionDetail(sessionId ?? "none"),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: posKeys.sessions(updatedOrder.storeId),
+              });
+            }}
+          />
+        ) : null}
       </View>
     </Modal>
   );

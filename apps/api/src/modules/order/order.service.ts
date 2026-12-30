@@ -22,10 +22,11 @@ import {
   type PayOrderInput,
   type ReprintOrderTicketInput,
   type SetServedItemsInput,
+  type UpdateOrderItemWeightInput,
   type UpdateOrderStatusInput,
   type VoidOrderItemInput,
 } from "@restaurant/shared";
-import { and, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -112,6 +113,8 @@ export interface CreateOrderActor {
   /** 顾客客户端平台（WECHAT_MINI/H5 等） */
   clientPlatform?: string | null;
   clientRequestId?: string | null;
+  /** 顾客自助下单允许称重菜先挂「待称重」（金额留空、由员工称重后录入）；员工直接下单仍需当场录入重量 */
+  allowPendingWeight?: boolean;
 }
 
 export interface CreateOrderTxResult {
@@ -312,14 +315,21 @@ export async function createOrderInTx(
 
     if (pricingType === "WEIGHTED") {
       if (item.weight === undefined) {
-        throw new BusinessError(
-          ERROR_CODES.VALIDATION_FAILED,
-          `商品「${found.g.name}」为称重商品，须录入重量`,
-          400,
-        );
+        if (!actor.allowPendingWeight) {
+          throw new BusinessError(
+            ERROR_CODES.VALIDATION_FAILED,
+            `商品「${found.g.name}」为称重商品，须录入重量`,
+            400,
+          );
+        }
+        // 顾客自助下单：顾客只选菜，不填重量/金额；订单先挂待称重（weight=null, lineAmount=0），
+        // 员工在收银台/员工 App「录入称重」填写金额后回写，未录入前禁止收款。
+        weight = null;
+        amount = 0;
+      } else {
+        weight = item.weight;
+        amount = money(unitPrice * weight);
       }
-      weight = item.weight;
-      amount = money(unitPrice * weight);
     } else {
       quantity = item.quantity ?? 1;
       if (item.weight !== undefined) {
@@ -576,6 +586,26 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
       );
     }
 
+    // 待称重拦截：顾客下单的称重菜在员工录入金额前 lineAmount=0，必须全部完成计价才能收款
+    const existingItems = await tx
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.orderId, id))
+      .orderBy(asc(orderItems.lineNo));
+    const pendingWeightItem = existingItems.find(
+      (item) =>
+        item.pricingType === "WEIGHTED" &&
+        item.voidedQuantity < item.quantity &&
+        Number(item.lineAmount) - Number(item.voidedAmount) <= 0,
+    );
+    if (pendingWeightItem) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `称重菜「${pendingWeightItem.goodsName}」待员工录入称重金额，请先录入后再收款`,
+        409,
+      );
+    }
+
     const [operator] = await tx
       .select({ name: employees.name })
       .from(employees)
@@ -611,8 +641,7 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
     // 必须包 savepoint：库存扣减一旦抛库级错误，外层事务会进入 aborted 状态，
     // 后续建打印任务、最终 COMMIT 全部失效（COMMIT 对 aborted 事务实际是 ROLLBACK 且不报错，
     // 会出现「接口返回收款成功、库里订单仍是 CREATED」）。savepoint 让失败只回滚扣减本身。
-    const itemRows = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
-    const lines = itemRows
+    const lines = existingItems
       .filter((item) => item.goodsId)
       .map((item) => ({
         goodsId: item.goodsId!,
@@ -674,14 +703,14 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
                 orderNo: row.orderNo,
                 tableNo: row.tableNo,
                 remark: row.remark,
-                items: itemRows,
+                items: existingItems,
                 createdAt: row.createdAt,
               })
             : buildKitchenPrintPayload({
                 orderNo: row.orderNo,
                 tableNo: row.tableNo,
                 remark: row.remark,
-                items: itemRows,
+                items: existingItems,
                 createdAt: row.createdAt,
               }),
         });
@@ -699,7 +728,7 @@ export async function payOrder(id: string, input: PayOrderInput): Promise<Order>
         receivedAmount: received,
         changeAmount: money(received - total),
         remark: row.remark,
-        items: itemRows,
+        items: existingItems,
       }),
     });
     return { updated: updated!, kitchenTaskNo, receiptTaskNo };
@@ -1007,6 +1036,123 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
   const order = toOrder(result, items);
 
   // 事务已提交 → 广播状态变更给同店所有 KDS 大屏（多屏同步接单/完成）。
+  pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
+  notifyStoreSessionChanged(order);
+  notifyStoreTakeoutChanged(order);
+  notifyConsumerOrder(order);
+  return order;
+}
+
+/**
+ * 员工录入称重菜金额（未收款订单）：
+ * - 仅 CREATED 订单、且目标行为 WEIGHTED 未整行退掉的菜品可录入；金额必填 >0，重量选填；
+ * - 金额直接作为 lineAmount（员工按实际称重结果填写，不强制按单价×重量折算）；
+ * - 重量优先取输入值；未传时按 amount / unitPrice 折算保留 3 位小数，用于后厨/小票展示；
+ * - 回写行后重算订单 totalAmount（Σ 有效行金额），写 ORDER_ITEM_WEIGH 操作日志，推送 KDS/桌台/顾客订单刷新。
+ */
+export async function updateOrderItemWeight(
+  orderId: string,
+  itemId: string,
+  input: UpdateOrderItemWeightInput,
+): Promise<Order> {
+  const scope = await resolveStoreScope();
+  requireWritable(scope);
+  const operator = await currentOperator();
+
+  await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+    if (!locked) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+    const row = locked as OrderRow;
+    assertStoreInScope(scope, row.storeId);
+    await assertDayWritable(row.storeId, tx, beijingBizDate(row.createdAt));
+    if (row.status !== "CREATED") {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `订单当前状态「${row.status}」不可录入称重金额，仅待收款订单可录入`,
+        409,
+      );
+    }
+    const items = await orderRepo.listItemsInTx(tx, orderId);
+    const target = items.find((item) => item.id === itemId);
+    if (!target) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单行不存在", 404);
+    if (target.pricingType !== "WEIGHTED") {
+      throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, "仅称重菜可录入称重金额", 400);
+    }
+    if (target.voidedQuantity >= target.quantity) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "该菜品已全部退菜，不可录入称重金额", 409);
+    }
+    if (target.servedAt) {
+      throw new BusinessError(ERROR_CODES.CONFLICT, "该菜品已上菜，不可再修改称重金额", 409);
+    }
+    if (
+      target.weight !== null &&
+      Number(target.weight) > 0 &&
+      Number(target.lineAmount) - Number(target.voidedAmount) > 0
+    ) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        "该称重菜已录入称重金额，不可重复修改；如需调整请先退菜后重新下单",
+        409,
+      );
+    }
+
+    const amount = money(input.amount);
+    const unitPrice = Number(target.unitPrice);
+    const weight =
+      input.weight !== undefined
+        ? Math.round((input.weight + Number.EPSILON) * 1000) / 1000
+        : unitPrice > 0
+          ? Math.round((amount / unitPrice + Number.EPSILON) * 1000) / 1000
+          : null;
+
+    const [updatedItem] = await tx
+      .update(orderItems)
+      .set({
+        weight: weight === null ? null : String(weight),
+        lineAmount: String(amount),
+      })
+      .where(eq(orderItems.id, itemId))
+      .returning();
+    if (!updatedItem) throw new Error("更新称重金额失败");
+
+    const newTotal = money(
+      items.reduce(
+        (sum, item) =>
+          sum +
+          (item.id === itemId
+            ? amount - Number(item.voidedAmount)
+            : Number(item.lineAmount) - Number(item.voidedAmount)),
+        0,
+      ),
+    );
+    await orderRepo.updateTotalAmountInTx(tx, orderId, String(newTotal));
+
+    await recordOperationLogTx(tx, {
+      storeId: row.storeId,
+      action: "ORDER_ITEM_WEIGH",
+      targetType: "ORDER_ITEM",
+      targetId: target.id,
+      targetLabel: `${row.orderNo} ${target.goodsName}`.slice(0, 120),
+      before: {
+        weight: target.weight === null ? null : Number(target.weight),
+        lineAmount: Number(target.lineAmount),
+        orderTotal: Number(row.totalAmount),
+      },
+      after: {
+        weight,
+        lineAmount: amount,
+        orderTotal: newTotal,
+      },
+      reason: "员工录入称重金额",
+      operatorId: operator.id,
+      operatorName: operator.name,
+    });
+  });
+
+  const items = await orderRepo.listItems(orderId);
+  const updatedRow = await orderRepo.findById(orderId);
+  if (!updatedRow) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单不存在", 404);
+  const order = toOrder(updatedRow, items);
   pushKdsEvent(order, SOCKET_EVENTS.KDS_TICKET_CHANGED);
   notifyStoreSessionChanged(order);
   notifyStoreTakeoutChanged(order);

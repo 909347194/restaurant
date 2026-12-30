@@ -40,7 +40,9 @@ import SessionEditDialog from "../components/SessionEditDialog.vue";
 import MergeTableDialog from "../components/MergeTableDialog.vue";
 import ItemOpDialog from "../components/ItemOpDialog.vue";
 import FundAdjustDialog from "../components/FundAdjustDialog.vue";
+import WeightEntryDialog from "../components/WeightEntryDialog.vue";
 import { useOrderItemOps } from "../order-item-ops";
+import { useOrderWeightEntry } from "../order-weight";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
 
@@ -127,6 +129,17 @@ const {
   compMode,
   confirmFund,
 } = useOrderItemOps(sessionId);
+
+/** 称重菜录入金额：前厅/收银写权限都可对未收款未上菜称重行录入 */
+const {
+  weightOpen,
+  weightOrder,
+  weightItem,
+  weightSubmitting,
+  askWeight,
+  confirmWeight,
+} = useOrderWeightEntry(sessionId);
+const canWeigh = computed(() => canManageSoldOut.value || canCheckout.value);
 
 /**
  * 拉取全店在售 + 已沽清商品（沽清仍属「在卖」状态，收银台要能一键恢复）。
@@ -725,9 +738,11 @@ onUnmounted(() => clearInterval(nowTimer));
           :cancelling-id="cancellingId"
           :can-void="canManageSoldOut"
           :can-adjust="canCheckout"
+          :can-weigh="canWeigh"
           @cancel="askCancel"
           @void-item="askVoid"
           @return-item="askReturn"
+          @weigh-item="askWeight"
           @refund="askRefund"
         />
         <OrderCart
@@ -778,6 +793,12 @@ onUnmounted(() => clearInterval(nowTimer));
       :order="refundTarget"
       :submitting="refundSubmitting"
       @confirm="confirmFund"
+    />
+    <WeightEntryDialog
+      v-model:open="weightOpen"
+      :item="weightItem"
+      :submitting="weightSubmitting"
+      @confirm="confirmWeight"
     />
     <ConfirmDialog
       v-model:open="cancelOpen"

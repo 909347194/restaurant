@@ -149,6 +149,10 @@ export const consumerOrderItemSchema = z.object({
   goodsName: z.string(),
   skuName: z.string().nullable(),
   optionNames: z.array(z.string()),
+  /** 计价口径：称重菜 weight 为空且 lineAmount 为 0 表示「待服务员称重计价」 */
+  pricingType: z.enum(GOODS_PRICING_TYPES).default("FIXED"),
+  unit: z.string().default("份"),
+  weight: z.number().nullable().default(null),
   quantity: z.number().int(),
   effectiveQuantity: z.number().int(),
   voidedQuantity: z.number().int(),
@@ -366,7 +370,7 @@ export const consumerMenuItemSchema = z.object({
   price: z.number(),
   status: z.enum(STORE_GOODS_STATUSES),
   soldOut: z.boolean(),
-  /** 顾客端是否可自助加购：称重菜与售罄菜为 false */
+  /** 顾客端是否可自助加购：仅售罄不可点；称重菜可下单，金额由员工称重录入 */
   orderable: z.boolean(),
   orderableReason: z.string().nullable(),
   /** 本店出品口径说明（顾客可见，仅展示不参与计价；计价分量/规格在 skus） */
@@ -402,6 +406,9 @@ export const consumerCartItemSchema = z.object({
   storeGoodsId: z.string(),
   goodsId: z.string().nullable(),
   goodsName: z.string(),
+  /** 计价口径与单位：称重菜展示「单价/斤、/千克」，金额待员工称重录入（lineAmount=0） */
+  pricingType: z.enum(GOODS_PRICING_TYPES).default("FIXED"),
+  unit: z.string().default("份"),
   skuId: z.string().nullable(),
   skuName: z.string().nullable(),
   optionIds: z.array(z.string()),

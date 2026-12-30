@@ -43,6 +43,39 @@ export function formatMoney(value: number): string {
   return `¥${(Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2)}`;
 }
 
+/** 单价带单位展示：称重菜「¥58.00/斤」「¥58.00/千克」，计件菜「¥28.00/份」 */
+export function formatPricePerUnit(price: number, unit: string): string {
+  return `${formatMoney(price)}/${unit || "份"}`;
+}
+
+/** 接口展示辅助：识别称重菜（菜单/购物车/订单项通用） */
+export function isWeightedPricing(pricingType?: string | null): boolean {
+  return pricingType === "WEIGHTED";
+}
+
+/**
+ * 称重菜是否待员工录入金额：weight 为空或有效金额 <=0。
+ * 顾客下单后处于此状态，页面金额位置展示「待服务员称重」，不能催付。
+ */
+export function isPendingWeight(item: {
+  pricingType?: string | null;
+  weight?: number | null;
+  lineAmount?: number | null;
+}): boolean {
+  if (!isWeightedPricing(item.pricingType)) return false;
+  const hasWeight = item.weight !== null && item.weight !== undefined && item.weight > 0;
+  return !hasWeight || (item.lineAmount ?? 0) <= 0;
+}
+
+/** 称重数量文案：待称重 / 「1.5 斤」 */
+export function formatWeightQuantity(
+  item: { pricingType?: string | null; weight?: number | null; lineAmount?: number | null },
+  unit = "斤",
+): string {
+  if (isPendingWeight(item)) return "待称重";
+  return `${item.weight} ${unit}`;
+}
+
 /** 顾客端「上菜安排」文案：不使用「等叫 / 叫起」等后厨术语 */
 export const CONSUMER_HOLD_NOW_LABEL = "现在上菜";
 export const CONSUMER_HOLD_LATER_LABEL = "稍后上菜";

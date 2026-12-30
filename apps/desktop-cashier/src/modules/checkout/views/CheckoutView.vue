@@ -36,7 +36,9 @@ import { orderAdjustmentApi } from "@/modules/order/api/adjustment.api";
 import { orderApi } from "@/modules/order/api/order.api";
 import ItemOpDialog from "@/modules/order/components/ItemOpDialog.vue";
 import FundAdjustDialog from "@/modules/order/components/FundAdjustDialog.vue";
+import WeightEntryDialog from "@/modules/order/components/WeightEntryDialog.vue";
 import { returnableQuantity, useOrderItemOps } from "@/modules/order/order-item-ops";
+import { isPendingWeightItem, orderHasPendingWeight, useOrderWeightEntry } from "@/modules/order/order-weight";
 import PayDialog from "../components/PayDialog.vue";
 import ConfirmDialog from "@/shared/feedback/ConfirmDialog.vue";
 import ErrorState from "@/shared/feedback/ErrorState.vue";
@@ -84,6 +86,15 @@ const {
   compMode,
   confirmFund,
 } = useOrderItemOps(sessionId);
+
+/** 称重菜录入金额（未收款、未上菜的称重行） */
+const {
+  weightOpen,
+  weightItem,
+  weightSubmitting,
+  askWeight,
+  confirmWeight,
+} = useOrderWeightEntry(sessionId);
 
 /** 结账后加菜：SETTLED → OPEN 后回到点单页继续点菜，加完重新收款结账 */
 const reopening = ref(false);
@@ -200,6 +211,10 @@ const payOpen = ref(false);
 const payTarget = ref<Order | null>(null);
 
 function openPay(order: Order) {
+  if (orderHasPendingWeight(order)) {
+    toast.warning("订单含待录入称重的称重菜，请先录入称重金额再收款");
+    return;
+  }
   payTarget.value = order;
   payOpen.value = true;
 }
@@ -217,14 +232,16 @@ const closeOpen = ref(false);
 const settling = ref(false);
 const closing = ref(false);
 
+const hasPendingWeight = computed(() => orders.value.some(orderHasPendingWeight));
 const canSettle = computed(
-  () => session.value?.status === "OPEN" && bill.value.unpaidCount === 0,
+  () => session.value?.status === "OPEN" && bill.value.unpaidCount === 0 && !hasPendingWeight.value,
 );
 const settleHint = computed(() => {
   if (!session.value) return "";
   if (session.value.status === "SETTLED") return "已结账，等待清台";
   if (session.value.status === "CLOSED") return "会话已清台";
   if (session.value.status === "ABANDONED") return "会话已放弃";
+  if (hasPendingWeight.value) return "有称重菜尚未录入金额，请先录入后再收款/结账";
   if (bill.value.unpaidCount > 0) return `还有 ${bill.value.unpaidCount} 张未收款订单`;
   if (bill.value.orderCount === 0) return "会话内没有有效订单，可直接结账清台";
   return "全部订单已收款，可以结账";
@@ -360,8 +377,16 @@ async function confirmClose() {
                             / {{ item.modifiersSnapshot.map((m) => m.optionName).join("、") }}
                           </template>
                           ×
-                          <template v-if="item.pricingType === 'WEIGHTED'">{{ item.weight }}{{ item.unit }}</template>
+                          <template v-if="item.pricingType === 'WEIGHTED'">
+                            {{ isPendingWeightItem(item) && !isFullyVoided(item) ? '待称重' : `${item.weight}${item.unit}` }}
+                          </template>
                           <template v-else>{{ orderItemEffectiveQuantity(item) }}{{ item.unit }}</template>
+                        </span>
+                        <span
+                          v-if="isPendingWeightItem(item) && !isFullyVoided(item)"
+                          class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800"
+                        >
+                          待录入称重金额
                         </span>
                         <span
                           v-if="(item.voidedQuantity ?? 0) > 0"
@@ -380,6 +405,18 @@ async function confirmClose() {
                       </div>
                       <div class="flex shrink-0 items-center gap-2">
                         <button
+                          v-if="
+                            order.status === 'CREATED' &&
+                            !item.servedAt &&
+                            !isFullyVoided(item) &&
+                            isPendingWeightItem(item)
+                          "
+                          class="text-[11px] font-medium text-primary hover:underline"
+                          @click="askWeight(order, item)"
+                        >
+                          录入称重金额
+                        </button>
+                        <button
                           v-if="order.status === 'CREATED' && !item.servedAt && !isFullyVoided(item)"
                           class="text-[11px] text-destructive hover:underline"
                           @click="askVoid(order, item)"
@@ -395,9 +432,19 @@ async function confirmClose() {
                         </button>
                         <span
                           class="w-16 text-right tabular-nums"
-                          :class="isFullyVoided(item) ? 'text-muted-foreground line-through' : ''"
+                          :class="
+                            isFullyVoided(item)
+                              ? 'text-muted-foreground line-through'
+                              : isPendingWeightItem(item)
+                                ? 'text-amber-700'
+                                : ''
+                          "
                         >
-                          {{ formatMoney(orderItemEffectiveAmount(item)) }}
+                          {{
+                            isPendingWeightItem(item) && !isFullyVoided(item)
+                              ? "待称重"
+                              : formatMoney(orderItemEffectiveAmount(item))
+                          }}
                         </span>
                       </div>
                     </li>
@@ -431,10 +478,12 @@ async function confirmClose() {
                   </div>
                   <div v-if="order.status === 'CREATED'" class="mt-2 flex flex-col items-end gap-1.5">
                     <button
-                      class="h-10 rounded-lg bg-primary px-6 text-sm font-medium text-primary-foreground"
+                      class="h-10 rounded-lg bg-primary px-6 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                      :disabled="orderHasPendingWeight(order)"
+                      :title="orderHasPendingWeight(order) ? '请先录入称重金额再收款' : ''"
                       @click="openPay(order)"
                     >
-                      收款
+                      {{ orderHasPendingWeight(order) ? "待录入称重" : "收款" }}
                     </button>
                     <button
                       v-if="canAdjust"
@@ -587,6 +636,12 @@ async function confirmClose() {
       :order="refundTarget"
       :submitting="refundSubmitting"
       @confirm="confirmFund"
+    />
+    <WeightEntryDialog
+      v-model:open="weightOpen"
+      :item="weightItem"
+      :submitting="weightSubmitting"
+      @confirm="confirmWeight"
     />
     <ConfirmDialog
       v-model:open="settleOpen"

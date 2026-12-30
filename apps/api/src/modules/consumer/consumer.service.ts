@@ -8,7 +8,6 @@
 import { randomUUID } from "node:crypto";
 import {
   CONSUMER_DEFAULT_CLIENT_PLATFORM,
-  CONSUMER_WEIGHTED_ITEM_REASON,
   ERROR_CODES,
   SELF_SERVICE_NAME,
   dishSaleWindowSchema,
@@ -143,6 +142,9 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
         goodsName: it.goodsName,
         skuName: it.skuName,
         optionNames: modifiers.map((m) => m.optionName),
+        pricingType: it.pricingType as "FIXED" | "WEIGHTED",
+        unit: it.unit,
+        weight: it.weight === null || it.weight === undefined ? null : Number(it.weight),
         quantity: it.quantity,
         effectiveQuantity,
         voidedQuantity: it.voidedQuantity ?? 0,
@@ -224,7 +226,7 @@ export async function buildConsumerSession(sessionId: string): Promise<ConsumerS
   };
 }
 
-/** 顾客菜单读模型：在售 + 沽清展示；停用/下架不返回；称重菜展示但不可自助下单 */
+/** 顾客菜单读模型：在售 + 沽清展示；停用/下架不返回；称重菜可自助下单（金额由员工称重后录入） */
 /**
  * 门店经营档案中「顾客可见」的受控投影：
  * - portionNote（本店出品口径说明）与 saleWindows（可售时段）进入顾客菜单；
@@ -347,8 +349,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
     })),
     items: goodsRows.map(({ sg, g }) => {
       const soldOut = sg.status === "SOLD_OUT";
-      const weighted = g.pricingType === "WEIGHTED";
-      const orderable = !soldOut && !weighted;
+      const orderable = !soldOut;
       return {
         storeGoodsId: sg.id,
         goodsId: g.id,
@@ -362,7 +363,7 @@ export async function buildConsumerMenu(storeId: string): Promise<ConsumerMenu> 
         status: sg.status as "ON_SALE" | "SOLD_OUT",
         soldOut,
         orderable,
-        orderableReason: soldOut ? "已售罄" : weighted ? CONSUMER_WEIGHTED_ITEM_REASON : null,
+        orderableReason: soldOut ? "已售罄" : null,
         ...(storeFieldsByGoods.get(g.id) ?? { portionNote: null, saleWindows: [] }),
         skus: (skusByGoods.get(g.id) ?? []).map((s) => ({
           id: s.id,

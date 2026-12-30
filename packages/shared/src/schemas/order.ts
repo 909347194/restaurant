@@ -18,7 +18,7 @@ export const createOrderItemSchema = z
     storeGoodsId: z.string().uuid("门店商品 ID 须为 UUID"),
     /** 计件数量；称重商品可不传（默认 1） */
     quantity: z.number().int().positive().min(1).optional(),
-    /** 称重重量（>0）；称重商品必填，单位取商品 unit */
+    /** 称重重量（>0）；称重商品通常必填，顾客自助下单可先挂「待称重」后由员工录入金额（核心按 actor.allowPendingWeight 放行） */
     weight: z.number().positive().max(99999.999).optional(),
     /** 规格 ID（二期）：有规格的商品必选，无规格的商品不可传 */
     skuId: z.string().uuid("规格 ID 须为 UUID").optional(),
@@ -128,6 +128,17 @@ export const orderSchema = z.object({
   adjustments: z.array(orderAdjustmentSchema).optional(),
 });
 export type Order = z.infer<typeof orderSchema>;
+
+/**
+ * 员工录入称重菜金额（未收款 CREATED 订单）：
+ * - amount 必填（员工按实际称重结果填写金额，单位元，>0）；weight 选填（单位取行 unit，不传时按 amount/单价折算用于后厨展示）；
+ * - 只有 WEIGHTED 行可录入；录入后回写该行 weight/lineAmount 并重算订单应收；收款前必须全部称重录入完成。
+ */
+export const updateOrderItemWeightSchema = z.object({
+  amount: z.number().positive("称重金额必须大于 0").max(999999, "称重金额过大"),
+  weight: z.number().positive("称重重量必须大于 0").max(99999.999, "称重重量过大").optional(),
+});
+export type UpdateOrderItemWeightInput = z.infer<typeof updateOrderItemWeightSchema>;
 
 /** 订单列表查询 */
 export const listOrdersQuerySchema = pageQuerySchema.extend({

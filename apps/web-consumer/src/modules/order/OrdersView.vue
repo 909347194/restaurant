@@ -11,14 +11,17 @@ import {
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
   formatMoney,
+  formatPricePerUnit,
+  formatWeightQuantity,
   heldOrdersOf,
   isCalledUpAwaitingKitchen,
   isHeldOrder,
+  isPendingWeight,
   orderPaymentHint,
   orderTimingNotice,
   sessionStatusLabel,
 } from '@restaurant/consumer-core'
-import { ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
+import { CONSUMER_WEIGHTED_PENDING_LABEL, ORDER_ADJUSTMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@restaurant/shared/constants'
 import type { ConsumerOrder, OrderAdjustmentType, PaymentMethod } from '@restaurant/shared'
 import AppIcon from '@/shared/ui/AppIcon.vue'
 import BottomSheet from '@/shared/ui/BottomSheet.vue'
@@ -325,17 +328,38 @@ onMounted(() => {
                   <p v-if="item.skuName || item.optionNames.length" class="mt-1 text-[11px] leading-relaxed text-[var(--c-muted)]">
                     {{ [item.skuName, ...item.optionNames].filter(Boolean).join(' / ') }}
                   </p>
+                  <p v-if="item.pricingType === 'WEIGHTED'" class="mt-1 text-[11px] leading-relaxed text-[var(--c-muted)]">
+                    单价 {{ formatPricePerUnit(item.unitPrice, item.unit) }} ·
+                    {{ isPendingWeight(item) ? CONSUMER_WEIGHTED_PENDING_LABEL : `称重 ${formatWeightQuantity(item, item.unit)}` }}
+                  </p>
                   <p v-if="item.remark" class="mt-0.5 text-[11px] text-[var(--c-muted)]">备注：{{ item.remark }}</p>
                   <p v-if="item.voidedQuantity > 0" class="mt-1 inline-block rounded border border-[#e6bcb2] bg-[#f9e8e3] px-1.5 py-0.5 text-[10px] text-[#7c2b20]">
                     {{ item.effectiveQuantity === 0 ? '已退整行' : `已退 ${item.voidedQuantity} 份` }}
                   </p>
                 </div>
                 <div class="shrink-0 text-right">
-                  <p class="text-[13px] font-medium text-[var(--c-text)]/80">
-                    {{ item.effectiveQuantity > 0 ? formatMoney(item.effectiveAmount) : '¥0.00' }}
+                  <p
+                    class="text-[13px] font-medium"
+                    :class="isPendingWeight(item) && item.effectiveQuantity > 0 ? 'text-[var(--c-accent)]' : 'text-[var(--c-text)]/80'"
+                  >
+                    {{
+                      item.effectiveQuantity <= 0
+                        ? '¥0.00'
+                        : isPendingWeight(item)
+                          ? '待称重'
+                          : formatMoney(item.effectiveAmount)
+                    }}
                   </p>
                   <p class="mt-1 text-[11px] text-[var(--c-muted)]">
-                    {{ item.effectiveQuantity > 0 ? `×${item.effectiveQuantity}` : '已退' }}
+                    {{
+                      item.effectiveQuantity > 0
+                        ? item.pricingType === 'WEIGHTED'
+                          ? isPendingWeight(item)
+                            ? '待称重'
+                            : `实称 ${formatWeightQuantity(item, item.unit)}`
+                          : `×${item.effectiveQuantity}`
+                        : '已退'
+                    }}
                   </p>
                 </div>
               </div>
@@ -363,6 +387,12 @@ onMounted(() => {
                 <span v-if="order.remark" class="mt-0.5 block truncate">备注：{{ order.remark }}</span>
               </span>
               <span class="shrink-0 text-right">
+                <span
+                  v-if="order.status !== 'CANCELLED' && order.items.some(isPendingWeight)"
+                  class="mb-0.5 block text-[10px] text-[var(--c-accent)]"
+                >
+                  含称重菜，金额待服务员称重录入
+                </span>
                 <template v-if="order.status === 'CANCELLED'">
                   <span class="text-[var(--c-muted)]">已取消</span>
                 </template>

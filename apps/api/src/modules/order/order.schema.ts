@@ -6,6 +6,7 @@ export {
   payOrderSchema,
   reprintOrderTicketSchema,
   setServedItemsSchema,
+  updateOrderItemWeightSchema,
   updateOrderStatusSchema,
   voidOrderItemSchema,
   type BackfillChannelTxnInput,
@@ -14,6 +15,7 @@ export {
   type PayOrderInput,
   type ReprintOrderTicketInput,
   type SetServedItemsInput,
+  type UpdateOrderItemWeightInput,
   type UpdateOrderStatusInput,
   type VoidOrderItemInput,
 } from "@restaurant/shared";

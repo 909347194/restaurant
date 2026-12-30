@@ -415,8 +415,12 @@ async function submitCreate() {
             </p>
             <div class="mt-3 flex items-baseline justify-between border-t pt-3">
               <div>
-                <span v-if="item.storeGoods" class="text-base font-semibold">¥{{ item.storeGoods.price.toFixed(2) }}</span>
-                <span v-else class="text-xs text-muted-foreground">指导价 ¥{{ item.goods.guidePrice.toFixed(2) }}</span>
+                <span v-if="item.storeGoods" class="text-base font-semibold">
+                  ¥{{ item.storeGoods.price.toFixed(2) }}<span v-if="item.goods.pricingType === 'WEIGHTED'" class="text-xs font-normal text-muted-foreground">/{{ item.goods.unit }}</span>
+                </span>
+                <span v-else class="text-xs text-muted-foreground">
+                  指导价 ¥{{ item.goods.guidePrice.toFixed(2) }}<template v-if="item.goods.pricingType === 'WEIGHTED'">/{{ item.goods.unit }}</template>
+                </span>
               </div>
               <span class="text-xs text-muted-foreground">
                 范围 ¥{{ item.goods.minPrice.toFixed(2) }}~{{ item.goods.maxPrice.toFixed(2) }}

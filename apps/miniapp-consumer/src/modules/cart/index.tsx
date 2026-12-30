@@ -13,7 +13,10 @@ import {
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
+  formatPricePerUnit,
+  formatWeightQuantity,
   heldOrdersOf,
+  isPendingWeight,
   newOpId,
   orderTimingNotice,
   sessionOrderBlockReason,
@@ -22,6 +25,8 @@ import {
   CONSUMER_CART_MAX_QUANTITY,
   CONSUMER_CART_REMARK_MAX_LENGTH,
   CONSUMER_ORDER_REMARK_MAX_LENGTH,
+  CONSUMER_WEIGHTED_ORDER_NOTE,
+  CONSUMER_WEIGHTED_PENDING_LABEL,
 } from "@restaurant/shared/constants";
 import type {
   ConsumerCart,
@@ -85,6 +90,7 @@ export default function CartPage() {
   const cart = cartQuery.data ?? null;
   const items = [...(cart?.items ?? [])].sort((a, b) => a.id.localeCompare(b.id));
   const unavailableItems = items.filter((item) => !item.available);
+  const hasPendingWeighted = items.some(isPendingWeight);
   const canOrder = orderable;
   const blockReason = session ? sessionOrderBlockReason(session, "detail") : "";
   const payNotice = orderTimingNotice(session?.settings.orderTiming);
@@ -489,12 +495,25 @@ export default function CartPage() {
 
                     <View className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-[var(--c-border)] pt-3">
                       <View>
-                        <Text className="c-serif block text-[32rpx] font-semibold text-[var(--c-primary)]">
-                          {formatMoney(item.lineAmount)}
+                        <Text
+                          className={`c-serif block text-[32rpx] font-semibold ${
+                            isPendingWeight(item) ? "text-[var(--c-accent)]" : "text-[var(--c-primary)]"
+                          }`}
+                        >
+                          {isPendingWeight(item)
+                            ? CONSUMER_WEIGHTED_PENDING_LABEL
+                            : formatMoney(item.lineAmount)}
                         </Text>
                         <Text className="mt-1 block text-[22rpx] text-[var(--c-muted)]">
-                          单价 {formatMoney(item.unitPrice)}
+                          单价 {formatPricePerUnit(item.unitPrice, item.unit)}
                         </Text>
+                        {item.pricingType === "WEIGHTED" ? (
+                          <Text className="mt-1 block text-[22rpx] text-[var(--c-muted)]">
+                            {isPendingWeight(item)
+                              ? "下单后由服务员称重并录入金额"
+                              : `称重 ${formatWeightQuantity(item, item.unit)}`}
+                          </Text>
+                        ) : null}
                       </View>
                       <View className="ml-auto flex shrink-0 items-center gap-2">
                         {editingId !== item.id ? (
@@ -507,13 +526,19 @@ export default function CartPage() {
                             </Text>
                           </View>
                         ) : null}
-                        <QuantityStepper
-                          value={item.quantity}
-                          min={1}
-                          max={CONSUMER_CART_MAX_QUANTITY}
-                          disabled={busy || !item.available}
-                          onChange={(next) => updateQuantity(item.id, next)}
-                        />
+                        {item.pricingType === "WEIGHTED" ? (
+                          <View className="rounded-full border border-[var(--c-border)] px-3 py-1.5">
+                            <Text className="text-[22rpx] text-[var(--c-muted)]">1 份 · 称重</Text>
+                          </View>
+                        ) : (
+                          <QuantityStepper
+                            value={item.quantity}
+                            min={1}
+                            max={CONSUMER_CART_MAX_QUANTITY}
+                            disabled={busy || !item.available}
+                            onChange={(next) => updateQuantity(item.id, next)}
+                          />
+                        )}
                       </View>
                     </View>
                   </View>
@@ -649,14 +674,22 @@ export default function CartPage() {
           <View className="mb-2.5 flex items-end justify-between px-1">
             <Text className="text-[23rpx] tracking-[0.03em] text-[var(--c-muted)]">
               共 {cart.itemCount} 件{unavailableItems.length > 0 ? " · 含不可点菜品" : ""}
+              {hasPendingWeighted ? " · 含称重菜" : ""}
             </Text>
             <View className="flex items-baseline gap-1">
-              <Text className="text-[22rpx] text-[var(--c-muted)]">合计</Text>
+              <Text className="text-[22rpx] text-[var(--c-muted)]">
+                {hasPendingWeighted ? "已选合计（不含称重菜）" : "合计"}
+              </Text>
               <Text className="c-serif text-[40rpx] font-semibold text-[var(--c-primary)]">
                 {formatMoney(cart.totalAmount)}
               </Text>
             </View>
           </View>
+          {hasPendingWeighted ? (
+            <Text className="mb-2 block px-1 text-[22rpx] leading-relaxed text-[var(--c-accent)]">
+              {CONSUMER_WEIGHTED_ORDER_NOTE}
+            </Text>
+          ) : null}
           <View
             className={`c-press c-btn-primary ${showSubmitDisabled ? "opacity-45" : ""}`}
             onClick={() => {
@@ -699,6 +732,11 @@ export default function CartPage() {
               </Text>
             </View>
           ) : null}
+          {hasPendingWeighted ? (
+            <View className="c-notice c-notice-warn mt-3">
+              <Text className="text-[24rpx] leading-relaxed">{CONSUMER_WEIGHTED_ORDER_NOTE}</Text>
+            </View>
+          ) : null}
           <View className="mt-4 border-y border-[var(--c-border)] py-2">
             <ScrollView scrollY className="max-h-[440rpx]">
               <View className="flex flex-col gap-3 py-1">
@@ -708,6 +746,11 @@ export default function CartPage() {
                       <Text className="c-serif block truncate text-[28rpx]">
                         {item.goodsName} × {item.quantity}
                       </Text>
+                      {item.pricingType === "WEIGHTED" ? (
+                        <Text className="mt-1 block truncate text-[23rpx] text-[var(--c-muted)]">
+                          单价 {formatPricePerUnit(item.unitPrice, item.unit)} · 金额由服务员称重后录入
+                        </Text>
+                      ) : null}
                       {cartItemSummary(item) ? (
                         <Text className="mt-1 block truncate text-[23rpx] text-[var(--c-muted)]">
                           {cartItemSummary(item)}
@@ -719,8 +762,14 @@ export default function CartPage() {
                         </Text>
                       ) : null}
                     </View>
-                    <Text className="shrink-0 text-[26rpx] font-medium text-[var(--c-primary)]">
-                      {formatMoney(item.lineAmount)}
+                    <Text
+                      className={`shrink-0 text-[26rpx] font-medium ${
+                        isPendingWeight(item) ? "text-[var(--c-accent)]" : "text-[var(--c-primary)]"
+                      }`}
+                    >
+                      {isPendingWeight(item)
+                        ? CONSUMER_WEIGHTED_PENDING_LABEL
+                        : formatMoney(item.lineAmount)}
                     </Text>
                   </View>
                 ))}
@@ -730,7 +779,9 @@ export default function CartPage() {
           <View className="mt-3.5 flex items-end justify-between px-1">
             <Text className="text-[24rpx] text-[var(--c-muted)]">共 {cart?.itemCount ?? 0} 件</Text>
             <View className="flex items-baseline gap-1">
-              <Text className="text-[22rpx] text-[var(--c-muted)]">合计</Text>
+              <Text className="text-[22rpx] text-[var(--c-muted)]">
+                {hasPendingWeighted ? "已选合计（不含称重菜）" : "合计"}
+              </Text>
               <Text className="c-serif text-[38rpx] font-semibold text-[var(--c-primary)]">
                 {formatMoney(cart?.totalAmount ?? 0)}
               </Text>

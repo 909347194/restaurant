@@ -7,6 +7,7 @@ import type {
   ReprintOrderTicketInput,
   SetServedItemsInput,
   UpdateOrderStatusInput,
+  UpdateOrderItemWeightInput,
   VoidOrderItemInput,
 } from "@restaurant/shared";
 import { http } from "@/api/http";
@@ -26,6 +27,9 @@ export const orderApi = {
    */
   voidItem: (orderId: string, itemId: string, input: VoidOrderItemInput) =>
     http.post<Order>(`/orders/${orderId}/items/${itemId}/void`, input),
+  /** 称重菜录入实际称重金额（金额必填，重量选填，不填按金额÷单价折算），仅未收款未上菜行可录 */
+  updateItemWeight: (orderId: string, itemId: string, input: UpdateOrderItemWeightInput) =>
+    http.patch<Order>(`/orders/${orderId}/items/${itemId}/weight`, input),
   /** 未收款订单打印预结单（对账单）：打前台小票机，不收款/不开钱箱，可重复打印 */
   precheckPrint: (orderId: string) =>
     http.post<{ taskNo: string }>(`/orders/${orderId}/precheck-print`),

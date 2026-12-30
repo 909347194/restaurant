@@ -101,8 +101,12 @@ export const CONSUMER_SESSION_STATUS_LABELS = Object.freeze({
   ABANDONED: "已结束",
 } as const);
 
-/** 称重菜在顾客端不开放自助下单（展示但引导找服务员） */
-export const CONSUMER_WEIGHTED_ITEM_REASON = "称重菜请找服务员点单";
+/** 称重菜顾客可自助下单，但重量/金额不是顾客填写：下单后由员工称重并录入金额 */
+export const CONSUMER_WEIGHTED_ITEM_REASON = "称重菜由服务员称重后计价";
+/** 称重菜在顾客端显示的待计价占位文案 */
+export const CONSUMER_WEIGHTED_PENDING_LABEL = "待服务员称重";
+/** 顾客端称重菜下单提示（购物车/确认单/订单明细复用） */
+export const CONSUMER_WEIGHTED_ORDER_NOTE = "称重菜按实际称重计价，下单后由服务员录入金额";
 
 /** 顾客登录渠道：P0 仅 WECHAT，其余枚举预留（配置好对应 appid/secret 后才启用） */
 export const AUTH_PROVIDERS = ["WECHAT", "ALIPAY", "DOUYIN"] as const;

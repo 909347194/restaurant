@@ -8,7 +8,6 @@
  */
 import {
   CONSUMER_CART_MAX_QUANTITY,
-  CONSUMER_WEIGHTED_ITEM_REASON,
   ERROR_CODES,
   SOCKET_EVENTS,
   STORE_CONSUMER_SETTINGS_DEFAULTS,
@@ -135,12 +134,12 @@ async function bumpCartTx(tx: DbTx, sessionId: string, cart: { version: number }
     .where(eq(sessionCarts.sessionId, sessionId));
 }
 
-/** 事务内加购校验：商品在售、非称重、规格/选项规则（与下单核心同口径，提交时核心还会再次全量校验） */
+/** 事务内加购校验：商品在售、规格/选项规则（与下单核心同口径，提交时核心还会再次全量校验） */
 async function assertSelectionAddableTx(
   tx: DbTx,
   storeId: string,
   input: ConsumerCartAddInput,
-): Promise<void> {
+): Promise<"FIXED" | "WEIGHTED"> {
   const [found] = await tx
     .select({ sg: storeGoods, g: goods, categoryStatus: categories.status })
     .from(storeGoods)
@@ -170,9 +169,8 @@ async function assertSelectionAddableTx(
       400,
     );
   }
-  if (found.g.pricingType === "WEIGHTED") {
-    throw new BusinessError(ERROR_CODES.VALIDATION_FAILED, CONSUMER_WEIGHTED_ITEM_REASON, 400);
-  }
+  // 称重菜顾客可自助下单：金额不由顾客填，购物车按「单价/单位」展示，待员工称重后录入金额
+  const pricingType = found.g.pricingType === "WEIGHTED" ? "WEIGHTED" : "FIXED";
 
   const enabledSkus = await tx
     .select()
@@ -260,6 +258,7 @@ async function assertSelectionAddableTx(
       );
     }
   }
+  return pricingType;
 }
 
 /**
@@ -329,6 +328,10 @@ export async function priceCartRows(
       storeGoodsId: row.storeGoodsId,
       goodsId: found?.g.id ?? null,
       goodsName: found?.g.name ?? "已下架商品",
+      pricingType: (found?.g.pricingType === "WEIGHTED" ? "WEIGHTED" : "FIXED") as
+        | "FIXED"
+        | "WEIGHTED",
+      unit: found?.g.unit ?? "份",
       skuId: row.skuId,
       skuName: null as string | null,
       optionIds,
@@ -357,10 +360,7 @@ export async function priceCartRows(
     if (found.sg.status !== "ON_SALE") {
       return { ...base, unavailableReason: "当前不可售，请移除" };
     }
-    if (found.g.pricingType === "WEIGHTED") {
-      return { ...base, unavailableReason: "称重菜不可自助下单，请移除" };
-    }
-
+    // 称重菜顾客可自助下单：金额由员工称重后录入，购物车保留行但 lineAmount=0，仅展示单价/单位
     let invalidReason: string | null = null;
     let skuName: string | null = null;
     let adjust = 0;
@@ -407,7 +407,9 @@ export async function priceCartRows(
 
     const basePrice = Number(found.sg.price);
     const unitPrice = invalidReason ? money(basePrice) : money(basePrice + adjust);
-    const lineAmount = money(unitPrice * row.quantity);
+    const isWeighted = found.g.pricingType === "WEIGHTED";
+    // 称重菜金额由员工称重后填写，顾客端购物车不计金额（lineAmount=0），只展示单价/单位
+    const lineAmount = invalidReason || isWeighted ? 0 : money(unitPrice * row.quantity);
     return {
       ...base,
       skuName,
@@ -479,7 +481,9 @@ export async function addConsumerCartItem(input: ConsumerCartAddInput): Promise<
     await lockWritableSessionTx(tx, guest.sessionId, guest.storeId);
     if (!(await claimOpTx(tx, input.opId, guest.sessionId))) return false;
     const cart = await lockCartTx(tx, guest.sessionId, guest.storeId);
-    await assertSelectionAddableTx(tx, guest.storeId, { ...input, optionIds });
+    const pricingType = await assertSelectionAddableTx(tx, guest.storeId, { ...input, optionIds });
+    // 称重菜按份下单、每份独立称重计价：数量固定为 1，不与同款合并
+    const addQty = pricingType === "WEIGHTED" ? 1 : input.quantity;
 
     const existingRows = await tx
       .select()
@@ -501,7 +505,14 @@ export async function addConsumerCartItem(input: ConsumerCartAddInput): Promise<
         }) === key,
     );
     if (matched) {
-      const nextQty = matched.quantity + input.quantity;
+      if (pricingType === "WEIGHTED") {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          "购物车已有同款称重菜，称重菜每份需单独称重；请先提交本轮订单后再加",
+          409,
+        );
+      }
+      const nextQty = matched.quantity + addQty;
       if (nextQty > CONSUMER_CART_MAX_QUANTITY) {
         throw new BusinessError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -524,7 +535,7 @@ export async function addConsumerCartItem(input: ConsumerCartAddInput): Promise<
         storeGoodsId: input.storeGoodsId,
         skuId: input.skuId ?? null,
         optionIds,
-        quantity: input.quantity,
+        quantity: addQty,
         remark,
         createdByGuest: guest.guestId,
       });
@@ -553,8 +564,17 @@ export async function updateConsumerCartItem(
       .where(and(eq(sessionCartItems.id, itemId), eq(sessionCartItems.sessionId, guest.sessionId)))
       .limit(1);
     if (!item) throw new BusinessError(ERROR_CODES.NOT_FOUND, "购物车菜品不存在", 404);
+    const [selection] = await tx
+      .select({ pricingType: goods.pricingType })
+      .from(storeGoods)
+      .innerJoin(goods, eq(goods.id, storeGoods.goodsId))
+      .where(eq(storeGoods.id, item.storeGoodsId))
+      .limit(1);
     const patch: Partial<typeof sessionCartItems.$inferInsert> = { updatedAt: new Date() };
-    if (input.quantity !== undefined) patch.quantity = input.quantity;
+    // 称重菜数量固定 1（每份独立称重），只允许改备注
+    if (input.quantity !== undefined) {
+      patch.quantity = selection?.pricingType === "WEIGHTED" ? 1 : input.quantity;
+    }
     if (input.remark !== undefined) patch.remark = normalizeRemark(input.remark);
     await tx.update(sessionCartItems).set(patch).where(eq(sessionCartItems.id, itemId));
     await bumpCartTx(tx, guest.sessionId, cart);

@@ -28,6 +28,11 @@ import { serveMarkedTap, serveUndoTap } from "../lib/serve-feedback";
 import { patchItemsServed, patchOrderInPage, singleOrderServing } from "../lib/table-serving";
 import { PayOrderSheet } from "./pay-order-sheet";
 import { ServingItemList } from "./serving-item-list";
+import {
+  isPendingWeightItem,
+  orderHasPendingWeight,
+  WeightEntrySheet,
+} from "./weight-entry-sheet";
 
 export interface TakeoutDetailSheetProps {
   visible: boolean;
@@ -62,6 +67,7 @@ export function TakeoutDetailSheet({
   const [undo, setUndo] = useState<{ itemIds: string[]; label: string } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [payOpen, setPayOpen] = useState(false);
+  const [weightTarget, setWeightTarget] = useState<OrderItem | null>(null);
 
   const detailQuery = useQuery({
     queryKey: posKeys.orderDetail(orderId ?? "none"),
@@ -104,6 +110,7 @@ export function TakeoutDetailSheet({
     setSavingIds(new Set());
     clearUndo();
     setPayOpen(false);
+    setWeightTarget(null);
   }, [orderId, clearUndo]);
 
   useEffect(
@@ -190,6 +197,10 @@ export function TakeoutDetailSheet({
 
   const handleServeAll = () => {
     if (!canWriteServing || pendingItems.length === 0) return;
+    if (pendingItems.some(isPendingWeightItem)) {
+      Alert.alert("请先录入称重金额", "有称重菜尚未录入称重金额，请先录入后再标记上菜。");
+      return;
+    }
     confirmServeAll(
       pendingItems.map((item) => item.id),
       `还有 ${serving.pending} 道菜未标记已上。确认后本单变为「已上齐」，后厨大屏会移除本单。`,
@@ -199,14 +210,22 @@ export function TakeoutDetailSheet({
 
   const itemLabel = (item: OrderItem) => {
     const qty =
-      item.weight === null || item.weight === undefined
-        ? `×${Math.max(0, item.quantity - (item.voidedQuantity ?? 0))}`
-        : `${item.weight}${item.unit}`;
+      item.pricingType === "WEIGHTED"
+        ? isPendingWeightItem(item)
+          ? "待称重"
+          : `${item.weight}${item.unit}`
+        : item.weight === null || item.weight === undefined
+          ? `×${Math.max(0, item.quantity - (item.voidedQuantity ?? 0))}`
+          : `${item.weight}${item.unit}`;
     return `${item.goodsName} ${qty}`;
   };
 
   const handleServeItem = (item: OrderItem) => {
     if (!canWriteServing || savingIds.has(item.id)) return;
+    if (isPendingWeightItem(item)) {
+      Alert.alert("请先录入称重金额", `「${item.goodsName}」是称重菜，请先录入称重金额后再上菜。`);
+      return;
+    }
     if (serving.pending <= 1) {
       confirmServeAll(
         [item.id],
@@ -378,6 +397,47 @@ export function TakeoutDetailSheet({
                   </Text>
                 </View>
 
+                {order.status === "CREATED" &&
+                (order.items ?? []).some(
+                  (item) =>
+                    isPendingWeightItem(item) &&
+                    Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 &&
+                    !item.servedAt,
+                ) ? (
+                  <View className="border-warning/30 bg-warning/10 mb-2.5 gap-1.5 rounded-xl border px-3 py-2.5">
+                    <Text className="text-warning text-[12px] font-semibold">称重菜待录入金额</Text>
+                    {(order.items ?? [])
+                      .filter(
+                        (item) =>
+                          isPendingWeightItem(item) &&
+                          Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 &&
+                          !item.servedAt,
+                      )
+                      .map((item) => (
+                        <View key={item.id} className="flex-row items-center justify-between gap-2">
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-foreground text-[13px] font-medium" numberOfLines={1}>
+                              {item.goodsName}
+                            </Text>
+                            <Text className="text-muted-foreground text-[11px]">
+                              单价 {formatMoney(item.unitPrice)}/{item.unit} · 待称重
+                            </Text>
+                          </View>
+                          {canWriteServing ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`录入${item.goodsName}称重金额`}
+                              onPress={() => setWeightTarget(item)}
+                              className="border-warning/50 bg-card h-9 shrink-0 items-center justify-center rounded-lg border px-3 active:opacity-80"
+                            >
+                              <Text className="text-foreground text-[12px] font-semibold">录入金额</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ))}
+                  </View>
+                ) : null}
+
                 {(order.items ?? []).length === 0 ? (
                   <View className="border-border items-center gap-1.5 rounded-2xl border border-dashed px-4 py-7">
                     <Icon as={ReceiptText} size={22} className="text-muted-foreground" />
@@ -431,8 +491,23 @@ export function TakeoutDetailSheet({
               ) : null}
 
               {order.status === "CREATED" && canPay ? (
-                <Button size="lg" onPress={() => setPayOpen(true)} accessibilityLabel="收款">
-                  <Text>收款 {formatMoney(order.totalAmount)}</Text>
+                <Button
+                  size="lg"
+                  disabled={orderHasPendingWeight(order)}
+                  onPress={() => {
+                    if (orderHasPendingWeight(order)) {
+                      Alert.alert("请先录入称重金额", "本单含待录入金额的称重菜，请先录入后再收款。");
+                      return;
+                    }
+                    setPayOpen(true);
+                  }}
+                  accessibilityLabel="收款"
+                >
+                  <Text>
+                    {orderHasPendingWeight(order)
+                      ? "待录入称重金额"
+                      : `收款 ${formatMoney(order.totalAmount)}`}
+                  </Text>
                 </Button>
               ) : null}
               {canWriteServing && serving.pending > 0 ? (
@@ -467,6 +542,25 @@ export function TakeoutDetailSheet({
               setPayOpen(false);
               queryClient.setQueryData(posKeys.orderDetail(paid.id), paid);
               void queryClient.invalidateQueries({ queryKey: posKeys.takeoutOrders(order.storeId) });
+            }}
+          />
+        ) : null}
+
+        {weightTarget && order ? (
+          <WeightEntrySheet
+            order={order}
+            item={weightTarget}
+            onClose={() => setWeightTarget(null)}
+            onSaved={(updatedOrder) => {
+              setWeightTarget(null);
+              Alert.alert(
+                "已录入称重金额",
+                `「${weightTarget.goodsName}」订单应收已更新为 ${formatMoney(updatedOrder.totalAmount)}`,
+              );
+              queryClient.setQueryData(posKeys.orderDetail(updatedOrder.id), updatedOrder);
+              void queryClient.invalidateQueries({
+                queryKey: posKeys.takeoutOrders(updatedOrder.storeId),
+              });
             }}
           />
         ) : null}

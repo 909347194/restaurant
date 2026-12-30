@@ -12,12 +12,15 @@ import {
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
+  formatPricePerUnit,
+  formatWeightQuantity,
   heldOrdersOf,
+  isPendingWeight,
   newOpId,
   orderTimingNotice,
   sessionOrderBlockReason,
 } from '@restaurant/consumer-core'
-import { CONSUMER_CART_MAX_QUANTITY, CONSUMER_CART_REMARK_MAX_LENGTH, CONSUMER_ORDER_REMARK_MAX_LENGTH } from '@restaurant/shared/constants'
+import { CONSUMER_CART_MAX_QUANTITY, CONSUMER_CART_REMARK_MAX_LENGTH, CONSUMER_ORDER_REMARK_MAX_LENGTH, CONSUMER_WEIGHTED_ORDER_NOTE, CONSUMER_WEIGHTED_PENDING_LABEL } from '@restaurant/shared/constants'
 import type { ConsumerCart } from '@restaurant/shared'
 import { consumerApi, track } from '@/shared/api'
 import { toast } from '@/shared/ui/toast'
@@ -69,6 +72,7 @@ let pendingOrderOpId: string | null = null
 const cart = computed(() => cartQuery.data.value ?? null)
 const items = computed(() => [...(cart.value?.items ?? [])].sort((a, b) => a.id.localeCompare(b.id)))
 const unavailableItems = computed(() => items.value.filter((i) => !i.available))
+const hasPendingWeighted = computed(() => items.value.some(isPendingWeight))
 const canOrder = computed(() => orderable.value)
 const blockReason = computed(() =>
   session.value ? sessionOrderBlockReason(session.value, 'detail') : '',
@@ -387,8 +391,18 @@ function goMenu(): void {
 
             <div class="mt-3.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-[var(--c-border)] pt-3">
               <div>
-                <p class="font-sans text-[14px] font-medium text-[var(--c-text)]/75">{{ formatMoney(item.lineAmount) }}</p>
-                <p class="mt-1 text-[11px] tracking-[0.03em] text-[var(--c-muted)]">单价 {{ formatMoney(item.unitPrice) }}</p>
+                <p
+                  class="font-sans text-[14px] font-medium"
+                  :class="isPendingWeight(item) ? 'text-[var(--c-accent)]' : 'text-[var(--c-text)]/75'"
+                >
+                  {{ isPendingWeight(item) ? CONSUMER_WEIGHTED_PENDING_LABEL : formatMoney(item.lineAmount) }}
+                </p>
+                <p class="mt-1 text-[11px] tracking-[0.03em] text-[var(--c-muted)]">
+                  单价 {{ formatPricePerUnit(item.unitPrice, item.unit) }}
+                </p>
+                <p v-if="item.pricingType === 'WEIGHTED'" class="mt-0.5 text-[11px] text-[var(--c-muted)]">
+                  {{ isPendingWeight(item) ? '下单后由服务员称重并录入金额' : `称重 ${formatWeightQuantity(item, item.unit)}` }}
+                </p>
               </div>
               <div class="ml-auto flex shrink-0 items-center gap-2.5">
                 <button
@@ -398,7 +412,14 @@ function goMenu(): void {
                 >
                   {{ item.remark ? '改备注' : '加备注' }}
                 </button>
+                <span
+                  v-if="item.pricingType === 'WEIGHTED'"
+                  class="rounded-full border border-[var(--c-border)] px-2.5 py-1.5 text-[11px] text-[var(--c-muted)]"
+                >
+                  1 份 · 称重
+                </span>
                 <Stepper
+                  v-else
                   :model-value="item.quantity"
                   :min="1"
                   :max="CONSUMER_CART_MAX_QUANTITY"
@@ -523,11 +544,15 @@ function goMenu(): void {
         <span class="text-[11px] tracking-[0.05em] text-[var(--c-muted)]">
           共 {{ cart.itemCount }} 件
           <template v-if="unavailableItems.length > 0"> · 含不可点菜品</template>
+          <template v-if="hasPendingWeighted"> · 含称重菜</template>
         </span>
         <span class="font-sans text-[14px] font-medium text-[var(--c-muted)]">
-          合计 {{ formatMoney(cart.totalAmount) }}
+          {{ hasPendingWeighted ? '已选合计（不含称重菜）' : '合计' }} {{ formatMoney(cart.totalAmount) }}
         </span>
       </div>
+      <p v-if="hasPendingWeighted" class="mb-2 px-1 text-[11px] leading-relaxed text-[var(--c-accent)]">
+        {{ CONSUMER_WEIGHTED_ORDER_NOTE }}
+      </p>
       <button
         class="press btn-primary"
         :data-disabled="!(canSubmitCart(cart) && canOrder)"
@@ -560,6 +585,10 @@ function goMenu(): void {
         <div v-if="unavailableItems.length > 0" class="notice notice-danger mt-3">
           有菜品刚变为不可点（{{ unavailableItems.map((item) => item.goodsName).join('、') }}），请先返回购物车移除后再提交。
         </div>
+        <div v-if="hasPendingWeighted" class="notice notice-warn mt-3">
+          <AppIcon name="info" :size="14" class="mt-0.5 shrink-0" />
+          <span>{{ CONSUMER_WEIGHTED_ORDER_NOTE }}</span>
+        </div>
         <div class="mt-3.5 max-h-[220px] space-y-3 overflow-y-auto rounded-xl border border-[var(--c-border)] bg-[var(--c-surface)] p-3.5">
           <div
             v-for="item in items"
@@ -568,6 +597,9 @@ function goMenu(): void {
           >
             <div class="min-w-0 flex-1">
               <p class="truncate font-medium">{{ item.goodsName }} × {{ item.quantity }}</p>
+              <p v-if="item.pricingType === 'WEIGHTED'" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
+                单价 {{ formatPricePerUnit(item.unitPrice, item.unit) }} · 金额由服务员称重后录入
+              </p>
               <p v-if="cartItemSummary(item)" class="mt-0.5 truncate text-[11px] text-[var(--c-muted)]">
                 {{ cartItemSummary(item) }}
               </p>
@@ -575,13 +607,18 @@ function goMenu(): void {
                 备注：{{ item.remark }}
               </p>
             </div>
-            <span class="shrink-0 text-[13px] font-medium text-[var(--c-text)]/80">{{ formatMoney(item.lineAmount) }}</span>
+            <span
+              class="shrink-0 text-[13px] font-medium"
+              :class="isPendingWeight(item) ? 'text-[var(--c-accent)]' : 'text-[var(--c-text)]/80'"
+            >
+              {{ isPendingWeight(item) ? CONSUMER_WEIGHTED_PENDING_LABEL : formatMoney(item.lineAmount) }}
+            </span>
           </div>
         </div>
         <div class="mt-3.5 flex items-center justify-between border-t border-[var(--c-border)] px-0.5 pt-3">
           <span class="text-[12px] text-[var(--c-muted)]">共 {{ cart?.itemCount ?? 0 }} 件</span>
           <span class="font-sans text-[14px] font-medium text-[var(--c-muted)]">
-            合计 {{ formatMoney(cart?.totalAmount ?? 0) }}
+            {{ hasPendingWeighted ? '已选合计（不含称重菜）' : '合计' }} {{ formatMoney(cart?.totalAmount ?? 0) }}
           </span>
         </div>
         <p v-if="orderRemark.trim()" class="mt-2 px-0.5 text-[12px] leading-relaxed text-[var(--c-muted)]">

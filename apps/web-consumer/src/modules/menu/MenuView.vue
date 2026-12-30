@@ -8,7 +8,9 @@ import {
   consumerErrorMessage,
   consumerQueryKeys,
   formatMoney,
+  formatPricePerUnit,
   groupConsumerMenu,
+  isPendingWeight,
   needsOptionSheet,
   newOpId,
   sessionOrderBlockReason,
@@ -54,6 +56,7 @@ const storeHeroTitle = computed(() => session.value?.store.heroTitle?.trim() || 
 const groups = computed(() => (menu.value ? groupConsumerMenu(menu.value) : []))
 
 const displayCart = computed(() => cart.value ?? null)
+const hasPendingWeighted = computed(() => (displayCart.value?.items ?? []).some(isPendingWeight))
 const canOrder = computed(() => orderable.value)
 const cartDisabledReason = computed(() =>
   session.value ? sessionOrderBlockReason(session.value, 'compact') : '',
@@ -225,7 +228,7 @@ async function handleItemClick(item: ConsumerMenuItem): Promise<void> {
     markAddSucceeded(opKey)
     setCartCache(next)
     track('cart_item_added', { storeGoodsId: item.storeGoodsId, quantity: 1, hasOptions: false }, token.value)
-    toast('已加入购物车', 'success')
+    toast(item.pricingType === 'WEIGHTED' ? '已加入购物车，金额由服务员称重后录入' : '已加入购物车', 'success')
   } catch (err) {
     toast(consumerErrorMessage(undefined, err instanceof Error ? err.message : undefined), 'error')
     void cartQuery.refetch()
@@ -265,7 +268,7 @@ async function handleSheetAdd(payload: {
       { storeGoodsId: item.storeGoodsId, quantity: payload.quantity, hasOptions: true },
       token.value,
     )
-    toast('已加入购物车', 'success')
+    toast(item.pricingType === 'WEIGHTED' ? '已加入购物车，金额由服务员称重后录入' : '已加入购物车', 'success')
   } catch (err) {
     toast(err instanceof Error ? err.message : '加入购物车失败', 'error')
     void cartQuery.refetch()
@@ -480,10 +483,16 @@ function closeSheet(): void {
                       {{ item.goodsName }}
                       <span class="ml-1 text-[11px] font-normal text-[var(--c-muted)]">×{{ item.quantity }}</span>
                     </p>
-                    <span class="shrink-0 text-[12px] font-medium text-[var(--c-muted)]">
-                      {{ formatMoney(item.lineAmount) }}
+                    <span
+                      class="shrink-0 text-[12px] font-medium"
+                      :class="isPendingWeight(item) ? 'text-[var(--c-accent)]' : 'text-[var(--c-muted)]'"
+                    >
+                      {{ isPendingWeight(item) ? '待服务员称重' : formatMoney(item.lineAmount) }}
                     </span>
                   </div>
+                  <p v-if="item.pricingType === 'WEIGHTED'" class="mt-0.5 text-[11px] text-[var(--c-muted)]">
+                    单价 {{ formatPricePerUnit(item.unitPrice, item.unit) }} · 金额由员工称重后录入
+                  </p>
                   <p v-if="cartItemSummary(item)" class="mt-1 truncate text-[11px] text-[var(--c-muted)]">
                     {{ cartItemSummary(item) }}
                   </p>
@@ -505,7 +514,7 @@ function closeSheet(): void {
                     共 {{ displayCart.itemCount }} 件
                   </span>
                   <span class="font-sans text-[14px] font-medium leading-none text-[var(--c-muted)]">
-                    合计 {{ formatMoney(displayCart.totalAmount) }}
+                    {{ hasPendingWeighted ? '菜品合计（不含称重菜）' : '合计' }} {{ formatMoney(displayCart.totalAmount) }}
                   </span>
                 </div>
                 <button
@@ -560,7 +569,7 @@ function closeSheet(): void {
             <p class="mt-1.5 truncate text-[11px] tracking-[0.03em] text-[var(--c-on-primary)]/64">
               <template v-if="displayCart.hasUnavailable">有菜品售罄，请到购物车调整</template>
               <template v-else-if="!canOrder">{{ cartDisabledReason }}</template>
-              <template v-else>合计 {{ formatMoney(displayCart.totalAmount) }}</template>
+              <template v-else>{{ hasPendingWeighted ? '合计（不含称重菜）' : '合计' }} {{ formatMoney(displayCart.totalAmount) }}</template>
             </p>
           </div>
           <span

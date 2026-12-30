@@ -11,6 +11,7 @@ import {
   printPrecheckHandler,
   reprintOrderTicketHandler,
   setOrderItemsServedHandler,
+  updateOrderItemWeightHandler,
   updateOrderStatusHandler,
   voidOrderItemHandler,
 } from "./order.controller.js";
@@ -45,6 +46,12 @@ orderRouter.patch(
   "/:id/served-items",
   requirePermission(PERMISSIONS.POS_FLOOR_WRITE),
   setOrderItemsServedHandler,
+);
+// 称重菜录入金额：顾客下称重菜后由员工称重并填写金额（前厅/收银现场作业）
+orderRouter.patch(
+  "/:id/items/:itemId/weight",
+  requirePermission(PERMISSIONS.POS_FLOOR_WRITE, PERMISSIONS.POS_CASHIER_WRITE),
+  updateOrderItemWeightHandler,
 );
 // 未收款订单行级退菜（划菜）：前厅操作（pos:floor:write：门店管理层 + 员工），后端另校验仅 CREATED 单可划
 orderRouter.post(

@@ -1,6 +1,6 @@
 import { Image, Text, View } from "@tarojs/components";
 
-import { formatMoney, menuItemFromPrice } from "@restaurant/consumer-core";
+import { formatPricePerUnit, menuItemFromPrice } from "@restaurant/consumer-core";
 import { Button } from "@restaurant/ui-react";
 import type { ConsumerMenuItem } from "@restaurant/shared";
 
@@ -14,6 +14,7 @@ interface MenuItemCardProps {
 
 function describeItem(item: ConsumerMenuItem): string {
   const parts: string[] = [];
+  if (item.pricingType === "WEIGHTED") parts.push("称重计价");
   if (item.portionNote) parts.push(item.portionNote);
   if (item.skus.length > 1) parts.push(`${item.skus.length} 种规格`);
   if (item.optionGroups.length > 0) parts.push(item.optionGroups.some((g) => g.required) ? "需选口味" : "可选口味");
@@ -29,7 +30,7 @@ export function MenuItemCard({
   onAdd,
 }: MenuItemCardProps) {
   const describe = describeItem(item);
-  const fromPrice = formatMoney(menuItemFromPrice(item));
+  const fromPrice = formatPricePerUnit(menuItemFromPrice(item), item.unit);
   const showAddButton = item.orderable;
 
   const addButton = showAddButton ? (

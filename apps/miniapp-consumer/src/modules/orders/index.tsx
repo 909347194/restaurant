@@ -12,14 +12,18 @@ import {
   countConsumerOrderStatuses,
   customerOrderStatusLabel,
   formatMoney,
+  formatPricePerUnit,
+  formatWeightQuantity,
   heldOrdersOf,
   isCalledUpAwaitingKitchen,
   isHeldOrder,
+  isPendingWeight,
   orderPaymentHint,
   orderTimingNotice,
   sessionStatusLabel,
 } from "@restaurant/consumer-core";
 import {
+  CONSUMER_WEIGHTED_PENDING_LABEL,
   ORDER_ADJUSTMENT_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
 } from "@restaurant/shared/constants";
@@ -398,6 +402,14 @@ export default function OrdersPage() {
                               {optionText}
                             </Text>
                           ) : null}
+                          {item.pricingType === "WEIGHTED" ? (
+                            <Text className="mt-1 block text-[23rpx] leading-relaxed text-[var(--c-muted)]">
+                              单价 {formatPricePerUnit(item.unitPrice, item.unit)} ·{" "}
+                              {isPendingWeight(item)
+                                ? CONSUMER_WEIGHTED_PENDING_LABEL
+                                : `称重 ${formatWeightQuantity(item, item.unit)}`}
+                            </Text>
+                          ) : null}
                           {item.remark ? (
                             <Text className="mt-1 block text-[23rpx] leading-relaxed text-[var(--c-muted)]">
                               备注：{item.remark}
@@ -414,15 +426,27 @@ export default function OrdersPage() {
                           ) : null}
                         </View>
                         <View className="shrink-0 text-right">
-                          <Text className="block text-[27rpx] font-semibold text-[var(--c-primary)]">
-                            {item.effectiveQuantity > 0
-                              ? formatMoney(item.effectiveAmount)
-                              : "¥0.00"}
+                          <Text
+                            className={`block text-[27rpx] font-semibold ${
+                              isPendingWeight(item) && item.effectiveQuantity > 0
+                                ? "text-[var(--c-accent)]"
+                                : "text-[var(--c-primary)]"
+                            }`}
+                          >
+                            {item.effectiveQuantity <= 0
+                              ? "¥0.00"
+                              : isPendingWeight(item)
+                                ? "待称重"
+                                : formatMoney(item.effectiveAmount)}
                           </Text>
                           <Text className="mt-1 block text-[22rpx] text-[var(--c-muted)]">
-                            {item.effectiveQuantity > 0
-                              ? `×${item.effectiveQuantity}`
-                              : "已退"}
+                            {item.effectiveQuantity <= 0
+                              ? "已退"
+                              : item.pricingType === "WEIGHTED"
+                                ? isPendingWeight(item)
+                                  ? "待称重"
+                                  : `实称 ${formatWeightQuantity(item, item.unit)}`
+                                : `×${item.effectiveQuantity}`}
                           </Text>
                         </View>
                       </View>
@@ -458,6 +482,11 @@ export default function OrdersPage() {
                     <Text className="block truncate text-[22rpx] tracking-[0.02em] text-[var(--c-muted)]">
                       订单号 {order.orderNo.slice(-12)}
                     </Text>
+                    {order.status !== "CANCELLED" && order.items.some(isPendingWeight) ? (
+                      <Text className="mt-1 block text-[21rpx] text-[var(--c-accent)]">
+                        含称重菜，金额待服务员称重录入
+                      </Text>
+                    ) : null}
                     {order.remark ? (
                       <Text className="mt-1 block truncate text-[23rpx] text-[var(--c-muted)]">
                         备注：{order.remark}

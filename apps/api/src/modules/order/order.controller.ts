@@ -8,6 +8,7 @@ import {
   payOrderSchema,
   reprintOrderTicketSchema,
   setServedItemsSchema,
+  updateOrderItemWeightSchema,
   updateOrderStatusSchema,
   voidOrderItemSchema,
 } from "./order.schema.js";
@@ -20,6 +21,7 @@ import {
   printOrderPrecheck,
   reprintOrderTicket,
   setOrderItemsServed,
+  updateOrderItemWeight,
   updateOrderStatus,
   voidOrderItem,
 } from "./order.service.js";
@@ -54,6 +56,17 @@ export async function backfillChannelTxnHandler(req: Request, res: Response): Pr
     await backfillChannelTxnNo(
       String(req.params.id),
       backfillChannelTxnSchema.parse(req.body),
+    ),
+  );
+}
+
+export async function updateOrderItemWeightHandler(req: Request, res: Response): Promise<void> {
+  success(
+    res,
+    await updateOrderItemWeight(
+      String(req.params.id),
+      String(req.params.itemId),
+      updateOrderItemWeightSchema.parse(req.body),
     ),
   );
 }

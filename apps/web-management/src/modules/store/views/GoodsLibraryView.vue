@@ -239,7 +239,7 @@ async function submitScope() {
               </select>
             </label>
           </div>
-          <p v-if="form.pricingType === 'WEIGHTED'" class="text-xs text-muted-foreground">称重计价：下方价格为单位重量单价（如 元/斤），结算 = 单价 × 重量</p>
+          <p v-if="form.pricingType === 'WEIGHTED'" class="text-xs text-muted-foreground">称重计价：下方价格为单位重量单价（如 元/斤）；顾客下单只选菜，金额由员工称重后录入</p>
           <!-- 新建一律全网可售；指定范围统一走列表「分发范围」，不存在零授权半配置态 -->
           <p class="text-xs text-muted-foreground">新建默认全网可售；如需限定门店，保存后通过列表「分发范围」配置授权节点</p>
           <div class="grid grid-cols-3 gap-2">

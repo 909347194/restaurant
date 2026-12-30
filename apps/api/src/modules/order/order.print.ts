@@ -35,14 +35,16 @@ function isFullyVoided(item: PrintableOrderItem): boolean {
 
 /**
  * 行项目 → 模板 item：称重商品数量列打重量（模板统一渲染 `x数量`），规格/选项/单位并入 spec。
+ * 顾客下单的称重菜尚未录入金额（weight 为空 / lineAmount=0）时数量列打「待称重」。
  * spec 为空时不传该键，避免模板把 remark 当规格吞掉。
  */
 function toPrintItem(item: PrintableOrderItem): Record<string, unknown> {
-  const weighted =
-    item.pricingType === "WEIGHTED" && item.weight !== null && item.weight !== undefined;
-  const effectiveQty = Math.max(0, (item.quantity ?? 1) - (item.voidedQuantity ?? 0));
-  const qty = weighted ? Number(item.weight) : effectiveQty;
+  const isWeighted = item.pricingType === "WEIGHTED";
+  const hasWeight = item.weight !== null && item.weight !== undefined && Number(item.weight) > 0;
   const effectiveAmount = Math.max(0, Number(item.lineAmount) - Number(item.voidedAmount ?? 0));
+  const pendingWeight = isWeighted && (!hasWeight || effectiveAmount <= 0);
+  const effectiveQty = Math.max(0, (item.quantity ?? 1) - (item.voidedQuantity ?? 0));
+  const qty = pendingWeight ? "待称重" : isWeighted ? Number(item.weight) : effectiveQty;
   const specParts: string[] = [];
   if (item.skuName) specParts.push(item.skuName);
   const modifiers = Array.isArray(item.modifiersSnapshot)
@@ -51,7 +53,7 @@ function toPrintItem(item: PrintableOrderItem): Record<string, unknown> {
   for (const modifier of modifiers) {
     if (modifier?.optionName) specParts.push(modifier.optionName);
   }
-  if (weighted && item.unit) specParts.push(item.unit);
+  if (isWeighted && item.unit) specParts.push(item.unit);
   const spec = specParts.join("/");
 
   return {

@@ -10,6 +10,7 @@ import {
   consumerQueryKeys,
   customerOrderStatusLabel,
   formatMoney,
+  isPendingWeight,
   groupConsumerMenu,
   isPartySizeInputInvalid,
   needsOptionSheet,
@@ -49,6 +50,7 @@ export default function MenuPage() {
     useSessionQueries(sessionId);
   const menu = menuQuery.data ?? null;
   const cart = cartQuery.data ?? null;
+  const hasPendingWeighted = (cart?.items ?? []).some(isPendingWeight);
 
   const [activeCategory, setActiveCategory] = useState("all");
   const [sheetItem, setSheetItem] = useState<ConsumerMenuItem | null>(null);
@@ -238,7 +240,12 @@ export default function MenuPage() {
       markAddSucceeded(opKey);
       setCartCache(next);
       track("cart_item_added", { storeGoodsId: item.storeGoodsId, quantity: 1, hasOptions: false }, token);
-      toast("已加入购物车", "success");
+      toast(
+        item.pricingType === "WEIGHTED"
+          ? "已加入购物车，金额由服务员称重后录入"
+          : "已加入购物车",
+        "success",
+      );
     } catch (error) {
       toast(consumerErrorMessage(undefined, error instanceof Error ? error.message : undefined));
       void cartQuery.refetch();
@@ -279,7 +286,12 @@ export default function MenuPage() {
         { storeGoodsId: item.storeGoodsId, quantity: payload.quantity, hasOptions: true },
         token,
       );
-      toast("已加入购物车", "success");
+      toast(
+        item.pricingType === "WEIGHTED"
+          ? "已加入购物车，金额由服务员称重后录入"
+          : "已加入购物车",
+        "success",
+      );
     } catch (error) {
       toast(error instanceof Error ? error.message : "加入购物车失败");
       void cartQuery.refetch();
@@ -707,6 +719,7 @@ export default function MenuPage() {
             </View>
             <View className="min-w-0 flex-1">
               <Text className="c-serif block text-[36rpx] font-semibold leading-none text-[var(--c-on-primary)]">
+                {hasPendingWeighted ? "不含称重菜 " : ""}
                 {formatMoney(cart.totalAmount)}
               </Text>
               <Text

@@ -76,7 +76,7 @@ export interface KdsDishLine {
   spec: string;
   /** 单菜备注（无则 null） */
   remark: string | null;
-  /** 数量文案：计数行「× 2」；称重行「1.5 斤」 */
+  /** 数量文案：计数行「× 2」；称重行「1.5 斤」；待员工录入金额时「待称重」 */
   quantityText: string;
   /** 数字份数（计数为有效数量，称重为 1） */
   portions: number;
@@ -149,9 +149,15 @@ export function describeItemSpec(item: OrderItem): string {
   return parts.join(" · ");
 }
 
-/** 数量文案：称重行显示重量与单位，计数行显示有效数量 */
+/** 数量文案：称重行显示「待称重」或重量+单位，计数行显示有效数量 */
 export function formatItemQuantity(item: OrderItem): string {
-  if (item.pricingType === "WEIGHTED") return `${item.weight ?? 0} ${item.unit}`;
+  if (item.pricingType === "WEIGHTED") {
+    const weight = item.weight === null || item.weight === undefined ? 0 : Number(item.weight);
+    const effectiveAmount =
+      Number(item.lineAmount ?? 0) - Number(item.voidedAmount ?? 0);
+    if (!weight || effectiveAmount <= 0) return "待称重";
+    return `${weight} ${item.unit}`;
+  }
   return `× ${orderItemEffectiveQuantity(item)}`;
 }
 

@@ -7,6 +7,7 @@ import { Text } from "@/components/ui/text";
 import { formatMoney } from "@/src/shared/format/money";
 import { formatClock } from "../lib/format";
 import { effectiveQuantity, groupServingRows } from "../lib/table-serving";
+import { isPendingWeightItem } from "./weight-entry-sheet";
 
 export interface ServingItemListProps {
   items: readonly OrderItem[];
@@ -24,7 +25,11 @@ export interface ServingItemListProps {
 
 function quantityText(item: OrderItem): string {
   const qty = effectiveQuantity(item);
-  return item.weight === null || item.weight === undefined ? `×${qty}` : `${item.weight}${item.unit}`;
+  if (item.pricingType === "WEIGHTED") {
+    return isPendingWeightItem(item) ? "待称重" : `${item.weight}${item.unit}`;
+  }
+  if (item.weight === null || item.weight === undefined) return `×${qty}`;
+  return `${item.weight}${item.unit}`;
 }
 
 function effectiveAmount(item: OrderItem): number {
@@ -87,7 +92,11 @@ export function ServingItemList({
               {item.skuName ? ` · ${item.skuName}` : ""}
             </Text>
             <Text className="text-muted-foreground text-[12px]">
-              {item.weight === null || item.weight === undefined ? `×${item.quantity}` : `${item.weight}${item.unit}`}
+              {item.pricingType === "WEIGHTED"
+                ? isPendingWeightItem(item)
+                  ? "待称重"
+                  : `${item.weight}${item.unit}`
+                : `×${item.quantity}`}
             </Text>
             <Text className="bg-muted text-muted-foreground rounded-md px-1.5 py-0.5 text-[10px]">
               已取消
@@ -120,9 +129,15 @@ export function ServingItemList({
           <>
             <ItemMain item={item} muted={false} />
             <View className="items-end">
-              <Text className="text-foreground text-[13px] font-semibold">{quantityText(item)}</Text>
+              <Text
+                className={`text-[13px] font-semibold ${
+                  isPendingWeightItem(item) ? "text-warning" : "text-foreground"
+                }`}
+              >
+                {quantityText(item)}
+              </Text>
               <Text className="text-muted-foreground mt-0.5 text-[11px]">
-                {formatMoney(effectiveAmount(item))}
+                {isPendingWeightItem(item) ? "待录入金额" : formatMoney(effectiveAmount(item))}
               </Text>
             </View>
             <View

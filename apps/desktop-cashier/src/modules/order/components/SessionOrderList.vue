@@ -21,6 +21,7 @@ import {
 import { formatMoney } from "@/shared/utils/money";
 import { formatTime } from "@/shared/utils/date";
 import { returnableQuantity, returnedQuantityByItem } from "../order-item-ops";
+import { isPendingWeightItem } from "../order-weight";
 
 const props = defineProps<{
   orders: Order[];
@@ -29,12 +30,15 @@ const props = defineProps<{
   canVoid: boolean;
   /** 收银线（pos:cashier:write）：可对已收款订单售后退菜/整单退款 */
   canAdjust: boolean;
+  /** 前厅/收银：可对未收款未上菜的称重行录入金额 */
+  canWeigh?: boolean;
 }>();
 
 const emit = defineEmits<{
   cancel: [order: Order];
   "void-item": [order: Order, item: OrderItem];
   "return-item": [order: Order, item: OrderItem];
+  "weigh-item": [order: Order, item: OrderItem];
   refund: [order: Order];
 }>();
 
@@ -58,7 +62,10 @@ function isFullyVoided(item: OrderItem): boolean {
 }
 
 function qtyText(item: OrderItem): string {
-  if (item.pricingType === "WEIGHTED") return `${item.weight}${item.unit}`;
+  if (item.pricingType === "WEIGHTED") {
+    if (isPendingWeightItem(item)) return "待称重";
+    return `${item.weight}${item.unit}`;
+  }
   return `${orderItemEffectiveQuantity(item)}${item.unit}`;
 }
 
@@ -111,6 +118,12 @@ function returnedQty(order: Order, item: OrderItem): number {
                 </span>
                 <span class="ml-1 text-muted-foreground">× {{ qtyText(item) }}</span>
                 <span
+                  v-if="isPendingWeightItem(item) && !isFullyVoided(item)"
+                  class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800"
+                >
+                  待录入称重金额
+                </span>
+                <span
                   v-if="(item.voidedQuantity ?? 0) > 0"
                   class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800"
                 >
@@ -133,9 +146,31 @@ function returnedQty(order: Order, item: OrderItem): number {
               <div v-if="item.remark" class="text-[11px] text-amber-700">备注：{{ item.remark }}</div>
             </div>
             <div class="shrink-0 text-right">
-              <div class="tabular-nums" :class="isFullyVoided(item) ? 'text-muted-foreground line-through' : ''">
-                {{ formatMoney(orderItemEffectiveAmount(item)) }}
+              <div
+                class="tabular-nums"
+                :class="
+                  isFullyVoided(item)
+                    ? 'text-muted-foreground line-through'
+                    : isPendingWeightItem(item)
+                      ? 'text-amber-700'
+                      : ''
+                "
+              >
+                {{ isPendingWeightItem(item) && !isFullyVoided(item) ? "待称重" : formatMoney(orderItemEffectiveAmount(item)) }}
               </div>
+              <button
+                v-if="
+                  canWeigh &&
+                  order.status === 'CREATED' &&
+                  !item.servedAt &&
+                  !isFullyVoided(item) &&
+                  isPendingWeightItem(item)
+                "
+                class="mt-0.5 text-[11px] font-medium text-primary hover:underline"
+                @click="emit('weigh-item', order, item)"
+              >
+                录入称重金额
+              </button>
               <button
                 v-if="canVoid && order.status === 'CREATED' && !item.servedAt && !isFullyVoided(item)"
                 class="mt-0.5 text-[11px] text-destructive hover:underline"

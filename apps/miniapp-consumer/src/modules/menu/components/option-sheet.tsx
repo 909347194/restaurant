@@ -5,6 +5,7 @@ import { Image, Input, Text, View } from "@tarojs/components";
 import {
   defaultOptionIds,
   formatMoney,
+  formatPricePerUnit,
   lineAmount,
   missingRequiredOptionGroup,
   previewUnitPrice,
@@ -70,6 +71,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
   }, [open, item]);
 
   const unitPrice = item ? previewUnitPrice(item, skuId, selectedOptions) : 0;
+  const weighted = item?.pricingType === "WEIGHTED";
   const subtotal = lineAmount(unitPrice, quantity);
   const missingRequired = item ? missingRequiredOptionGroup(item, selectedOptions) !== null : false;
   const unavailable = !!item && !item.orderable;
@@ -84,7 +86,7 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
     onAdd({
       skuId: skuId ?? undefined,
       optionIds: [...selectedOptions],
-      quantity,
+      quantity: weighted ? 1 : quantity,
       remark: remark.trim(),
     });
   }
@@ -115,12 +117,16 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                   出品口径：{item.portionNote}
                 </Text>
               ) : null}
-              <View className="mt-2.5 flex items-baseline gap-1">
+              <View className="mt-2.5">
                 <Text className="c-serif text-[34rpx] font-semibold text-[var(--c-primary)]">
-                  {formatMoney(unitPrice)}
+                  {formatPricePerUnit(unitPrice, item.unit)}
                 </Text>
-                <Text className="text-[22rpx] text-[var(--c-muted)]">/ {item.unit}</Text>
               </View>
+              {weighted ? (
+                <Text className="mt-1 block text-[22rpx] leading-relaxed text-[var(--c-accent)]">
+                  称重菜下单后由服务员称重并录入金额，购物车先不显示金额
+                </Text>
+              ) : null}
             </View>
           </View>
 
@@ -226,18 +232,30 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
 
             <View className="flex items-center justify-between border-t border-[var(--c-border)] pt-4">
               <View>
-                <Text className="block text-[22rpx] tracking-[0.08em] text-[var(--c-muted)]">数量</Text>
-                <Text className="c-serif mt-1 block text-[38rpx] font-semibold text-[var(--c-primary)]">
-                  {formatMoney(subtotal)}
+                <Text className="block text-[22rpx] tracking-[0.08em] text-[var(--c-muted)]">
+                  {weighted ? "称重计价" : "数量"}
                 </Text>
+                {weighted ? (
+                  <Text className="mt-1 block text-[24rpx] text-[var(--c-muted)]">金额待服务员称重录入</Text>
+                ) : (
+                  <Text className="c-serif mt-1 block text-[38rpx] font-semibold text-[var(--c-primary)]">
+                    {formatMoney(subtotal)}
+                  </Text>
+                )}
               </View>
-              <QuantityStepper
-                value={quantity}
-                min={1}
-                max={CONSUMER_CART_MAX_QUANTITY}
-                disabled={submitting || unavailable}
-                onChange={setQuantity}
-              />
+              {weighted ? (
+                <View className="rounded-full border border-[var(--c-border)] px-3 py-1.5">
+                  <Text className="text-[22rpx] text-[var(--c-muted)]">1 份 · 待称重</Text>
+                </View>
+              ) : (
+                <QuantityStepper
+                  value={quantity}
+                  min={1}
+                  max={CONSUMER_CART_MAX_QUANTITY}
+                  disabled={submitting || unavailable}
+                  onChange={setQuantity}
+                />
+              )}
             </View>
           </View>
 
@@ -252,7 +270,9 @@ export function OptionSheet({ open, item, submitting, onClose, onAdd }: OptionSh
                   ? "请选择必选项"
                   : submitting
                     ? "加入中…"
-                    : `加入购物车 · ${formatMoney(subtotal)}`}
+                    : weighted
+                      ? "加入购物车（待称重）"
+                      : `加入购物车 · ${formatMoney(subtotal)}`}
             </Text>
           </View>
           {unavailable ? (

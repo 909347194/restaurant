@@ -16,6 +16,7 @@ export {
   completeSessionOrdersInTx,
   setSessionItemsServedInTx,
   setSessionKitchenHoldInTx,
+  updateOrderItemWeight,
   updateOrderStatus,
   voidOrderItem,
   type CreateOrderActor,

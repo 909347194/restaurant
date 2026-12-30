@@ -13,6 +13,7 @@ import type {
   PayOrderInput,
   SetKitchenHoldInput,
   SetServedItemsInput,
+  UpdateOrderItemWeightInput,
   StoreGoods,
   TableSession,
   TableSessionEntryTicket,
@@ -80,6 +81,10 @@ export const posApi = {
   /** 外带单标记/撤销菜品已上（显式 itemIds；仅 TAKEOUT 单可用，服务端返回最新订单详情） */
   setOrderItemsServed: (orderId: string, input: SetServedItemsInput) =>
     http.patch<Order>(`/orders/${orderId}/served-items`, input),
+
+  /** 称重菜录入实际称重金额（金额必填，重量选填；仅未收款未上菜称重行可录） */
+  updateOrderItemWeight: (orderId: string, itemId: string, input: UpdateOrderItemWeightInput) =>
+    http.patch<Order>(`/orders/${orderId}/items/${itemId}/weight`, input),
 
   /** 落单：堂食传 tableSessionId 挂会话；外带（dineType=TAKEOUT）不传会话，金额由服务端按快照计算 */
   createOrder: (input: CreateOrderInput) => http.post<Order>("/orders", input),

@@ -19,6 +19,7 @@ import {
   orderItemEffectiveAmount,
   orderItemEffectiveQuantity,
   type Order,
+  type OrderItem,
   type OrderStatus,
 } from '@restaurant/shared'
 import { useStoreContext } from '@/modules/store/store-context'
@@ -95,6 +96,14 @@ async function openDetail(id: string) {
     toast.error(err instanceof Error ? err.message : '加载订单失败')
   }
 }
+/** 称重菜待员工录入金额：weight 为空或有效金额 <= 0（与后端口径一致） */
+function isPendingWeightItem(item: OrderItem): boolean {
+  if (item.pricingType !== 'WEIGHTED') return false
+  const effective = orderItemEffectiveAmount(item)
+  const hasWeight = item.weight !== null && item.weight !== undefined && Number(item.weight) > 0
+  return !hasWeight || effective <= 0
+}
+
 function goAdjustment() {
   if (!detail.value) return
   detailOpen.value = false
@@ -200,10 +209,20 @@ function goAdjustment() {
                   </div>
                   <div v-if="item.remark" class="text-xs text-muted-foreground">备注：{{ item.remark }}</div>
                 </td>
-                <td class="px-3 py-2">¥{{ item.unitPrice.toFixed(2) }}</td>
+                <td class="px-3 py-2">
+                  ¥{{ item.unitPrice.toFixed(2) }}<span
+                    v-if="item.pricingType === 'WEIGHTED'"
+                    class="text-xs text-muted-foreground"
+                  >/{{ item.unit }}</span>
+                </td>
                 <td class="px-3 py-2">
                   <template v-if="item.pricingType === 'WEIGHTED'">
-                    <span :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''">{{ item.weight }} {{ item.unit }}</span>
+                    <span
+                      :class="[
+                        orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : '',
+                        isPendingWeightItem(item) && orderItemEffectiveQuantity(item) > 0 ? 'text-amber-700' : '',
+                      ]"
+                    >{{ isPendingWeightItem(item) && orderItemEffectiveQuantity(item) > 0 ? '待称重' : `${item.weight ?? '—'} ${item.unit}` }}</span>
                   </template>
                   <template v-else>
                     <span :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''">{{ orderItemEffectiveQuantity(item) }} {{ item.unit }}</span>
@@ -212,8 +231,12 @@ function goAdjustment() {
                   <div v-if="item.pricingType === 'WEIGHTED' && (item.voidedQuantity ?? 0) > 0" class="text-[11px] text-amber-700">已退整行</div>
                   <div v-if="item.voidReason" class="text-[11px] text-amber-700">未收款退菜：{{ item.voidReason }}</div>
                 </td>
-                <td class="px-3 py-2" :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''">
-                  ¥{{ orderItemEffectiveAmount(item).toFixed(2) }}
+                <td
+                  class="px-3 py-2"
+                  :class="orderItemEffectiveQuantity(item) <= 0 ? 'text-muted-foreground line-through' : ''"
+                >
+                  <span v-if="isPendingWeightItem(item) && orderItemEffectiveQuantity(item) > 0" class="text-amber-700">待称重</span>
+                  <template v-else>¥{{ orderItemEffectiveAmount(item).toFixed(2) }}</template>
                   <div v-if="(item.voidedAmount ?? 0) > 0" class="text-[11px] font-normal text-muted-foreground no-underline">原 ¥{{ item.lineAmount.toFixed(2) }}</div>
                 </td>
               </tr>
@@ -246,7 +269,10 @@ function goAdjustment() {
         <div v-else-if="detail.paidAt" class="mt-3 text-xs text-muted-foreground">收款信息：历史订单未记录</div>
 
         <div class="mt-3 flex items-center justify-between text-sm">
-          <span class="text-muted-foreground">订单金额 ¥{{ detail.totalAmount.toFixed(2) }}</span>
+          <span class="text-muted-foreground">
+            订单金额 ¥{{ detail.totalAmount.toFixed(2) }}
+            <span v-if="(detail.items ?? []).some(isPendingWeightItem)" class="ml-1 text-xs text-amber-700">（含称重菜，金额待员工录入）</span>
+          </span>
           <span class="font-semibold">
             净额 ¥{{ (detail.totalAmount - (detail.adjustments ?? []).reduce((sum, a) => sum + a.amount, 0)).toFixed(2) }}
           </span>

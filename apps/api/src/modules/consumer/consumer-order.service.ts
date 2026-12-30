@@ -203,6 +203,8 @@ export async function submitConsumerOrder(
             memberId: guest.memberId ?? null,
             clientPlatform: guest.memberId ? guest.channel : null,
             clientRequestId: input.opId,
+            // 顾客端称重菜先下单，金额留给员工称重后录入（不可信前端金额）
+            allowPendingWeight: true,
           },
         );
       } catch (err) {
