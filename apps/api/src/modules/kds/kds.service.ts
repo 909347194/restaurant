@@ -1,6 +1,6 @@
 /**
  * KDS 业务逻辑：按门店拉待做工单，读订单行快照。
- * 不引入新领域表——KDS 是订单数据的消费视图。设计见 docs/design/2026-12-19-KDS后厨设计.md。
+ * 不引入新领域表——KDS 是订单数据的消费视图。设计见 docs/系统设计文档/12-KDS后厨大屏设计.md。
  */
 import { eq, inArray } from "drizzle-orm";
 import {

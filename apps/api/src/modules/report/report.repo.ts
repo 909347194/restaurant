@@ -1,7 +1,7 @@
 /**
  * 报表数据访问：直接聚合 orders + order_items，读下单快照，不 JOIN 实时主数据。
  * 数据范围由 service 用 store.scope 解析后传入 storeIds；repo 不自行放宽范围。
- * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
+ * 设计见 docs/系统设计文档/02-业务场景与领域设计.md。
  */
 import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { REVENUE_ORDER_STATUSES, type SalesGranularity } from "@restaurant/shared";

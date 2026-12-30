@@ -3,7 +3,7 @@
  * 销售报表：财务/超管跨店、门店管理层本店只读，按时间/门店/粒度汇总营收与商品排行。
  * 数据范围由后端 resolveStoreScope 锁定；门店角色的门店下拉只显示本店，避免选到他店触发 403。
  * 图表看趋势/对比/占比，表格看明细，Excel 导出多 sheet。
- * 读订单快照，商品改名不影响历史报表。设计见 docs/design/2026-12-19-后台管理信息架构与数据分析设计.md。
+ * 读订单快照，商品改名不影响历史报表。设计见 docs/系统设计文档/10-Web管理端设计.md。
  */
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'

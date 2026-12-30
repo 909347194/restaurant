@@ -1,103 +1,72 @@
-# KDS 后厨大屏设计（KDS）
+# KDS 后厨大屏设计
 
-> 定位：**顾客订单与后厨之间的桥梁**——以展示为核心，把"顾客点了什么、做成什么样"讲清楚。接单/出餐等状态流转由门店前台终端完成，KDS 界面只读。状态：已落地。
-> 端总览见《餐饮管理系统架构设计》8.1、8.4；业务口径见《业务场景与领域设计》6.2、6.3；详细设计见 `docs/design/2026-12-19-KDS后厨设计.md`。
+## 1. 定位与部署点
 
-## 1. 基本信息
+KDS 是后厨的**只读**订单展示看板，一套共享组件 `packages/kds`（`KdsBoard.vue` + `@restaurant/shared` KDS 纯函数）部署在三个位置：
 
-| 项 | 内容 |
-| --- | --- |
-| 定位 | 后厨展示面（订单 → 后厨的桥梁），**只读** |
-| 端（应用） | KDS：**一套能力、多个部署点** |
-| 使用者 | 后厨；管理端查看者（店长/超管临时查看） |
-| 技术栈 | Vue3 + `@restaurant/kds` 共享包；`web-management` 独立路由 `/kds`、`desktop-cashier` 第二屏窗口 `#/kds` |
-| 状态 | 已落地 |
-| 总览表对应行 | 后厨 · KDS |
-
-## 2. 定位与职责
-
-**KDS 的第一性是"展示/理解"，不是"操作台"**：它把顾客订单清晰呈现在后厨眼前，让后厨知道"顾客点了什么、要做成什么样"，是顾客（订单）与后厨的桥梁。状态流转虽在订单域存在，但**操作权在门店前台终端**，KDS 各部署点都不显示接单/出餐按钮。
-
-- **订单展示（核心）**：按门店拉已收款/制作中的工单，卡片展示单号、桌号/取餐号、等待时长、订单行快照（菜名、规格、口味、数量/重量、行备注）。读的是下单瞬间的快照，总部改名/门店改价/删规格都不影响已下单工单的显示。
-- **实时到达**：收款成功推 `kds:ticket:new` 到本店 Room；首次拉取保证开屏有数据，断线时降级 30 秒兜底轮询。
-- **多屏同步**：订单状态变更推 `kds:ticket:changed`，同店所有 KDS 看板同步刷新。
-- **不做流转入口**：接单（`PAID → PREPARING`）、出餐（`PREPARING → COMPLETED`）由 `desktop-cashier` 前台终端操作；KDS 只消费状态、展示结果。
-
-## 3. 边界：明确不做什么
-
-| 不做 | 归属 / 原因 |
-| --- | --- |
-| 不点餐、不收银 | 顾客端三壳 / `desktop-cashier` |
-| 不接单、不出餐、不叫号/催菜/等叫/退菜 | 操作权在 `desktop-cashier` 前台终端；一期订单头两档流转，复杂流转未实现 |
-| 不做后台配置 | `web-management`（KDS 工程上寄居管理端，但不写管理配置） |
-| 不做重复建表 | KDS 是订单数据的消费视图，不引入新领域表 |
-| 不 JOIN 实时主数据 | 只读订单行快照，改名改价不影响历史工单（设计稿 D3） |
-| 不允许 KDS 跨店切换（第二屏） | 第二屏锁定设备门店；跨店查看走 web-management 的数据范围 |
-
-> 一句话：**KDS 该做的是"把订单讲清楚"，不是"把流程管起来"**。不要往它身上加操作职责。
-
-## 4. 一套能力，多个部署点
-
-共享展示逻辑只维护一份（`packages/kds`）；各部署点只注入身份来源和门店来源的差异。
-
-| 部署点 | 入口 | 身份来源 | 门店来源 | 操作按钮 |
-| --- | --- | --- | --- | --- |
-| `web-management` | `/kds?storeId=<uuid>` | 管理端登录态（HTTP 拦截器注入 session token） | URL 参数 / 下拉选择，数据范围内跨店（超管任意门店、门店员工本店） | 不显示（只读） |
-| `desktop-cashier` 第二屏 | 设置页「打开后厨大屏」/ 托盘菜单 | 主进程设备身份（门店员工短期 access token，经 `auth:bootstrap` 注入） | 锁定设备所属门店，不可切换 | 不显示（只读） |
-| 移动 APP 内嵌 WebView | 门店页「后厨」列（本店 KDS 待上工单看板） | 内嵌只读会话（一次票免登录 + 预热保活） | 锁定本店，竖屏适配 | 不显示（只读） |
-
-**共同点**：`KdsBoard.vue` 展示、等待时长/状态色调等纯函数、`createKdsApi()` 查询、`connectKdsRealtime()` 事件翻译，全部来自 `@restaurant/kds`；`showActions` 默认 false，两端均不传。
-
-**差异点**：`HttpAdapter` / `RealtimeAdapter` 由各端壳层注入（管理端复用自身 axios/socket 封装；第二屏用独立 axios 实例 + Socket.IO，凭证取自主进程）。
-
-### 4.1 web-management 查看入口
-
-- 路由 `/kds`，支持链接直达 `/kds?storeId=<uuid>`，便于把当前门店看板链接分享给同事。
-- 门店下拉仅列数据范围内门店；带 `storeId` 但不在范围时由接口 403 兜底并提示。
-- 定位：店长临时看进度、或没有第二屏时在浏览器兜底查看，**不提供接单/出餐**。
-
-### 4.2 desktop-cashier 第二屏（日常生产形态）
-
-- 主进程 `electron/kds-window.ts` 提供选屏纯函数：优先外接显示器（`internal=false`），无外接屏退回主屏全屏；`electron/main.ts` 创建全屏独立窗口加载 `#/kds`，已有窗口则聚焦复用。
-- IPC：`window:open-kds` 打开/聚焦；`auth:bootstrap` 只把**短期 access token + 门店身份**交给渲染层，不暴露 refresh token（refresh token 始终由主进程持有）。
-- 后厨免登录：token 过期由渲染层重新 bootstrap；请求 401 时自动重新取凭证并重试一次。
-- 渲染层 `/kds` 为独立路由（`requiresAuth: false`），不进收银台布局、不参与 16 小时会话时钟；身份、门店均由设备引导注入。
-- 入口：设置页「后厨第二屏」卡片 + 托盘菜单「打开后厨大屏」。
-
-### 4.3 移动 APP 内嵌 WebView（2026-12-24 落地）
-
-- 门店页「后厨」列以 WebView 嵌入 KDS 只读看板（`web-management` 的 `/kds` 内嵌页），走一次票免登录 + 只读锁店会话；Android 侧预热 WebView 保活，兼容旧版 WebView 的 `oklch` 颜色回退。
-- 只加入专属只读房间 `kds-store:{storeId}`，**不加入门店员工 Room**（避免收到群语音、打印提示等员工事件）；竖屏适配下菜品列表可滚动、桌台可横滑、暂停自动轮换。
-- 见 `docs/design/2026-12-25-App内嵌KDS免登录与竖屏适配设计.md`。
-
-## 5. 与其他端的职责关系
-
-| 对端 | 关系 | 数据 / 事件流向 |
+| 部署点 | 入口 | 说明 |
 | --- | --- | --- |
-| 顾客端三壳 | **桥梁的两端**：顾客下单 → KDS 展示；顾客看进度 ← 订单状态（二期） | 经 `api` + Socket.IO 门店 Room；不直连 |
-| `desktop-cashier` | **并列互补**：前台接单/出餐并打纸质厨单，KDS 第二屏电子看板同步展示状态 | 两端都从 `api` 取事实，端间不直连 |
-| `web-management` | 工程上寄居（同源、同构建产物、独立路由），**定位独立** | 管理端配打印时机/门店 → KDS 展示；KDS 不写管理配置 |
-| 移动 APP | 后厨人员（厨师长等）用 APP；KDS 是大屏展示 | 订单/工单经 `api`；APP 做移动作业，KDS 做集中展示 |
+| 管理端 | `/kds`（管理端内） | 全屏深色 KDS 布局 |
+| 收银台第二屏 | 桌面端 `/kds` | 复用当前登录会话打开，后厨无需另行登录 |
+| 员工 App 内嵌 | App 门店页「后厨」列 WebView 打开管理端 `/kds/entry?ticket=...` | App 申请一次性换票（120 秒），Web 换出本店只读看板令牌（8 小时有效），不走管理端登录 |
 
-## 6. 权限与数据范围
+- KDS 只消费订单与配置，不在大屏上执行接单/出餐/退菜/上菜；接单/出餐状态由前台终端推进，上菜确认由员工在桌面端或 App 完成。
+- 数据范围：门店员工看本店；超管/财务按组织范围可见多店（部署点按门店展示）。
 
-- 功能权限码 `PERMISSIONS.KDS_ACCESS`（`kds:access`）授予**所有登录角色**（含财务）：KDS 信息可公开，但未登录/已禁用工号仍拦在门外。
-- route 层用 `requirePermission(KDS_ACCESS)` 集中声明功能准入；service 层 `listTickets` 用 `resolveStoreScope()` / `assertStoreInScope()` 兜底数据范围——门店员工看本店，超管/财务看全部（财务白名单则看白名单）。两处职责不重叠。
-- Socket.IO 握手复用 HTTP JWT；单店账号进连即加入本店 Room，跨店账号用 `join-store` 二次校验后订阅，KDS 只消费本店事件；App 内嵌只读看板仅进 `kds-store:{storeId}` 房间。
+## 2. 展示模型
 
-## 7. 共享与依赖（一朵云原则）
+- **以桌/订单为单位**分组：堂食按桌会话聚合整桌订单的全部有效菜品，外带/无桌订单独立成卡。
+- 纳入展示的订单状态：`ON_ORDER` 出单时机的门店包含 `CREATED`（落单即出后厨单）、`ON_PAY` 门店包含 `PAID` / `PREPARING`；等叫/暂缓（held）订单按共享逻辑单独处理，不计入待制作菜品。
+- 每道菜展示菜名、规格/做法、数量、单菜备注（紧随菜品行内展示）；加菜以独立行追加并标注「加」，不合并成乘法数量。
+- 整单备注展示在桌卡底部。
+- 已上菜/已划退/已取消的菜品从待展示列表移除；全部上齐后整桌从队列移除。加菜或重新进入制作后重新出现。
+- 等待时长从订单下单时间起算，显示在桌卡右上角（如「已等 X 分」，封顶 60+ 分），仅作为后厨节奏提示，不做催促文案；由员工确认整桌已上齐/完成时停止计时。可在配置中关闭显示。
 
-- **`apps/api` 是唯一事实源**：工单列表走 `GET /api/v1/kds/tickets`，状态流转复用 `PATCH /api/v1/orders/:id/status`；不建 KDS 表。
-- `packages/shared`：订单状态机、Socket 事件名与 payload 类型（`KdsTicketEventPayload`）集中在 `constants/socket.ts`，前后端单一事实源。
-- `packages/kds`：各部署点共用的展示组件、API/实时适配器接口、事件翻译与等待时长纯函数；壳层只注入差异。
-- Socket.IO：按门店 Room 隔离（`store:{storeId}` / App 内嵌只读 `kds-store:{storeId}`），另有 `kds:config:changed` 推送门店展示配置变更；断线 30 秒兜底轮询。
+## 3. 布局
 
-## 8. 落地状态与相关文档
+- 横屏大屏采用**左宽主区 + 右侧窄队列**：
+  - 主区展示当前聚焦桌/订单的整桌全量菜品、规格、备注、加菜标记、整单备注；
+  - 右侧为待处理桌队列，轮换展示/可点击切换聚焦桌；
+  - 顶部只保留当前北京时间，不放冗余标题栏或操作按钮。
+- 内容超出可视区域时左右/主区自动缓慢滚动（常规内容约 24px/s、备注约 18px/s，悬停暂停，滚动到顶/底有停顿），不依赖人工触屏滚动。
+- 值班/后厨无人操作场景下自动轮换；手动点击右侧桌卡可切换当前桌并重置轮换计时。
 
-- 共享包：`packages/kds/`（`src/components/KdsBoard.vue`、`src/api.ts`、`src/realtime.ts`、`src/domain.ts`、`src/adapters.ts`）。
-- 管理端：`apps/web-management/src/modules/kds/`（`KdsView.vue`、`api/kds.adapter.ts`）、路由 `/kds`（旧 `kds.api.ts` 已删除）。
-- 桌面端：`apps/desktop-cashier/electron/kds-window.ts`、`electron/main.ts`（第二屏窗口 + IPC）、`src/modules/kds/`（设备适配 + 视图）、路由 `#/kds`、设置页与托盘入口。
-- 后端：`apps/api/src/modules/kds/`（`GET /kds/tickets`、`GET/PATCH /kds/config`），实时事件在 `order.service.ts` 收款/状态变更时推送，`kds:config:changed` 在配置变更时广播。
-- 移动 APP：门店页「后厨」列内嵌 WebView 只读看板（见 §4.3）。
-- 详细设计：`docs/design/2026-12-19-KDS后厨设计.md`（D1 不做订单项五态、D2 Socket.IO、D3 消费快照、D4 数据范围）、`docs/design/2026-12-24-KDS轮换与出餐闭环设计.md`、`docs/design/2026-12-25-App内嵌KDS免登录与竖屏适配设计.md`。
-- 二期候选：订单项五态与顾客端进度回推、档口分单、超时 30 分钟高亮——均属《业务场景与领域设计》6.3 的目标态，一期未实现。
+## 4. 轮换与门店级配置
+
+配置存于门店（迁移 `0062_kds_config.sql`），全店所有大屏共用，字段：
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `kdsAutoRotate` | `true` | 自动轮换；关闭后固定当前桌，由后厨点右侧队列切换 |
+| `kdsRotateSeconds` | `5` | 每桌停留秒数，整数 2–30 秒，仅控制节奏，大屏不显示秒数/倒计时 |
+| `kdsRotateOrder` | `FIFO` | 轮换顺序：`FIFO` 先到先做（下单最早优先）或 `TABLE` 按桌号升序（外带/无桌排最后） |
+| `kdsShowWaitTime` | `true` | 是否在桌卡右上角显示等待时长 |
+
+- 读取：`GET /api/v1/kds/config?storeId=`；写入：`PATCH /api/v1/store/stores/:id`（店长/经理/超管按门店配置权限）；收银台设置页提供 4 项配置面板、预设秒数（3/5/8/10）与恢复默认。
+- 配置保存后通过 `kds:config:changed` 广播到同店所有大屏，大屏即时重取配置，无需刷新。
+- 轮换算法（`planKdsRotation` / `nextRotationIndex`）在 `packages/shared` 中实现，考虑队列变化、当前桌被移除后的定位与安全停留上限；定时器在后台标签页被节流时通过安全停留兜底。
+
+## 5. 实时数据
+
+- 订阅事件：`kds:ticket:new`、`kds:ticket:changed`、`kds:config:changed`、`store:session:updated`、`store:takeout:updated` 等门店房间事件；进入页面时拉取当前门店 KDS 工单与配置。
+- 收到工单新增/变更/桌会话/外带更新后失效工单查询并重算队列；配置变更直接替换本地配置。
+- Socket 断线重连后全量刷新工单与配置，页面有数据加载/空态/错误态。
+
+## 6. 共享领域函数
+
+`packages/shared/src/logic/kds.ts`（`packages/kds/src/domain.ts` 兼容导出）提供：
+
+- 展示判断：`isHeldOrder`、`isLiveItem`、`isPendingItem`、`groupTicketsByTable`、`orderGroups`；
+- 等待时长与等级：`waitMinutes`、`formatWaitMinutes`、`waitLevel`、`KDS_WAIT_CAP_MINUTES`、`KDS_WAIT_WARN_MINUTES`、`KDS_WAIT_LATE_MINUTES`；
+- 规格/数量/备注展示：`describeItemSpec`、`formatItemQuantity`；
+- 轮换与定位：`nextRotationIndex`、`planKdsRotation`、`locateAfterRefresh`；
+- 滚动参数：`KDS_SCROLL_DEFAULT_SPEED`、`KDS_REMARK_SCROLL_SPEED` 等；
+- 事件映射：`eventMatchesStore`、`mapKdsEvent`。
+
+管理端、桌面端与 App 内嵌使用同一套函数与组件，展示口径一致。
+
+## 7. 权限与边界
+
+- 所有登录角色持有 `kds:access`；KDS 端只读，无写接口。
+- 不做叫号、催菜、按档口拆分、划单出餐操作；复杂厨房流转由现有订单/上菜确认与打印分厨路由承担。
+- 配置为门店级，不在大屏上直接编辑；编辑入口在收银台设置页（门店管理线）与管理端门店配置。

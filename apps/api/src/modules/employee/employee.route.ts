@@ -1,7 +1,7 @@
 /**
  * employee route：只做路径映射（route 与 controller 分离）。
  *
- * 权限分层（见 docs/design/2026-12-20-员工隐私字段与访问控制.md）：
+ * 权限分层（见 docs/系统设计文档/03-组织与权限设计.md）：
  * - 全路由过 authenticate + requirePasswordChanged（必须登录且已改密）；
  * - GET /me：任何登录员工都能看「自己的」完整档案（零参数，从令牌取 id）；
  * - GET /payroll-roster：财务/超管只读，凭 payroll:read（财务看薪资走的就是这个权限），

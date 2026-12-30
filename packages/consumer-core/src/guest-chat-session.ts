@@ -45,7 +45,7 @@ import {
  *   放进 vue-query / react-query 的 infinite pages 用 setQueryData 维护非常别扭，且 H5 与小程序会各写一遍；
  * - 两端壳层只把它包成各自的响应式 store（H5: Pinia，小程序: zustand），共用同一份实现与单测。
  *
- * 设计依据：docs/design/2026-12-22-顾客扫码聊天与门店接待设计.md §6.1 / §7.3 / §8.2–8.4。
+ * 设计依据：docs/系统设计文档/07-顾客点单Web端设计.md。
  */
 
 export type GuestChatPhase = "idle" | "loading" | "ready" | "error";

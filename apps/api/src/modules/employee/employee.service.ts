@@ -2,7 +2,7 @@
  * employee 业务逻辑：员工档案 + 账户生命周期（创建 / 停用 / 启用 / 注销 / 重置密码 / 本人改密）。
  * 规则：工号由系统生成 11 位唯一；手机号唯一；注销为终态；停用/注销/重置密码后令牌立即失效。
  *
- * 隐私字段访问控制（三重视图，见 docs/design/2026-12-20-员工隐私字段与访问控制.md）：
+ * 隐私字段访问控制（三重视图，见 docs/系统设计文档/03-组织与权限设计.md）：
  * - 超管列表 listEmployees → EmployeeListItem：只回脱敏摘要（*Masked），无任何明文隐私键；
  * - 超管详情 getEmployee → EmployeeProfile：明文（经 employee:manage 路由守卫）；
  * - 本人 getMyProfile → MyProfile：零参数只看自己（不含 remark / 权限例外 / 改密状态）；

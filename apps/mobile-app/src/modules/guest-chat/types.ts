@@ -1,7 +1,7 @@
 /**
  * 顾客桌台聊天（员工端）DTO 类型。
  *
- * 对应 docs/design/2026-12-22-顾客扫码聊天与门店接待设计.md 的 `/chat/guest/*` 契约。
+ * 对应 docs/系统设计文档/09-移动APP端设计.md 的 `/chat/guest/*` 契约。
  * 通用常量（字数/图片体积/分页上限）与 Socket 事件名复用 `@restaurant/shared`；
  * 员工端视图字段（含 sessionId / 桌号 / 引用预览扩展）暂由 APP 收口，组件不直接散落字段。
  */

@@ -1,7 +1,7 @@
 /**
  * print 业务逻辑：打印设备管理 + 打印任务状态机 + 人工确认/补打。
  *
- * 状态机（方案见 docs/design/2026-12-19-打印任务管理技术方案.md）：
+ * 状态机（方案见 docs/系统设计文档/11-门店前台终端设计.md）：
  * - PENDING → SENT → PRINTED / UNKNOWN / FAILED，合法流转由 shared 的 canTransitionPrintTask 校验；
  * - L2 之前失败（FAILED_BEFORE_PRINT）回 PENDING 重试，超上限转 FAILED；
  * - L2 之后无回执（UNKNOWN_AFTER_SEND / 超时扫描）转 UNKNOWN，**绝不自动重试**；

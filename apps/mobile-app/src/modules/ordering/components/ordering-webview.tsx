@@ -85,7 +85,7 @@ export interface OrderingWebViewProps {
 /**
  * 顾客点单 WebView 容器。
  *
- * 设计取舍（见 docs/design/2026-12-20-移动APP工程结构与信息架构设计.md §9）：
+ * 设计取舍（见 docs/系统设计文档/09-移动APP端设计.md）：
  * 顾客点单界面只在 web-consumer 实现一次，App 只是它的壳。因此这里**不写任何点单业务**，
  * 只负责边界：
  * 1. 同源白名单：只放行点单页域名；站外链接交给系统浏览器，非 http(s) 一律拦下；

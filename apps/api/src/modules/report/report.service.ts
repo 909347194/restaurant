@@ -2,7 +2,7 @@
  * 销售报表业务逻辑：复用 resolveStoreScope 统一解析数据范围——
  * 财务/超管跨店，门店管理层（店长/经理/厨师长/副厨师长）按组织子树锁定本店。
  *  revenue 只算已收款订单；商品排行读订单行快照，不随商品改名变化。
- * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
+ * 设计见 docs/系统设计文档/02-业务场景与领域设计.md。
  */
 import { COST_DAYS_PER_MONTH, MEAL_PERIODS } from "@restaurant/shared";
 import type {

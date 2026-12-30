@@ -1,6 +1,6 @@
 /**
  * order 业务逻辑：事务编排在此，不感知 HTTP，可被 HTTP / Agent 工具 / worker 三种入口共用。
- * 一期边界见 docs/design/2026-12-19-订单最小闭环设计.md。
+ * 业务规则见 docs/系统设计文档/02-业务场景与领域设计.md。
  */
 import {
   ERROR_CODES,
