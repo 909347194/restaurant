@@ -217,7 +217,9 @@ watch(
 /**
  * 角色线与归属联动：
  * - 总部职能（超管/财务）与门店职能互斥，且超管与财务也不混配；
- * - 门店职能内部可多岗兼职（如店长兼厨师长）。
+ * - 门店职能内部可多岗兼职（如店长兼厨师长），但「员工」是基础单岗：
+ *   新建默认选中员工，改选店长/厨师长等岗位时自动移除员工，避免出现「员工·店长」双重身份；
+ *   反向切回员工时只保留员工岗位。
  */
 function toggleRole(role: RoleCode) {
   const current = roles.value ?? [];
@@ -231,7 +233,11 @@ function toggleRole(role: RoleCode) {
     scopeStoreIds.value = [];
     return;
   }
-  const storeOnly = current.filter((r) => !isHqRole(r));
+  if (role === ROLE_CODES.STAFF) {
+    roles.value = [ROLE_CODES.STAFF];
+    return;
+  }
+  const storeOnly = current.filter((r) => !isHqRole(r) && r !== ROLE_CODES.STAFF);
   roles.value = [...storeOnly, role];
 }
 
