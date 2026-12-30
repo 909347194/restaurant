@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
 import { router } from "expo-router";
 import { ChevronRight, MessageCircle } from "lucide-react-native";
@@ -33,18 +33,33 @@ const CONNECTION_META: Record<string, { label: string; dot: string }> = {
 };
 
 /**
- * 门店页「顾客」列：顶部「接待中 / 已结束」分段筛选的桌台线程列表。
+ * 门店页「顾客」列：顶部「在店桌聊 / 门店咨询」渠道切换 + 「接待中 / 已结束」筛选的桌台线程列表。
  *
+ * - 渠道由 StoreHubScreen 受控（横滑在「在店桌聊 ↔ 门店咨询」间切换），此处不再重复维护渠道状态；
  * - 接待中：OPEN/SETTLED 且有消息，待回复优先 + 最近消息倒序，未读/待回复只统计这一列；
  * - 已结束：当天尚未被 04:00 sweep 清理的只读会话，按关闭时间倒序，灰化展示；
+ * - 顶部不放待回复汇总卡片，避免占用移动端首屏高度；数量已在渠道 Tab 与每条会话上展示；
+ * - 实时连接正常时不占空间，只有连接中/重连中/离线才显示一条紧凑提示；
  * - 不嵌 SafeArea（由 StoreHubScreen 统一处理）；不在这里标已读，进入对话页才 POST /chat/guest/read。
  */
-export function GuestThreadList({ embedded = true }: { embedded?: boolean }) {
+export function GuestThreadList({
+  embedded = true,
+  channel,
+  onChannelChange,
+}: {
+  embedded?: boolean;
+  channel: GuestChatChannel;
+  onChannelChange: (channel: GuestChatChannel) => void;
+}) {
   const query = useGuestChatOverview();
   const connection = useStaffRealtimeStatus();
   const [refreshing, setRefreshing] = useState(false);
-  const [channel, setChannel] = useState<GuestChatChannel>("TABLE");
   const [segment, setSegment] = useState<"active" | "closed">("active");
+
+  // 横滑或点击切换到另一个渠道时，回到该渠道默认的「接待中」筛选
+  useEffect(() => {
+    setSegment("active");
+  }, [channel]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -62,12 +77,6 @@ export function GuestThreadList({ embedded = true }: { embedded?: boolean }) {
     : segment === "active"
       ? activeThreads
       : closedThreads;
-  const totalUnread = isInquiry
-    ? (query.data?.inquiryUnread ?? 0)
-    : (query.data?.totalUnread ?? 0);
-  const waitingCount = isInquiry
-    ? (query.data?.inquiryWaitingCount ?? 0)
-    : (query.data?.waitingCount ?? 0);
   const errorText = query.error ? readableMessage(query.error) : null;
   const connectionMeta = CONNECTION_META[connection] ?? CONNECTION_META.disconnected!;
 
@@ -178,7 +187,7 @@ export function GuestThreadList({ embedded = true }: { embedded?: boolean }) {
   return (
     <View className="flex-1 bg-background">
       <View className="px-4 pb-1 pt-3">
-        <View className="border-border/70 bg-muted/60 mb-2.5 flex-row rounded-xl border p-1">
+        <View className="border-border/70 bg-muted/60 mb-2 flex-row rounded-xl border p-1">
           {(
             [
               { key: "TABLE", label: "在店桌聊", count: query.data?.threads?.length ?? 0 },
@@ -197,7 +206,11 @@ export function GuestThreadList({ embedded = true }: { embedded?: boolean }) {
                 accessibilityState={{ selected }}
                 accessibilityLabel={`${option.label}，${option.count} 个会话`}
                 onPress={() => {
-                  setChannel(option.key);
+                  if (selected) {
+                    setSegment("active");
+                    return;
+                  }
+                  onChannelChange(option.key);
                   setSegment("active");
                 }}
                 className={cn(
@@ -221,54 +234,22 @@ export function GuestThreadList({ embedded = true }: { embedded?: boolean }) {
           })}
         </View>
 
-        <View className="border-border/70 bg-card flex-row items-center gap-3 rounded-2xl border px-3.5 py-3">
-          <View
-            className={cn(
-              "h-10 w-10 items-center justify-center rounded-2xl",
-              waitingCount > 0 ? "bg-warning/10" : "bg-accent",
-            )}
-          >
-            <Icon
-              as={MessageCircle}
-              size={19}
-              className={waitingCount > 0 ? "text-warning" : "text-primary"}
-            />
-          </View>
-          <View className="flex-1">
-            <Text className="text-foreground text-[15px] font-semibold">
-              {waitingCount > 0
-                ? isInquiry
-                  ? `${waitingCount} 位顾客待回复`
-                  : `${waitingCount} 桌待回复`
-                : isInquiry
-                  ? "暂无咨询待回复"
-                  : "暂无待回复"}
-            </Text>
-            <Text className="text-muted-foreground mt-0.5 text-[11px]">
-              {isInquiry
-                ? `${activeThreads.length} 个咨询待处理`
-                : `${activeThreads.length} 桌接待中`}{" · "}
-              {totalUnread > 0 ? `${totalUnread} 条未读` : "全部已读"}
-            </Text>
-            <Text className="text-muted-foreground/80 mt-0.5 text-[10px]">
-              {isInquiry
-                ? "顾客扫码前「联系门店」咨询 · 保留 30 天 · 仅本店可见"
-                : "已结束会话仅当日保留，每日 04:00 自动清空"}
-            </Text>
-          </View>
-          <View className="bg-muted flex-row items-center gap-1.5 rounded-full px-2.5 py-1">
+        {connection !== "connected" ? (
+          <View className="border-warning/30 bg-warning/10 mb-2 flex-row items-center gap-1.5 rounded-lg border px-2.5 py-1.5">
             <View
               style={{ backgroundColor: connectionMeta.dot }}
               className="h-1.5 w-1.5 rounded-full"
             />
-            <Text className="text-muted-foreground text-[11px] font-medium">
-              {connectionMeta.label}
+            <Text className="text-warning flex-1 text-[11px] font-medium">
+              {connection === "connecting"
+                ? "正在连接实时消息…"
+                : `实时消息${connectionMeta.label}，可下拉刷新`}
             </Text>
           </View>
-        </View>
+        ) : null}
 
         {!isInquiry ? (
-        <View className="border-border/70 bg-muted/60 mt-2.5 flex-row rounded-xl border p-1">
+        <View className="border-border/70 bg-muted/60 flex-row rounded-xl border p-1">
           {(
             [
               { key: "active", label: "接待中", count: activeThreads.length },

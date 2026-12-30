@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GUEST_CHANNEL_ORDER,
+  resolveGuestChannelSwipe,
+} from "@/src/modules/guest-chat/lib/channel-swipe";
+import {
   applyGuestChatMessageToOverview,
   applyGuestChatReadToOverview,
   applyOwnGuestChatReplyToOverview,
@@ -508,5 +512,33 @@ describe("多门店门店咨询（INQUIRY 通道）", () => {
       threadId: "inquiry-1",
     } as never);
     expect(page.closed).toBe(true);
+  });
+});
+
+describe("顾客列内层渠道横滑路由", () => {
+  it("内层列顺序为在店桌聊 → 门店咨询", () => {
+    expect(GUEST_CHANNEL_ORDER).toEqual(["TABLE", "INQUIRY"]);
+  });
+
+  it("在店桌聊左滑进入门店咨询，右滑交还外层上一页", () => {
+    expect(resolveGuestChannelSwipe("TABLE", 1)).toEqual({
+      scope: "channel",
+      channel: "INQUIRY",
+    });
+    expect(resolveGuestChannelSwipe("TABLE", -1)).toEqual({
+      scope: "outer",
+      direction: -1,
+    });
+  });
+
+  it("门店咨询右滑回到在店桌聊，左滑交还外层下一页", () => {
+    expect(resolveGuestChannelSwipe("INQUIRY", -1)).toEqual({
+      scope: "channel",
+      channel: "TABLE",
+    });
+    expect(resolveGuestChannelSwipe("INQUIRY", 1)).toEqual({
+      scope: "outer",
+      direction: 1,
+    });
   });
 });

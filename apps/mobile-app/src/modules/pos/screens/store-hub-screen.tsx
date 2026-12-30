@@ -9,6 +9,8 @@ import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { GuestThreadList } from "@/src/modules/guest-chat/components/guest-thread-list";
 import { useGuestChatOverview } from "@/src/modules/guest-chat/hooks/use-guest-chat";
 import { guestChatThreadUnreadBadge } from "@/src/modules/guest-chat/lib/format";
+import { resolveGuestChannelSwipe } from "@/src/modules/guest-chat/lib/channel-swipe";
+import type { GuestChatChannel } from "@/src/modules/guest-chat/types";
 import { StoreKdsScreen } from "@/src/modules/kds/screens/store-kds-screen";
 import { StoreOverviewScreen } from "./store-overview-screen";
 
@@ -32,6 +34,7 @@ function rememberedTabKey(
  *
  * - 顶部等宽三列 Tab：「现场」（经营/桌态大盘）、「顾客」（本店顾客桌台接待 + 扫码前门店咨询）、「后厨」（本店 KDS 待上工单只读看板）；
  * - 顶部 Tab 背景透明，内容区支持左右滑动切换相邻列；左边缘 26pt 留给系统/全局侧滑返回，不抢返回手势；
+ * - 「顾客」列内嵌「在店桌聊 / 门店咨询」两列，横滑优先由内层消费；仅在两端边界（桌聊右滑 / 咨询左滑）交还外层，切到「现场 / 后厨」；
  * - 「首页」仍是同事群，顾客入口不放在首页；
  * - 「顾客」列带接待中未读总数角标；切换列不清未读，进入单桌对话页才标该桌已读；
  * - 「后厨」与本店后厨大屏同一套数据/分组口径，实时同步；只读，上菜仍在「现场」桌台详情操作；
@@ -49,6 +52,8 @@ export function StoreHubScreen() {
   const [tab, setTab] = useState<StoreHubTab>(
     () => (tabKey ? rememberedTabs.get(tabKey) : undefined) ?? "live",
   );
+  /** 顾客列内的「在店桌聊 / 门店咨询」选择，离开再回来以及跨列滑动都保持上次所在的内层列 */
+  const [guestChannel, setGuestChannel] = useState<GuestChatChannel>("TABLE");
   /** 后厨 WebView 一旦预热/进入过就保持挂载，切列只切显隐，不重建、不重新换票 */
   const [kdsWarm, setKdsWarm] = useState(tab === "kds");
   /**
@@ -68,6 +73,7 @@ export function StoreHubScreen() {
   useEffect(() => {
     const next = tabKey ? rememberedTabs.get(tabKey) : undefined;
     setTab(next ?? "live");
+    setGuestChannel("TABLE");
   }, [tabKey]);
 
   // 退出登录时清空所有账号的记住列
@@ -117,6 +123,19 @@ export function StoreHubScreen() {
     [stepTab],
   );
 
+  /** 顾客列横滑：先在内层两列间切换，只有到达两端边界才交还外层 */
+  const handleGuestSwipe = useCallback(
+    (direction: 1 | -1) => {
+      const result = resolveGuestChannelSwipe(guestChannel, direction);
+      if (result.scope === "channel") {
+        setGuestChannel(result.channel);
+        return;
+      }
+      stepTab(result.direction);
+    },
+    [guestChannel, stepTab],
+  );
+
   const hubTabs = useMemo<SwipeTabItem<StoreHubTab>[]>(
     () => [
       { key: "live", label: "现场", accessibilityLabel: "现场，门店经营与桌态" },
@@ -147,8 +166,12 @@ export function StoreHubScreen() {
           </TabSwipeArea>
         ) : null}
         {tab === "guest" ? (
-          <TabSwipeArea onStep={stepTab}>
-            <GuestThreadList embedded />
+          <TabSwipeArea onStep={handleGuestSwipe}>
+            <GuestThreadList
+              embedded
+              channel={guestChannel}
+              onChannelChange={setGuestChannel}
+            />
           </TabSwipeArea>
         ) : null}
         {kdsMounted ? (
