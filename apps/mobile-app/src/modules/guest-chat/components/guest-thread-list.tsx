@@ -187,7 +187,8 @@ export function GuestThreadList({
   return (
     <View className="flex-1 bg-background">
       <View className="px-4 pb-1 pt-3">
-        <View className="border-border/70 bg-muted/60 mb-2 flex-row rounded-xl border p-1">
+        {/* 一级渠道：本页主切换，用白色卡片承托 + 淡绿选中底，和顶部透明下划线 Tab、下方筛选芯片区分开 */}
+        <View className="border-border/70 bg-card mb-2 flex-row rounded-2xl border p-1">
           {(
             [
               { key: "TABLE", label: "在店桌聊", count: query.data?.threads?.length ?? 0 },
@@ -214,21 +215,33 @@ export function GuestThreadList({
                   setSegment("active");
                 }}
                 className={cn(
-                  "flex-1 flex-row items-center justify-center gap-1.5 rounded-lg py-2 active:opacity-80",
-                  selected && "bg-card",
+                  "flex-1 flex-row items-center justify-center gap-1.5 rounded-xl py-2.5 active:opacity-80",
+                  selected ? "bg-accent" : "bg-transparent",
                 )}
               >
                 <Text
                   className={cn(
-                    "text-[13px]",
-                    selected ? "text-foreground font-semibold" : "text-muted-foreground font-medium",
+                    "text-[15px]",
+                    selected ? "text-primary font-semibold" : "text-muted-foreground font-medium",
                   )}
                 >
                   {option.label}
                 </Text>
-                <Text className={cn("text-[11px]", selected ? "text-primary" : "text-muted-foreground/80")}>
-                  {option.count}
-                </Text>
+                <View
+                  className={cn(
+                    "h-[18px] min-w-[18px] items-center justify-center rounded-full px-1",
+                    selected ? "bg-primary" : "bg-muted",
+                  )}
+                >
+                  <Text
+                    className={cn(
+                      "text-[10px] font-bold leading-4",
+                      selected ? "text-primary-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    {option.count}
+                  </Text>
+                </View>
               </Pressable>
             );
           })}
@@ -249,48 +262,59 @@ export function GuestThreadList({
         ) : null}
 
         {!isInquiry ? (
-        <View className="border-border/70 bg-muted/60 flex-row rounded-xl border p-1">
-          {(
-            [
-              { key: "active", label: "接待中", count: activeThreads.length },
-              { key: "closed", label: "已结束", count: closedThreads.length },
-            ] as const
-          ).map((option) => {
-            const selected = segment === option.key;
-            return (
-              <Pressable
-                key={option.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-                accessibilityLabel={`${option.label}，${option.count} 桌`}
-                onPress={() => setSegment(option.key)}
-                className={cn(
-                  "flex-1 flex-row items-center justify-center gap-1.5 rounded-lg py-1.5 active:opacity-80",
-                  selected && "bg-card",
-                )}
-              >
-                <Text
-                  className={cn(
-                    "text-[13px]",
-                    selected
-                      ? "text-foreground font-semibold"
-                      : "text-muted-foreground font-medium",
-                  )}
-                >
-                  {option.label}
-                </Text>
-                <Text
-                  className={cn(
-                    "text-[11px]",
-                    selected ? "text-primary" : "text-muted-foreground/80",
-                  )}
-                >
-                  {option.count}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+          /* 二级筛选：只是当前渠道内的范围过滤，收成轻量文字芯片，不再用一套和渠道一样的分段控件 */
+          <View className="mb-0.5 flex-row items-center justify-between gap-2 px-0.5">
+            <Text className="text-muted-foreground text-[11px] font-medium">会话状态</Text>
+            <View className="flex-row items-center gap-1.5">
+              {(
+                [
+                  { key: "active", label: "接待中", count: activeThreads.length },
+                  { key: "closed", label: "已结束", count: closedThreads.length },
+                ] as const
+              ).map((option) => {
+                const selected = segment === option.key;
+                return (
+                  <Pressable
+                    key={option.key}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${option.label}，${option.count} 桌`}
+                    onPress={() => setSegment(option.key)}
+                    className={cn(
+                      "flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-75",
+                      selected
+                        ? "border-border/70 bg-card"
+                        : "border-transparent bg-transparent",
+                    )}
+                  >
+                    {selected ? (
+                      <View className="bg-primary h-1.5 w-1.5 rounded-full" />
+                    ) : null}
+                    <Text
+                      className={cn(
+                        "text-[12px]",
+                        selected
+                          ? "text-foreground font-semibold"
+                          : "text-muted-foreground font-medium",
+                      )}
+                    >
+                      {option.label}
+                    </Text>
+                    <Text
+                      className={cn(
+                        "text-[11px]",
+                        selected
+                          ? "text-primary font-semibold"
+                          : "text-muted-foreground/80",
+                      )}
+                    >
+                      {option.count}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         ) : null}
         {errorText && threads.length > 0 ? (
           <InlineError message={errorText} className="mb-1 mt-2" />
