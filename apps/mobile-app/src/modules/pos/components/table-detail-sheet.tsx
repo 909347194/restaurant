@@ -445,7 +445,7 @@ export function TableDetailSheet({
   const zonePrefix = table.zone ? `${table.zone} · ` : "";
   const subtitle = sessionId
     ? detail
-      ? `${zonePrefix}${detail.partySize} 人 · ${formatClock(detail.openedAt)} 开台（${formatDuration(detail.openedAt, now)}）· ${detail.openedByName}`
+      ? `${zonePrefix}${detail.partySize} 人 · 已坐 ${formatDuration(detail.openedAt, now)} · ${detail.openedByName} 开台`
       : `${zonePrefix}正在读取桌台会话…`
     : `${zonePrefix}${table.capacity} 座 · 空闲`;
 
@@ -473,16 +473,16 @@ export function TableDetailSheet({
           className="bg-card max-h-[90%] rounded-t-3xl"
           style={[{ paddingBottom: bottomPad }, sheetFrameStyle(isWide, insets.bottom)]}
         >
-          <View className="items-center pt-2.5">
+          <View className="items-center pt-2">
             <View className="bg-border h-1 w-10 rounded-full" />
           </View>
 
-          {/* 头部：桌名 + 占用态 + 副标题 */}
-          <View className="flex-row items-start justify-between px-5 pb-3 pt-3">
+          {/* 头部：桌名 + 占用态 + 一行说清人数 / 已坐时长 / 开台人 */}
+          <View className="flex-row items-start justify-between px-5 pb-2.5 pt-2">
             <View className="flex-1 pr-3">
               <View className="flex-row items-center gap-2">
                 <Text
-                  className="text-foreground text-[22px] font-bold tracking-tight"
+                  className="text-foreground text-[21px] font-bold tracking-tight"
                   accessibilityRole="header"
                 >
                   {table.name}
@@ -493,7 +493,9 @@ export function TableDetailSheet({
                   {statusText}
                 </Text>
               </View>
-              <Text className="text-muted-foreground mt-1 text-[12px]">{subtitle}</Text>
+              <Text className="text-muted-foreground mt-0.5 text-[12px]" numberOfLines={1}>
+                {subtitle}
+              </Text>
             </View>
             <Pressable
               accessibilityRole="button"
@@ -538,123 +540,112 @@ export function TableDetailSheet({
                 {detail ? (
                   <>
                     {detail.status === "SETTLED" ? (
-                      <View className="border-warning/30 bg-warning/10 mb-3 flex-row gap-2 rounded-2xl border p-3">
-                        <Icon as={CircleAlert} size={16} className="text-warning mt-0.5" />
-                        <Text className="text-foreground flex-1 text-[12px] leading-5">
-                          本桌已结账待清台
-                          {detail.settledAt ? `（${formatClock(detail.settledAt)}）` : ""}
-                          。以下为该桌已点菜单与账单明细。
+                      <View className="border-warning/30 bg-warning/10 mb-2.5 flex-row items-center gap-2 rounded-xl border px-3 py-2">
+                        <Icon as={CircleAlert} size={14} className="text-warning" />
+                        <Text className="text-foreground flex-1 text-[12px]">
+                          已结账{detail.settledAt ? `（${formatClock(detail.settledAt)}）` : ""}
+                          ，待清台
                         </Text>
                       </View>
                     ) : null}
 
-                    {/* 出餐进度：逐菜勾选与「全部上齐」并存；全部上齐需二次确认 */}
-                    {serving.total > 0 ? (
-                      <View className="border-border/70 bg-background mb-3 rounded-2xl border p-3.5">
-                        <View className="flex-row items-center justify-between gap-2">
-                          <View className="flex-1">
-                            <View className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                              <Text className="text-foreground text-[13px] font-semibold">
-                                出餐进度
-                              </Text>
-                              {hasHeldOrders ? (
-                                <Text className="rounded-md bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-500">
-                                  {serving.state === "HELD" ? "等叫中" : "含等叫单"}
+                    {/* 桌况卡：出餐进度与消费合并为一张卡；状态/待上数一行，操作按钮同排，省掉说明文字与重复徽标 */}
+                    <View className="border-border/70 bg-background mb-3 overflow-hidden rounded-2xl border">
+                      {serving.total > 0 ? (
+                        <View className="px-3.5 pb-3 pt-3">
+                          <View className="flex-row items-center justify-between gap-2">
+                            <View className="flex-1">
+                              <View className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                <Text className="text-foreground text-[13px] font-semibold">
+                                  出餐进度
                                 </Text>
-                              ) : null}
-                              <Text className="text-muted-foreground text-[12px]">
+                                <Text
+                                  className={`text-[13px] font-semibold ${
+                                    serving.pending === 0
+                                      ? "text-success"
+                                      : serving.state === "HELD"
+                                        ? "text-sky-600"
+                                        : "text-primary"
+                                  }`}
+                                >
+                                  {serving.pending > 0
+                                    ? `待上 ${serving.pending} 道`
+                                    : "已全部上齐"}
+                                </Text>
+                              </View>
+                              <Text className="text-muted-foreground mt-0.5 text-[12px]">
                                 已上 {serving.served}/{serving.total} 道
+                                {hasHeldOrders && serving.state !== "HELD" ? " · 含等叫单" : ""}
                               </Text>
                             </View>
-                          </View>
-                          {serving.pending > 0 ? (
-                            <View
-                              className={`rounded-full px-2.5 py-1 ${
-                                serving.state === "HELD" ? "bg-sky-500/10" : "bg-primary/10"
-                              }`}
-                            >
-                              <Text
-                                className={`text-[11px] font-semibold ${
-                                  serving.state === "HELD" ? "text-sky-500" : "text-primary"
-                                }`}
+                            {canWriteServing &&
+                            detail?.status === "OPEN" &&
+                            serving.pending > 0 ? (
+                              <Button
+                                size="sm"
+                                variant={hasHeldOrders ? "default" : "outline"}
+                                disabled={busy}
+                                onPress={handleToggleHold}
+                                accessibilityLabel={hasHeldOrders ? "叫起整桌" : "整桌等叫"}
                               >
-                                {serving.state === "HELD"
-                                  ? `等叫 · 待上 ${serving.pending} 道`
-                                  : `待上 ${serving.pending} 道`}
-                              </Text>
-                            </View>
-                          ) : (
-                            <View className="flex-row items-center gap-1">
-                              <Icon as={CheckCircle2} size={15} className="text-success" />
-                              <Text className="text-success text-[12px] font-medium">
-                                已全部上齐
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                        <View className="bg-muted mt-2.5 h-1.5 overflow-hidden rounded-full">
-                          <View
-                            className={`h-full rounded-full ${
-                              serving.state === "HELD" ? "bg-sky-500" : "bg-primary"
-                            }`}
-                            style={{
-                              width: `${serving.total > 0 ? Math.round((serving.served / serving.total) * 100) : 0}%`,
-                            }}
-                          />
-                        </View>
-                        {canWriteServing && detail?.status === "OPEN" && serving.pending > 0 ? (
-                          <View className="border-border/60 mt-3 flex-row items-center justify-between gap-2 border-t pt-2.5">
-                            <Text className="text-muted-foreground flex-1 text-[12px]">
-                              {hasHeldOrders
-                                ? "含等叫单，后厨暂不制作等叫菜品"
-                                : "默认立即出餐，可先等叫暂缓制作"}
-                            </Text>
-                            <Button
-                              size="sm"
-                              variant={hasHeldOrders ? "default" : "outline"}
-                              disabled={busy}
-                              onPress={handleToggleHold}
-                              accessibilityLabel={hasHeldOrders ? "叫起整桌" : "整桌等叫"}
-                            >
-                              <Text>
-                                {holdMutation.isPending
-                                  ? "保存中…"
-                                  : hasHeldOrders
-                                    ? "叫起整桌"
-                                    : "整桌等叫"}
-                              </Text>
-                            </Button>
+                                <Text>
+                                  {holdMutation.isPending
+                                    ? "保存中…"
+                                    : hasHeldOrders
+                                      ? "叫起整桌"
+                                      : "整桌等叫"}
+                                </Text>
+                              </Button>
+                            ) : null}
                           </View>
-                        ) : null}
-                      </View>
-                    ) : null}
-
-                    {/* 账单汇总：累计 / 已收 / 未收 */}
-                    <View className="border-border/70 bg-background flex-row rounded-2xl border px-4 py-3">
-                      {[
-                        {
-                          label: "累计消费",
-                          value: formatMoney(detail.totalAmount),
-                          cls: "text-foreground",
-                        },
-                        {
-                          label: "已收",
-                          value: formatMoney(detail.paidAmount),
-                          cls: "text-primary",
-                        },
-                        {
-                          label: "未收",
-                          value: formatMoney(detail.unpaidAmount),
-                          cls: detail.unpaidAmount > 0 ? "text-destructive" : "text-foreground",
-                        },
-                      ].map((cell) => (
-                        <View key={cell.label} className="flex-1">
-                          <Text className="text-muted-foreground text-[11px]">{cell.label}</Text>
-                          <Text className={`mt-0.5 text-[16px] font-bold ${cell.cls}`}>
-                            {cell.value}
-                          </Text>
+                          <View className="bg-muted mt-2 h-1.5 overflow-hidden rounded-full">
+                            <View
+                              className={`h-full rounded-full ${
+                                serving.pending === 0
+                                  ? "bg-success"
+                                  : serving.state === "HELD"
+                                    ? "bg-sky-500"
+                                    : "bg-primary"
+                              }`}
+                              style={{
+                                width: `${serving.total > 0 ? Math.round((serving.served / serving.total) * 100) : 0}%`,
+                              }}
+                            />
+                          </View>
                         </View>
-                      ))}
+                      ) : null}
+
+                      {/* 账单汇总：累计 / 已收 / 未收，紧贴在进度下方由分隔线区分 */}
+                      <View
+                        className={`flex-row px-3.5 py-2.5 ${
+                          serving.total > 0 ? "border-border/60 border-t" : ""
+                        }`}
+                      >
+                        {[
+                          {
+                            label: "累计消费",
+                            value: formatMoney(detail.totalAmount),
+                            cls: "text-foreground",
+                          },
+                          {
+                            label: "已收",
+                            value: formatMoney(detail.paidAmount),
+                            cls: "text-primary",
+                          },
+                          {
+                            label: "未收",
+                            value: formatMoney(detail.unpaidAmount),
+                            cls: detail.unpaidAmount > 0 ? "text-destructive" : "text-foreground",
+                          },
+                        ].map((cell) => (
+                          <View key={cell.label} className="flex-1">
+                            <Text className="text-muted-foreground text-[11px]">{cell.label}</Text>
+                            <Text className={`mt-0.5 text-[15px] font-bold ${cell.cls}`}>
+                              {cell.value}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
                     </View>
 
                     <View className="mb-2 mt-4 flex-row items-center justify-between px-1">

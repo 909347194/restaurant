@@ -409,94 +409,84 @@ export function StoreOverviewScreen({
           </View>
         ) : null}
 
-        {/* 内容区：总览 → 优先处理 → 外带单 → 分区桌台（不展示营业金额） */}
+        {/* 内容区：紧凑总览（含待处理桌台）→ 外带单 → 分区桌台（不展示营业金额） */}
         <View className="flex-1 px-4 pb-8 pt-3">
           {loadError ? <InlineError message={loadError.message} className="mb-3 mt-0" /> : null}
 
           {totalTables > 0 ? (
-            <View className="border-border/70 bg-card rounded-2xl border p-4">
-              <View className="flex-row items-end justify-between gap-3">
-                <View>
-                  <Text className="text-muted-foreground text-[12px]">桌台在用</Text>
-                  <View className="mt-0.5 flex-row items-baseline gap-1">
-                    <Text className="text-primary text-[30px] font-bold leading-9">
-                      {metrics.occupied}
-                    </Text>
-                    <Text className="text-muted-foreground text-[13px]">/ {totalTables} 桌</Text>
-                  </View>
-                </View>
-                <View className="items-end pb-1">
-                  <View className="flex-row items-center gap-1">
-                    <Icon as={Users} size={13} className="text-muted-foreground" />
-                    <Text className="text-foreground text-[14px] font-semibold">
-                      {metrics.guestCount} 位客人
-                    </Text>
-                  </View>
-                  <Text className="text-muted-foreground mt-1 text-[12px]">
-                    空闲 {metrics.idle} 桌
-                    {metrics.toClear > 0 ? (
-                      <Text className="text-warning font-semibold">
-                        {" · "}待清 {metrics.toClear} 桌
-                      </Text>
-                    ) : null}
-                  </Text>
-                </View>
-              </View>
-              <View className="bg-muted mt-3 h-1.5 flex-row overflow-hidden rounded-full">
-                <View
-                  className="bg-primary h-full"
-                  style={{
-                    width: `${totalTables > 0 ? Math.min(100, (metrics.occupied / totalTables) * 100) : 0}%`,
-                  }}
-                />
-                <View
-                  className="bg-warning h-full"
-                  style={{
-                    width: `${totalTables > 0 ? Math.min(100, (metrics.toClear / totalTables) * 100) : 0}%`,
-                  }}
-                />
-              </View>
-            </View>
-          ) : null}
-
-          {/* 优先处理：把“先看哪桌”提到最前，点提醒直接打开该桌详情 */}
-          {attentionItems.length > 0 ? (
-            <View className="border-border/70 bg-card mt-3 rounded-2xl border p-3">
-              <View className="flex-row items-center justify-between px-0.5 pb-2">
-                <View className="flex-row items-center gap-1.5">
-                  <View className="bg-warning h-3.5 w-1 rounded-full" />
-                  <Text className="text-foreground text-[13px] font-semibold">优先处理</Text>
-                  <Text className="text-muted-foreground text-[11px]">
-                    {attentionItems.length} 桌
-                  </Text>
-                </View>
-                <Text className="text-muted-foreground text-[11px]">点一下看桌台</Text>
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8 }}
-              >
-                {attentionItems.map(({ tableId, tableName, attention }) => (
-                  <Pressable
-                    key={tableId}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${tableName} ${attention.label}，查看桌台`}
-                    onPress={() => setSelectedTableId(tableId)}
-                    className={`flex-row items-center gap-1 rounded-full border px-3 py-1.5 active:opacity-80 ${ATTENTION_CHIP[attention.tone].box}`}
+            /* 一张紧凑总览卡：四个核心数一行写完，需处理的桌台直接并入第二行，不再单独占一张卡 */
+            <View className="border-border/70 bg-card rounded-2xl border px-3.5 py-3">
+              <View className="flex-row items-baseline justify-between gap-1.5">
+                <View className="flex-row items-baseline gap-1">
+                  <Text className="text-muted-foreground text-[12px]">在用</Text>
+                  <Text
+                    className={`text-[19px] font-bold leading-6 ${metrics.occupied > 0 ? "text-primary" : "text-foreground"}`}
                   >
-                    <Text className="text-foreground text-[12px] font-semibold">{tableName}</Text>
-                    <Text className={`text-[11px] font-medium ${ATTENTION_CHIP[attention.tone].text}`}>
-                      {attention.label}
+                    {metrics.occupied}
+                  </Text>
+                  <Text className="text-muted-foreground text-[11px]">/ {totalTables} 桌</Text>
+                </View>
+                <View className="flex-row items-baseline gap-1">
+                  <Text className="text-muted-foreground text-[12px]">空闲</Text>
+                  <Text className="text-foreground text-[15px] font-semibold">{metrics.idle}</Text>
+                </View>
+                <View className="flex-row items-baseline gap-1">
+                  <Text className="text-muted-foreground text-[12px]">待清</Text>
+                  <Text
+                    className={`text-[15px] font-semibold ${metrics.toClear > 0 ? "text-warning font-bold" : "text-foreground/70"}`}
+                  >
+                    {metrics.toClear}
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-1">
+                  <Icon as={Users} size={12} className="text-muted-foreground" />
+                  <Text className="text-muted-foreground text-[12px]">客人</Text>
+                  <Text className="text-foreground text-[15px] font-semibold">
+                    {metrics.guestCount}
+                  </Text>
+                </View>
+              </View>
+
+              {attentionItems.length > 0 ? (
+                <View className="border-border/60 mt-2.5 flex-row items-center gap-2 border-t pt-2.5">
+                  <View className="flex-row shrink-0 items-center gap-1">
+                    <View className="bg-warning h-1.5 w-1.5 rounded-full" />
+                    <Text className="text-warning text-[11px] font-semibold">
+                      优先 {attentionItems.length}
                     </Text>
-                    <Icon
-                      as={ChevronRight}
-                      size={12}
-                      className={ATTENTION_CHIP[attention.tone].text}
-                    />
-                  </Pressable>
-                ))}
-              </ScrollView>
+                  </View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ flex: 1 }}
+                    contentContainerStyle={{ gap: 6, alignItems: "center" }}
+                  >
+                    {attentionItems.map(({ tableId, tableName, attention }) => (
+                      <Pressable
+                        key={tableId}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${tableName} ${attention.label}，查看桌台`}
+                        onPress={() => setSelectedTableId(tableId)}
+                        className={`flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-80 ${ATTENTION_CHIP[attention.tone].box}`}
+                      >
+                        <Text className="text-foreground text-[11px] font-semibold">
+                          {tableName}
+                        </Text>
+                        <Text
+                          className={`text-[11px] font-medium ${ATTENTION_CHIP[attention.tone].text}`}
+                        >
+                          {attention.label}
+                        </Text>
+                        <Icon
+                          as={ChevronRight}
+                          size={11}
+                          className={ATTENTION_CHIP[attention.tone].text}
+                        />
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </View>
+              ) : null}
             </View>
           ) : null}
 
