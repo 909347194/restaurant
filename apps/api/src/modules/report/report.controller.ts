@@ -4,6 +4,7 @@ import {
   costReportQuerySchema,
   fundsDailyDetailsQuerySchema,
   fundsDailyQuerySchema,
+  hqRiskSummaryQuerySchema,
   overviewDailyTrendQuerySchema,
   overviewQuerySchema,
   salesByHourQuerySchema,
@@ -14,6 +15,7 @@ import {
   getCostReport,
   getFundsDaily,
   getFundsDailyDetails,
+  getHqRiskSummary,
   getOverviewDailyTrend,
   getOverviewReport,
   getSalesByHour,
@@ -51,4 +53,8 @@ export async function getOverviewDailyTrendHandler(req: Request, res: Response):
 
 export async function getSalesByHourHandler(req: Request, res: Response): Promise<void> {
   success(res, await getSalesByHour(salesByHourQuerySchema.parse(req.query)));
+}
+
+export async function getHqRiskSummaryHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getHqRiskSummary(hqRiskSummaryQuerySchema.parse(req.query)));
 }

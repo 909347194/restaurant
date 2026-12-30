@@ -416,6 +416,42 @@ export const overviewTargetSummarySchema = z.object({
 });
 export type OverviewTargetSummary = z.infer<typeof overviewTargetSummarySchema>;
 
+/** 总部待办 · 近 N 日风控提醒（反结 / 退菜售后）：只提醒，不做审批或冻结。 */
+export const HQ_RISK_DEFAULT_DAYS = 7;
+export const hqRiskSummaryQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(30).default(HQ_RISK_DEFAULT_DAYS),
+});
+export type HqRiskSummaryQuery = z.infer<typeof hqRiskSummaryQuerySchema>;
+
+export const hqRiskUnlockStoreSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  count: z.number().int(),
+});
+export type HqRiskUnlockStore = z.infer<typeof hqRiskUnlockStoreSchema>;
+
+export const hqRiskRefundStoreSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  amount: z.number(),
+  count: z.number().int(),
+});
+export type HqRiskRefundStore = z.infer<typeof hqRiskRefundStoreSchema>;
+
+export const hqRiskSummarySchema = z.object({
+  days: z.number().int(),
+  startDate: z.string(),
+  endDate: z.string(),
+  /** 近 N 日反结次数（settlement_events.action = UNLOCK） */
+  unlockCount: z.number().int(),
+  unlockStores: z.array(hqRiskUnlockStoreSchema),
+  /** 近 N 日退菜/售后金额：未收款单划菜 voided_amount + 售后调整单 amount */
+  refundAmount: z.number(),
+  refundCount: z.number().int(),
+  refundStores: z.array(hqRiskRefundStoreSchema),
+});
+export type HqRiskSummary = z.infer<typeof hqRiskSummarySchema>;
+
 export const overviewReportSchema = z.object({
   month: z.string(),
   range: z.object({ startDate: z.string(), endDate: z.string() }),

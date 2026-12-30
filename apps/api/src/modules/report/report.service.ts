@@ -10,6 +10,10 @@ import type {
   CostReportQuery,
   CostStore,
   CostTrendPoint,
+  HqRiskRefundStore,
+  HqRiskSummary,
+  HqRiskSummaryQuery,
+  HqRiskUnlockStore,
   OverviewAlert,
   OverviewDailyTrend,
   OverviewDailyTrendCell,
@@ -942,4 +946,64 @@ export async function getSalesByHour(query: SalesByHourQuery): Promise<SalesByHo
     };
   });
   return { range: { startDate, endDate }, hours, periods };
+}
+
+/**
+ * 总部待办 · 近 N 日风控提醒：反结次数 + 退菜/售后金额（只读聚合，只提醒不拦截）。
+ * - 反结：settlement_events.action = UNLOCK，近 N 天按创建时间；
+ * - 退菜：未收款单划菜 order_items.voided_at + voided_amount；
+ * - 售后：order_adjustments.created_at + amount（退款/退菜/折扣）；
+ * 按当前数据范围内的营业中门店汇总，无数据返回全零。
+ */
+export async function getHqRiskSummary(query: HqRiskSummaryQuery): Promise<HqRiskSummary> {
+  const days = query.days ?? 7;
+  const endDate = toISODate(new Date());
+  const dates = trendDates(endDate, days);
+  const startDate = dates[0]!;
+  const start = new Date(`${startDate}T00:00:00.000${REPORT_TZ}`);
+  const endExclusive = new Date(new Date(`${endDate}T00:00:00.000${REPORT_TZ}`).getTime() + DAY_MS);
+  const scope = await resolveStoreScope();
+  const visibleStores = (await storeRepo.listByIds(scope.storeIds)).filter((s) => s.status === "ACTIVE");
+  if (visibleStores.length === 0) {
+    return {
+      days, startDate, endDate,
+      unlockCount: 0, unlockStores: [],
+      refundAmount: 0, refundCount: 0, refundStores: [],
+    };
+  }
+  const storeIds = visibleStores.map((s) => s.id);
+  const nameById = new Map(visibleStores.map((s) => [s.id, s.name]));
+  const [unlockRows, voidRows, adjustmentRows] = await Promise.all([
+    reportRepo.aggregateUnlockByStore({ start, endExclusive }, storeIds),
+    reportRepo.aggregateVoidByStore({ start, endExclusive }, storeIds),
+    reportRepo.aggregateAdjustmentAmountByStore({ start, endExclusive }, storeIds),
+  ]);
+  const unlockStores: HqRiskUnlockStore[] = unlockRows
+    .filter((r) => r.count > 0)
+    .map((r) => ({ storeId: r.storeId, storeName: nameById.get(r.storeId) ?? "—", count: r.count }))
+    .sort((a, b) => b.count - a.count);
+  const refundMap = new Map<string, { amount: number; count: number }>();
+  const addRefund = (storeId: string, amount: number, count: number) => {
+    const cur = refundMap.get(storeId) ?? { amount: 0, count: 0 };
+    refundMap.set(storeId, { amount: cur.amount + amount, count: cur.count + count });
+  };
+  for (const r of voidRows) addRefund(r.storeId, Number(r.amount), r.count);
+  for (const r of adjustmentRows) addRefund(r.storeId, Number(r.amount), r.count);
+  const refundStores: HqRiskRefundStore[] = [...refundMap.entries()]
+    .map(([storeId, v]) => ({
+      storeId,
+      storeName: nameById.get(storeId) ?? "—",
+      amount: money(v.amount),
+      count: v.count,
+    }))
+    .filter((r) => r.amount > 0 || r.count > 0)
+    .sort((a, b) => b.amount - a.amount);
+  return {
+    days, startDate, endDate,
+    unlockCount: unlockStores.reduce((sum, s) => sum + s.count, 0),
+    unlockStores,
+    refundAmount: money(refundStores.reduce((sum, s) => sum + s.amount, 0)),
+    refundCount: refundStores.reduce((sum, s) => sum + s.count, 0),
+    refundStores,
+  };
 }

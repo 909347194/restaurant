@@ -152,6 +152,66 @@ export const reportRepo = {
     return result.rows;
   },
 
+  /** 近 N 日反结次数：按门店统计 settlement_events.action = 'UNLOCK'（关联日结单拿门店）。 */
+  async aggregateUnlockByStore(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<{ storeId: string; count: number }[]> {
+    if (storeIds.length === 0) return [];
+    const result = (await db.execute(sql`
+      select ds.store_id::text as "storeId", count(*)::int as count
+      from settlement_events se
+      join daily_settlements ds on ds.id = se.settlement_id
+      where se.action = 'UNLOCK'
+        and se.created_at >= ${range.start}
+        and se.created_at < ${range.endExclusive}
+        and ds.store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by ds.store_id
+    `)) as unknown as { rows: { storeId: string; count: number }[] };
+    return result.rows;
+  },
+
+  /** 近 N 日未收款单划菜（order_items.voided_at + voided_amount）按门店汇总。 */
+  async aggregateVoidByStore(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<{ storeId: string; amount: string; count: number }[]> {
+    if (storeIds.length === 0) return [];
+    const result = (await db.execute(sql`
+      select o.store_id::text as "storeId",
+             coalesce(sum(oi.voided_amount), 0)::text as amount,
+             count(*)::int as count
+      from order_items oi
+      join orders o on o.id = oi.order_id
+      where oi.voided_at is not null
+        and oi.voided_at >= ${range.start}
+        and oi.voided_at < ${range.endExclusive}
+        and oi.voided_amount > 0
+        and o.store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by o.store_id
+    `)) as unknown as { rows: { storeId: string; amount: string; count: number }[] };
+    return result.rows;
+  },
+
+  /** 近 N 日售后调整（order_adjustments.created_at + amount）按门店汇总。 */
+  async aggregateAdjustmentAmountByStore(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<{ storeId: string; amount: string; count: number }[]> {
+    if (storeIds.length === 0) return [];
+    const result = (await db.execute(sql`
+      select store_id::text as "storeId",
+             coalesce(sum(amount), 0)::text as amount,
+             count(*)::int as count
+      from order_adjustments
+      where created_at >= ${range.start}
+        and created_at < ${range.endExclusive}
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by store_id
+    `)) as unknown as { rows: { storeId: string; amount: string; count: number }[] };
+    return result.rows;
+  },
+
   /**
    * 销售报表·时段分布：按北京时间的下单小时（0–23）聚合已收款订单。
    * 口径与销售报表汇总一致（REVENUE_ORDER_STATUSES + created_at + total_amount）。

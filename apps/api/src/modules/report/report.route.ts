@@ -13,6 +13,7 @@ import {
   getOverviewDailyTrendHandler,
   getFundsDailyDetailsHandler,
   getFundsDailyHandler,
+  getHqRiskSummaryHandler,
   getOverviewReportHandler,
   getSalesByHourHandler,
   getSalesReportHandler,
@@ -43,6 +44,12 @@ reportRouter.get(
 );
 /** 成本分析：店外管理端只读，与 PAGE_VISIBILITY.reportCost 一一对应。 */
 reportRouter.get("/cost", requirePermission(PERMISSIONS.REPORT_COST_READ), getCostReportHandler);
+/** 总部待办·近 N 日风控提醒（反结次数 + 退菜/售后金额，只读提醒）。 */
+reportRouter.get(
+  "/hq-risk-summary",
+  requirePermission(PERMISSIONS.REPORT_OVERVIEW_READ),
+  getHqRiskSummaryHandler,
+);
 /** 经营总览·门店日趋势：近 7/14/30 天各店每日营业额与订单数（只读，复用已收款订单口径）。 */
 reportRouter.get(
   "/overview/daily-trend",

@@ -128,6 +128,9 @@ const canPurchase = computed(() => canVisit("stock-purchases"));
 const canCount = computed(() => canVisit("stock-inventory-counts"));
 const canPrint = computed(() => canVisit("print-tasks"));
 const canSettlement = computed(() => canVisit("finance-settlements"));
+const canRisk = computed(
+  () => canVisit("finance-settlements") || canVisit("orders") || canVisit("finance-adjustments"),
+);
 const { storeList } = useStoreContext();
 const todayBiz = beijingBizDate();
 
@@ -169,6 +172,16 @@ const settlementLockedTodo = useQuery({
   enabled: canSettlement,
   refetchInterval: 60_000,
 });
+/** 近 7 日风控提醒：反结次数 + 退菜/售后金额（只提醒，有数据才显示） */
+const riskTodo = useQuery({
+  queryKey: ["hq-todo-risk-summary"],
+  queryFn: () => reportApi.hqRiskSummary({ days: 7 }),
+  enabled: canRisk,
+  refetchInterval: 60_000,
+});
+const risk = computed(() => riskTodo.data.value ?? null);
+const compactRiskMoney = (n: number) => (n >= 10000 ? `¥${(n / 10000).toFixed(1)}万` : `¥${n.toFixed(0)}`);
+
 /** 今日未锁定日结的门店数：数据范围内门店数 − 今日已锁定门店数（与日结单页今日进度同口径） */
 const settlementUnlockedCount = computed(() => {
   if (!canSettlement.value) return null;
@@ -178,8 +191,21 @@ const settlementUnlockedCount = computed(() => {
   return Math.max(total - locked.size, 0);
 });
 
+type TodoRow = {
+  key: string;
+  label: string;
+  desc: string;
+  visible: boolean;
+  count: number | null;
+  pending: boolean;
+  name: string;
+  status: string;
+  display?: string;
+  hideWhenZero?: boolean;
+};
+
 const todos = computed(() => {
-  const rows = [
+  const rows: TodoRow[] = [
     {
       key: "settlement",
       label: "今日日结 · 未锁定门店",
@@ -230,8 +256,39 @@ const todos = computed(() => {
       name: "print-tasks",
       status: "FAILED",
     },
+    {
+      key: "risk-unlock",
+      label: "近 7 日 · 日结反结",
+      desc: risk.value
+        ? `近 7 天反结 ${risk.value.unlockCount} 次` +
+          (risk.value.unlockStores.length
+            ? `（${risk.value.unlockStores.map((s) => `${s.storeName} ${s.count} 次`).join("、")}）`
+            : "")
+        : "近 7 天有门店反结日结，点去看明细",
+      visible: canRisk.value,
+      count: risk.value?.unlockCount ?? null,
+      display: risk.value ? String(risk.value.unlockCount) : undefined,
+      pending: riskTodo.isPending.value,
+      hideWhenZero: true,
+      name: "finance-settlements",
+      status: "",
+    },
+    {
+      key: "risk-refund",
+      label: "近 7 日 · 退菜 / 售后",
+      desc: risk.value
+        ? `近 7 天退菜/售后 ${risk.value.refundCount} 笔 · 合计 ¥${risk.value.refundAmount.toFixed(2)}`
+        : "近 7 天退菜/售后金额",
+      visible: canRisk.value,
+      count: risk.value?.refundCount ?? null,
+      display: risk.value ? compactRiskMoney(risk.value.refundAmount) : undefined,
+      pending: riskTodo.isPending.value,
+      hideWhenZero: true,
+      name: "orders",
+      status: "",
+    },
   ];
-  return rows.filter((r) => r.visible);
+  return rows.filter((r) => r.visible && !(r.hideWhenZero && !r.pending && (r.count ?? 0) === 0));
 });
 
 function openTodo(t: { name: string; status: string }) {
@@ -344,7 +401,7 @@ onUnmounted(() => {
                     : 'bg-amber-100 text-amber-800'
               "
             >
-              {{ t.pending ? "…" : (t.count ?? 0) }}
+              {{ t.pending ? "…" : (t.display ?? (t.count ?? 0)) }}
             </span>
           </button>
         </CardContent>

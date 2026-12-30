@@ -5,6 +5,8 @@ import type {
   FundsDailyDetailsReport,
   FundsDailyQuery,
   FundsDailyReport,
+  HqRiskSummary,
+  HqRiskSummaryQuery,
   OverviewDailyTrend,
   OverviewDailyTrendQuery,
   OverviewQuery,
@@ -33,4 +35,7 @@ export const reportApi = {
   /** 经营总览·门店日趋势：近 7/14/30 天各店每日营业额与订单数（只读） */
   overviewDailyTrend: (query: OverviewDailyTrendQuery) =>
     http.get<OverviewDailyTrend>('/reports/overview/daily-trend', { params: query }),
+  /** 总部待办·近 N 日风控提醒（反结次数 + 退菜/售后金额） */
+  hqRiskSummary: (query: HqRiskSummaryQuery) =>
+    http.get<HqRiskSummary>('/reports/hq-risk-summary', { params: query }),
 }
