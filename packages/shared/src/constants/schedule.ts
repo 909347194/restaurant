@@ -1,12 +1,13 @@
 /**
  * 排班与休息安排口径（App / API / 考勤共用）。
  *
- * 业务规则（用户 2026-12-21 确认并修正）：
- * - 排班只有 **上班 / 休息** 两种状态；正常上班就是上全天，特殊的是休息可以是半天或全天：
- *   - 上班 FULL：默认上班日（上午 + 下午都在岗）；
- *   - 休上午 REST_AM：上午休息，下午上班（只上下午段）；
- *   - 休下午 REST_PM：下午休息，上午上班（只上上午段）；
- *   - 休全天 REST_FULL：全天休息，无需打卡（即管理者直接排休，无审批流）。
+ * 业务规则（2026-12-30 用户确认并收紧）：
+ * - **所有在职员工每天默认上班（FULL，09:30–21:30）**，无需逐人排「上班」；
+ * - **只有休息需要安排**：休上午 REST_AM / 休下午 REST_PM / 休全天 REST_FULL；
+ *   - 休上午：上午休息，下午上班（只上下午段 16:30–21:30）；
+ *   - 休下午：下午休息，上午上班（只上上午段 09:30–14:00）；
+ *   - 休全天：全天休息，无需打卡（管理者直接排休，无审批流）；
+ * - 没有排班行、或历史遗留的 FULL 行，都按默认全天上班处理；新写入不再落 FULL 行；
  * - 每人每天最多一条；排班由店长与厨师长维护；普通员工只能看自己的排班；
  * - 班次起止时间随排班行快照落库（start_time / end_time），之后调整模板不影响历史考勤判定。
  */
@@ -19,6 +20,13 @@ export const SCHEDULE_HALF_DAY_PERIODS = {
 
 export const SCHEDULE_SHIFT_CODES = ["FULL", "REST_AM", "REST_PM", "REST_FULL"] as const;
 export type ScheduleShiftCode = (typeof SCHEDULE_SHIFT_CODES)[number];
+
+/** 默认班次：没有休息安排 = 全天上班 */
+export const DEFAULT_SCHEDULE_SHIFT_CODE: ScheduleShiftCode = "FULL";
+
+/** 只有这三种「休息」需要管理者显式安排 */
+export const SCHEDULE_REST_SHIFT_CODES = ["REST_AM", "REST_PM", "REST_FULL"] as const;
+export type ScheduleRestShiftCode = (typeof SCHEDULE_REST_SHIFT_CODES)[number];
 
 /** 班次中文名（App / 管理端统一口径） */
 export const SCHEDULE_SHIFT_LABELS: Record<ScheduleShiftCode, string> = {
@@ -38,7 +46,7 @@ export const SCHEDULE_SHIFT_SHORT_LABELS: Record<ScheduleShiftCode, string> = {
 
 /** 一句话说明（详情卡 / 表单提示用） */
 export const SCHEDULE_SHIFT_HINTS: Record<ScheduleShiftCode, string> = {
-  FULL: "全天上班",
+  FULL: "默认全天上班，无需特别安排",
   REST_AM: "上午休息，下午上班",
   REST_PM: "下午休息，上午上班",
   REST_FULL: "全天休息，无需打卡",

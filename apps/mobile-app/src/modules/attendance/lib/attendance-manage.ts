@@ -149,7 +149,7 @@ export function workedDurationText(minutes: number): string {
   return `${hours} 小时 ${rest} 分`;
 }
 
-/** 看板行里这一格的班次区间文案：休息 / 班次时间 / 无排班 */
+/** 看板行里这一格的班次区间文案：休息 / 上班时间 / 默认上班兜底 */
 export function shiftRangeText(row: AttendanceBoardRow): string {
   if (row.shiftCode === "REST_FULL") return "休息（全天）";
   const start = normalizeHm(row.scheduleStartTime);
@@ -157,13 +157,14 @@ export function shiftRangeText(row: AttendanceBoardRow): string {
   const range = start && end ? `${start}–${end}` : "";
   if (row.shiftCode === "REST_AM") return range ? `休上午 · ${range}` : "休上午";
   if (row.shiftCode === "REST_PM") return range ? `休下午 · ${range}` : "休下午";
+  if (row.shiftCode === "FULL") return range ? `上班 · ${range}` : "全天上班";
   if (range) return range;
-  return row.shiftCode ? "排班" : "无排班";
+  return row.shiftCode ? "排班" : "默认上班";
 }
 
 /**
- * 看板行没有记录（status 为 null，后端只给「有排班没记录且还没到/不用上班」的格子）时的胶囊文案：
- * 休息（休全天）/ 待出勤（未来）/ 待打卡（今天的班还没结束），其余历史格子给「—」。
+ * 看板行没有记录（status 为 null）时的胶囊文案：
+ * 休息（休全天）/ 待出勤（未来半天休/排班）/ 待打卡（今天还没结束），其余历史格子给「—」。
  */
 export function pendingStatusLabel(row: AttendanceBoardRow, today: string): string {
   if (row.shiftCode === "REST_FULL") return "休息";

@@ -126,7 +126,7 @@ function dateLabel(workDate: string): string {
 }
 
 function shiftText(row: AttendanceBoardRow): string {
-  if (!row.shiftCode) return "未排班";
+  if (!row.shiftCode) return "默认上班";
   const label = SCHEDULE_SHIFT_LABELS[row.shiftCode as ScheduleShiftCode] ?? row.shiftCode;
   return row.scheduleStartTime && row.scheduleEndTime
     ? `${label} ${row.scheduleStartTime}–${row.scheduleEndTime}`
@@ -299,7 +299,7 @@ function countText(count: number, minutes = 0): string {
             <th class="px-3 py-2 text-right font-medium">迟到</th>
             <th class="px-3 py-2 text-right font-medium">早退</th>
             <th class="px-3 py-2 text-right font-medium">缺卡</th>
-            <th class="px-3 py-2 text-right font-medium">未排班打卡</th>
+            <th class="px-3 py-2 text-right font-medium">未排班打卡（历史）</th>
             <th class="px-3 py-2 text-right font-medium">休息日打卡</th>
             <th class="px-3 py-2 text-right font-medium">工时</th>
           </tr>

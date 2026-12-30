@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, RefreshCw, Settings2, ShieldAlert } from "lucide-react-native";
+import { Check, Info, RefreshCw, Settings2, ShieldAlert } from "lucide-react-native";
 import {
   PERMISSIONS,
   ROLE_LABELS,
+  normalizeScheduleShiftCode,
   type EmployeeGroup,
   type RoleCode,
   type ScheduleEntry,
   type ScheduleShiftCode,
+  type StoreScheduleResponse,
 } from "@restaurant/shared";
 
 import { Button } from "@/components/ui/button";
@@ -37,8 +39,8 @@ import {
 } from "../lib/calendar";
 import { SHIFT_OPTIONS, SHIFT_STYLES, shiftLabel } from "../lib/shift-style";
 
-/** 排班值：班次码，或 null = 未排（清空当天排班） */
-type ShiftValue = ScheduleShiftCode | null;
+/** 排班值：没有休息安排 = 默认全天上班（FULL）；只有休息才落库 */
+type ShiftValue = ScheduleShiftCode;
 
 const keyOf = (employeeId: string, date: string): string => `${employeeId}:${date}`;
 
@@ -47,9 +49,6 @@ function splitKey(key: string): { employeeId: string; workDate: string } {
   return { employeeId: key.slice(0, index), workDate: key.slice(index + 1) };
 }
 
-/** 第五个选项「未」= 清空当天排班（回到未排） */
-const CLEAR_OPTION = { code: null as ShiftValue, short: "未", label: "未排" } as const;
-
 function rolesText(roles: readonly string[]): string {
   return roles.map((role) => ROLE_LABELS[role as RoleCode] ?? role).join(" / ");
 }
@@ -57,7 +56,10 @@ function rolesText(roles: readonly string[]): string {
 /**
  * 排班与休息安排（管理者：店长 / 厨师长；副厨师长经角色继承获得）。
  *
- * 交互模型：选日期 → 当天本店在职员工逐人点班次（早/中/晚/休/未）→ 改动先暂存（标「待保存」）
+ * 业务模型（2026-12-30 起）：所有在职员工每天默认全天上班（09:30–21:30），
+ * 只有休息需要安排（休上午 / 休下午 / 休全天）；点「上班」即恢复默认。
+ *
+ * 交互模型：选日期 → 当天本店在职员工逐人点休息粒度（默认选中「上班」）→ 改动先暂存（标「待保存」）
  * → 底部「保存（N 项）」一次性批量提交 PUT /schedules（整批事务成功或整批失败）。
  * 暂存制的原因：门店排班常要一次改好几个人/好几天，逐格提交既慢又容易半途失败留下半截排班。
  * 权限只是交互层门控（无 schedule:manage 直接显示无权说明），真正的准入在后端
@@ -138,21 +140,28 @@ export function ScheduleManageScreen() {
     return map;
   }, [storeQuery.data]);
 
-  const serverValueOf = (key: string): ShiftValue =>
-    (serverMap.get(key)?.shiftCode as ScheduleShiftCode | undefined) ?? null;
+  /**
+   * 服务端排班（只下发休息行）：key → 归一化班次。
+   * 没有行、或历史 FULL 行 → 默认全天上班（FULL）。
+   */
+  const serverValueOf = (key: string): ShiftValue => {
+    const entry = serverMap.get(key);
+    return entry ? normalizeScheduleShiftCode(entry.shiftCode) : "FULL";
+  };
 
   const valueOf = (key: string): ShiftValue =>
     Object.prototype.hasOwnProperty.call(pending, key)
-      ? (pending[key] ?? null)
+      ? (pending[key] ?? "FULL")
       : serverValueOf(key);
 
   /** 与服务端不一致的暂存项（只提交这些） */
   const dirty = useMemo(
     () =>
-      Object.entries(pending).filter(
-        ([key, value]) =>
-          value !== ((serverMap.get(key)?.shiftCode as ScheduleShiftCode | undefined) ?? null),
-      ),
+      Object.entries(pending).filter(([key, value]) => {
+        const entry = serverMap.get(key);
+        const serverValue = entry ? normalizeScheduleShiftCode(entry.shiftCode) : "FULL";
+        return value !== serverValue;
+      }),
     [pending, serverMap],
   );
 
@@ -167,15 +176,26 @@ export function ScheduleManageScreen() {
     mutationFn: (items: { key: string; value: ShiftValue }[]) =>
       scheduleApi.batchUpsert({
         storeId: storeId as string,
+        // 点「上班」= 恢复默认：提交 null（服务端删除休息行，不落 FULL 行）
         entries: items.map(({ key, value }) => ({
           ...splitKey(key),
-          shiftCode: value,
+          shiftCode: value === "FULL" ? null : value,
         })),
       }),
-    onSuccess: (_result, items) => {
+    onSuccess: (result, items) => {
       setSaveError(null);
+      // 先用返回的最新休息行同步本地缓存，再失效重拉：避免保存成功瞬间闪现旧排班
+      const affected = new Set(items.map((item) => item.key));
+      const queryKey = scheduleKeys.store(storeId as string, from, to);
+      queryClient.setQueryData<StoreScheduleResponse>(queryKey, (old) => {
+        if (!old) return old;
+        const kept = old.entries.filter(
+          (entry) => !affected.has(keyOf(entry.employeeId, entry.workDate)),
+        );
+        return { ...old, entries: [...kept, ...result.entries] };
+      });
       setPending({});
-      setSavedNotice(`已保存 ${items.length} 项排班`);
+      setSavedNotice(`已保存 ${items.length} 项调整`);
       void queryClient.invalidateQueries({ queryKey: scheduleKeys.all });
     },
     onError: (error) => {
@@ -208,19 +228,19 @@ export function ScheduleManageScreen() {
     });
   };
 
-  /** 日历标记：当天有人上班显示「班」，只有人休显示「休」 */
+  /** 日历标记：只在有休息安排的日期标「休」/「休N」（默认全员上班，不再每天显示「班」） */
   const daySummary = useMemo(() => {
-    const map = new Map<string, { work: number; rest: number }>();
+    const map = new Map<string, { full: number; half: number }>();
     const keys = new Set<string>([...serverMap.keys(), ...Object.keys(pending)]);
     for (const key of keys) {
       const { workDate } = splitKey(key);
       const value = Object.prototype.hasOwnProperty.call(pending, key)
-        ? (pending[key] ?? null)
-        : ((serverMap.get(key)?.shiftCode as ScheduleShiftCode | undefined) ?? null);
-      if (!value) continue;
-      const bucket = map.get(workDate) ?? { work: 0, rest: 0 };
-      if (value === "REST_FULL") bucket.rest += 1;
-      else bucket.work += 1;
+        ? (pending[key] ?? "FULL")
+        : serverValueOf(key);
+      if (value === "FULL") continue;
+      const bucket = map.get(workDate) ?? { full: 0, half: 0 };
+      if (value === "REST_FULL") bucket.full += 1;
+      else bucket.half += 1;
       map.set(workDate, bucket);
     }
     return map;
@@ -229,10 +249,17 @@ export function ScheduleManageScreen() {
   const markerFor = (date: string): CalendarMarker | null => {
     const bucket = daySummary.get(date);
     if (!bucket) return null;
-    if (bucket.work > 0) return { text: "班", className: "text-primary" };
-    if (bucket.rest > 0) return { text: "休", className: "text-muted-foreground" };
-    return null;
+    const total = bucket.full + bucket.half;
+    return {
+      text: total > 1 ? `休${total}` : "休",
+      className: bucket.full > 0 ? "text-muted-foreground" : "text-warning",
+    };
   };
+
+  /** 选中日休息人数（含暂存改动） */
+  const restCount = visibleEmployees.filter(
+    (employee) => valueOf(keyOf(employee.id, selectedDate)) !== "FULL",
+  ).length;
 
   const errorMessage = storeQuery.isError ? readableError(storeQuery.error, "排班加载失败") : null;
 
@@ -241,8 +268,7 @@ export function ScheduleManageScreen() {
     return (
       <Screen>
         <ScreenHeader title="排班与休息安排" description="给本店员工排班、排休" />
-        <View className="px-4">
-          <View className="border-border/70 bg-card items-center rounded-3xl border px-5 py-8">
+        <View className="px-4">          <View className="border-border/70 bg-card items-center rounded-3xl border px-5 py-8">
             <View className="bg-muted h-14 w-14 items-center justify-center rounded-2xl">
               <Icon as={ShieldAlert} size={24} className="text-muted-foreground" />
             </View>
@@ -262,7 +288,10 @@ export function ScheduleManageScreen() {
 
   return (
     <Screen edges={["top", "left", "right", "bottom"]}>
-      <ScreenHeader title="排班与休息安排" description={`${storeName} · 点员工班次后统一保存`} />
+      <ScreenHeader
+        title="排班与休息安排"
+        description={`${storeName} · 默认全员上班，只需安排休息`}
+      />
 
       <ScrollView
         className="flex-1"
@@ -307,6 +336,13 @@ export function ScheduleManageScreen() {
 
         {!storeQuery.isLoading && !errorMessage ? (
           <>
+            <View className="border-info/20 bg-info/5 mt-3 flex-row items-start gap-2 rounded-2xl border px-3 py-2.5">
+              <Icon as={Info} size={14} className="text-info mt-0.5 shrink-0" />
+              <Text className="text-muted-foreground flex-1 text-[12px] leading-4">
+                所有在职员工每天默认全天上班（09:30–21:30），只有休息需要安排；点「上班」恢复默认。
+              </Text>
+            </View>
+
             {/* 快捷名单：只筛选显示哪些人（选中名单按名字记，保存后 id 变了也不丢选中） */}
             {employees.length > 0 ? (
               <ScrollView
@@ -369,11 +405,18 @@ export function ScheduleManageScreen() {
               </ScrollView>
             ) : null}
 
-            <View className="mt-4 mb-2 flex-row items-center justify-between px-1">
-              <Text className="text-foreground text-[15px] font-bold">
-                {formatDayTitle(selectedDate)}
-                {selectedDate === today ? " · 今天" : ""}
-              </Text>
+            <View className="mt-4 mb-2 flex-row items-center justify-between gap-2 px-1">
+              <View className="flex-1">
+                <Text className="text-foreground text-[15px] font-bold">
+                  {formatDayTitle(selectedDate)}
+                  {selectedDate === today ? " · 今天" : ""}
+                </Text>
+                <Text className="text-muted-foreground mt-0.5 text-[11px]">
+                  {restCount === 0
+                    ? "默认全员全天上班 · 暂无休息安排"
+                    : `默认全员全天上班 · 当天休息 ${restCount} 人`}
+                </Text>
+              </View>
               <Text className="text-muted-foreground text-[12px]">
                 {activeGroup
                   ? `显示 ${visibleEmployees.length}/${employees.length} 人`
@@ -432,43 +475,32 @@ export function ScheduleManageScreen() {
                         ) : null}
                       </View>
 
-                      {/* 班次段选：上班 / 休上午 / 休下午 / 休全天 / 未 */}
+                      {/* 班次段选：上班（默认）/ 休上午 / 休下午 / 休全天 */}
                       <View className="bg-muted mt-2.5 flex-row rounded-xl p-0.5">
-                        {[
-                          ...SHIFT_OPTIONS.map((code) => ({
-                            code: code as ShiftValue,
-                            short: shiftLabel(code),
-                            label: shiftLabel(code),
-                          })),
-                          CLEAR_OPTION,
-                        ].map((option) => {
-                          const active = value === option.code;
-                          const style = option.code ? SHIFT_STYLES[option.code] : null;
+                        {SHIFT_OPTIONS.map((code) => {
+                          const active = value === code;
+                          const style = SHIFT_STYLES[code];
                           return (
                             <Pressable
-                              key={option.label}
+                              key={code}
                               accessibilityRole="button"
-                              accessibilityLabel={`${employee.name} ${option.label}`}
+                              accessibilityLabel={`${employee.name} ${shiftLabel(code)}`}
                               accessibilityState={{ selected: active }}
-                              onPress={() => chooseShift(employee.id, selectedDate, option.code)}
+                              onPress={() => chooseShift(employee.id, selectedDate, code)}
                               className={`flex-1 items-center rounded-[10px] py-1.5 active:opacity-80 ${
-                                active
-                                  ? style && option.code !== "REST_FULL"
-                                    ? style.tint
-                                    : "bg-card"
-                                  : ""
+                                active ? (code === "REST_FULL" ? "bg-card" : style.tint) : ""
                               }`}
                             >
                               <Text
                                 className={`text-[12px] font-semibold ${
                                   active
-                                    ? style && option.code !== "REST_FULL"
-                                      ? style.marker
-                                      : "text-foreground"
+                                    ? code === "REST_FULL"
+                                      ? "text-foreground"
+                                      : style.marker
                                     : "text-muted-foreground"
                                 }`}
                               >
-                                {option.short}
+                                {shiftLabel(code)}
                               </Text>
                             </Pressable>
                           );
@@ -480,19 +512,8 @@ export function ScheduleManageScreen() {
               </View>
             )}
 
-            <View className="mt-3 flex-row flex-wrap items-center gap-2 px-1">
-              {SHIFT_OPTIONS.map((code) => (
-                <View key={code} className={`rounded-full px-2 py-0.5 ${SHIFT_STYLES[code].chip}`}>
-                  <Text className={`text-[11px] font-semibold ${SHIFT_STYLES[code].marker}`}>
-                    {shiftLabel(code)}
-                  </Text>
-                </View>
-              ))}
-              <Text className="text-muted-foreground text-[11px]">未 = 不排班</Text>
-            </View>
-            <Text className="text-muted-foreground mt-2 px-1 text-[11px] leading-4">
-              只有「上班」和「休息」两种状态：正常上班选「上班」；休息按半天或全天选「休上午 /
-              休下午 / 休全天」。
+            <Text className="text-muted-foreground mt-3 px-1 text-[11px] leading-4">
+              默认全员全天上班（09:30–21:30）。休息按半天或全天安排：休上午只上下午段，休下午只上上午段，休全天无需打卡；点「上班」恢复默认。
             </Text>
           </>
         ) : null}

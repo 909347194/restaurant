@@ -1,7 +1,7 @@
 /**
  * 顾客接待 / 门店咨询推送（Expo Push，复用 device_tokens / sendExpoPush）：
  * - 仅推本店在职、非总部职能域、已注册设备的员工；排除当天 REST_FULL；
- * - 有排班数据时只推当前班次内员工；没有排班数据的小店推全部在职本店员工；
+ * - 全员每天默认上班（09:30–21:30），没有休息行按默认班次判断是否当班；只有休息行按休息粒度缩短当班区间；
  * - 顾客新消息后 10s 合并推送（15s 节流），2 分钟仍待回复补发一次升级提醒；
  * - 桌聊（scope=TABLE）走桌会话校验；门店咨询（scope=STORE）走咨询线程与 inquiryEnabled 校验；
  * - 营业桌台（OPEN/SETTLED）的顾客聊天不受 21:30–09:00 安静时段限制（只发当班员工）；
@@ -14,6 +14,7 @@ import {
   GUEST_CHAT_ROUTE_PREFIX,
   STORE_INQUIRY_ROUTE_PREFIX,
   isHqRole,
+  resolveEffectiveSchedule,
 } from "@restaurant/shared";
 import { env } from "../../core/config/env.js";
 import { pinoLogger } from "../../core/middleware/logger.js";
@@ -114,8 +115,8 @@ function isWithinShift(
 /**
  * 解析某门店当前应接收顾客接待推送的员工及其设备令牌。
  * - 在职 + 本店（挂门店或挂门店组织节点）+ 非总部职能域 + 有设备令牌；
- * - 门店当天有排班数据：只保留当前班次内且非 REST_FULL 的员工；
- * - 门店当天无排班数据：保留全部候选在职员工。
+ * - 当天无休息行 / 历史 FULL 行 → 默认全天上班（09:30–21:30）；休半天按对应在岗段；REST_FULL 排除；
+ * - 只推当前时刻处于当班区间的员工。
  */
 export async function resolveGuestChatPushRecipients(
   storeId: string,
@@ -159,18 +160,14 @@ export async function resolveGuestChatPushRecipients(
       and(eq(employeeSchedules.storeId, storeId), eq(employeeSchedules.workDate, workDate)),
     );
 
-  let allowedIds = new Set(tokensByEmployee.keys());
-  if (schedules.length > 0) {
-    const scheduleByEmployee = new Map(schedules.map((row) => [row.employeeId, row]));
-    const minutesNow = shanghaiMinutesOfDay(now);
-    allowedIds = new Set<string>();
-    for (const employeeId of tokensByEmployee.keys()) {
-      const schedule = scheduleByEmployee.get(employeeId);
-      if (!schedule) continue;
-      if (schedule.shiftCode === "REST_FULL") continue;
-      if (!isWithinShift(schedule, minutesNow)) continue;
-      allowedIds.add(employeeId);
-    }
+  const scheduleByEmployee = new Map(schedules.map((row) => [row.employeeId, row]));
+  const minutesNow = shanghaiMinutesOfDay(now);
+  const allowedIds = new Set<string>();
+  for (const employeeId of tokensByEmployee.keys()) {
+    const effective = resolveEffectiveSchedule(scheduleByEmployee.get(employeeId) ?? null);
+    if (effective.shiftCode === "REST_FULL") continue;
+    if (!isWithinShift(effective, minutesNow)) continue;
+    allowedIds.add(employeeId);
   }
 
   const recipients: GuestChatPushRecipient[] = [];

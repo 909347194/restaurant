@@ -204,14 +204,14 @@ describe("业务触发与站内通知读写", () => {
     expect(data.unreadCount).toBe(0);
   });
 
-  it("排班变动：只通知被改动且真的变了的员工；重复保存未变不重复通知；操作者给自己排班不通知自己", async () => {
+  it("排班变动：只通知休息安排真的变了的员工；重复保存未变不重复通知；操作者给自己排班不通知自己", async () => {
     const save = await request(app)
       .put("/api/v1/schedules")
       .set(auth(managerAToken))
       .send({
         storeId: storeAId,
         entries: [
-          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "FULL" },
+          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "REST_AM" },
           { employeeId: staffAId, workDate: "2026-12-23", shiftCode: "REST_FULL", note: "调休" },
         ],
       });
@@ -232,7 +232,7 @@ describe("业务触发与站内通知读写", () => {
       .send({
         storeId: storeAId,
         entries: [
-          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "FULL" },
+          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "REST_AM" },
           { employeeId: staffAId, workDate: "2026-12-23", shiftCode: "REST_FULL", note: "调休" },
         ],
       });
@@ -240,27 +240,27 @@ describe("业务触发与站内通知读写", () => {
     data = await listMine(staffAToken);
     expect(data.items).toHaveLength(1);
 
-    // 只改 12-22 为休上午 → 新通知正文只含 12-22
+    // 只改 12-22 为休下午 → 新通知正文只含 12-22
     await request(app)
       .put("/api/v1/schedules")
       .set(auth(managerAToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-12-22", shiftCode: "REST_AM" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-12-22", shiftCode: "REST_PM" }],
       });
     data = await listMine(staffAToken);
     expect(data.items).toHaveLength(2);
     expect(String(data.items[0].body)).toContain("12-22");
     expect(String(data.items[0].body)).not.toContain("12-23");
 
-    // 操作者给自己排班 → 操作者本人不收到通知
+    // 操作者给自己排休 → 操作者本人不收到通知
     const self = await activeEmployee("通知自排店长", ROLE_CODES.STORE_MANAGER, storeBId);
     const selfSave = await request(app)
       .put("/api/v1/schedules")
       .set(auth(self.token))
       .send({
         storeId: storeBId,
-        entries: [{ employeeId: self.id, workDate: "2026-12-22", shiftCode: "FULL" }],
+        entries: [{ employeeId: self.id, workDate: "2026-12-22", shiftCode: "REST_FULL" }],
       });
     expect(selfSave.status).toBe(200);
     expect((await listMine(self.token)).items).toHaveLength(0);

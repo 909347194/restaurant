@@ -9,11 +9,13 @@
  * 打卡（本人视角）与考勤管理（管理者视角）的权限、数据范围、写入审计完全不同；
  * 共用的是「怎么判定迟到/早退/缺卡」那套纯规则（从 attendance.service 导出复用，口径不会分叉）。
  *
- * 口径（标准版）：
+ * 口径（2026-12-30 全员默认上班）：
  * - 权限：路由层 requirePermission 声明，service 内再 assertPermission 兜底（读：read；写：manage）；
  * - 数据范围：看板/汇总按 storeId 校验门店在范围内；补卡按员工归属门店；复核按记录归属门店；
+ * - 默认上班：本店在职员工从入职日起每天默认全天上班（09:30–21:30），只有休息行覆盖默认；
+ *   看板/汇总按「在职员工 × 日期（入职日起、截至今天）」补齐默认格，未来的日期不预判缺卡；
  * - 补卡：有权限的门店管理层直接补（无审批流），原因必填，来源记 MANUAL，清空旧复核标记，同事务写 ATTENDANCE_CHANGE 操作日志；
- * - 复核：对异常记录（未排班 / 休息日 / 缺卡 / 未做距离校验）点「已核对」，幂等，写复核人快照；
+ * - 复核：对异常记录（休息日 / 缺卡 / 未做距离校验 / 历史未排班）点「已核对」，幂等，写复核人快照；
  * - 工时：只统计当天上下班卡都有的记录（clockOut − clockIn 之和），没有下班卡的不瞎估。
  */
 import {
@@ -22,6 +24,7 @@ import {
   ERROR_CODES,
   PERMISSIONS,
   isAttendanceRecordAbnormal,
+  resolveEffectiveSchedule,
   type AttendanceBoardResponse,
   type AttendanceBoardRow,
   type AttendanceManageQuery,
@@ -31,6 +34,7 @@ import {
   type AttendanceStatus,
   type AttendanceSummaryItem,
   type AttendanceSummaryResponse,
+  type EffectiveSchedule,
   type ScheduleShiftCode,
 } from "@restaurant/shared";
 import { eq, inArray } from "drizzle-orm";
@@ -67,6 +71,13 @@ const READ_PERMISSION_MESSAGE = "无考勤查看权限";
 /** 排班需要上班的班次（FULL / 两种半天班）；REST_FULL 是休全天 */
 function isWorkShift(shiftCode: string | null): boolean {
   return shiftCode === "FULL" || shiftCode === "REST_AM" || shiftCode === "REST_PM";
+}
+
+/** 纯日期加减（UTC 正午避免跨时区/夏令时）；返回 YYYY-MM-DD */
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const base = new Date(`${dateKey}T12:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + deltaDays);
+  return base.toISOString().slice(0, 10);
 }
 
 interface Operator {
@@ -124,10 +135,11 @@ function keyOf(employeeId: string, workDate: string): string {
 interface ManageData {
   store: StoreRow;
   roster: Person[];
+  rosterIds: Set<string>;
   scheduleByKey: Map<string, EmployeeScheduleRow>;
   recordByKey: Map<string, AttendanceRecordRow>;
   people: Map<string, Person>;
-  /** 有排班或有记录的（员工, 日期）格子，按 员工工号 → 日期 排序 */
+  /** 需要展示/统计的（员工, 日期）格子：含在职员工默认上班补齐格、休息安排、打卡记录 */
   cells: { employeeId: string; workDate: string }[];
 }
 
@@ -149,6 +161,22 @@ async function loadManageData(store: StoreRow, query: AttendanceManageQuery): Pr
     recordByKey.set(keyOf(row.employeeId, row.workDate), row);
     cellKeys.add(keyOf(row.employeeId, row.workDate));
   }
+
+  // 全员每天默认上班：本店在职员工从入职日起、截至今天（区间内）都补齐格子；
+  // 只有休息安排覆盖默认；未来日期不预判缺卡，只有显式休息安排才出现。
+  const today = storeDateKey(new Date());
+  const endDate = query.to < today ? query.to : today;
+  if (query.from <= endDate) {
+    for (const member of roster) {
+      const startDate = member.hireDate > query.from ? member.hireDate : query.from;
+      if (startDate > endDate) continue;
+      for (let date = startDate; date <= endDate; date = shiftDateKey(date, 1)) {
+        cellKeys.add(keyOf(member.id, date));
+      }
+    }
+  }
+
+  const rosterIds = new Set(roster.map((member) => member.id));
   const extraIds = [...cellKeys].map((key) => key.split("|")[0]!);
   const people = await buildPeopleMap(roster, extraIds);
 
@@ -164,7 +192,22 @@ async function loadManageData(store: StoreRow, query: AttendanceManageQuery): Pr
     return a.workDate.localeCompare(b.workDate);
   });
 
-  return { store, roster, scheduleByKey, recordByKey, people, cells };
+  return { store, roster, rosterIds, scheduleByKey, recordByKey, people, cells };
+}
+
+/**
+ * 某个格子的生效排班：
+ * - 本店在职员工即便没有休息行，也按默认全天上班（09:30–21:30）返回；
+ * - 非在职名单里出现的历史员工（借调/离职）只有存在历史排班行时才解析，否则保持 null（不追溯默认上班）。
+ */
+function effectiveScheduleOf(
+  data: ManageData,
+  employeeId: string,
+  key: string,
+): EffectiveSchedule | null {
+  const schedule = data.scheduleByKey.get(key) ?? null;
+  if (!schedule && !data.rosterIds.has(employeeId)) return null;
+  return resolveEffectiveSchedule(schedule);
 }
 
 /** 排班在「现在」是否已经结束（用来判「有排班没打卡 → 缺卡」；还没到的班不算缺） */
@@ -174,8 +217,9 @@ function shiftEnded(workDate: string, endTime: string | null, now: Date): boolea
 }
 
 /**
- * 考勤看板：门店区间内每人每天的考勤明细（只返回有排班或有记录的格子）。
- * 有记录 → 记录状态（含读时推导的 MISSING）；有上班排班但整天没记录且班次已结束 → MISSING；其余无记录格子 status 为 null。
+ * 考勤看板：门店区间内每人每天的考勤明细（在职员工从入职日起截至今天补齐默认上班格，另含休息安排与记录）。
+ * 有记录 → 记录状态（含读时推导的 MISSING）；默认上班/上班半天但班次已结束且无记录 → MISSING；
+ * 休全天或尚未结束 → status 为 null。
  */
 export async function getAttendanceBoard(
   query: AttendanceManageQuery,
@@ -186,7 +230,7 @@ export async function getAttendanceBoard(
 
   const rows: AttendanceBoardRow[] = data.cells.map(({ employeeId, workDate }) => {
     const key = keyOf(employeeId, workDate);
-    const schedule = data.scheduleByKey.get(key) ?? null;
+    const effective = effectiveScheduleOf(data, employeeId, key);
     const record = data.recordByKey.get(key) ?? null;
     const person = data.people.get(employeeId);
 
@@ -196,9 +240,9 @@ export async function getAttendanceBoard(
       recordDto = toDto(record, store.name, now);
       status = recordDto.status;
     } else if (
-      schedule &&
-      isWorkShift(schedule.shiftCode) &&
-      shiftEnded(workDate, schedule.endTime, now)
+      effective &&
+      isWorkShift(effective.shiftCode) &&
+      shiftEnded(workDate, effective.endTime, now)
     ) {
       status = "MISSING";
     }
@@ -208,9 +252,9 @@ export async function getAttendanceBoard(
       employeeName: person?.name ?? "未知员工",
       employeeNo: person?.employeeNo ?? "",
       workDate,
-      shiftCode: (schedule?.shiftCode as ScheduleShiftCode | null) ?? null,
-      scheduleStartTime: schedule?.startTime ?? null,
-      scheduleEndTime: schedule?.endTime ?? null,
+      shiftCode: (effective?.shiftCode as ScheduleShiftCode | null) ?? null,
+      scheduleStartTime: effective?.startTime ?? null,
+      scheduleEndTime: effective?.endTime ?? null,
       status,
       record: recordDto,
     };
@@ -227,7 +271,7 @@ export async function getAttendanceBoard(
 
 /**
  * 工时统计（每人区间汇总）：应出勤 / 实出勤 / 迟到早退次数与分钟 / 缺卡 / 未排班 / 休息日 / 工时。
- * 只给数字不折算钱（工资、扣款口径在工资模块）；没有下班卡的天不计工时。
+ * 应出勤按「每天默认上班 - 休全天」推导（只算今天及以前）；只给数字不折算钱；没有下班卡的天不计工时。
  */
 export async function getAttendanceSummary(
   query: AttendanceManageQuery,
@@ -260,16 +304,16 @@ export async function getAttendanceSummary(
     const item = accByEmployee.get(employeeId);
     if (!item) continue;
     const key = keyOf(employeeId, workDate);
-    const schedule = data.scheduleByKey.get(key) ?? null;
+    const effective = effectiveScheduleOf(data, employeeId, key);
     const record = data.recordByKey.get(key) ?? null;
 
-    if (schedule && isWorkShift(schedule.shiftCode) && workDate <= today) {
+    if (effective && isWorkShift(effective.shiftCode) && workDate <= today) {
       item.scheduledDays += 1;
     }
 
     if (record) {
       const dto = toDto(record, store.name, now);
-      // 出勤天数与应出勤同口径（排班应上班且有上班卡，含补卡）；未排班 / 休息日打卡单独计数
+      // 出勤天数与应出勤同口径（默认上班/半天休且有上班卡，含补卡）；休息日/历史未排班打卡单独计数
       if (dto.status !== "NOT_SCHEDULED" && dto.status !== "REST_DAY") item.attendedDays += 1;
       if (record.lateMinutes > 0) {
         item.lateCount += 1;
@@ -288,11 +332,11 @@ export async function getAttendanceSummary(
       continue;
     }
 
-    // 没记录：有上班排班且班次已结束 → 整天缺卡
+    // 没记录：默认上班/半天休且班次已结束 → 整天缺卡
     if (
-      schedule &&
-      isWorkShift(schedule.shiftCode) &&
-      shiftEnded(workDate, schedule.endTime, now)
+      effective &&
+      isWorkShift(effective.shiftCode) &&
+      shiftEnded(workDate, effective.endTime, now)
     ) {
       item.missingCount += 1;
     }
@@ -415,24 +459,22 @@ export async function patchAttendance(input: AttendancePatchInput): Promise<Atte
   }
 
   // 排班快照：已有记录带快照就沿用（锁定当时班次，之后改排班不影响历史判定）；
-  // 否则取当前排班（补卡日若已排班，按排班算迟到早退；没排班 → NOT_SCHEDULED，休全天 → REST_DAY）
+  // 否则取当天生效排班：没有休息行 / 历史 FULL 行 → 默认全天上班（09:30–21:30）；休全天 → REST_DAY
   const hasSnapshot = Boolean(existing && existing.scheduleShiftCode);
   const liveRows = hasSnapshot
     ? []
     : await scheduleRepo.listByEmployeeRange(employee.id, input.workDate, input.workDate);
-  const liveSchedule = liveRows[0] ?? null;
+  const effective = resolveEffectiveSchedule(liveRows[0] ?? null);
   const shiftCode = (
-    hasSnapshot ? existing!.scheduleShiftCode : (liveSchedule?.shiftCode ?? null)
-  ) as ScheduleShiftCode | null;
-  const startTime = hasSnapshot ? existing!.scheduleStartTime : (liveSchedule?.startTime ?? null);
-  const endTime = hasSnapshot ? existing!.scheduleEndTime : (liveSchedule?.endTime ?? null);
+    hasSnapshot ? existing!.scheduleShiftCode : effective.shiftCode
+  ) as ScheduleShiftCode;
+  const startTime = hasSnapshot ? existing!.scheduleStartTime : effective.startTime;
+  const endTime = hasSnapshot ? existing!.scheduleEndTime : effective.endTime;
 
   let status: AttendanceStatus;
   let lateMinutes = 0;
   let earlyLeaveMinutes = 0;
-  if (!shiftCode) {
-    status = "NOT_SCHEDULED";
-  } else if (shiftCode === "REST_FULL") {
+  if (shiftCode === "REST_FULL") {
     status = "REST_DAY";
   } else {
     if (startTime) {

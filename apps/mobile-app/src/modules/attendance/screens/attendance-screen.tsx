@@ -15,6 +15,7 @@ import {
   ATTENDANCE_STATUS_LABELS,
   SCHEDULE_SHIFT_HINTS,
   SCHEDULE_SHIFT_LABELS,
+  resolveEffectiveSchedule,
   type AttendanceRecord,
   type AttendanceStatus,
   type ScheduleEntry,
@@ -35,6 +36,7 @@ import { appRefreshControl } from "@/src/core/ui/refresh-control";
 import { useRefreshOnFocus } from "@/src/core/query/use-refresh-on-focus";
 import { cn } from "@/lib/utils";
 import { readableError } from "@/src/modules/pos/lib/format";
+import { useMyProfile } from "@/src/modules/profile/api";
 import { scheduleApi, scheduleKeys } from "@/src/modules/schedule/api";
 import {
   MonthCalendar,
@@ -108,9 +110,11 @@ class LocationBlockedError extends Error {
  * 为什么合成一个 Tab：员工问的是同一件事——"我这个月的班和钱"。拆成两个一级入口会把底栏
  * 塞满低频页；合成一页、两列切换，也比从「我的」里翻两层更贴合每天上班打卡的动作。
  *
- * 打卡口径（2026-12-21 用户确认「标准版」）：
+ * 打卡口径（2026-12-30 起全员默认上班）：
+ * - 所有在职员工每天默认全天上班（09:30–21:30），没有休息行也按默认班次判定迟到/早退/缺卡；
+ * - 只有休息行（休上午/休下午/休全天）覆盖默认班次；历史记录仍按记录快照展示；
  * - 到店 100 米内才能打卡，时间由服务端记录，员工不能改、不能自助补卡；
- * - 迟到/早退按当天排班判定（宽限 5 分钟），缺卡由「有排班 + 班次已过 + 没有下班卡」推导；
+ * - 缺卡 = 过去日期（入职日起）没有打卡记录且不是休全天；
  * - 门店没配围栏坐标时不做距离校验，但页面明说「未配置围栏」，不假装校验通过。
  */
 export function AttendanceScreen() {
@@ -139,6 +143,9 @@ export function AttendanceScreen() {
   const today = useMemo(() => todayString(), []);
   const [month, setMonth] = useState(() => currentMonthKey());
   const [selectedDate, setSelectedDate] = useState(today);
+  // 入职日期：默认上班只从入职日起推算缺卡，不把入职前 / 更早历史标成缺卡
+  const profileQuery = useMyProfile();
+  const hireDate = profileQuery.data?.hireDate ?? null;
 
   // 20 秒一跳的本地时钟：页面上的「现在」要能用，但不作为打卡时间的依据（服务端为准）
   useEffect(() => {
@@ -200,6 +207,8 @@ export function AttendanceScreen() {
 
   const todayRecord = todayData?.record ?? null;
   const todaySchedule = todayData?.schedule ?? null;
+  /** 今日生效排班：服务端已按默认上班口径返回；兜底同样按默认全天上班展示，不再出现「未排班」 */
+  const todayEffective = useMemo(() => resolveEffectiveSchedule(todaySchedule), [todaySchedule]);
   const store = todayData?.store ?? null;
   const homeStore = todayData?.homeStore ?? null;
   const geofenceConfigured = todayData?.geofenceConfigured ?? false;
@@ -261,7 +270,15 @@ export function AttendanceScreen() {
   }, [refetchRecords, refetchSchedule, refetchToday]);
   useRefreshOnFocus(refreshAll, authenticated);
 
-  /** 某天在月历上的标记：优先真实记录；没记录但有排班的过去日期标「缺」 */
+  const monthStart = `${month}-01`;
+  /** 缺卡起算日：入职日（若在当月内）与当月 1 号取较晚者；没有入职日时不冒然判缺卡 */
+  const missingStart = hireDate && hireDate > monthStart ? hireDate : monthStart;
+  const canJudgeMissing = Boolean(hireDate);
+
+  /**
+   * 某天在月历上的标记：优先真实记录；无记录时只在当前月标「休」（休全天）或「缺」（默认上班/半天休的过去日期）。
+   * 相邻月补齐格只显示真实记录与休息安排，不扩散缺卡标记。
+   */
   const markerFor = (date: string): CalendarMarker | null => {
     const record = recordByDate.get(date);
     if (record) {
@@ -271,17 +288,21 @@ export function AttendanceScreen() {
       };
     }
     const entry = scheduleByDate.get(date);
-    if (!entry) return null;
-    if (entry.shiftCode === "REST_FULL") {
+    if (entry?.shiftCode === "REST_FULL") {
       return { text: "休", className: "text-muted-foreground" };
     }
-    if (date < today) {
+    if (
+      canJudgeMissing &&
+      date.slice(0, 7) === month &&
+      date >= missingStart &&
+      date < today
+    ) {
       return { text: "缺", className: ATTENDANCE_STATUS_STYLES.MISSING.marker };
     }
     return null;
   };
 
-  /** 本月统计（只算当月真实格子）：出勤 = 有记录的天数 */
+  /** 本月统计（只算当月真实格子）：出勤 = 有记录的天数；缺卡 = 入职日起无记录且非休全天的过去日期 */
   const monthStats = useMemo(() => {
     const counts: Record<AttendanceStatus, number> = {
       NORMAL: 0,
@@ -303,14 +324,34 @@ export function AttendanceScreen() {
         continue;
       }
       const entry = scheduleByDate.get(cell.date);
-      if (entry && entry.shiftCode !== "REST_FULL" && cell.date < today) missing += 1;
+      if (
+        canJudgeMissing &&
+        entry?.shiftCode !== "REST_FULL" &&
+        cell.date >= missingStart &&
+        cell.date < today
+      ) {
+        missing += 1;
+      }
     }
     const late = counts.LATE + counts.EARLY_LEAVE + counts.LATE_EARLY_LEAVE;
     return { present, late, missing, normal: counts.NORMAL };
-  }, [grid, recordByDate, scheduleByDate, today]);
+  }, [grid, recordByDate, scheduleByDate, today, month, missingStart, canJudgeMissing]);
 
   const selectedRecord = recordByDate.get(selectedDate) ?? null;
   const selectedSchedule = scheduleByDate.get(selectedDate) ?? null;
+  const selectedEffective = useMemo(
+    () => resolveEffectiveSchedule(selectedSchedule),
+    [selectedSchedule],
+  );
+  const selectedIsRestFull = selectedEffective.shiftCode === "REST_FULL";
+  const selectedBeforeHire = Boolean(hireDate && selectedDate < hireDate);
+  const selectedMissing =
+    !selectedRecord &&
+    !selectedIsRestFull &&
+    !selectedBeforeHire &&
+    canJudgeMissing &&
+    selectedDate >= missingStart &&
+    selectedDate < today;
   const loading = todayQuery.isLoading || recordsQuery.isLoading;
   const errorMessage =
     (todayQuery.isError ? readableError(todayQuery.error, "今日考勤加载失败") : null) ??
@@ -393,13 +434,10 @@ export function AttendanceScreen() {
                       <View className="flex-1">
                         <Text className="text-muted-foreground text-[11px]">今日排班</Text>
                         <Text className="text-foreground mt-0.5 text-[13px] font-semibold">
-                          {todaySchedule
-                            ? `${SCHEDULE_SHIFT_LABELS[todaySchedule.shiftCode as ScheduleShiftCode]}${
-                                todaySchedule.startTime && todaySchedule.endTime
-                                  ? ` ${todaySchedule.startTime}–${todaySchedule.endTime}`
-                                  : ""
-                              }`
-                            : "未排班"}
+                          {SCHEDULE_SHIFT_LABELS[todayEffective.shiftCode]}
+                          {todayEffective.startTime && todayEffective.endTime
+                            ? ` ${todayEffective.startTime}–${todayEffective.endTime}`
+                            : ""}
                         </Text>
                       </View>
                       <View className="items-end">
@@ -470,7 +508,7 @@ export function AttendanceScreen() {
                         })()
                       : null}
 
-                    {todaySchedule && todaySchedule.shiftCode === "REST_FULL" ? (
+                    {todayEffective.shiftCode === "REST_FULL" ? (
                       <Text className="text-muted-foreground mt-2 text-[12px]">
                         {SCHEDULE_SHIFT_HINTS.REST_FULL}
                       </Text>
@@ -585,7 +623,6 @@ export function AttendanceScreen() {
                     "LATE",
                     "EARLY_LEAVE",
                     "MISSING",
-                    "NOT_SCHEDULED",
                   ] as AttendanceStatus[]
                 ).map((status) => (
                   <View
@@ -654,7 +691,7 @@ export function AttendanceScreen() {
                             ? SCHEDULE_SHIFT_LABELS[
                                 selectedRecord.scheduleShiftCode as ScheduleShiftCode
                               ]
-                            : "未排班"}
+                            : "—"}
                         </Text>
                       </View>
                     </View>
@@ -673,26 +710,6 @@ export function AttendanceScreen() {
                       ；记录以服务端时间为准。
                     </Text>
                   </>
-                ) : selectedSchedule ? (
-                  <View className="mt-2.5 flex-row items-center gap-3">
-                    <View className="bg-muted h-12 w-12 items-center justify-center rounded-2xl">
-                      <Icon as={Clock} size={20} className="text-muted-foreground" />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-foreground text-[15px] font-semibold">
-                        {selectedSchedule.shiftCode === "REST_FULL"
-                          ? "当天排休 · 无需打卡"
-                          : "当天没有打卡记录"}
-                      </Text>
-                      <Text className="text-muted-foreground mt-0.5 text-[12px] leading-4">
-                        {selectedSchedule.shiftCode === "REST_FULL"
-                          ? SCHEDULE_SHIFT_HINTS.REST_FULL
-                          : `排班 ${
-                              SCHEDULE_SHIFT_LABELS[selectedSchedule.shiftCode as ScheduleShiftCode]
-                            }，如有漏打卡请找店长核对（App 不能自助补卡）`}
-                      </Text>
-                    </View>
-                  </View>
                 ) : (
                   <View className="mt-2.5 flex-row items-center gap-3">
                     <View className="bg-muted h-12 w-12 items-center justify-center rounded-2xl">
@@ -700,10 +717,36 @@ export function AttendanceScreen() {
                     </View>
                     <View className="flex-1">
                       <Text className="text-foreground text-[15px] font-semibold">
-                        当天未排班、无打卡记录
+                        {selectedIsRestFull
+                          ? "当天休息 · 无需打卡"
+                          : selectedBeforeHire
+                            ? "尚未入职"
+                            : selectedMissing
+                              ? "缺卡 · 当天没有打卡记录"
+                              : selectedDate > today
+                                ? "当天尚未到"
+                                : "当天尚未打卡"}
                       </Text>
                       <Text className="text-muted-foreground mt-0.5 text-[12px] leading-4">
-                        排班由店长或厨师长安排；如有疑问请联系门店管理
+                        {selectedIsRestFull
+                          ? SCHEDULE_SHIFT_HINTS.REST_FULL
+                          : selectedBeforeHire
+                            ? `入职日期 ${hireDate}，此前无需考勤`
+                            : selectedDate > today
+                              ? `默认安排 ${SCHEDULE_SHIFT_LABELS[selectedEffective.shiftCode]}${
+                                  selectedEffective.startTime && selectedEffective.endTime
+                                    ? ` ${selectedEffective.startTime}–${selectedEffective.endTime}`
+                                    : ""
+                                }`
+                              : `${SCHEDULE_SHIFT_LABELS[selectedEffective.shiftCode]} ${
+                                  selectedEffective.startTime && selectedEffective.endTime
+                                    ? `${selectedEffective.startTime}–${selectedEffective.endTime}`
+                                    : ""
+                                }${
+                                  selectedMissing
+                                    ? "；如实际出勤请找店长核对（App 不能自助补卡）"
+                                    : "；到店后请打卡"
+                                }`}
                       </Text>
                     </View>
                   </View>

@@ -914,7 +914,7 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
     expect(parseGuestChatResetSchedule("bad-cron")).toEqual({ hour: 4, minute: 0 });
   });
 
-  it("推送收件人过滤：非总部在职、当班、非 REST_FULL；无排班门店纳入全部在职", async () => {
+  it("推送收件人过滤：非总部在职、默认当班、休全天排除；无休息行按默认班次过滤", async () => {
     const { rows } = await pool.query<{ id: string; name: string }>(
       "SELECT id, name FROM employees WHERE name IN ($1, $2, $3)",
       ["顾客接待店长", "顾客接待员工二", "B店员工"],
@@ -956,9 +956,12 @@ describe("顾客桌台聊天（Redis 持久化）", () => {
     expect(await resolveGuestChatPushRecipients(storeAId, new Date("2026-12-22T03:30:00.000Z"))).toHaveLength(1);
     expect(await resolveGuestChatPushRecipients(storeAId, new Date("2026-12-22T11:00:00.000Z"))).toEqual([]);
 
-    // B 店没有任何排班数据：纳入全部在职非总部员工
+    // B 店没有任何休息安排：全员默认全天上班（09:30–21:30）→ 10:00 当班可收，22:00 下班后不收
     const recipientsB = await resolveGuestChatPushRecipients(storeBId, now);
     expect(recipientsB.map((r) => r.tokens)).toEqual([["ExponentPushToken[push-staff-b]"]]);
+    expect(
+      await resolveGuestChatPushRecipients(storeBId, new Date("2026-12-22T14:00:00.000Z")),
+    ).toEqual([]);
   });
 
   it("推送任务：10s 合并、15s 节流、2 分钟升级一次、新消息重置、员工回复取消、推送关闭降级", async () => {

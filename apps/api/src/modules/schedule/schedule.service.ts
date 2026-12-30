@@ -1,18 +1,22 @@
 /**
  * 排班与休息安排业务规则。
  *
- * 口径（用户 2026-12-21 确认）：
- * - 按天排班：正常上班都是「全天 FULL」；休息分「休上午 REST_AM / 休下午 REST_PM / 休一天 REST_FULL」
- *   （休一天 = 管理者直接排休），每人每天最多一条；没有行 = 未排班；
+ * 口径（2026-12-30 用户确认）：
+ * - 全员每天默认上班（FULL 09:30–21:30），无需逐人排「上班」；只有休息需要安排：
+ *   休上午 REST_AM / 休下午 REST_PM / 休全天 REST_FULL（休全天 = 管理者直接排休），每人每天最多一条；
+ * - 读接口只返回休息安排（历史遗留的 FULL 行按默认上班理解，不再下发）；没有行 = 默认全天上班；
+ * - 写入 shiftCode=null 或 FULL 都表示「恢复默认上班」：删除该天休息行，不再落 FULL 行；
  * - 读本人：任何登录员工只能读自己的排班（employeeId 只取当前登录者，不接受客户端传人）；
  * - 读/写门店排班：功能权限 schedule:manage（店长 / 厨师长；副厨师长经继承）+ 门店数据范围可写；
  * - 只能给「本店在职员工」排班（与门店群同一成员口径：挂门店或挂门店组织节点）；
- * - 在岗区间取 shared 模板快照落库（全天 09:30–21:30；休上午只上下午段；休下午只上上午段）；「休一天」不带时间；
+ * - 休息行起止时间取 shared 模板快照落库（休上午只上下午段 16:30–21:30；休下午只上上午段 09:30–14:00）；
  * - 批量写入整批成功或整批失败，写操作登记操作日志（SCHEDULE_CHANGE）。
  */
 import {
   ERROR_CODES,
   SCHEDULE_SHIFT_TEMPLATES,
+  isRestShiftCode,
+  normalizeScheduleShiftCode,
   type MyScheduleQuery,
   type MyScheduleResponse,
   type PermissionCode,
@@ -65,15 +69,19 @@ async function currentOperator(): Promise<{ id: string; name: string }> {
   return { id: ctx.userId, name: state.authUser.name };
 }
 
-/** 本人的排班（当前登录者 = 员工本人；App 日历页调用） */
+/** 本人的排班（当前登录者 = 员工本人；App 日历页调用）：只返回休息安排 */
 export async function getMySchedule(query: MyScheduleQuery): Promise<MyScheduleResponse> {
   const ctx = getContext();
   if (!ctx.userId) throw new BusinessError(ERROR_CODES.UNAUTHORIZED, "未登录", 401);
   const rows = await scheduleRepo.listByEmployeeRange(ctx.userId, query.from, query.to);
-  return { from: query.from, to: query.to, entries: rows.map(toDto) };
+  return {
+    from: query.from,
+    to: query.to,
+    entries: rows.filter((row) => isRestShiftCode(row.shiftCode)).map(toDto),
+  };
 }
 
-/** 门店排班管理视图：本店在职员工名单 + 区间内排班（管理者日历页调用） */
+/** 门店排班管理视图：本店在职员工名单 + 区间内休息安排（管理者日历页调用） */
 export async function getStoreSchedule(query: StoreScheduleQuery): Promise<StoreScheduleResponse> {
   const scope = await resolveStoreScope();
   assertStoreInScope(scope, query.storeId);
@@ -89,13 +97,15 @@ export async function getStoreSchedule(query: StoreScheduleQuery): Promise<Store
     storeId: query.storeId,
     from: query.from,
     to: query.to,
-    employees,
-    entries: rows.map(toDto),
+    employees: employees.map(({ hireDate: _hireDate, ...member }) => member),
+    entries: rows.filter((row) => isRestShiftCode(row.shiftCode)).map(toDto),
   };
 }
 
 /**
- * 批量写排班（整批事务）：entries[i].shiftCode=null → 清空该天（未排）；否则按模板快照 upsert。
+ * 批量写排班（整批事务）：
+ * - 仅保存休息安排（REST_AM / REST_PM / REST_FULL），按模板快照 upsert；
+ * - shiftCode=null 或 FULL → 恢复默认上班：删除该天休息行（不落 FULL 行）；
  * 校验：数据范围可写、持 schedule:manage、目标员工均为本店在职员工、同一（员工 × 日期）不得重复出现。
  */
 export async function batchUpsertSchedules(
@@ -129,7 +139,7 @@ export async function batchUpsertSchedules(
   }
 
   const rows: ScheduleWriteRow[] = input.entries.map((entry) => {
-    if (entry.shiftCode === null) {
+    if (entry.shiftCode === null || entry.shiftCode === "FULL") {
       return {
         employeeId: entry.employeeId,
         workDate: entry.workDate,
@@ -149,6 +159,8 @@ export async function batchUpsertSchedules(
       note: entry.note?.trim() ? entry.note.trim() : null,
     };
   });
+  const isRestoreDefault = (entry: ScheduleBatchUpsertInput["entries"][number]): boolean =>
+    entry.shiftCode === null || entry.shiftCode === "FULL";
 
   const dates = input.entries.map((entry) => entry.workDate).sort();
   const from = dates[0]!;
@@ -183,7 +195,7 @@ export async function batchUpsertSchedules(
         restHalf: input.entries.filter(
           (entry) => entry.shiftCode === "REST_AM" || entry.shiftCode === "REST_PM",
         ).length,
-        cleared: input.entries.filter((entry) => entry.shiftCode === null).length,
+        cleared: input.entries.filter(isRestoreDefault).length,
       },
       reason: null,
       operatorId: operator.id,
@@ -195,14 +207,19 @@ export async function batchUpsertSchedules(
     input.entries.map((entry) => ({ employeeId: entry.employeeId, workDate: entry.workDate })),
   );
 
-  // 排班变动通知：按员工汇总被改动（新增 / 换班次 / 清空 / 备注变化）的日期，操作者本人不通知自己
+  // 排班变动通知：按员工汇总生效班次/备注真的变了的日期（新增休息、换休息粒度、恢复上班），操作者本人不通知自己
   const changedDatesByEmployee = new Map<string, string[]>();
   for (const entry of input.entries) {
     const before = beforeByKey.get(`${entry.employeeId}:${entry.workDate}`);
-    const beforeShift = before?.shiftCode ?? null;
-    const beforeNote = before?.note ?? null;
-    const nextShift = entry.shiftCode ?? null;
-    const nextNote = entry.shiftCode !== null && entry.note?.trim() ? entry.note.trim() : null;
+    const beforeShift = normalizeScheduleShiftCode(before?.shiftCode);
+    const nextShift = normalizeScheduleShiftCode(entry.shiftCode);
+    const beforeNote = isRestShiftCode(beforeShift) ? (before?.note ?? null) : null;
+    const nextNote =
+      isRestShiftCode(nextShift) && entry.shiftCode !== null && entry.shiftCode !== "FULL"
+        ? entry.note?.trim()
+          ? entry.note.trim()
+          : null
+        : null;
     if (beforeShift === nextShift && beforeNote === nextNote) continue;
     const list = changedDatesByEmployee.get(entry.employeeId);
     if (list) list.push(entry.workDate);
@@ -222,7 +239,9 @@ export async function batchUpsertSchedules(
     });
   }
 
-  return { entries: saved.map(toDto) };
+  return {
+    entries: saved.filter((row) => isRestShiftCode(row.shiftCode)).map(toDto),
+  };
 }
 
 /** 供其他模块（考勤 M4）复用的权限码常量，避免各处硬编码字符串 */

@@ -1,8 +1,8 @@
 /**
- * 集成测试：员工排班（按天班次：早/中/晚/休）。
+ * 集成测试：休息安排（全员每天默认上班，只有休息需要显式安排）。
  * 覆盖：店长/厨师长/副厨师长可写（schedule:manage），经理/员工/财务/超管不行（2026-12-22 收口：超管不排班）；只能给本店在职员工排班；
- *       跨店 403；本人只能读自己的排班；upsert 覆盖与清空；时间快照；重复键/非法日期校验；
- *       操作日志 SCHEDULE_CHANGE 留痕。
+ *       跨店 403；本人只能读自己的休息安排；休息粒度与时间快照；FULL/null 恢复默认上班（不落 FULL 行）；
+ *       历史 FULL 行兼容但不下发；重复键/非法日期校验；操作日志 SCHEDULE_CHANGE 留痕。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
  */
 import request from "supertest";
@@ -119,14 +119,14 @@ afterAll(async () => {
 });
 
 describe("排班：写入权限", () => {
-  it("店长可批量排班（上班 + 休全天 + 休下午），返回在岗区间快照与修改人", async () => {
+  it("店长可批量写休息安排（休上午 + 休全天），返回在岗区间快照与修改人", async () => {
     const res = await request(app)
       .put("/api/v1/schedules")
       .set(auth(storeManagerAToken))
       .send({
         storeId: storeAId,
         entries: [
-          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "FULL" },
+          { employeeId: staffAId, workDate: "2026-12-22", shiftCode: "REST_AM" },
           { employeeId: staffBId, workDate: "2026-12-22", shiftCode: "REST_FULL", note: "调休" },
         ],
       });
@@ -134,8 +134,9 @@ describe("排班：写入权限", () => {
     const entries = res.body.data.entries as Array<Record<string, unknown>>;
     expect(entries).toHaveLength(2);
     const morning = entries.find((e) => e.employeeId === staffAId);
-    expect(morning?.shiftCode).toBe("FULL");
-    expect(morning?.startTime).toBe("09:30");
+    expect(morning?.shiftCode).toBe("REST_AM");
+    // 休上午：只上下午段（16:30–21:30）
+    expect(morning?.startTime).toBe("16:30");
     expect(morning?.endTime).toBe("21:30");
     expect(morning?.updatedByName).toBe("排班店长A");
     const rest = entries.find((e) => e.employeeId === staffBId);
@@ -151,6 +152,7 @@ describe("排班：写入权限", () => {
         entries: [{ employeeId: staffBId, workDate: "2026-12-26", shiftCode: "REST_PM" }],
       });
     expect(pm.status).toBe(200);
+    expect(pm.body.data.entries[0].shiftCode).toBe("REST_PM");
     expect(pm.body.data.entries[0].startTime).toBe("09:30");
     expect(pm.body.data.entries[0].endTime).toBe("14:00");
   });
@@ -182,7 +184,7 @@ describe("排班：写入权限", () => {
         .set(auth(token))
         .send({
           storeId: storeAId,
-          entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "FULL" }],
+          entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "REST_FULL" }],
         });
       expect(res.status).toBe(403);
     }
@@ -194,7 +196,7 @@ describe("排班：写入权限", () => {
       .set(auth(storeManagerBToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "FULL" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-12-24", shiftCode: "REST_FULL" }],
       });
     expect(cross.status).toBe(403);
 
@@ -207,7 +209,7 @@ describe("排班：写入权限", () => {
           {
             employeeId: "00000000-0000-4000-8000-000000000000",
             workDate: "2026-12-24",
-            shiftCode: "FULL",
+            shiftCode: "REST_FULL",
           },
         ],
       });
@@ -225,7 +227,7 @@ describe("排班：写入权限", () => {
       .send({
         storeId: storeAId,
         entries: [
-          { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "FULL" },
+          { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "REST_AM" },
           { employeeId: staffAId, workDate: "2026-12-25", shiftCode: "REST_FULL" },
         ],
       });
@@ -236,7 +238,7 @@ describe("排班：写入权限", () => {
       .set(auth(storeManagerAToken))
       .send({
         storeId: storeAId,
-        entries: [{ employeeId: staffAId, workDate: "2026-02-30", shiftCode: "FULL" }],
+        entries: [{ employeeId: staffAId, workDate: "2026-02-30", shiftCode: "REST_FULL" }],
       });
     expect(badDate.status).toBe(400);
 
@@ -248,7 +250,7 @@ describe("排班：写入权限", () => {
 });
 
 describe("排班：读取与覆盖", () => {
-  it("本人只能读到自己的排班（GET /schedules/my）", async () => {
+  it("本人只能读到自己的休息安排（GET /schedules/my）", async () => {
     const res = await request(app)
       .get("/api/v1/schedules/my?from=2026-12-01&to=2026-12-31")
       .set(auth(staffAToken));
@@ -257,13 +259,13 @@ describe("排班：读取与覆盖", () => {
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.every((e) => e.employeeId === staffAId)).toBe(true);
     expect(entries.map((e) => e.workDate)).toContain("2026-12-22");
-    // staffB 独有的排班不会出现在 staffA 的结果里（2026-12-26 只排给了 staffB；
-    // 注意 2026-12-23 是厨师长排给 staffA 本人的，属于本人排班，应出现）
+    // staffB 独有的休息安排不会出现在 staffA 的结果里（2026-12-26 只排给了 staffB；
+    // 注意 2026-12-23 是厨师长排给 staffA 本人的，属于本人休息安排，应出现）
     expect(entries.map((e) => e.workDate)).toContain("2026-12-23");
     expect(entries.map((e) => e.workDate)).not.toContain("2026-12-26");
   });
 
-  it("门店排班视图：店长拿到在职名单 + 区间内排班；员工 403", async () => {
+  it("门店排班视图：店长拿到在职名单 + 区间内休息安排；员工 403", async () => {
     const res = await request(app)
       .get(`/api/v1/schedules/store?storeId=${storeAId}&from=2026-12-01&to=2026-12-31`)
       .set(auth(storeManagerAToken));
@@ -280,7 +282,7 @@ describe("排班：读取与覆盖", () => {
     expect(denied.status).toBe(403);
   });
 
-  it("同一天再次写入覆盖原班次（不产生第二行）；shiftCode=null 清空该天", async () => {
+  it("同一天再次写入覆盖原休息安排；shiftCode=null 或 FULL 都恢复默认上班并删除休息行", async () => {
     const overwrite = await request(app)
       .put("/api/v1/schedules")
       .set(auth(storeManagerAToken))
@@ -315,6 +317,35 @@ describe("排班：读取与覆盖", () => {
       [staffAId, "2026-12-22"],
     );
     expect(after.rows).toHaveLength(0);
+
+    // FULL 等价于「恢复默认上班」：不落 FULL 行
+    const restore = await request(app)
+      .put("/api/v1/schedules")
+      .set(auth(storeManagerAToken))
+      .send({
+        storeId: storeAId,
+        entries: [{ employeeId: staffBId, workDate: "2026-12-26", shiftCode: "FULL" }],
+      });
+    expect(restore.status).toBe(200);
+    expect(restore.body.data.entries).toHaveLength(0);
+    const afterFull = await pool.query(
+      "SELECT 1 FROM employee_schedules WHERE employee_id = $1 AND work_date = $2",
+      [staffBId, "2026-12-26"],
+    );
+    expect(afterFull.rows).toHaveLength(0);
+  });
+
+  it("历史 FULL 行按默认上班兼容，不在读接口下发", async () => {
+    await pool.query(
+      `INSERT INTO employee_schedules (store_id, employee_id, work_date, shift_code, start_time, end_time)
+       VALUES ($1, $2, '2026-12-27', 'FULL', '09:30', '21:30')`,
+      [storeAId, staffAId],
+    );
+    const mine = await request(app)
+      .get("/api/v1/schedules/my?from=2026-12-27&to=2026-12-27")
+      .set(auth(staffAToken));
+    expect(mine.status).toBe(200);
+    expect(mine.body.data.entries).toHaveLength(0);
   });
 
   it("排班写入登记操作日志 SCHEDULE_CHANGE", async () => {

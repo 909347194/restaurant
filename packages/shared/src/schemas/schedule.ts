@@ -7,12 +7,14 @@ import {
 } from "../constants/schedule.js";
 
 /**
- * 排班契约（员工 App 排班 + 排班管理页 + 后续考勤共用）。
+ * 排班契约（员工 App 排班 + 排班管理页 + 考勤共用）。
  *
+ * 口径：所有在职员工每天默认上班（FULL），只有休息需要安排（休上午 / 休下午 / 休全天）。
  * 读：
  * - 本人排班 `GET /api/v1/schedules/my?from=&to=`
  * - 门店排班（管理者）`GET /api/v1/schedules/store?storeId=&from=&to=` → 员工名单 + 区间内排班行
- * 写（店长/厨师长）：`PUT /api/v1/schedules` 批量 upsert；shiftCode=null 表示清空该天（回到「未排」）
+ *   （没有行 = 默认上班；历史 FULL 行也按默认上班理解）
+ * 写（店长/厨师长）：`PUT /api/v1/schedules` 批量写入休息安排；shiftCode=null 或 FULL 表示恢复默认上班（删除休息行）
  */
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -67,7 +69,7 @@ export const storeScheduleQuerySchema = z
   .superRefine(refineRange);
 export type StoreScheduleQuery = z.infer<typeof storeScheduleQuerySchema>;
 
-/** 一条排班（未排班 = 没有行） */
+/** 一条排班（没有行 = 默认全天上班；历史 FULL 行也按默认全天上班理解） */
 export const scheduleEntrySchema = z.object({
   id: z.string(),
   storeId: z.string(),
@@ -109,7 +111,7 @@ export const storeScheduleResponseSchema = z.object({
 });
 export type StoreScheduleResponse = z.infer<typeof storeScheduleResponseSchema>;
 
-/** 批量写排班的一条：shiftCode=null 表示删除该天排班（未排） */
+/** 批量写排班的一条：shiftCode=null 或 FULL 表示恢复默认上班（删除休息行） */
 export const scheduleBatchEntrySchema = z.object({
   employeeId: z.string().uuid("员工 ID 须为 UUID"),
   workDate: scheduleDateSchema,

@@ -2,7 +2,7 @@
  * 集成测试：考勤管理视角接口 —— 看板、工时汇总（attendance:read）、补卡、复核（attendance:manage）。
  * 跑在真实 PostgreSQL 测试库（restaurant_test）上。
  *
- * 覆盖口径（2026-12-22）：考勤由门店管理，管理端按职能负责但总部当前尚无该职能角色（未来「总部-人事」）——
+ * 覆盖口径（2026-12-30 全员默认上班 + 2026-12-22 考勤管理层口径）：考勤由门店管理，管理端按职能负责但总部当前尚无该职能角色（未来「总部-人事」）——
  * - 读 attendance:read、写 attendance:manage 两枚码都只授门店管理层（店长 / 经理 / 厨师长，副厨师长继承），
  *   读接口只认 read、写接口只认 manage（与 stock:purchase:read/write 同口径，正交：单独收回 manage 即「只看不写」）；
  * - 店员 / 超管 / 财务（无考勤权限）读 / 写均 403；店长只能管自己店（跨店 403）；
@@ -11,9 +11,10 @@
  *         补卡后按排班快照重算迟到早退（LATE_EARLY_LEAVE）、来源 MANUAL、留痕（补卡人/原因）、清旧复核；
  * - 复核：异常记录（NOT_SCHEDULED / REST_DAY / MISSING / 未做距离校验）可复核且幂等；
  *         正常打卡记录 400 无需复核；写操作日志；
- * - 看板：有排班无记录（班次已结束）→ MISSING；未排班打卡 → NOT_SCHEDULED；休全天 → REST_DAY；
- *         未来排班不算缺卡、status=null；
- * - 汇总：应出勤 / 实出勤 / 迟到早退次数与分钟 / 缺卡 / 未排班 / 休息日 / 工时（只算上下班卡齐全的天）。
+ * - 看板：在职员工从入职日起每天默认全天上班（09:30–21:30），只有休息行覆盖默认；
+ *         默认上班/半天休无记录且班次已结束 → MISSING；休息行按休息班次展示；
+ *         未来安排（如明天休上午）status=null，不预判缺卡；
+ * - 汇总：应出勤 / 实出勤 / 迟到早退次数与分钟 / 缺卡 / 休息日 / 工时（只算上下班卡齐全的天），未排班为历史兼容字段。
  */
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -122,6 +123,7 @@ async function newStore(code: string, name: string): Promise<string> {
 }
 
 // 排班（schedule:manage）2026-12-22 起只授店长 / 厨师长（副厨师长继承），超管不再持有 → 用 A 店店长来排
+// 2026-12-30 起全员默认上班：这里只写休息安排（FULL 会清除休息行、恢复默认上班）
 async function putSchedules(
   entries: { employeeId: string; workDate: string; shiftCode: string }[],
   token = managerAToken,
@@ -350,17 +352,14 @@ describe("考勤管理端：权限与数据范围", () => {
 });
 
 describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
-  it("准备排班：甲 前天/大前天 FULL、昨天休全天；乙 前天 FULL、明天 FULL", async () => {
+  it("准备休息安排：甲昨天休全天；乙明天休上午（其余日期默认全员全天上班）", async () => {
     await putSchedules([
-      { employeeId: staffAId, workDate: d2, shiftCode: "FULL" },
-      { employeeId: staffAId, workDate: d3, shiftCode: "FULL" },
       { employeeId: staffAId, workDate: d1, shiftCode: "REST_FULL" },
-      { employeeId: staffA2Id, workDate: d2, shiftCode: "FULL" },
-      { employeeId: staffA2Id, workDate: dNext, shiftCode: "FULL" },
+      { employeeId: staffA2Id, workDate: dNext, shiftCode: "REST_AM" },
     ]);
   });
 
-  it("看板：有排班没记录（班次已结束）→ MISSING；未来排班 → status=null", async () => {
+  it("看板：默认上班无记录且班次结束 → MISSING；休全天不判缺卡；未来休息安排 → status=null", async () => {
     const rowsA2 = await boardRows(managerAToken, storeAId, d3, dNext, staffA2Id);
     const byDate = new Map(rowsA2.map((row) => [row.workDate as string, row]));
 
@@ -370,11 +369,22 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
     expect(byDate.get(d2)?.scheduleStartTime).toBe("09:30");
     expect(byDate.get(d2)?.scheduleEndTime).toBe("21:30");
 
-    // 明天已有排班但班次还没到 → 出现在看板里但不算缺卡
+    // 没有休息行的过去日期也按默认上班补齐（不再只返回有排班/有记录的格子）
+    expect(byDate.has(d3)).toBe(true);
+    expect(byDate.get(d3)?.status).toBe("MISSING");
+    expect(byDate.get(d3)?.shiftCode).toBe("FULL");
+
+    // 明天安排了休上午：出现在看板里，但未来还没有到班次结束 → 不算缺卡
     expect(byDate.get(dNext)?.status).toBeNull();
-    // 没有排班也没有记录的日子不出行
-    expect(byDate.has(d3)).toBe(false);
+    expect(byDate.get(dNext)?.shiftCode).toBe("REST_AM");
+    expect(byDate.get(dNext)?.scheduleStartTime).toBe("16:30");
     expect(byDate.get(dNext)?.employeeName).toBe("考勤员工乙");
+
+    // 甲昨天休全天：显示休息班次，不判缺卡
+    const rowsA = await boardRows(managerAToken, storeAId, d1, d1, staffAId);
+    expect(rowsA).toHaveLength(1);
+    expect(rowsA[0]?.shiftCode).toBe("REST_FULL");
+    expect(rowsA[0]?.status).toBeNull();
   });
 
   it("补卡校验：原因必填、至少一个时间、须落在当天、不能晚于当前、不能补未来", async () => {
@@ -480,22 +490,24 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
     expect(again.status).toBe(409);
   });
 
-  it("未排班员工补卡 → NOT_SCHEDULED（留痕），工时按上下班卡算", async () => {
+  it("没有休息安排的员工补卡 → 按默认全天上班重算迟到/早退并写入 FULL 快照，工时按上下班卡算", async () => {
     const res = await request(app)
       .post("/api/v1/attendance/manage/patch")
       .set(auth(managerAToken))
       .send({
         employeeId: staffA2Id,
-        workDate: d1, // 乙昨天没有排班
-        clockInAt: at(d1, "10:00"),
-        clockOutAt: at(d1, "15:00"),
+        workDate: d1, // 乙昨天没有休息安排 → 默认全天上班 09:30–21:30
+        clockInAt: at(d1, "10:00"), // 09:35 后 → 迟到 25 分钟
+        clockOutAt: at(d1, "15:00"), // 21:25 前 → 早退 385 分钟
         reason: "临时来帮忙",
       });
     expect(res.status).toBe(201);
-    expect(res.body.data.status).toBe("NOT_SCHEDULED");
-    expect(res.body.data.lateMinutes).toBe(0);
-    expect(res.body.data.earlyLeaveMinutes).toBe(0);
-    expect(res.body.data.scheduleShiftCode).toBeNull();
+    expect(res.body.data.status).toBe("LATE_EARLY_LEAVE");
+    expect(res.body.data.lateMinutes).toBe(25);
+    expect(res.body.data.earlyLeaveMinutes).toBe(385);
+    expect(res.body.data.scheduleShiftCode).toBe("FULL");
+    expect(res.body.data.scheduleStartTime).toBe("09:30");
+    expect(res.body.data.scheduleEndTime).toBe("21:30");
   });
 
   it("补卡：只有上班卡缺下班卡 → 只能补下班卡；补完状态重算、旧复核标记清空", async () => {
@@ -603,8 +615,7 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
   });
 
   it("复核：正常的按时打卡记录 → 400 无需复核；跨店复核 403；不存在 404", async () => {
-    // 丁：今天排 FULL 并在店内 APP 打卡（有坐标、距离已校验 → 不算异常记录）
-    await putSchedules([{ employeeId: staffPunchId, workDate: today, shiftCode: "FULL" }]);
+    // 丁：今天没有休息安排，默认全天上班（09:30–21:30），在店内 APP 打卡（有坐标、距离已校验 → 不算异常记录）
     // 只冻结 Date（不动定时器），把「此刻」固定在班次内 09:25：
     // 否则在 21:30 之后跑测试时，缺下班卡的记录会被读时推导成 MISSING，断言随跑测时间飘。
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -651,7 +662,8 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
   });
 
   it("工时汇总：甲应出勤 2 / 实出勤 2 / 迟到 1 次 5 分 / 早退 1 次 5 分 / 缺卡 0 / 休息日 1 / 工时 1420 分", async () => {
-    const item = await summaryItem(managerAToken, storeAId, d3, dNext, staffAId);
+    // 区间截到昨天，避免「今天是否已过 21:30」影响应出勤/缺卡数字
+    const item = await summaryItem(managerAToken, storeAId, d3, d1, staffAId);
     expect(item.scheduledDays).toBe(2);
     expect(item.attendedDays).toBe(2);
     expect(item.lateCount).toBe(1);
@@ -665,12 +677,16 @@ describe("考勤管理端：看板 + 补卡 + 复核 + 工时汇总", () => {
     expect(item.workedMinutes).toBe(1420);
   });
 
-  it("工时汇总：乙应出勤 1（明天的排班不算）/ 缺卡 1 / 未排班 1 / 工时 300 分", async () => {
-    const item = await summaryItem(managerAToken, storeAId, d3, dNext, staffA2Id);
-    expect(item.scheduledDays).toBe(1);
-    expect(item.attendedDays).toBe(0);
-    expect(item.missingCount).toBe(1);
-    expect(item.notScheduledCount).toBe(1);
+  it("工时汇总：乙默认上班应出勤 3 / 实出勤 1 / 缺卡 2 / 无未排班 / 工时 300 分", async () => {
+    const item = await summaryItem(managerAToken, storeAId, d3, d1, staffA2Id);
+    expect(item.scheduledDays).toBe(3);
+    expect(item.attendedDays).toBe(1);
+    expect(item.lateCount).toBe(1);
+    expect(item.lateMinutes).toBe(25);
+    expect(item.earlyLeaveCount).toBe(1);
+    expect(item.earlyLeaveMinutes).toBe(385);
+    expect(item.missingCount).toBe(2);
+    expect(item.notScheduledCount).toBe(0);
     expect(item.restDayCount).toBe(0);
     expect(item.workedMinutes).toBe(300);
   });

@@ -29,6 +29,8 @@ export interface StoreRosterMember {
   name: string;
   employeeNo: string;
   roles: string[];
+  /** 入职日期 YYYY-MM-DD：考勤默认上班推导不会把入职前的日期算缺卡 */
+  hireDate: string;
 }
 
 export const scheduleRepo = {
@@ -73,6 +75,7 @@ export const scheduleRepo = {
         name: employees.name,
         employeeNo: employees.employeeNo,
         roles: employees.roles,
+        hireDate: employees.hireDate,
       })
       .from(employees)
       .where(
@@ -86,7 +89,7 @@ export const scheduleRepo = {
   },
 
   /**
-   * 批量写排班（事务内）：shiftCode 为 null 的行删除（回到未排），其余 upsert。
+   * 批量写排班（事务内）：shiftCode 为 CLEAR 的行删除（恢复默认上班），其余 upsert。
    * 提交即整条覆盖（note 未传则写 NULL）；同一天已存在行时把 store_id 更新为本次门店（员工调店场景）。
    */
   async applyBatchInTx(

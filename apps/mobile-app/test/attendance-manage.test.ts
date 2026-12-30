@@ -194,7 +194,7 @@ describe("看板分组与班次文案", () => {
   });
 
   it("班次区间文案", () => {
-    expect(shiftRangeText(makeRow())).toBe("09:30–21:30");
+    expect(shiftRangeText(makeRow())).toBe("上班 · 09:30–21:30");
     expect(
       shiftRangeText(
         makeRow({ shiftCode: "REST_FULL", scheduleStartTime: null, scheduleEndTime: null }),
@@ -211,7 +211,7 @@ describe("看板分组与班次文案", () => {
     ).toBe("休上午 · 16:30–21:30");
     expect(
       shiftRangeText(makeRow({ shiftCode: null, scheduleStartTime: null, scheduleEndTime: null })),
-    ).toBe("无排班");
+    ).toBe("默认上班");
   });
 
   it("无记录格子的胶囊文案：休息 / 待出勤 / 待打卡", () => {

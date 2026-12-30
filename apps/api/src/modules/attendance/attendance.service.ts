@@ -8,8 +8,9 @@
  *   全公司都没有可用坐标（或员工所属门店未配置）时不做距离校验，distance 记 null 并在 App 明说，
  *   不假装校验通过；
  * - 迟到 = 上班卡晚于「班次开始 + 宽限 5 分钟」；早退 = 下班卡早于「班次结束 − 宽限」；
- * - 缺卡 = 有排班、班次已结束、但没有下班卡（无记录的那种缺卡由 App 用排班 + 记录合并显示）；
- * - 排班取自 schedule 模块当天一行：未排班 → NOT_SCHEDULED，休全天 → REST_DAY（都不算迟到，留痕待店长核对）。
+ * - 缺卡 = 有上班安排、班次已结束、但没有下班卡（无记录的那种缺卡由考勤看板/汇总按默认上班推导）；
+ * - 排班口径：全员每天默认全天上班（没有休息行 / 历史 FULL 行 = 09:30–21:30）；只有休息行（休上午/休下午/休全天）
+ *   会覆盖默认班次；休全天打卡 → REST_DAY（不算迟到，留痕待店长核对）。
  *
  * 日期归属：一律按门店时区 Asia/Shanghai 的日历日（中国无夏令时，用固定 +08:00 换算班次时刻）。
  */
@@ -17,19 +18,20 @@ import {
   ATTENDANCE_GEOFENCE_RADIUS_M,
   ATTENDANCE_GRACE_MINUTES,
   ERROR_CODES,
+  resolveEffectiveSchedule,
   type AttendancePunchInput,
   type AttendanceRecord,
   type AttendanceRecordsQuery,
   type AttendanceRecordsResponse,
   type AttendanceStatus,
   type AttendanceTodayResponse,
+  type EffectiveSchedule,
   type ScheduleShiftCode,
 } from "@restaurant/shared";
 import { getContext } from "../../core/context/als.js";
 import { BusinessError } from "../../core/errors/business.error.js";
 import { getAuthState } from "../employee/employee.service.js";
 import { scheduleRepo } from "../schedule/schedule.repo.js";
-import type { EmployeeScheduleRow } from "../schedule/schedule.table.js";
 import { storeRepo } from "../store/store.repo.js";
 import { attendanceRepo } from "./attendance.repo.js";
 import type { AttendanceRecordRow } from "./attendance.table.js";
@@ -138,13 +140,10 @@ async function currentEmployee(): Promise<{
   return { id: state.authUser.id, name: state.authUser.name, storeId: state.authUser.storeId };
 }
 
-/** 当天排班（未排班 = null） */
-async function scheduleOf(
-  employeeId: string,
-  workDate: string,
-): Promise<EmployeeScheduleRow | null> {
+/** 当天生效排班（没有休息行 / 历史 FULL 行 → 默认全天上班 09:30–21:30） */
+async function scheduleOf(employeeId: string, workDate: string): Promise<EffectiveSchedule> {
   const rows = await scheduleRepo.listByEmployeeRange(employeeId, workDate, workDate);
-  return rows[0] ?? null;
+  return resolveEffectiveSchedule(rows[0] ?? null);
 }
 
 interface PunchTarget {
@@ -255,13 +254,11 @@ export async function clockIn(punch: AttendancePunchInput): Promise<AttendanceRe
 
   const target = await resolvePunchTarget(employee.storeId, punch);
   const schedule = await scheduleOf(employee.id, workDate);
-  const shiftCode = (schedule?.shiftCode as ScheduleShiftCode | null) ?? null;
+  const shiftCode = schedule.shiftCode;
 
   let status: AttendanceStatus = "NORMAL";
   let lateMinutes = 0;
-  if (!schedule) {
-    status = "NOT_SCHEDULED";
-  } else if (shiftCode === "REST_FULL") {
+  if (shiftCode === "REST_FULL") {
     status = "REST_DAY";
   } else if (schedule.startTime) {
     const graceEnd = instantOf(workDate, schedule.startTime);
@@ -275,8 +272,8 @@ export async function clockIn(punch: AttendancePunchInput): Promise<AttendanceRe
     employeeId: employee.id,
     workDate,
     scheduleShiftCode: shiftCode,
-    scheduleStartTime: schedule?.startTime ?? null,
-    scheduleEndTime: schedule?.endTime ?? null,
+    scheduleStartTime: schedule.startTime,
+    scheduleEndTime: schedule.endTime,
     clockInAt: now,
     clockInLatitude: punch.latitude.toFixed(6),
     clockInLongitude: punch.longitude.toFixed(6),
@@ -332,7 +329,7 @@ export async function clockOut(punch: AttendancePunchInput): Promise<AttendanceR
     earlyLeaveMinutes = minutesBetween(graceStart, now);
   }
 
-  // 未排班 / 休息日打卡的判定不被下班卡覆盖（那是店长要看的事实）
+  // 休息日打卡的判定不被下班卡覆盖（那是店长要看的事实）；历史未排班记录也保留原状态
   const status: AttendanceStatus =
     existing.status === "NOT_SCHEDULED" || existing.status === "REST_DAY"
       ? (existing.status as AttendanceStatus)
@@ -395,14 +392,12 @@ export async function getToday(): Promise<AttendanceTodayResponse> {
     store: punchStore ? { id: punchStore.id, name: punchStore.name } : null,
     homeStore: homeStore ? { id: homeStore.id, name: homeStore.name } : null,
     geofenceConfigured,
-    schedule: schedule
-      ? {
-          shiftCode: schedule.shiftCode as ScheduleShiftCode,
-          startTime: schedule.startTime,
-          endTime: schedule.endTime,
-          note: schedule.note,
-        }
-      : null,
+    schedule: {
+      shiftCode: schedule.shiftCode as ScheduleShiftCode,
+      startTime: schedule.startTime,
+      endTime: schedule.endTime,
+      note: schedule.note,
+    },
     record: dto,
     nextAction,
     geofenceRadiusM: ATTENDANCE_GEOFENCE_RADIUS_M,

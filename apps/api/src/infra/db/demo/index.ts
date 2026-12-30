@@ -574,7 +574,7 @@ export async function seedDemoData(): Promise<{
     );
   }
 
-  // ---------- 排班（昨天 ~ 未来 5 天）+ 考勤（过去 3 天） ----------
+  // ---------- 休息安排（默认全员每天上班，只有休息才落库）+ 考勤（过去 3 天） ----------
   const scheduleDays = [-1, 0, 1, 2, 3, 4, 5];
   const attendanceDays = [-3, -2, -1];
   let attendanceCount = 0;
@@ -584,18 +584,18 @@ export async function seedDemoData(): Promise<{
     for (const member of members) {
       for (const dayOffset of scheduleDays) {
         const workDate = shiftDate(today, dayOffset);
-        // 店长/厨师长固定全天；服务员轮休，制造「有人休息」的真实排班
+        // 全员默认上班，不落 FULL 行；只给服务员排轮休，制造「有人休息」的真实休息安排
         const isServiceCrew = member.roles.includes(ROLE_CODES.STAFF);
         const restDay = isServiceCrew && (workDate.charCodeAt(9) + dayOffset) % 4 === 0;
-        const shiftCode = restDay ? "REST_FULL" : "FULL";
+        if (!restDay) continue;
         await db.insert(employeeSchedules).values({
           storeId: store.id,
           employeeId: member.id,
           workDate,
-          shiftCode,
-          startTime: restDay ? null : "09:30",
-          endTime: restDay ? null : "21:30",
-          note: restDay ? "轮休" : null,
+          shiftCode: "REST_FULL",
+          startTime: null,
+          endTime: null,
+          note: "轮休",
           createdBy: employeeByNo.get("10000000004")?.id ?? null,
           updatedBy: employeeByNo.get("10000000004")?.id ?? null,
           updatedByName: "王强",

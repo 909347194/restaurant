@@ -287,7 +287,7 @@ export function AttendanceManageScreen() {
 
           {view === "summary" && !summaryQuery.isLoading && !summaryQuery.isError ? (
             summaryItems.length === 0 ? (
-              <EmptyCard text="这段时间内没有本店员工的排班或打卡记录。可切到「本月」再看。" />
+              <EmptyCard text="这段时间内没有可统计的在职员工或打卡记录。可切到「本月」再看。" />
             ) : (
               <>
                 <View className="mt-1 mb-2 flex-row items-center justify-between px-1">
@@ -300,8 +300,8 @@ export function AttendanceManageScreen() {
                   <SummaryCard key={item.employeeId} item={item} />
                 ))}
                 <Text className="text-muted-foreground mt-1 px-1 text-[11px] leading-4">
-                  口径：迟到 / 早退按班次时间算次数与分钟；缺卡 =
-                  当天有排班且班次已过仍缺卡；工时按已配对的上、下班卡累计。
+                  口径：全员每天默认全天上班（09:30–21:30），只有休息安排覆盖默认；迟到 / 早退按班次时间算次数与分钟；缺卡 =
+                  默认上班或半天休的过去日期没有打卡记录；工时按已配对的上、下班卡累计。
                 </Text>
               </>
             )
@@ -309,12 +309,12 @@ export function AttendanceManageScreen() {
 
           {view === "board" && !boardQuery.isLoading && !boardQuery.isError ? (
             groups.length === 0 ? (
-              <EmptyCard text="这段时间内没有排班或打卡记录。可切到「本月」再看。" />
+              <EmptyCard text="这段时间内没有在职员工或打卡记录。可切到「本月」再看。" />
             ) : (
               <>
                 <Text className="text-muted-foreground mb-2 px-1 text-[11px] leading-4">
-                  只列出有排班或有打卡的日期；「补卡」给缺失的卡补时间并写原因，「复核」确认未排班打卡
-                  / 休息日打卡 / 缺卡等异常记录。
+                  在职员工从入职日起默认全天上班，看板列出默认上班、休息安排与打卡记录；「补卡」给缺失的卡补时间并写原因，「复核」确认休息日打卡
+                  / 缺卡等异常记录。
                 </Text>
                 {groups.map((group) => (
                   <View
@@ -390,7 +390,7 @@ function SummaryCard({ item }: { item: AttendanceSummaryItem }) {
     item.earlyLeaveCount === 0
       ? "0 次"
       : `${item.earlyLeaveCount} 次 · ${item.earlyLeaveMinutes} 分`;
-  const unpaired = item.notScheduledCount > 0 || item.restDayCount > 0;
+  const unpaired = item.restDayCount > 0;
   return (
     <View className="border-border/70 bg-card mb-3 rounded-3xl border px-4 py-3.5">
       <View className="flex-row items-center justify-between">
@@ -436,8 +436,8 @@ function SummaryCard({ item }: { item: AttendanceSummaryItem }) {
           tone={item.earlyLeaveCount > 0 ? "warn" : undefined}
         />
         <Metric
-          label="未排班/休息日打卡"
-          value={`${item.notScheduledCount + item.restDayCount} 次`}
+          label="休息日打卡"
+          value={`${item.restDayCount} 次`}
           tone={unpaired ? "warn" : undefined}
         />
       </View>

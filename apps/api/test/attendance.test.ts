@@ -264,15 +264,17 @@ describe("考勤打卡：围栏与防重复", () => {
 });
 
 describe("考勤打卡：按排班判定", () => {
-  it("当天未排班 → 状态 NOT_SCHEDULED（不算迟到，留痕待核对）", async () => {
+  it("当天没有休息安排 → 默认全天上班，09:30 后打卡判迟到并写入默认排班快照", async () => {
     const res = await request(app)
       .post("/api/v1/attendance/clock-in")
       .set(auth(staffBToken))
       .send(INSIDE);
     expect(res.status).toBe(201);
-    expect(res.body.data.status).toBe("NOT_SCHEDULED");
-    expect(res.body.data.scheduleShiftCode).toBeNull();
-    expect(res.body.data.lateMinutes).toBe(0);
+    expect(res.body.data.scheduleShiftCode).toBe("FULL");
+    expect(res.body.data.scheduleStartTime).toBe("09:30");
+    expect(res.body.data.scheduleEndTime).toBe("21:30");
+    expect(["LATE", "LATE_EARLY_LEAVE"]).toContain(res.body.data.status);
+    expect(res.body.data.lateMinutes).toBeGreaterThan(0);
   });
 
   it("排班休全天 → 状态 REST_DAY", async () => {
