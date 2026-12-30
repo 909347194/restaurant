@@ -5,6 +5,8 @@ import type {
   FundsDailyDetailsReport,
   FundsDailyQuery,
   FundsDailyReport,
+  OverviewDailyTrend,
+  OverviewDailyTrendQuery,
   OverviewQuery,
   OverviewReport,
   SalesReport,
@@ -23,4 +25,7 @@ export const reportApi = {
   cost: (query: CostReportQuery) => http.get<CostReport>('/reports/cost', { params: query }),
   /** 经营总览：按自然月「门店 × 指标」一表看全 + 目标达成 + 异常提示 */
   overview: (query: OverviewQuery) => http.get<OverviewReport>('/reports/overview', { params: query }),
+  /** 经营总览·门店日趋势：近 7/14/30 天各店每日营业额与订单数（只读） */
+  overviewDailyTrend: (query: OverviewDailyTrendQuery) =>
+    http.get<OverviewDailyTrend>('/reports/overview/daily-trend', { params: query }),
 }

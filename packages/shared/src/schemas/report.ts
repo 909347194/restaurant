@@ -389,3 +389,44 @@ export const overviewReportSchema = z.object({
 });
 export type OverviewReport = z.infer<typeof overviewReportSchema>;
 
+/** 门店日趋势可选天数档位（只给 7/14/30，避免任意大区间拖慢聚合）。 */
+export const OVERVIEW_TREND_DAYS = [7, 14, 30] as const;
+export type OverviewTrendDays = (typeof OVERVIEW_TREND_DAYS)[number];
+
+/** 经营总览「门店 × 日趋势」查询：结束日缺省今天（北京自然日），days 缺省 7。 */
+export const overviewDailyTrendQuerySchema = z.object({
+  endDate: isoDateSchema.optional(),
+  days: z
+    .coerce.number()
+    .int()
+    .refine((v) => (OVERVIEW_TREND_DAYS as readonly number[]).includes(v), "days 仅支持 7/14/30")
+    .default(7),
+});
+export type OverviewDailyTrendQuery = z.infer<typeof overviewDailyTrendQuerySchema>;
+
+/** 门店某一天的营业额与订单数（已收款订单口径，按北京自然日）。 */
+export const overviewDailyTrendCellSchema = z.object({
+  date: z.string(),
+  amount: z.number(),
+  orderCount: z.number().int(),
+});
+export type OverviewDailyTrendCell = z.infer<typeof overviewDailyTrendCellSchema>;
+
+export const overviewDailyTrendStoreSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  totalAmount: z.number(),
+  orderCount: z.number().int(),
+  cells: z.array(overviewDailyTrendCellSchema),
+});
+export type OverviewDailyTrendStore = z.infer<typeof overviewDailyTrendStoreSchema>;
+
+export const overviewDailyTrendSchema = z.object({
+  days: z.number().int(),
+  endDate: z.string(),
+  dates: z.array(z.string()),
+  stores: z.array(overviewDailyTrendStoreSchema),
+  dailyTotals: z.array(overviewDailyTrendCellSchema),
+});
+export type OverviewDailyTrend = z.infer<typeof overviewDailyTrendSchema>;
+

@@ -11,6 +11,9 @@ import type {
   CostStore,
   CostTrendPoint,
   OverviewAlert,
+  OverviewDailyTrend,
+  OverviewDailyTrendCell,
+  OverviewDailyTrendQuery,
   OverviewQuery,
   OverviewReport,
   OverviewStore,
@@ -828,4 +831,69 @@ function buildOverviewAlerts(input: {
     });
   }
   return alerts;
+}
+
+/** 近 N 个北京自然日的日期列表（含 endDate，升序）。 */
+function trendDates(endDate: string, days: number): string[] {
+  const endMs = Date.parse(`${endDate}T00:00:00.000Z`);
+  return Array.from({ length: days }, (_, i) =>
+    new Date(endMs - (days - 1 - i) * DAY_MS).toISOString().slice(0, 10),
+  );
+}
+
+/**
+ * 经营总览 · 门店 × 日趋势：近 7/14/30 天各店每日营业额与订单数。
+ * 口径复用资金日报的按日聚合（已收款订单 + 北京自然日 + total_amount），只读、不新增表。
+ * 可见范围内没有经营数据的门店也补零行，方便老板看「哪家店某天没开张」。
+ */
+export async function getOverviewDailyTrend(
+  query: OverviewDailyTrendQuery,
+): Promise<OverviewDailyTrend> {
+  const days = query.days ?? 7;
+  const endDate = query.endDate ?? toISODate(new Date());
+  const dates = trendDates(endDate, days);
+  const startDate = dates[0]!;
+  const start = new Date(`${startDate}T00:00:00.000${REPORT_TZ}`);
+  const endExclusive = new Date(new Date(`${endDate}T00:00:00.000${REPORT_TZ}`).getTime() + DAY_MS);
+  const scope = await resolveStoreScope();
+  const visibleStores = (await storeRepo.listByIds(scope.storeIds)).filter((s) => s.status === "ACTIVE");
+  if (visibleStores.length === 0) {
+    const zeros: OverviewDailyTrendCell[] = dates.map((date) => ({ date, amount: 0, orderCount: 0 }));
+    return { days, endDate, dates, stores: [], dailyTotals: zeros };
+  }
+  const storeIds = visibleStores.map((s) => s.id);
+  const rows = await reportRepo.aggregateDailySales({ start, endExclusive }, storeIds);
+  const byKey = new Map<string, { amount: number; orderCount: number }>();
+  for (const row of rows) {
+    byKey.set(`${row.storeId}|${row.bucket}`, {
+      amount: money(Number(row.grossAmount)),
+      orderCount: row.orderCount,
+    });
+  }
+  const dailyTotals: OverviewDailyTrendCell[] = dates.map((date) => {
+    let amount = 0;
+    let orderCount = 0;
+    for (const store of visibleStores) {
+      const hit = byKey.get(`${store.id}|${date}`);
+      if (hit) {
+        amount += hit.amount;
+        orderCount += hit.orderCount;
+      }
+    }
+    return { date, amount: money(amount), orderCount };
+  });
+  const stores = visibleStores.map((store) => {
+    const cells: OverviewDailyTrendCell[] = dates.map((date) => {
+      const hit = byKey.get(`${store.id}|${date}`);
+      return { date, amount: hit?.amount ?? 0, orderCount: hit?.orderCount ?? 0 };
+    });
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      totalAmount: money(cells.reduce((sum, c) => sum + c.amount, 0)),
+      orderCount: cells.reduce((sum, c) => sum + c.orderCount, 0),
+      cells,
+    };
+  });
+  return { days, endDate, dates, stores, dailyTotals };
 }

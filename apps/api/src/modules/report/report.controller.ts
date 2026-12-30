@@ -4,6 +4,7 @@ import {
   costReportQuerySchema,
   fundsDailyDetailsQuerySchema,
   fundsDailyQuerySchema,
+  overviewDailyTrendQuerySchema,
   overviewQuerySchema,
   salesReportQuerySchema,
 } from "@restaurant/shared";
@@ -12,6 +13,7 @@ import {
   getCostReport,
   getFundsDaily,
   getFundsDailyDetails,
+  getOverviewDailyTrend,
   getOverviewReport,
   getSalesReport,
 } from "./report.service.js";
@@ -39,4 +41,8 @@ export async function getCostReportHandler(req: Request, res: Response): Promise
 
 export async function getOverviewReportHandler(req: Request, res: Response): Promise<void> {
   success(res, await getOverviewReport(overviewQuerySchema.parse(req.query)));
+}
+
+export async function getOverviewDailyTrendHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getOverviewDailyTrend(overviewDailyTrendQuerySchema.parse(req.query)));
 }

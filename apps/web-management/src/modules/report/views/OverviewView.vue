@@ -8,7 +8,7 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { toast } from 'vue-sonner'
-import { TARGET_SCOPE_NOTE, type OverviewReport } from '@restaurant/shared'
+import { TARGET_SCOPE_NOTE, type OverviewDailyTrend, type OverviewReport } from '@restaurant/shared'
 import { exportExcel } from '@/shared/utils/export-excel'
 import { todayISO } from '@/shared/utils/date'
 import { reportApi } from '../api/report.api'
@@ -21,6 +21,29 @@ const { data, isPending, isError, isFetching, refetch } = useQuery({
   queryFn: () => reportApi.overview({ month: month.value }),
 })
 const report = computed<OverviewReport | null>(() => data.value ?? null)
+
+/** 门店日趋势：近 7/14/30 天（独立查询，不阻塞月度总览） */
+const trendDays = ref<7 | 14 | 30>(7)
+const {
+  data: trendData,
+  isPending: trendPending,
+  isError: trendError,
+  isFetching: trendFetching,
+  refetch: refetchTrend,
+} = useQuery({
+  queryKey: computed(() => ['overview-daily-trend', trendDays.value]),
+  queryFn: () => reportApi.overviewDailyTrend({ days: trendDays.value }),
+})
+const trend = computed<OverviewDailyTrend | null>(() => trendData.value ?? null)
+const compactMoney = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(1)}万` : n.toFixed(0))
+const shortDate = (d: string) => d.slice(5)
+/** 某店期间日均（含无营业日）；当日营业额 >0 且低于日均 50% 时黄底提示 */
+const storeDailyAvg = (s: OverviewDailyTrend['stores'][number]) =>
+  s.totalAmount / (trend.value?.dates.length || 1)
+const isLowDay = (amount: number, avg: number) => amount > 0 && avg > 0 && amount < avg * 0.5
+const trendTotal = computed(() =>
+  trend.value ? trend.value.dailyTotals.reduce((sum, c) => sum + c.amount, 0) : 0,
+)
 const money = (n: number) => `¥${n.toFixed(2)}`
 const pct1 = (n: number) => `${n.toFixed(1)}%`
 const pct2 = (n: number) => `${n.toFixed(2)}%`
@@ -387,6 +410,74 @@ async function onExport() {
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="space-y-2 rounded-lg border bg-card p-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-semibold">门店日趋势</h3>
+            <p class="text-xs text-muted-foreground">
+              近 {{ trend?.days ?? trendDays }} 天各店每日营业额与订单数（已收款订单口径，按北京自然日）
+            </p>
+          </div>
+          <div class="flex shrink-0 items-center gap-1">
+            <button
+              v-for="d in ([7, 14, 30] as const)"
+              :key="d"
+              class="h-8 rounded-md border px-2.5 text-xs"
+              :class="trendDays === d ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'"
+              @click="trendDays = d"
+            >近 {{ d }} 天</button>
+            <button class="h-8 rounded-md border px-2.5 text-xs" :disabled="trendFetching" @click="() => refetchTrend()">
+              {{ trendFetching ? '刷新中…' : '刷新' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="trendPending" class="rounded-md border px-3 py-8 text-center text-sm text-muted-foreground">加载中…</div>
+        <div v-else-if="trendError" class="rounded-md border px-3 py-8 text-center text-sm text-destructive">加载失败</div>
+        <template v-else-if="trend">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead class="border-b whitespace-nowrap text-muted-foreground">
+                <tr>
+                  <th class="sticky left-0 bg-card px-2 py-1.5 text-left font-medium">门店</th>
+                  <th v-for="d in trend.dates" :key="d" class="px-2 py-1.5 text-right font-medium">{{ shortDate(d) }}</th>
+                  <th class="px-2 py-1.5 text-right font-medium">合计</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y">
+                <tr v-for="s in trend.stores" :key="s.storeId">
+                  <td class="sticky left-0 whitespace-nowrap bg-card px-2 py-1.5 font-medium">{{ s.storeName }}</td>
+                  <td
+                    v-for="c in s.cells"
+                    :key="c.date"
+                    class="whitespace-nowrap px-2 py-1.5 text-right tabular-nums"
+                    :class="isLowDay(c.amount, storeDailyAvg(s)) ? 'bg-amber-100/70 text-amber-900' : c.amount === 0 ? 'text-muted-foreground' : ''"
+                    :title="`${c.date} 营业额 ¥${c.amount.toFixed(2)} · ${c.orderCount} 单`"
+                  >
+                    <span>{{ compactMoney(c.amount) }}</span>
+                    <span v-if="c.orderCount" class="ml-0.5 text-[10px] text-muted-foreground">{{ c.orderCount }}单</span>
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5 text-right font-semibold tabular-nums">{{ compactMoney(s.totalAmount) }}</td>
+                </tr>
+                <tr v-if="trend.stores.length === 0">
+                  <td :colspan="trend.dates.length + 2" class="px-3 py-6 text-center text-muted-foreground">近 {{ trend.days }} 天暂无门店数据</td>
+                </tr>
+                <tr v-else class="bg-muted/30">
+                  <td class="sticky left-0 whitespace-nowrap bg-muted/30 px-2 py-1.5 font-medium">全部门店合计</td>
+                  <td v-for="c in trend.dailyTotals" :key="c.date" class="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
+                    {{ compactMoney(c.amount) }}
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5 text-right font-semibold tabular-nums">{{ compactMoney(trendTotal) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-muted-foreground">
+            口径与销售报表 / 资金日报一致：已收款订单营业额（total_amount），按北京自然日归日；单元格显示「营业额 + 订单数」，
+            黄底 = 当日营业额低于该店期间日均的 50%（仅提示）。
+          </p>
+        </template>
       </div>
 
       <p class="text-xs text-muted-foreground">

@@ -10,6 +10,7 @@ import { PERMISSIONS } from "@restaurant/shared";
 import { authenticate, requirePasswordChanged, requirePermission } from "../auth/auth.middleware.js";
 import {
   getCostReportHandler,
+  getOverviewDailyTrendHandler,
   getFundsDailyDetailsHandler,
   getFundsDailyHandler,
   getOverviewReportHandler,
@@ -36,6 +37,12 @@ reportRouter.get(
 );
 /** 成本分析：店外管理端只读，与 PAGE_VISIBILITY.reportCost 一一对应。 */
 reportRouter.get("/cost", requirePermission(PERMISSIONS.REPORT_COST_READ), getCostReportHandler);
+/** 经营总览·门店日趋势：近 7/14/30 天各店每日营业额与订单数（只读，复用已收款订单口径）。 */
+reportRouter.get(
+  "/overview/daily-trend",
+  requirePermission(PERMISSIONS.REPORT_OVERVIEW_READ),
+  getOverviewDailyTrendHandler,
+);
 /** 经营总览：按月「门店 × 指标」一表看全 + 目标达成 + 异常提示（与成本分析同一受众）。 */
 reportRouter.get(
   "/overview",
