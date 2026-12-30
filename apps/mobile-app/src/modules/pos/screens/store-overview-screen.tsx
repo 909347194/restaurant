@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SOCKET_EVENTS, type Order, type TableSession } from "@restaurant/shared";
-import { Armchair, ChevronLeft, ChevronRight, Package, Users } from "lucide-react-native";
+import { Armchair, ChevronLeft, Package, Users } from "lucide-react-native";
 import { router } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
@@ -30,10 +30,8 @@ import {
   type TableDisplayState,
 } from "../lib/table-serving";
 import {
-  tableAttentionOf,
   tableCardSummaryText,
   takeoutBadgeOf,
-  type AttentionTone,
   type TakeoutBadgeTone,
 } from "../lib/store-overview";
 
@@ -77,12 +75,6 @@ const TABLE_SUMMARY_TONE: Record<TableDisplayState, string> = {
   SERVING: "text-foreground/80",
   SERVED: "text-success",
   TO_CLEAR: "text-warning",
-};
-
-const ATTENTION_CHIP: Record<AttentionTone, { box: string; text: string }> = {
-  warning: { box: "border-warning/40 bg-warning/10", text: "text-warning" },
-  sky: { box: "border-sky-500/35 bg-sky-500/10", text: "text-sky-600" },
-  primary: { box: "border-primary/35 bg-primary/5", text: "text-primary" },
 };
 
 const TAKEOUT_BADGE: Record<TakeoutBadgeTone, string> = {
@@ -301,34 +293,6 @@ export function StoreOverviewScreen({
   const tableStateOf = (session: TableSession | undefined): TableDisplayState =>
     deriveTableDisplayState(session);
 
-  /** 优先处理提醒条：只收需要员工动作的桌（待清 / 等叫 / 待上菜 / 待收款） */
-  const attentionItems = useMemo(() => {
-    const rows: {
-      tableId: string;
-      tableName: string;
-      attention: NonNullable<ReturnType<typeof tableAttentionOf>>;
-      openedAt: string;
-    }[] = [];
-    for (const table of metrics.tables) {
-      const session = metrics.byTable.get(table.id);
-      if (!session) continue;
-      const attention = tableAttentionOf(session);
-      if (!attention) continue;
-      rows.push({
-        tableId: table.id,
-        tableName: table.name,
-        attention,
-        openedAt: session.openedAt,
-      });
-    }
-    return rows.sort(
-      (a, b) =>
-        a.attention.priority - b.attention.priority ||
-        new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime() ||
-        a.tableName.localeCompare(b.tableName, "zh-CN", { numeric: true }),
-    );
-  }, [metrics]);
-
   const takeoutUnpaid = takeoutActive.filter((order) => order.status === "CREATED").length;
 
   const refreshAll = () => {
@@ -414,7 +378,7 @@ export function StoreOverviewScreen({
           {loadError ? <InlineError message={loadError.message} className="mb-3 mt-0" /> : null}
 
           {totalTables > 0 ? (
-            /* 一张紧凑总览卡：四个核心数一行写完，需处理的桌台直接并入第二行，不再单独占一张卡 */
+            /* 一张紧凑总览卡：只有四个核心数，一行写完；具体桌台在下方的分区桌卡里查看 */
             <View className="border-border/70 bg-card rounded-2xl border px-3.5 py-3">
               <View className="flex-row items-baseline justify-between gap-1.5">
                 <View className="flex-row items-baseline gap-1">
@@ -446,40 +410,6 @@ export function StoreOverviewScreen({
                   </Text>
                 </View>
               </View>
-
-              {attentionItems.length > 0 ? (
-                <View className="border-border/60 mt-2.5 border-t pt-2.5">
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 6, alignItems: "center" }}
-                  >
-                    {attentionItems.map(({ tableId, tableName, attention }) => (
-                      <Pressable
-                        key={tableId}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${tableName} ${attention.label}，查看桌台`}
-                        onPress={() => setSelectedTableId(tableId)}
-                        className={`flex-row items-center gap-1 rounded-full border px-2.5 py-1 active:opacity-80 ${ATTENTION_CHIP[attention.tone].box}`}
-                      >
-                        <Text className="text-foreground text-[11px] font-semibold">
-                          {tableName}
-                        </Text>
-                        <Text
-                          className={`text-[11px] font-medium ${ATTENTION_CHIP[attention.tone].text}`}
-                        >
-                          {attention.label}
-                        </Text>
-                        <Icon
-                          as={ChevronRight}
-                          size={11}
-                          className={ATTENTION_CHIP[attention.tone].text}
-                        />
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                </View>
-              ) : null}
             </View>
           ) : null}
 
