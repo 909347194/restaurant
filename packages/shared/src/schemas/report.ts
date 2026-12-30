@@ -100,6 +100,44 @@ export const salesReportSchema = z.object({
 });
 export type SalesReport = z.infer<typeof salesReportSchema>;
 
+/** 时段划分（固定三段，按北京时间下单小时；后续需要改时段再配置化）。 */
+export const MEAL_PERIODS = [
+  { key: "LUNCH", label: "午市", range: "11:00–14:00", startHour: 11, endHourExclusive: 14 },
+  { key: "DINNER", label: "晚市", range: "17:00–21:00", startHour: 17, endHourExclusive: 21 },
+  { key: "OTHER", label: "其他", range: "其余时段", startHour: 0, endHourExclusive: 24 },
+] as const;
+export type MealPeriodKey = (typeof MEAL_PERIODS)[number]["key"];
+
+/** 销售报表·时段分布查询：与销售报表同区间/同门店筛选，不分粒度（固定按小时）。 */
+export const salesByHourQuerySchema = salesReportQuerySchema;
+export type SalesByHourQuery = SalesReportQuery;
+
+export const salesByHourPointSchema = z.object({
+  hour: z.number().int().min(0).max(23),
+  orderCount: z.number().int(),
+  totalAmount: z.number(),
+});
+export type SalesByHourPoint = z.infer<typeof salesByHourPointSchema>;
+
+export const salesByHourPeriodSchema = z.object({
+  key: z.enum(["LUNCH", "DINNER", "OTHER"]),
+  label: z.string(),
+  range: z.string(),
+  orderCount: z.number().int(),
+  totalAmount: z.number(),
+  /** 占全部时段营业额比（%），保留 1 位；总营业额为 0 时为 0 */
+  sharePct: z.number(),
+});
+export type SalesByHourPeriod = z.infer<typeof salesByHourPeriodSchema>;
+
+export const salesByHourReportSchema = z.object({
+  range: z.object({ startDate: z.string(), endDate: z.string() }),
+  /** 0–23 共 24 项，无订单的小时补 0 */
+  hours: z.array(salesByHourPointSchema),
+  periods: z.array(salesByHourPeriodSchema),
+});
+export type SalesByHourReport = z.infer<typeof salesByHourReportSchema>;
+
 /** 资金日报查询：按北京自然日，缺省今天；不提供粒度，日报固定按日聚合。 */
 export const fundsDailyQuerySchema = z
   .object({

@@ -14,6 +14,7 @@ import {
   getFundsDailyDetailsHandler,
   getFundsDailyHandler,
   getOverviewReportHandler,
+  getSalesByHourHandler,
   getSalesReportHandler,
 } from "./report.controller.js";
 
@@ -24,6 +25,11 @@ reportRouter.get(
   "/sales",
   requirePermission(PERMISSIONS.REPORT_SALES_READ),
   getSalesReportHandler,
+);
+reportRouter.get(
+  "/sales/by-hour",
+  requirePermission(PERMISSIONS.REPORT_SALES_READ),
+  getSalesByHourHandler,
 );
 reportRouter.get(
   "/funds-daily",

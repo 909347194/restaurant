@@ -6,6 +6,7 @@ import {
   fundsDailyQuerySchema,
   overviewDailyTrendQuerySchema,
   overviewQuerySchema,
+  salesByHourQuerySchema,
   salesReportQuerySchema,
 } from "@restaurant/shared";
 import { success } from "../../core/response/index.js";
@@ -15,6 +16,7 @@ import {
   getFundsDailyDetails,
   getOverviewDailyTrend,
   getOverviewReport,
+  getSalesByHour,
   getSalesReport,
 } from "./report.service.js";
 
@@ -45,4 +47,8 @@ export async function getOverviewReportHandler(req: Request, res: Response): Pro
 
 export async function getOverviewDailyTrendHandler(req: Request, res: Response): Promise<void> {
   success(res, await getOverviewDailyTrend(overviewDailyTrendQuerySchema.parse(req.query)));
+}
+
+export async function getSalesByHourHandler(req: Request, res: Response): Promise<void> {
+  success(res, await getSalesByHour(salesByHourQuerySchema.parse(req.query)));
 }

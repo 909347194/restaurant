@@ -4,7 +4,7 @@
  *  revenue 只算已收款订单；商品排行读订单行快照，不随商品改名变化。
  * 设计见 docs/design/2026-12-19-财务跨店报表设计.md。
  */
-import { COST_DAYS_PER_MONTH } from "@restaurant/shared";
+import { COST_DAYS_PER_MONTH, MEAL_PERIODS } from "@restaurant/shared";
 import type {
   CostReport,
   CostReportQuery,
@@ -27,6 +27,9 @@ import type {
   FundsDailyRow,
   OrderAdjustmentType,
   PaymentMethod,
+  SalesByHourPeriod,
+  SalesByHourQuery,
+  SalesByHourReport,
   SalesGranularity,
   SalesReport,
   SalesReportQuery,
@@ -896,4 +899,47 @@ export async function getOverviewDailyTrend(
     };
   });
   return { days, endDate, dates, stores, dailyTotals };
+}
+
+/**
+ * 销售报表 · 时段分布：与销售报表同区间/同门店/同营收口径，按北京时间下单小时聚合。
+ * 固定三段（午市 11–14、晚市 17–21、其他），不新增粒度、不改快照。
+ */
+export async function getSalesByHour(query: SalesByHourQuery): Promise<SalesByHourReport> {
+  const { startDate, endDate, range } = resolveRange(query);
+  const scope = await resolveStoreScope();
+  if (query.storeId) assertStoreInScope(scope, query.storeId);
+  const storeIds = query.storeId ? [query.storeId] : scope.storeIds;
+  const raw = storeIds.length === 0 ? [] : await reportRepo.aggregateByHour(range, storeIds);
+  const byHour = new Map(raw.map((r) => [r.hour, r]));
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const hit = byHour.get(hour);
+    return {
+      hour,
+      orderCount: hit?.orderCount ?? 0,
+      totalAmount: money(Number(hit?.totalAmount ?? 0)),
+    };
+  });
+  const grandTotal = money(hours.reduce((sum, h) => sum + h.totalAmount, 0));
+  const periods: SalesByHourPeriod[] = MEAL_PERIODS.map((p) => {
+    const matched =
+      p.key === "OTHER"
+        ? hours.filter((h) =>
+            !MEAL_PERIODS.some(
+              (x) => x.key !== "OTHER" && h.hour >= x.startHour && h.hour < x.endHourExclusive,
+            ),
+          )
+        : hours.filter((h) => h.hour >= p.startHour && h.hour < p.endHourExclusive);
+    const totalAmount = money(matched.reduce((sum, h) => sum + h.totalAmount, 0));
+    const orderCount = matched.reduce((sum, h) => sum + h.orderCount, 0);
+    return {
+      key: p.key,
+      label: p.label,
+      range: p.range,
+      orderCount,
+      totalAmount,
+      sharePct: grandTotal > 0 ? Math.round((totalAmount / grandTotal) * 1000) / 10 : 0,
+    };
+  });
+  return { range: { startDate, endDate }, hours, periods };
 }

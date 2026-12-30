@@ -12,6 +12,7 @@ import {
   NET_SCOPE_NOTE,
   REVENUE_SCOPE_NOTE,
   SALES_GRANULARITIES,
+  type SalesByHourReport,
   type SalesGranularity,
   type SalesReport,
 } from '@restaurant/shared'
@@ -55,6 +56,29 @@ const { data: report, isPending, isError, isFetching, refetch } = useQuery({
   }),
 })
 const data = computed<SalesReport | null>(() => report.value ?? null)
+
+/** 时段分布：与主报表同筛选条件，固定按北京时间小时（独立查询，不阻塞主报表） */
+const {
+  data: byHourData,
+  isPending: byHourPending,
+  isError: byHourError,
+} = useQuery({
+  queryKey: computed(() => ['sales-by-hour', startDate.value, endDate.value, storeId.value]),
+  queryFn: () => reportApi.salesByHour({
+    startDate: startDate.value,
+    endDate: endDate.value,
+    ...(storeId.value ? { storeId: storeId.value } : {}),
+  }),
+})
+const byHour = computed<SalesByHourReport | null>(() => byHourData.value ?? null)
+const byHourMax = computed(() => Math.max(1, ...(byHour.value?.hours.map((h) => h.totalAmount) ?? [0])))
+const byHourPeak = computed(() => {
+  const list = byHour.value?.hours ?? []
+  let best = list[0]
+  for (const h of list) if (h.totalAmount > (best?.totalAmount ?? 0)) best = h
+  return best && best.totalAmount > 0 ? best : null
+})
+const compactMoney = (n: number) => (n >= 10000 ? `¥${(n / 10000).toFixed(1)}万` : `¥${n.toFixed(0)}`)
 
 /**
  * 环比：同一筛选条件下再取「上一等长周期」（如 12-01~12-30 → 11-01~11-30）。
@@ -220,6 +244,62 @@ async function onExport() {
         <CardContent>
           <div v-if="data.trend.length"><EChart :option="trendOpt" :height="260" /></div>
           <div v-else class="py-16 text-center text-sm text-muted-foreground">该时段暂无数据</div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader class="pb-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle class="text-sm">
+              时段分布 <span class="text-xs font-normal text-muted-foreground">按北京时间下单小时 · 原始销售额</span>
+            </CardTitle>
+            <span v-if="byHourPeak" class="text-xs text-muted-foreground">
+              高峰：<span class="font-semibold text-foreground">{{ byHourPeak.hour }}:00–{{ byHourPeak.hour + 1 }}:00</span>
+              （{{ compactMoney(byHourPeak.totalAmount) }} · {{ byHourPeak.orderCount }} 单）
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent class="space-y-4">
+          <div v-if="byHourPending" class="py-12 text-center text-sm text-muted-foreground">加载中…</div>
+          <div v-else-if="byHourError" class="py-12 text-center text-sm text-destructive">加载失败</div>
+          <template v-else-if="byHour">
+            <div class="flex items-end gap-[2px] sm:gap-1" role="img" aria-label="24 小时营业额分布">
+              <div
+                v-for="h in byHour.hours"
+                :key="h.hour"
+                class="flex min-w-0 flex-1 flex-col items-center gap-1"
+                :title="`${h.hour}:00–${h.hour + 1}:00 营业额 ¥${h.totalAmount.toFixed(2)} · ${h.orderCount} 单`"
+              >
+                <div class="flex h-28 w-full items-end overflow-hidden rounded-t bg-muted/40">
+                  <div
+                    class="w-full rounded-t transition-all"
+                    :class="byHourPeak?.hour === h.hour ? 'bg-primary' : h.totalAmount > 0 ? 'bg-primary/45' : ''"
+                    :style="{ height: `${h.totalAmount > 0 ? Math.max(4, Math.round((h.totalAmount / byHourMax) * 100)) : 0}%` }"
+                  />
+                </div>
+                <span class="text-[10px] tabular-nums text-muted-foreground">{{ h.hour }}</span>
+              </div>
+            </div>
+            <div class="grid gap-2 sm:grid-cols-3">
+              <div
+                v-for="p in byHour.periods"
+                :key="p.key"
+                class="rounded-md border px-3 py-2"
+                :class="p.key === 'OTHER' ? 'bg-muted/20' : 'bg-card'"
+              >
+                <div class="flex items-baseline justify-between gap-2">
+                  <span class="text-sm font-medium">{{ p.label }} <span class="text-xs font-normal text-muted-foreground">{{ p.range }}</span></span>
+                  <span class="text-sm font-semibold tabular-nums">{{ p.sharePct }}%</span>
+                </div>
+                <p class="mt-1 text-xs text-muted-foreground tabular-nums">
+                  营业额 {{ money(p.totalAmount) }} · {{ num(p.orderCount) }} 单
+                </p>
+              </div>
+            </div>
+            <p class="text-[11px] text-muted-foreground">
+              口径与上方汇总一致：已收款订单原始销售额（total_amount），按北京时间下单小时归桶；三段合计 = 全部 24 小时。
+            </p>
+          </template>
         </CardContent>
       </Card>
 

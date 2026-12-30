@@ -152,6 +152,30 @@ export const reportRepo = {
     return result.rows;
   },
 
+  /**
+   * 销售报表·时段分布：按北京时间的下单小时（0–23）聚合已收款订单。
+   * 口径与销售报表汇总一致（REVENUE_ORDER_STATUSES + created_at + total_amount）。
+   */
+  async aggregateByHour(
+    range: SalesReportRange,
+    storeIds: string[],
+  ): Promise<{ hour: number; orderCount: number; totalAmount: string }[]> {
+    if (storeIds.length === 0) return [];
+    const result = (await db.execute(sql`
+      select extract(hour from created_at at time zone 'Asia/Shanghai')::int as hour,
+             count(*)::int as "orderCount",
+             coalesce(sum(total_amount), 0)::text as "totalAmount"
+      from orders
+      where status in (${sql.join(REVENUE_ORDER_STATUSES.map((s) => sql`${s}`), sql`, `)})
+        and created_at >= ${range.start}
+        and created_at < ${range.endExclusive}
+        and store_id in (${sql.join(storeIds.map((id) => sql`${id}`), sql`, `)})
+      group by 1
+      order by 1 asc
+    `)) as unknown as { rows: { hour: number; orderCount: number; totalAmount: string }[] };
+    return result.rows;
+  },
+
   /** 按门店聚合订单数与营收；空门店集合返回空，绝不退化成查全部。 */
   async aggregateByStore(range: SalesReportRange, storeIds: string[]): Promise<StoreAggregateRow[]> {
     if (storeIds.length === 0) return [];
