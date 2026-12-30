@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ORDER_STATUS_LABELS,
-  SOCKET_EVENTS,
-  type Order,
-  type TableSession,
-} from "@restaurant/shared";
-import { Armchair, ChevronLeft, Package, Users } from "lucide-react-native";
+import { SOCKET_EVENTS, type Order, type TableSession } from "@restaurant/shared";
+import { Armchair, ChevronLeft, ChevronRight, Package, Users } from "lucide-react-native";
 import { router } from "expo-router";
 
 import { Icon } from "@/components/ui/icon";
@@ -32,9 +27,15 @@ import { formatMoney } from "@/src/shared/format/money";
 import {
   deriveTableDisplayState,
   TABLE_DISPLAY_STATE_LABELS,
-  tableServingSummaryText,
   type TableDisplayState,
 } from "../lib/table-serving";
+import {
+  tableAttentionOf,
+  tableCardSummaryText,
+  takeoutBadgeOf,
+  type AttentionTone,
+  type TakeoutBadgeTone,
+} from "../lib/store-overview";
 
 /** 现场大盘关心的门店事件：桌会话状态变更 + 顾客自助新下单（都会改变桌态或该桌已点菜单） */
 const STORE_LIVE_EVENTS = [
@@ -50,33 +51,45 @@ const TAKEOUT_ACTIVE_STATUSES: ReadonlySet<Order["status"]> = new Set([
   "PREPARING",
 ]);
 
+/** 桌卡底色：在用桌带状态色，空闲桌压成低对比底，先看到该看的桌 */
 const TABLE_CARD: Record<TableDisplayState, string> = {
-  IDLE: "border-border/70 bg-card",
-  OPENED: "border-primary/25 bg-primary/5",
+  IDLE: "border-border/50 bg-muted/20",
+  OPENED: "border-info/30 bg-info/5",
   HELD: "border-sky-500/40 bg-sky-500/5",
   SERVING: "border-primary/40 bg-primary/5",
-  SERVED: "border-info/35 bg-info/5",
-  TO_CLEAR: "border-warning/40 bg-warning/10",
+  SERVED: "border-success/40 bg-success/5",
+  TO_CLEAR: "border-warning/45 bg-warning/10",
 };
 
-const TABLE_DOT: Record<TableDisplayState, string> = {
-  IDLE: "#B8BFC9",
-  OPENED: "#089151",
-  HELD: "#0EA5E9",
-  SERVING: "#089151",
-  SERVED: "#2F7FA3",
-  TO_CLEAR: "#C76005",
+/** 桌卡右上角状态徽标（替代过去的小圆点 + 10px 灰字，远看也能分辨桌态） */
+const TABLE_PILL: Record<Exclude<TableDisplayState, "IDLE">, string> = {
+  OPENED: "bg-info/15 text-info",
+  HELD: "bg-sky-500/15 text-sky-600",
+  SERVING: "bg-primary/15 text-primary",
+  SERVED: "bg-success/15 text-success",
+  TO_CLEAR: "bg-warning/20 text-warning",
 };
 
-/** 桌卡右上角主状态：出餐中/等叫都带待上道数，一眼知道还差几道 */
-function tableStateChipText(
-  state: TableDisplayState,
-  session: Pick<TableSession, "serving"> | undefined | null,
-): string {
-  if (state === "SERVING" && session) return `出餐中 · 待上 ${session.serving.pending}`;
-  if (state === "HELD" && session) return `等叫 · 待上 ${session.serving.pending}`;
-  return TABLE_DISPLAY_STATE_LABELS[state];
-}
+const TABLE_SUMMARY_TONE: Record<TableDisplayState, string> = {
+  IDLE: "text-muted-foreground",
+  OPENED: "text-muted-foreground",
+  HELD: "text-sky-600",
+  SERVING: "text-foreground/80",
+  SERVED: "text-success",
+  TO_CLEAR: "text-warning",
+};
+
+const ATTENTION_CHIP: Record<AttentionTone, { box: string; text: string }> = {
+  warning: { box: "border-warning/40 bg-warning/10", text: "text-warning" },
+  sky: { box: "border-sky-500/35 bg-sky-500/10", text: "text-sky-600" },
+  primary: { box: "border-primary/35 bg-primary/5", text: "text-primary" },
+};
+
+const TAKEOUT_BADGE: Record<TakeoutBadgeTone, string> = {
+  warning: "bg-warning/15 text-warning",
+  info: "bg-info/15 text-info",
+  primary: "bg-primary/15 text-primary",
+};
 
 /**
  * 门店（底部第 2 格）：本店现场概览（只读查看）。
@@ -288,6 +301,36 @@ export function StoreOverviewScreen({
   const tableStateOf = (session: TableSession | undefined): TableDisplayState =>
     deriveTableDisplayState(session);
 
+  /** 优先处理提醒条：只收需要员工动作的桌（待清 / 等叫 / 待上菜 / 待收款） */
+  const attentionItems = useMemo(() => {
+    const rows: {
+      tableId: string;
+      tableName: string;
+      attention: NonNullable<ReturnType<typeof tableAttentionOf>>;
+      openedAt: string;
+    }[] = [];
+    for (const table of metrics.tables) {
+      const session = metrics.byTable.get(table.id);
+      if (!session) continue;
+      const attention = tableAttentionOf(session);
+      if (!attention) continue;
+      rows.push({
+        tableId: table.id,
+        tableName: table.name,
+        attention,
+        openedAt: session.openedAt,
+      });
+    }
+    return rows.sort(
+      (a, b) =>
+        a.attention.priority - b.attention.priority ||
+        new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime() ||
+        a.tableName.localeCompare(b.tableName, "zh-CN", { numeric: true }),
+    );
+  }, [metrics]);
+
+  const takeoutUnpaid = takeoutActive.filter((order) => order.status === "CREATED").length;
+
   const refreshAll = () => {
     setRefreshing(true);
     setNow(Date.now());
@@ -333,136 +376,184 @@ export function StoreOverviewScreen({
         refreshControl={appRefreshControl(refreshing, refreshAll)}
         showsVerticalScrollIndicator={false}
       >
-        {hideHeader ? (
-          <View className="flex-row items-center gap-1.5 px-5 pb-2 pt-3">
-            <View className="bg-primary h-1.5 w-1.5 rounded-full" />
-            <Text className="text-muted-foreground text-[12px]">
-              {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人 · 共{" "}
-              {totalTables} 张桌台
-            </Text>
-          </View>
-        ) : (
-          /* 顶部一行：返回（栈页）+ 店名 + 在桌概况（Tab 页不重复放页面名；不设刷新按钮——数据自动同步，手动下拉刷新） */
-          <View className="flex-row items-center justify-between gap-2 px-5 pb-3 pt-2">
-            {!embedded ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="返回"
-                hitSlop={10}
-                onPress={() => {
-                  if (router.canGoBack()) router.back();
-                  else router.replace("/");
-                }}
-                className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border active:opacity-80"
-              >
-                <Icon as={ChevronLeft} size={18} className="text-foreground" />
-              </Pressable>
-            ) : null}
-            <View className="flex-1">
+        {!hideHeader ? (
+          /* 栈页页头：返回 + 店名；概况统一交给下方唯一的总览卡，不在标题下重复一行小字 */
+          <View className="flex-row items-center justify-between gap-2 px-5 pb-2 pt-2">
+            <View className="flex-1 flex-row items-center gap-2.5">
+              {!embedded ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="返回"
+                  hitSlop={10}
+                  onPress={() => {
+                    if (router.canGoBack()) router.back();
+                    else router.replace("/");
+                  }}
+                  className="border-border bg-card h-9 w-9 items-center justify-center rounded-full border active:opacity-80"
+                >
+                  <Icon as={ChevronLeft} size={18} className="text-foreground" />
+                </Pressable>
+              ) : null}
               <Text
-                className="text-foreground text-[22px] font-bold tracking-tight"
+                className="text-foreground flex-1 text-[22px] font-bold tracking-tight"
                 numberOfLines={1}
               >
                 {storeName}
               </Text>
-              <View className="mt-1 flex-row items-center gap-1.5">
-                <View className="bg-primary h-1.5 w-1.5 rounded-full" />
-                <Text className="text-muted-foreground text-[12px]">
-                  {metrics.occupied + metrics.toClear} 桌在用 · {metrics.guestCount} 位客人 · 共{" "}
-                  {totalTables} 张桌台
-                  {takeoutActive.length > 0 ? ` · 外带 ${takeoutActive.length} 单` : ""}
+              {hq ? (
+                <Text className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[10px] font-medium">
+                  总部只读
                 </Text>
-              </View>
+              ) : null}
             </View>
           </View>
-        )}
+        ) : null}
 
-        {/* 内容区：概览卡 + 桌位（不展示营业金额） */}
-        <View className="flex-1 px-4 pb-8 pt-1">
+        {/* 内容区：总览 → 优先处理 → 外带单 → 分区桌台（不展示营业金额） */}
+        <View className="flex-1 px-4 pb-8 pt-3">
           {loadError ? <InlineError message={loadError.message} className="mb-3 mt-0" /> : null}
 
-          {/* 三个关键数：空 / 在吃 / 待清（前台口径） */}
-          <View className="flex-row gap-2.5">
-            {[
-              { key: "idle", label: "空闲桌", value: metrics.idle, accent: "text-foreground" },
-              { key: "occupied", label: "在用桌", value: metrics.occupied, accent: "text-primary" },
-              {
-                key: "toClear",
-                label: "待清台",
-                value: metrics.toClear,
-                accent: metrics.toClear > 0 ? "text-warning" : "text-foreground",
-              },
-            ].map((item) => (
-              <View
-                key={item.key}
-                className="border-border/70 bg-card flex-1 rounded-2xl border px-3 py-3.5"
-              >
-                <Text className={`text-[24px] font-bold leading-7 ${item.accent}`}>
-                  {item.value}
-                </Text>
-                <Text className="text-muted-foreground mt-1 text-[11px]">{item.label}</Text>
+          {totalTables > 0 ? (
+            <View className="border-border/70 bg-card rounded-2xl border p-4">
+              <View className="flex-row items-end justify-between gap-3">
+                <View>
+                  <Text className="text-muted-foreground text-[12px]">桌台在用</Text>
+                  <View className="mt-0.5 flex-row items-baseline gap-1">
+                    <Text className="text-primary text-[30px] font-bold leading-9">
+                      {metrics.occupied}
+                    </Text>
+                    <Text className="text-muted-foreground text-[13px]">/ {totalTables} 桌</Text>
+                  </View>
+                </View>
+                <View className="items-end pb-1">
+                  <View className="flex-row items-center gap-1">
+                    <Icon as={Users} size={13} className="text-muted-foreground" />
+                    <Text className="text-foreground text-[14px] font-semibold">
+                      {metrics.guestCount} 位客人
+                    </Text>
+                  </View>
+                  <Text className="text-muted-foreground mt-1 text-[12px]">
+                    空闲 {metrics.idle} 桌
+                    {metrics.toClear > 0 ? (
+                      <Text className="text-warning font-semibold">
+                        {" · "}待清 {metrics.toClear} 桌
+                      </Text>
+                    ) : null}
+                  </Text>
+                </View>
               </View>
-            ))}
-          </View>
+              <View className="bg-muted mt-3 h-1.5 flex-row overflow-hidden rounded-full">
+                <View
+                  className="bg-primary h-full"
+                  style={{
+                    width: `${totalTables > 0 ? Math.min(100, (metrics.occupied / totalTables) * 100) : 0}%`,
+                  }}
+                />
+                <View
+                  className="bg-warning h-full"
+                  style={{
+                    width: `${totalTables > 0 ? Math.min(100, (metrics.toClear / totalTables) * 100) : 0}%`,
+                  }}
+                />
+              </View>
+            </View>
+          ) : null}
 
-          {/* 外带单：不占桌台，但同样在出餐；独立成区让现场能看见、能点进详情上菜/收款 */}
-          {takeoutActive.length > 0 ? (
-            <View className="mt-5">
-              <View className="mb-2 flex-row items-center gap-2 px-1">
-                <View className="h-3.5 w-1 rounded-full bg-amber-500" />
-                <Icon as={Package} size={13} className="text-foreground" />
-                <Text className="text-foreground text-[13px] font-semibold">外带单</Text>
-                <Text className="text-muted-foreground text-[11px]">{takeoutActive.length} 单</Text>
+          {/* 优先处理：把“先看哪桌”提到最前，点提醒直接打开该桌详情 */}
+          {attentionItems.length > 0 ? (
+            <View className="border-border/70 bg-card mt-3 rounded-2xl border p-3">
+              <View className="flex-row items-center justify-between px-0.5 pb-2">
+                <View className="flex-row items-center gap-1.5">
+                  <View className="bg-warning h-3.5 w-1 rounded-full" />
+                  <Text className="text-foreground text-[13px] font-semibold">优先处理</Text>
+                  <Text className="text-muted-foreground text-[11px]">
+                    {attentionItems.length} 桌
+                  </Text>
+                </View>
+                <Text className="text-muted-foreground text-[11px]">点一下看桌台</Text>
               </View>
-              <View className="gap-2">
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {attentionItems.map(({ tableId, tableName, attention }) => (
+                  <Pressable
+                    key={tableId}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${tableName} ${attention.label}，查看桌台`}
+                    onPress={() => setSelectedTableId(tableId)}
+                    className={`flex-row items-center gap-1 rounded-full border px-3 py-1.5 active:opacity-80 ${ATTENTION_CHIP[attention.tone].box}`}
+                  >
+                    <Text className="text-foreground text-[12px] font-semibold">{tableName}</Text>
+                    <Text className={`text-[11px] font-medium ${ATTENTION_CHIP[attention.tone].text}`}>
+                      {attention.label}
+                    </Text>
+                    <Icon
+                      as={ChevronRight}
+                      size={12}
+                      className={ATTENTION_CHIP[attention.tone].text}
+                    />
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          {/* 外带单：不占桌台但同样在流转；与桌卡同列宽的宫格，不再每单独占一整行 */}
+          {takeoutActive.length > 0 ? (
+            <View className="mt-4">
+              <View className="mb-2 flex-row items-center justify-between px-1">
+                <View className="flex-row items-center gap-2">
+                  <View className="h-3.5 w-1 rounded-full bg-amber-500" />
+                  <Icon as={Package} size={14} className="text-foreground" />
+                  <Text className="text-foreground text-[14px] font-semibold">外带单</Text>
+                  <Text className="text-muted-foreground text-[12px]">{takeoutActive.length} 单</Text>
+                </View>
+                {takeoutUnpaid > 0 ? (
+                  <Text className="text-warning text-[12px] font-medium">
+                    {takeoutUnpaid} 单待收款
+                  </Text>
+                ) : null}
+              </View>
+              <View className="flex-row flex-wrap gap-2.5">
                 {takeoutActive.map((order) => {
                   const unpaid = order.status === "CREATED";
+                  const badge = takeoutBadgeOf(order.status);
+                  const remark = order.remark?.trim();
                   return (
                     <Pressable
                       key={order.id}
                       accessibilityRole="button"
-                      accessibilityLabel={`外带单 ${shortOrderNo(order.orderNo)} ${ORDER_STATUS_LABELS[order.status] ?? order.status} 应收 ${formatMoney(order.totalAmount)}`}
+                      accessibilityLabel={`外带单 ${shortOrderNo(order.orderNo)} ${badge.label} 应收 ${formatMoney(order.totalAmount)}${remark ? ` 备注 ${remark}` : ""}`}
                       onPress={() => setSelectedTakeoutId(order.id)}
-                      className={`rounded-2xl border p-3.5 active:opacity-85 ${
-                        unpaid
-                          ? "border-warning/35 bg-warning/5"
-                          : "border-primary/30 bg-card"
+                      style={{ width: tableTileWidth }}
+                      className={`min-h-[92px] justify-between rounded-2xl border p-3 active:opacity-85 ${
+                        unpaid ? "border-warning/40 bg-warning/5" : "border-primary/30 bg-card"
                       }`}
                     >
-                      <View className="flex-row items-center justify-between gap-2">
-                        <View className="flex-1">
-                          <View className="flex-row flex-wrap items-center gap-1.5">
-                            <Text className="text-foreground text-[15px] font-bold">
-                              外带 #{shortOrderNo(order.orderNo)}
-                            </Text>
-                            <Text
-                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                                unpaid
-                                  ? "bg-warning/15 text-warning"
-                                  : "bg-primary/10 text-primary"
-                              }`}
-                            >
-                              {ORDER_STATUS_LABELS[order.status] ?? order.status}
-                            </Text>
-                            <Text
-                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
-                                unpaid
-                                  ? "bg-warning/10 text-warning"
-                                  : "bg-success/10 text-success"
-                              }`}
-                            >
-                              {unpaid ? "待收款" : "已收款"}
-                            </Text>
-                          </View>
-                          <Text className="text-muted-foreground mt-1 text-[11px]">
-                            {formatClock(order.createdAt)} 下单 · 已等{" "}
-                            {formatDuration(order.createdAt, now)}
-                            {order.remark ? ` · ${order.remark}` : ""}
-                          </Text>
-                        </View>
+                      <View className="flex-row items-center justify-between gap-1.5">
+                        <Text
+                          className="text-foreground flex-1 text-[14px] font-bold"
+                          numberOfLines={1}
+                        >
+                          外带 #{shortOrderNo(order.orderNo)}
+                        </Text>
+                        <Text
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${TAKEOUT_BADGE[badge.tone]}`}
+                        >
+                          {badge.label}
+                        </Text>
+                      </View>
+                      <Text className="text-muted-foreground mt-1.5 text-[11px]" numberOfLines={1}>
+                        {formatClock(order.createdAt)} 下单 · 已等{" "}
+                        {formatDuration(order.createdAt, now)}
+                      </Text>
+                      <View className="mt-1.5 flex-row items-center justify-between gap-1.5">
                         <Text className="text-foreground text-[15px] font-bold">
                           {formatMoney(order.totalAmount)}
                         </Text>
+                        <Text className="text-muted-foreground text-[11px]">查看</Text>
                       </View>
                     </Pressable>
                   );
@@ -471,87 +562,118 @@ export function StoreOverviewScreen({
             </View>
           ) : null}
 
-          {tablesQuery.isLoading ? <LoadingState label="正在读取桌台…" /> : null}
+          {tablesQuery.isLoading ? (
+            <LoadingState label="正在读取桌台…" className="py-8" />
+          ) : null}
 
           {!tablesQuery.isLoading && zones.length === 0 ? (
-            <View className="border-border mt-5 items-center gap-2 rounded-2xl border border-dashed p-8">
+            <View className="border-border mt-4 items-center gap-2 rounded-2xl border border-dashed p-8">
               <Icon as={Armchair} size={24} className="text-muted-foreground" />
-              <Text variant="muted" className="text-center">
-                本店还没有启用的桌台，请先在管理端配置桌台档案
+              <Text className="text-foreground text-[14px] font-semibold">本店暂无启用桌台</Text>
+              <Text variant="muted" className="text-center text-[12px]">
+                请先在管理端「桌台与区域」中启用桌台
               </Text>
             </View>
           ) : null}
 
           {zones.map(({ zone, items }) => {
-            const occupiedInZone = items.filter((item) => item.session).length;
+            const openInZone = items.filter((item) => item.session?.status === "OPEN").length;
+            const clearInZone = items.filter((item) => item.session?.status === "SETTLED").length;
+            const idleInZone = items.length - openInZone - clearInZone;
+            const zoneSummary = [
+              openInZone > 0 ? `在用 ${openInZone}` : null,
+              clearInZone > 0 ? `待清 ${clearInZone}` : null,
+              idleInZone > 0 ? `空闲 ${idleInZone}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <View key={zone} className="mt-5">
-                <View className="mb-2 flex-row items-center gap-2 px-1">
-                  <View className="bg-primary h-3.5 w-1 rounded-full" />
-                  <Text className="text-foreground text-[13px] font-semibold">{zone}</Text>
-                  <Text className="text-muted-foreground text-[11px]">
-                    {occupiedInZone}/{items.length} 在用
-                  </Text>
+                <View className="mb-2 flex-row items-center justify-between px-1">
+                  <View className="flex-row items-center gap-2">
+                    <View className="bg-primary h-3.5 w-1 rounded-full" />
+                    <Text className="text-foreground text-[14px] font-semibold">{zone}</Text>
+                    <Text className="text-muted-foreground text-[11px]">{items.length} 桌</Text>
+                  </View>
+                  <Text className="text-muted-foreground text-[12px]">{zoneSummary}</Text>
                 </View>
 
                 <View className="flex-row flex-wrap gap-2.5">
                   {items.map((item) => {
                     const state = tableStateOf(item.session);
                     const session = item.session;
-                    const stateChip = tableStateChipText(state, session);
+                    if (!session || state === "IDLE") {
+                      return (
+                        <Pressable
+                          key={item.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${item.name} 空闲 ${item.capacity} 座`}
+                          onPress={() => setSelectedTableId(item.id)}
+                          style={{ width: tableTileWidth }}
+                          className="border-border/50 bg-muted/20 min-h-[92px] justify-between rounded-2xl border p-3 active:opacity-80"
+                        >
+                          <Text
+                            className="text-foreground/80 text-[15px] font-semibold"
+                            numberOfLines={1}
+                          >
+                            {item.name}
+                          </Text>
+                          <View className="mt-1.5 flex-row items-center gap-1.5">
+                            <Icon as={Armchair} size={12} className="text-muted-foreground" />
+                            <Text className="text-muted-foreground text-[12px]">
+                              {item.capacity} 座
+                            </Text>
+                          </View>
+                          <Text className="text-muted-foreground/80 text-[11px]">空桌 · 可入座</Text>
+                        </Pressable>
+                      );
+                    }
+                    const summary = tableCardSummaryText(session);
                     return (
                       <Pressable
                         key={item.id}
                         accessibilityRole="button"
-                        accessibilityLabel={`${item.name} ${stateChip}`}
+                        accessibilityLabel={`${item.name} ${TABLE_DISPLAY_STATE_LABELS[state]} ${summary}${session.unpaidAmount > 0 ? " 待收款" : ""}`}
                         onPress={() => setSelectedTableId(item.id)}
                         style={{ width: tableTileWidth }}
-                        className={`rounded-2xl border p-3.5 active:opacity-85 ${TABLE_CARD[state]}`}
+                        className={`min-h-[92px] justify-between rounded-2xl border p-3 active:opacity-85 ${TABLE_CARD[state]}`}
                       >
-                        <View className="flex-row items-center justify-between">
-                          <Text className="text-foreground text-[15px] font-bold">{item.name}</Text>
-                          <View className="flex-row items-center gap-1">
-                            <View
-                              style={{ backgroundColor: TABLE_DOT[state] }}
-                              className="h-1.5 w-1.5 rounded-full"
-                            />
-                            <Text
-                              className={`text-[10px] font-medium ${
-                                state === "TO_CLEAR"
-                                  ? "text-warning"
-                                  : state === "HELD"
-                                    ? "text-sky-500"
-                                    : "text-muted-foreground"
-                              }`}
-                            >
-                              {stateChip}
-                            </Text>
-                          </View>
+                        <View className="flex-row items-center justify-between gap-1.5">
+                          <Text
+                            className="text-foreground flex-1 text-[15px] font-bold"
+                            numberOfLines={1}
+                          >
+                            {item.name}
+                          </Text>
+                          <Text
+                            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${TABLE_PILL[state]}`}
+                          >
+                            {TABLE_DISPLAY_STATE_LABELS[state]}
+                          </Text>
                         </View>
 
-                        <View className="mt-2 flex-row items-center gap-1.5">
+                        <View className="mt-1.5 flex-row items-center gap-1.5">
                           <Icon as={Users} size={12} className="text-muted-foreground" />
-                          <Text className="text-muted-foreground text-[11px]">
-                            {session ? `${session.partySize} 人` : `${item.capacity} 座`}
+                          <Text
+                            className="text-muted-foreground flex-1 text-[12px]"
+                            numberOfLines={1}
+                          >
+                            {session.partySize} 人 · 已坐 {formatDuration(session.openedAt, now)}
                           </Text>
-                          {session ? (
-                            <Text className="text-muted-foreground text-[11px]">
-                              · {formatDuration(session.openedAt, now)}
+                        </View>
+
+                        <View className="mt-1.5 flex-row items-center justify-between gap-1.5">
+                          <Text
+                            className={`flex-1 text-[12px] font-medium ${TABLE_SUMMARY_TONE[state]}`}
+                            numberOfLines={1}
+                          >
+                            {summary}
+                          </Text>
+                          {session.unpaidAmount > 0 ? (
+                            <Text className="text-warning shrink-0 text-[11px] font-semibold">
+                              待收款
                             </Text>
                           ) : null}
-                        </View>
-
-                        <View className="mt-2 flex-row items-center justify-between">
-                          <Text className="text-muted-foreground flex-1 text-[11px]" numberOfLines={1}>
-                            {session ? tableServingSummaryText(session) : "—"}
-                          </Text>
-                          {session && session.unpaidAmount > 0 ? (
-                            <Text className="text-warning text-[11px] font-medium">待收款</Text>
-                          ) : session ? (
-                            <Text className="text-primary text-[11px] font-medium">已结清</Text>
-                          ) : (
-                            <Text className="text-muted-foreground text-[11px]">未开台</Text>
-                          )}
                         </View>
                       </Pressable>
                     );
@@ -561,13 +683,11 @@ export function StoreOverviewScreen({
             );
           })}
 
-          <View className="bg-muted/70 mt-5 rounded-2xl p-4">
-            <Text className="text-muted-foreground text-[12px] leading-5">
-              {hq
-                ? "总部只读视角：桌态与收银台是同一份数据（回到页面自动更新，停留时自动静默刷新），点桌卡可查看该桌已点菜单与账单明细；开台、收款、结账等由门店完成。"
-                : "本页用于查看经营信息与该桌已点菜单：点桌卡可看桌况、账单汇总与菜品明细；开台点单请走底部「点单」Tab，收款、结账、清台在门店桌面收银台完成。桌态与出餐进度自动更新：下单进入出餐中，整桌等叫显示等叫，叫起后恢复出餐中，全部上齐后变为已上齐。"}
-            </Text>
-          </View>
+          <Text className="text-muted-foreground mt-6 px-2 text-center text-[11px] leading-4">
+            {hq
+              ? "总部只读视角：点桌台查看已点菜单与账单明细，开台、收款与清台由门店完成。"
+              : "点桌台查看账单与上菜；开台点单请走底部「点单」，收款与清台在桌面收银台完成。"}
+          </Text>
         </View>
       </ScrollView>
 
