@@ -448,17 +448,10 @@ export function StoreOverviewScreen({
               </View>
 
               {attentionItems.length > 0 ? (
-                <View className="border-border/60 mt-2.5 flex-row items-center gap-2 border-t pt-2.5">
-                  <View className="flex-row shrink-0 items-center gap-1">
-                    <View className="bg-warning h-1.5 w-1.5 rounded-full" />
-                    <Text className="text-warning text-[11px] font-semibold">
-                      优先 {attentionItems.length}
-                    </Text>
-                  </View>
+                <View className="border-border/60 mt-2.5 border-t pt-2.5">
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
-                    style={{ flex: 1 }}
                     contentContainerStyle={{ gap: 6, alignItems: "center" }}
                   >
                     {attentionItems.map(({ tableId, tableName, attention }) => (
