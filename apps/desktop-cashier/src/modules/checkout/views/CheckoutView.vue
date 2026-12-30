@@ -120,6 +120,12 @@ const sessionQuery = useQuery({
   refetchInterval: 10_000,
 });
 const session = computed(() => sessionQuery.data.value ?? null);
+const pageTitle = computed(() => {
+  const status = session.value?.status;
+  if (status === "OPEN") return "收款";
+  if (status === "SETTLED") return "结账 / 清台";
+  return "账单";
+});
 
 /** 当班资金预警/商品等一律以会话所属门店为准（与点单页 storeId 口径一致），本机记忆门店仅作兜底 */
 const storeId = computed(() => session.value?.storeId ?? posStore.storeId);
@@ -229,7 +235,7 @@ async function confirmSettle() {
   settling.value = true;
   try {
     await tableSessionApi.settle(session.value.id);
-    toast.success("已结账，小票已在收款时自动打印，可清台");
+    toast.success("已结账，等待清台；确认顾客离席后清台即可释放桌台");
     settleOpen.value = false;
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
@@ -247,7 +253,7 @@ async function confirmClose() {
   closing.value = true;
   try {
     await tableSessionApi.close(session.value.id);
-    toast.success("已清台，桌台已释放");
+    toast.success("已清台，桌台已释放，可为下一桌开台");
     closeOpen.value = false;
     await queryClient.invalidateQueries({ queryKey: ["table-sessions"] });
     await router.replace({ name: "tables" });
@@ -270,7 +276,7 @@ async function confirmClose() {
         <template v-if="session">
           <div>
             <div class="flex items-center gap-2">
-              <span class="text-lg font-semibold">{{ session.tableName }} · 收款</span>
+              <span class="text-lg font-semibold">{{ session.tableName }} · {{ pageTitle }}</span>
               <span class="rounded bg-muted px-2 py-0.5 text-xs font-medium">
                 {{ TABLE_SESSION_STATUS_LABELS[session.status] }}
               </span>
@@ -519,31 +525,41 @@ async function confirmClose() {
           </div>
 
           <div class="space-y-2 pt-2">
-            <button
-              class="h-12 w-full rounded-lg bg-primary text-base font-semibold text-primary-foreground disabled:opacity-50"
-              :disabled="!canSettle"
-              @click="settleOpen = true"
-            >
-              {{ session?.status === "OPEN" ? "结账（全部已收）" : "已结账" }}
-            </button>
-            <p class="text-center text-xs text-muted-foreground">{{ settleHint }}</p>
-
-            <template v-if="session?.status === 'SETTLED'">
+            <template v-if="session?.status === 'OPEN'">
               <button
-                class="h-11 w-full rounded-lg border text-sm font-medium hover:bg-muted disabled:opacity-50"
-                :disabled="reopening"
-                title="顾客结账后临时加菜：重新开台（留痕），加完需重新收款结账"
-                @click="reopenForAdd"
+                class="h-12 w-full rounded-lg bg-primary text-base font-semibold text-primary-foreground disabled:opacity-50"
+                :disabled="!canSettle"
+                @click="settleOpen = true"
               >
-                {{ reopening ? "重新开台中…" : "顾客加菜：继续加菜（重新开台）" }}
+                结账（全部已收）
               </button>
+              <p class="text-center text-xs text-muted-foreground">{{ settleHint }}</p>
+            </template>
+
+            <template v-else-if="session?.status === 'SETTLED'">
+              <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+                <div class="font-semibold">已结账，等待清台</div>
+                <p class="mt-0.5 text-amber-900/80">
+                  确认顾客离席并清理桌台后点「清台」，桌台会立即释放为空闲，可供下一桌开台。
+                </p>
+              </div>
               <button
-                class="h-12 w-full rounded-lg border border-amber-500 bg-amber-50 text-base font-semibold text-amber-800 hover:bg-amber-100"
+                class="h-12 w-full rounded-lg bg-primary text-base font-semibold text-primary-foreground hover:bg-primary/90"
                 @click="closeOpen = true"
               >
                 清台（翻台释放桌台）
               </button>
+              <button
+                class="h-10 w-full rounded-lg border text-sm font-medium hover:bg-muted disabled:opacity-50"
+                :disabled="reopening"
+                title="顾客结账后临时加菜：重新开台（留痕），加完需重新收款结账"
+                @click="reopenForAdd"
+              >
+                {{ reopening ? "重新开台中…" : "顾客临时加菜：重新开台" }}
+              </button>
             </template>
+
+            <p v-else class="text-center text-xs text-muted-foreground">{{ settleHint }}</p>
           </div>
         </div>
       </aside>

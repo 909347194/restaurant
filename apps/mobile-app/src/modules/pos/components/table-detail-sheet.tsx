@@ -544,7 +544,7 @@ export function TableDetailSheet({
                         <Icon as={CircleAlert} size={14} className="text-warning" />
                         <Text className="text-foreground flex-1 text-[12px]">
                           已结账{detail.settledAt ? `（${formatClock(detail.settledAt)}）` : ""}
-                          ，待清台
+                          ，待清台；清台请到桌面收银台完成
                         </Text>
                       </View>
                     ) : null}

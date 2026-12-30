@@ -219,7 +219,7 @@ const statusNotice = computed(() => {
   if (!s) return null
   if (s.status === 'SETTLED') {
     return staffMode.value
-      ? '本桌已结账待清台；如需加菜请返回选桌页重新开台'
+      ? '本桌已结账待清台；如需加菜请返回选桌页重新开台，清台请在桌面收银台完成'
       : '本桌已结账，等待服务员清台；如需加菜请联系服务员'
   }
   if (s.status === 'CLOSED' || s.status === 'ABANDONED') {

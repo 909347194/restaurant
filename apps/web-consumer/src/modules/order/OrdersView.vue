@@ -386,7 +386,7 @@ onMounted(() => {
         <div class="mt-5 flex items-start gap-2.5 border-t border-[var(--c-border)] pt-3.5 text-[11px] leading-relaxed text-[var(--c-muted)]">
           <AppIcon name="info" :size="14" class="mt-0.5 shrink-0 text-[var(--c-accent)]" />
           <span v-if="staffMode" class="flex-1">
-            请以门店结账为准：用餐结束后请回到 App「门店」页收款、结账；退菜、改单也在「门店」页桌卡里操作。
+            请以门店结账为准：收款、结账与清台请在桌面收银台完成；顾客临时加菜可在 App「点单 → 堂食点单」重新开台。
           </span>
           <span v-else class="flex-1">请以门店结账为准：用餐结束后请联系服务员收款；如需退菜、修改订单或帮助，可在右上角点「服务」联系服务员。</span>
         </div>

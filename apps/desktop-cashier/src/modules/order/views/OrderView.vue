@@ -80,6 +80,14 @@ const kitchenPrintTiming = computed(
   () => storesQuery.data.value?.find((s) => s.id === storeId.value)?.kitchenPrintTiming ?? "ON_ORDER",
 );
 const sessionLocked = computed(() => Boolean(session.value) && session.value!.status !== "OPEN");
+/** 已清台/已放弃会话只保留账单查看，不再展示收款入口；待清台明确指向「结账 / 清台」页 */
+const showCheckoutAction = computed(() => {
+  const status = session.value?.status;
+  return status === "OPEN" || status === "SETTLED";
+});
+const checkoutActionLabel = computed(() =>
+  session.value?.status === "SETTLED" ? "结账 / 清台" : "去收款",
+);
 
 /** 结账后加菜：待清台（SETTLED）→ 用餐中（OPEN），加完须重新收款结账；后端写操作日志 TABLE_REOPEN */
 const reopening = ref(false);
@@ -523,12 +531,13 @@ onUnmounted(() => clearInterval(nowTimer));
           </button>
         </template>
         <button
+          v-if="showCheckoutAction"
           class="flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
           :disabled="!canCheckout"
           :title="canCheckout ? '' : oversightOnly ? POS_OVERSIGHT_HINT : POS_CASHIER_DENIED_HINT"
           @click="goCheckout"
         >
-          去收款
+          {{ checkoutActionLabel }}
         </button>
       </div>
     </header>

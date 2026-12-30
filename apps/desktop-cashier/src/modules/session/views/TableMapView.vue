@@ -168,7 +168,7 @@ function onTableClick(card: TableCard) {
       void router.push({ name: "session-order", params: { id: card.session.id } });
       return;
     }
-    toast.warning("该桌待收款清台，请联系店长或经理操作");
+    toast.warning("该桌已结账待清台，请联系店长或经理清台释放桌台");
   }
 }
 
