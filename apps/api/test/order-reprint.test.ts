@@ -152,6 +152,7 @@ let sgId = "";
 let cashierToken = "";
 let waiterToken = "";
 let otherStoreManagerToken = "";
+let reviewerEmployeeNo = "";
 
 beforeAll(async () => {
   await pool.query(
@@ -181,6 +182,25 @@ beforeAll(async () => {
     otherStoreId,
     "ManagerB@123456",
   );
+  const reviewer = await request(app)
+    .post("/api/v1/employees")
+    .set(auth(superToken))
+    .send({
+      name: "补打复核店长",
+      phone: `139${String(Date.now()).slice(-8)}`,
+      roles: [ROLE_CODES.STORE_MANAGER],
+      storeId,
+      hireDate: "2026-01-01",
+      monthlySalary: 8000,
+      initialPassword: "Init@123456",
+    });
+  expect(reviewer.status).toBe(201);
+  reviewerEmployeeNo = reviewer.body.data.employeeNo as string;
+  const pinSet = await request(app)
+    .post(`/api/v1/employees/${reviewer.body.data.id}/fund-pin`)
+    .set(auth(superToken))
+    .send({ pin: "4321" });
+  expect(pinSet.status).toBe(200);
 });
 
 describe("订单检索：下单时间区间过滤", () => {
@@ -303,7 +323,11 @@ describe("订单级补打：结账单 / 后厨单", () => {
     const cancelled = await request(app)
       .patch(`/api/v1/orders/${order.id}/status`)
       .set(auth(cashierToken))
-      .send({ status: "CANCELLED", reason: "补打测试取消" });
+      .send({
+        status: "CANCELLED",
+        reason: "补打测试取消",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
+      });
     expect(cancelled.status).toBe(200);
 
     for (const type of ["RECEIPT", "KITCHEN"] as const) {

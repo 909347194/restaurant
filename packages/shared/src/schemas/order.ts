@@ -8,6 +8,7 @@ import {
   PAYMENT_METHODS,
 } from "../constants/order.js";
 import { pageQuerySchema } from "./api.js";
+import { employeeNoSchema, fundPinSchema } from "./employee.js";
 import { modifierSnapshotSchema } from "./goods-option.js";
 import { orderAdjustmentSchema } from "./order-adjustment.js";
 
@@ -172,16 +173,33 @@ export const updateOrderStatusSchema = z.object({
     .min(2, "取消原因至少 2 个字")
     .max(200, "取消原因最长 200 字")
     .optional(),
+  /**
+   * 取消复核（门店角色取消已出厨单的订单时必填）：复核人工号 + 本人资金 PIN。
+   * 复核人须为经理/店长/财务/超管且与操作人不同；已上菜订单禁止整单取消。
+   */
+  approver: z
+    .object({
+      employeeNo: employeeNoSchema,
+      pin: fundPinSchema,
+    })
+    .optional(),
 });
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
 
 /**
  * 未收款订单行级退菜（划菜）入参：quantity 缺省=退该行剩余全部数量（称重行仅支持整行）。
  * 金额由服务端按行快照计算（lineAmount × 退量 / 原数量），不接受前端传金额。
+ * 退菜须双人复核：approver 为复核经理 11 位工号 + 4-6 位资金 PIN，且不能与操作人本人相同。
  */
 export const voidOrderItemSchema = z.object({
   quantity: z.number().int().positive().max(9999).optional(),
   reason: z.string().trim().min(2, "退菜原因至少 2 个字").max(200, "退菜原因最长 200 字"),
+  approver: z
+    .object({
+      employeeNo: employeeNoSchema,
+      pin: fundPinSchema,
+    })
+    .optional(),
 });
 export type VoidOrderItemInput = z.infer<typeof voidOrderItemSchema>;
 

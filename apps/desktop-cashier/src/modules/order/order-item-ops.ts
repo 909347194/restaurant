@@ -1,8 +1,9 @@
 /**
  * 店内退菜与资金调整的共享逻辑（点单页 + 收款页共用，前端口径与后端一致）：
  * - 未收款（CREATED）订单：行级「划菜」→ POST /orders/:id/items/:itemId/void，减应收、不改快照；
+ *   已上菜行禁止未收款退菜；门店角色退菜须复核经理 11 位工号 + 资金 PIN 双人复核；
  * - 已收款（PAID/PREPARING/COMPLETED）订单：行级「售后退菜」→ POST /order-adjustments RETURN_ITEM，
- *   按行快照比例退款、回补库存、出退款单；收银线（店长/经理）现场可办，不再只能账外退现金；
+ *   按行快照比例退款、回补库存、出退款单；同样须复核经理工号 + 资金 PIN 双人复核；
  * - 整单退款（REFUND）/ 经理免单（DISCOUNT 覆盖剩余净额）：资金操作，必填复核人工号 + 资金 PIN 双人复核。
  * 可退数量 = 原数量 - 已划数量 - 已售后退数量。
  */
@@ -64,6 +65,10 @@ export function useOrderItemOps(sessionId: Ref<string>) {
 
   function askVoid(order: Order, item: OrderItem): void {
     if (guardDayLocked()) return;
+    if (item.servedAt) {
+      toast.warning(`「${item.goodsName}」已上菜，未收款阶段不可退菜；请先收款，再走售后退菜/退款`);
+      return;
+    }
     const qty = voidableQuantity(item);
     if (qty <= 0) {
       toast.info(`「${item.goodsName}」已全部退菜`);
@@ -90,23 +95,44 @@ export function useOrderItemOps(sessionId: Ref<string>) {
     opOpen.value = true;
   }
 
-  async function confirmOp(payload: { quantity: number; reason: string }): Promise<void> {
+  async function confirmOp(payload: {
+    quantity: number;
+    reason: string;
+    employeeNo: string;
+    pin: string;
+  }): Promise<void> {
     if (guardDayLocked()) return;
     const order = opOrder.value;
     const item = opItem.value;
     if (!order || !item || opSubmitting.value) return;
+    const reason = payload.reason.trim();
+    if (reason.length < 2) {
+      toast.warning("请填写退菜原因（至少 2 个字）");
+      return;
+    }
+    const employeeNo = payload.employeeNo.trim();
+    const pin = payload.pin.trim();
+    if (!/^\d{11}$/.test(employeeNo)) {
+      toast.warning("请输入复核人 11 位工号");
+      return;
+    }
+    if (!/^\d{4,6}$/.test(pin)) {
+      toast.warning("请输入复核人 4-6 位资金 PIN");
+      return;
+    }
     opSubmitting.value = true;
     try {
       if (opMode.value === "void") {
         const updated = await orderApi.voidItem(order.id, item.id, {
           quantity: payload.quantity,
-          reason: payload.reason,
+          reason,
+          approver: { employeeNo, pin },
         });
         if (updated.status === "CANCELLED") {
-          toast.success(`「${item.goodsName}」已全部退菜，订单 ${order.orderNo} 已自动取消`);
+          toast.success(`「${item.goodsName}」已全部退菜，订单 ${order.orderNo} 已自动取消（复核人已留痕）`);
         } else {
           toast.success(
-            `已退「${item.goodsName}」×${payload.quantity}，本单应收 ${formatMoney(updated.totalAmount)}`,
+            `已退「${item.goodsName}」×${payload.quantity}，本单应收 ${formatMoney(updated.totalAmount)}（复核人已留痕）`,
           );
         }
       } else {
@@ -114,16 +140,17 @@ export function useOrderItemOps(sessionId: Ref<string>) {
           orderId: order.id,
           type: "RETURN_ITEM",
           items: [{ orderItemId: item.id, quantity: payload.quantity }],
-          reason: payload.reason,
+          reason,
+          approver: { employeeNo, pin },
         });
         toast.success(
-          `已退「${item.goodsName}」×${payload.quantity}，退款 ${formatMoney(adj.amount)}`,
+          `已退「${item.goodsName}」×${payload.quantity}，退款 ${formatMoney(adj.amount)}（复核人已留痕）`,
         );
       }
       opOpen.value = false;
       await refreshSession();
     } catch {
-      // 请求层已按后端 message 提示（如可退数量不足/已收款不可划菜）
+      // 请求层已按后端 message 提示（如复核未通过/可退数量不足/已上菜不可退）
     } finally {
       opSubmitting.value = false;
     }

@@ -140,7 +140,7 @@ describe("交班：渠道汇总与长短款", () => {
     const cancelRes = await request(app)
       .patch(`/api/v1/orders/${cancelled.body.data.id}/status`)
       .set(auth(tokenByRole.get(ROLE_CODES.MANAGER)!))
-      .send({ status: "CANCELLED" });
+      .send({ status: "CANCELLED", reason: "交班前取消空单" });
     expect(cancelRes.status).toBe(200);
 
     const now = Date.now();

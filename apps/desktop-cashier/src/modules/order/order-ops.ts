@@ -1,6 +1,6 @@
 /**
  * 店内退菜口径纯函数（可单测，不依赖 Vue/请求层）：与后端 order.service / order-adjustment.service 同口径。
- * - 未收款划菜：可划数量 = 原数量 - 已划数量；
+ * - 未收款划菜：可划数量 = 原数量 - 已划数量；已上菜行 0（须先收款再走售后退菜）；
  * - 已收款售后退菜：可退数量 = 原数量 - 已划数量 - 已售后退数量。
  */
 import type { Order, OrderItem } from "@restaurant/shared";
@@ -27,8 +27,9 @@ export function returnedAmountByItem(order: Order | null | undefined): Map<strin
   return map;
 }
 
-/** 未收款划菜：该行剩余可划数量 */
+/** 未收款划菜：该行剩余可划数量；已上菜行禁止未收款退菜（防先吃后划退） */
 export function voidableQuantity(item: OrderItem): number {
+  if (item.servedAt) return 0;
   return Math.max(0, item.quantity - (item.voidedQuantity ?? 0));
 }
 

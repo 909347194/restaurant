@@ -5,6 +5,7 @@
 import {
   ERROR_CODES,
   ORDER_STATUS_TRANSITIONS,
+  PERMISSIONS,
   PRINT_BIZ_TYPE,
   SOCKET_EVENTS,
   beijingBizDate,
@@ -37,6 +38,7 @@ import {
 } from "../../infra/socket/socket.gateway.js";
 import { deductForOrderTx } from "../stock/stock.index.js";
 import { employeeRepo } from "../employee/employee.repo.js";
+import { verifyFundReview } from "../employee/employee.service.js";
 import { recordOperationLogTx } from "../operation-log/operation-log.recorder.js";
 import { attachOrderToSessionTx } from "../session/session.guard.js";
 import { assertDayWritable } from "../settlement/settlement.guard.js";
@@ -919,6 +921,47 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     }
 
     const now = new Date();
+    let approver: { approverId: string; approverName: string } | null = null;
+    if (target === "CANCELLED") {
+      const items = await orderRepo.listItemsInTx(tx, id);
+      // 防「先吃后退」：已有上桌的菜，整单取消也直接拒绝，只能先收款再走售后退菜/退款
+      if (items.some((item) => item.servedAt)) {
+        throw new BusinessError(
+          ERROR_CODES.CONFLICT,
+          "订单已有上菜，不能整单取消；请先收款，再走售后退菜/退款",
+          409,
+        );
+      }
+      const isManagementChannel = Boolean(
+        getContext().permissions?.has(PERMISSIONS.ORDER_ADJUST_WRITE),
+      );
+      const reason = input.reason?.trim() ?? "";
+      if (!isManagementChannel && reason.length < 2) {
+        throw new BusinessError(
+          ERROR_CODES.VALIDATION_FAILED,
+          "取消订单须填写原因（2-200 字）",
+          400,
+        );
+      }
+      // 已出后厨单（后厨已接单制作）的整单取消视同退菜，门店角色须经理 PIN 双人复核
+      const kitchenQueued = await hasKitchenTaskInTx(tx, {
+        storeId: row.storeId,
+        bizNo: row.orderNo,
+      });
+      if (!isManagementChannel && kitchenQueued) {
+        if (!input.approver) {
+          throw new BusinessError(
+            ERROR_CODES.FORBIDDEN,
+            "已出厨单的订单取消须由经理输入复核 PIN 后方可提交",
+            403,
+          );
+        }
+        approver = await verifyFundReview(input.approver.employeeNo, input.approver.pin, operator.id);
+      } else if (input.approver) {
+        approver = await verifyFundReview(input.approver.employeeNo, input.approver.pin, operator.id);
+      }
+    }
+
     const patch: {
       status: OrderStatus;
       paidAt?: Date;
@@ -933,8 +976,8 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
     if (target === "COMPLETED") patch.completedAt = now;
     if (target === "CANCELLED") {
       patch.cancelledAt = now;
-      // 取消原因随状态流转一并落库（审计留痕）；未传为 null，不编造
-      patch.cancelReason = input.reason ?? null;
+      // 取消原因随状态流转一并落库（审计留痕）；超管管理通道未传时为 null，不编造
+      patch.cancelReason = input.reason?.trim() ?? null;
     }
 
     const updated = await orderRepo.updateStatusInTx(tx, id, patch);
@@ -950,9 +993,11 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
         targetLabel: row.orderNo,
         before: { status: row.status },
         after: { status: "CANCELLED" },
-        reason: input.reason ?? null,
+        reason: input.reason?.trim() ?? null,
         operatorId: operator.id,
         operatorName: operator.name,
+        approverId: approver?.approverId ?? null,
+        approverName: approver?.approverName ?? null,
       });
     }
     return updated!;
@@ -972,6 +1017,7 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusInpu
 /**
  * 未收款订单行级退菜（划菜）：
  * - 仅 CREATED（待收款）订单可划菜：钱未收，直接减少应收；已收款订单退菜走售后退款（order_adjustments）。
+ * - 风控：已上菜行禁止未收款退菜（防先吃后划退）；门店角色必须由不同经理输入工号+资金 PIN 双人复核。
  * - 行快照原值（quantity/lineAmount）永不改写，累计 voidedQuantity/voidedAmount；
  *   有效数量 = quantity - voidedQuantity，有效金额 = lineAmount - voidedAmount。
  * - 订单 total_amount 同步为有效应收（= Σ 有效行金额），收款/交班/销售报表读同一口径。
@@ -1004,6 +1050,31 @@ export async function voidOrderItem(
     const items = await orderRepo.listItemsInTx(tx, orderId);
     const target = items.find((item) => item.id === itemId);
     if (!target) throw new BusinessError(ERROR_CODES.NOT_FOUND, "订单行不存在", 404);
+
+    // 防「先吃后退」：已上桌的菜不能走未收款划菜，必须先收款再走售后退菜/退款（同样双人复核）
+    if (target.servedAt) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        `「${target.goodsName}」已上菜，未收款阶段不可退菜；请先收款，再走售后退菜/退款`,
+        409,
+      );
+    }
+
+    // 退菜风控：门店角色无论数量多少都须经理双人复核（复核人不能与操作人本人相同）
+    const isManagementChannel = Boolean(
+      getContext().permissions?.has(PERMISSIONS.ORDER_ADJUST_WRITE),
+    );
+    let approver: { approverId: string; approverName: string } | null = null;
+    if (!isManagementChannel) {
+      if (!input.approver) {
+        throw new BusinessError(
+          ERROR_CODES.FORBIDDEN,
+          "退菜须由经理输入复核 PIN 后方可提交",
+          403,
+        );
+      }
+      approver = await verifyFundReview(input.approver.employeeNo, input.approver.pin, operator.id);
+    }
 
     const remainingQty = target.quantity - target.voidedQuantity;
     if (remainingQty <= 0) {
@@ -1109,6 +1180,8 @@ export async function voidOrderItem(
       reason: input.reason,
       operatorId: operator.id,
       operatorName: operator.name,
+      approverId: approver?.approverId ?? null,
+      approverName: approver?.approverName ?? null,
     });
 
     // 退菜单：给后厨档口出被退菜品（数量、原因、操作人）；开关关闭时入队函数返回 null

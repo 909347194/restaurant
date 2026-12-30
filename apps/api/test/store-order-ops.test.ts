@@ -24,6 +24,7 @@ let managerA = "";
 let cashierA = "";
 let staffA = "";
 let managerB = "";
+let reviewerEmployeeNo = "";
 let hqId = "";
 let storeAId = "";
 let storeBId = "";
@@ -127,10 +128,14 @@ async function payOrder(
 }
 
 function voidItem(orderId: string, itemId: string, body: Record<string, unknown>, token = staffA) {
+  const { skipApprover, ...rest } = body;
+  const payload = skipApprover
+    ? rest
+    : { approver: { employeeNo: reviewerEmployeeNo, pin: "4321" }, ...rest };
   return request(app)
     .post(`/api/v1/orders/${orderId}/items/${itemId}/void`)
     .set(auth(token))
-    .send(body);
+    .send(payload);
 }
 
 function adjust(body: Record<string, unknown>, token = managerA) {
@@ -227,6 +232,27 @@ beforeAll(async () => {
   cashierA = await newActiveEmployee("运营经理", [ROLE_CODES.MANAGER], storeAId);
   staffA = await newActiveEmployee("运营员工", [ROLE_CODES.STAFF], storeAId);
   managerB = await newActiveEmployee("B店店长", [ROLE_CODES.STORE_MANAGER], storeBId);
+
+  // 退菜复核人（不能与操作人相同）：独立店长 + 资金 PIN
+  const reviewer = await request(app)
+    .post("/api/v1/employees")
+    .set(auth(superToken))
+    .send({
+      name: "退菜复核店长",
+      phone: `139${String(Date.now()).slice(-8)}`,
+      roles: [ROLE_CODES.STORE_MANAGER],
+      storeId: storeAId,
+      hireDate: "2026-01-01",
+      monthlySalary: 8000,
+      initialPassword: "Init@123456",
+    });
+  expect(reviewer.status).toBe(201);
+  reviewerEmployeeNo = reviewer.body.data.employeeNo as string;
+  const pinSet = await request(app)
+    .post(`/api/v1/employees/${reviewer.body.data.id}/fund-pin`)
+    .set(auth(superToken))
+    .send({ pin: "4321" });
+  expect(pinSet.status).toBe(200);
 });
 
 describe("门店出单时机（门店级开关）", () => {
@@ -466,6 +492,23 @@ describe("未收款订单行级退菜（划菜）", () => {
     const noReason = await voidItem(order.id, itemId, { reason: "x" });
     expect(noReason.status).toBe(400);
 
+    // 退菜必须经理 PIN 双人复核：不带复核人 / 错误 PIN 均 403
+    const noApprover = await voidItem(
+      order.id,
+      itemId,
+      { reason: "无复核退菜", skipApprover: true },
+      staffA,
+    );
+    expect(noApprover.status).toBe(403);
+    expect(noApprover.body.message).toContain("复核 PIN");
+    const badPin = await voidItem(
+      order.id,
+      itemId,
+      { reason: "错误复核PIN", approver: { employeeNo: reviewerEmployeeNo, pin: "9999" } },
+      staffA,
+    );
+    expect(badPin.status).toBe(403);
+
     expect((await voidItem(order.id, itemId, { reason: "财务越权" }, financeToken)).status).toBe(
       403,
     );
@@ -476,7 +519,7 @@ describe("未收款订单行级退菜（划菜）", () => {
     });
     expect(missingItem.status).toBe(404);
 
-    // 经理（收银线）与员工（前厅）都可划菜
+    // 经理（收银线）与员工（前厅）都可划菜（均带复核 PIN）
     const byCashier = await voidItem(order.id, itemId, { reason: "经理划菜" }, cashierA);
     expect(byCashier.status).toBe(200);
     expect(byCashier.body.data.status).toBe("CANCELLED");
@@ -493,6 +536,82 @@ describe("未收款订单行级退菜（划菜）", () => {
       managerA,
     );
     expect(crossStore.status).toBe(403);
+  });
+
+  it("防先吃后退：已上菜行禁止未收款退菜与整单取消；已出厨单的整单取消须经理复核", async () => {
+    const tableRes = await request(app)
+      .post(`/api/v1/store/stores/${storeAId}/tables`)
+      .set(auth(superToken))
+      .send({ name: "A99", zone: "大厅", capacity: 4 });
+    expect(tableRes.status).toBe(201);
+    const opened = await request(app)
+      .post("/api/v1/table-sessions")
+      .set(auth(staffA))
+      .send({ tableId: tableRes.body.data.id, partySize: 2 });
+    expect(opened.status).toBe(201);
+    const sessionId = opened.body.data.id as string;
+    const order = await createOrder({
+      dineType: "DINE_IN",
+      tableSessionId: sessionId,
+      items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
+    });
+    const itemId = order.items[0].id as string;
+
+    // 未支付前标记已上菜 → 未收款退菜被拒
+    const served = await request(app)
+      .patch(`/api/v1/table-sessions/${sessionId}/served-items`)
+      .set(auth(staffA))
+      .send({ itemIds: [itemId], served: true });
+    expect(served.status).toBe(200);
+
+    const servedVoid = await voidItem(order.id, itemId, { reason: "吃完再退" }, staffA);
+    expect(servedVoid.status).toBe(409);
+    expect(servedVoid.body.message).toContain("已上菜");
+
+    const servedCancel = await request(app)
+      .patch(`/api/v1/orders/${order.id}/status`)
+      .set(auth(staffA))
+      .send({
+        status: "CANCELLED",
+        reason: "吃完整单取消",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
+      });
+    expect(servedCancel.status).toBe(409);
+    expect(servedCancel.body.message).toContain("已有上菜");
+
+    // 未上菜但已出厨单的整单取消：缺原因 400 / 缺复核 PIN 403 / 带复核 200 且留痕
+    const order2 = await createOrder({
+      dineType: "DINE_IN",
+      tableNo: "A01",
+      items: [{ storeGoodsId: fixedSgA, quantity: 1 }],
+    });
+    const cancelNoReason = await request(app)
+      .patch(`/api/v1/orders/${order2.id}/status`)
+      .set(auth(staffA))
+      .send({ status: "CANCELLED", skipApprover: true });
+    expect(cancelNoReason.status).toBe(400);
+
+    const cancelNoApprover = await request(app)
+      .patch(`/api/v1/orders/${order2.id}/status`)
+      .set(auth(staffA))
+      .send({ status: "CANCELLED", reason: "顾客临时不要" });
+    expect(cancelNoApprover.status).toBe(403);
+    expect(cancelNoApprover.body.message).toContain("复核 PIN");
+
+    const cancelOk = await request(app)
+      .patch(`/api/v1/orders/${order2.id}/status`)
+      .set(auth(staffA))
+      .send({
+        status: "CANCELLED",
+        reason: "顾客临时不要",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
+      });
+    expect(cancelOk.status).toBe(200);
+    const log = await pool.query(
+      "select approver_name from operation_logs where target_id = $1 and action = 'ORDER_CANCEL'",
+      [order2.id],
+    );
+    expect(log.rows[0]?.approver_name).toBe("退菜复核店长");
   });
 });
 
@@ -518,6 +637,19 @@ describe("已收款订单售后退菜（收银线通道）", () => {
     );
     expect(staffTry.status).toBe(403);
 
+    // 售后退菜必须经理 PIN 双人复核
+    const noApprover = await adjust(
+      {
+        orderId: order.id,
+        type: "RETURN_ITEM",
+        items: [{ orderItemId: itemId, quantity: 1 }],
+        reason: "无复核退菜",
+      },
+      cashierA,
+    );
+    expect(noApprover.status).toBe(403);
+    expect(noApprover.body.message).toContain("复核 PIN");
+
     for (const reason of ["退一份", "再退一份", "退最后一份"]) {
       const res = await adjust(
         {
@@ -525,11 +657,13 @@ describe("已收款订单售后退菜（收银线通道）", () => {
           type: "RETURN_ITEM",
           items: [{ orderItemId: itemId, quantity: 1 }],
           reason,
+          approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
         },
         cashierA,
       );
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       expect(res.body.data.amount).toBe(30);
+      expect(res.body.data.approverName).toBe("退菜复核店长");
     }
     const over = await adjust(
       {
@@ -537,6 +671,7 @@ describe("已收款订单售后退菜（收银线通道）", () => {
         type: "RETURN_ITEM",
         items: [{ orderItemId: itemId, quantity: 1 }],
         reason: "超退",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
       },
       managerA,
     );
@@ -579,6 +714,7 @@ describe("已收款订单售后退菜（收银线通道）", () => {
         type: "RETURN_ITEM",
         items: [{ orderItemId: fixed.id, quantity: 3 }],
         reason: "按原量退",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
       },
       managerA,
     );
@@ -591,6 +727,7 @@ describe("已收款订单售后退菜（收银线通道）", () => {
         type: "RETURN_ITEM",
         items: [{ orderItemId: fixed.id, quantity: 2 }],
         reason: "退剩余两份",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
       },
       managerA,
     );
@@ -603,6 +740,7 @@ describe("已收款订单售后退菜（收银线通道）", () => {
         type: "RETURN_ITEM",
         items: [{ orderItemId: weighted.id, quantity: 1 }],
         reason: "退牛肉",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
       },
       managerA,
     );

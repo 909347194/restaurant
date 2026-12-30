@@ -384,15 +384,23 @@ async function setSoldOut(item: StoreGoods, status: "SOLD_OUT" | "ON_SALE") {
   }
 }
 
-// ---------- 整单取消（原因留痕；行级退菜走 ItemOpDialog / order-item-ops） ----------
+// ---------- 整单取消（原因留痕 + 已出厨单须经理复核；行级退菜走 ItemOpDialog / order-item-ops） ----------
 const cancelOpen = ref(false);
 const cancelTarget = ref<Order | null>(null);
 const cancellingId = ref<string | null>(null);
 const cancelReason = ref("");
+const cancelEmployeeNo = ref("");
+const cancelPin = ref("");
 
 function askCancel(order: Order) {
+  if ((order.items ?? []).some((item) => item.servedAt)) {
+    toast.warning("订单已有上菜，不能整单取消；请先收款，再走售后退菜/退款");
+    return;
+  }
   cancelTarget.value = order;
   cancelReason.value = "";
+  cancelEmployeeNo.value = "";
+  cancelPin.value = "";
   cancelOpen.value = true;
 }
 
@@ -404,10 +412,24 @@ async function confirmCancel() {
     toast.warning("请填写取消原因（至少 2 个字）");
     return;
   }
+  const no = cancelEmployeeNo.value.trim();
+  const p = cancelPin.value.trim();
+  if (!/^\d{11}$/.test(no)) {
+    toast.warning("请输入复核经理 11 位工号");
+    return;
+  }
+  if (!/^\d{4,6}$/.test(p)) {
+    toast.warning("请输入复核经理 4-6 位资金 PIN");
+    return;
+  }
   cancellingId.value = order.id;
   try {
-    await orderApi.updateStatus(order.id, { status: "CANCELLED", reason });
-    toast.success(`订单 ${order.orderNo} 已取消`);
+    await orderApi.updateStatus(order.id, {
+      status: "CANCELLED",
+      reason,
+      approver: { employeeNo: no, pin: p },
+    });
+    toast.success(`订单 ${order.orderNo} 已取消（复核人已留痕）`);
     cancelOpen.value = false;
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["table-session", sessionId.value] }),
@@ -766,18 +788,54 @@ onUnmounted(() => clearInterval(nowTimer));
       :loading="cancellingId !== null"
       @confirm="confirmCancel"
     >
-      <div class="mt-4">
-        <label class="mb-1.5 block text-sm font-medium" for="cancel-reason">取消原因</label>
-        <input
-          id="cancel-reason"
-          v-model="cancelReason"
-          type="text"
-          maxlength="200"
-          placeholder="如：顾客退菜 / 点错单（2-200 字）"
-          class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
-          :disabled="cancellingId !== null"
-          @keydown.enter.prevent="confirmCancel"
-        />
+      <div class="mt-4 space-y-3">
+        <div class="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+          整单取消需双人确认：已出厨单的订单须由复核经理输入本人 11 位工号与 4-6 位资金
+          PIN（与登录密码不同）；已有上菜的订单不可整单取消，只能先收款再走售后退菜/退款。
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="flex flex-col gap-1.5 text-sm">
+            <span class="font-medium">复核人工号</span>
+            <input
+              id="cancel-approver-no"
+              v-model="cancelEmployeeNo"
+              type="text"
+              inputmode="numeric"
+              maxlength="11"
+              autocomplete="off"
+              placeholder="经理 11 位工号"
+              class="h-10 w-full rounded-md border px-3 text-sm tabular-nums outline-none focus-visible:border-ring"
+              :disabled="cancellingId !== null"
+            />
+          </label>
+          <label class="flex flex-col gap-1.5 text-sm">
+            <span class="font-medium">复核人资金 PIN</span>
+            <input
+              id="cancel-approver-pin"
+              v-model="cancelPin"
+              type="password"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="off"
+              placeholder="4-6 位数字"
+              class="h-10 w-full rounded-md border px-3 text-sm tabular-nums outline-none focus-visible:border-ring"
+              :disabled="cancellingId !== null"
+            />
+          </label>
+        </div>
+        <div>
+          <label class="mb-1.5 block text-sm font-medium" for="cancel-reason">取消原因</label>
+          <input
+            id="cancel-reason"
+            v-model="cancelReason"
+            type="text"
+            maxlength="200"
+            placeholder="如：顾客退菜 / 点错单（2-200 字）"
+            class="h-10 w-full rounded-md border px-3 text-sm outline-none focus-visible:border-ring"
+            :disabled="cancellingId !== null"
+            @keydown.enter.prevent="confirmCancel"
+          />
+        </div>
       </div>
     </ConfirmDialog>
   </div>

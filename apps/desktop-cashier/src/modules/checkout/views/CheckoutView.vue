@@ -369,12 +369,18 @@ async function confirmClose() {
                         >
                           {{ isFullyVoided(item) ? "已退整行" : `已退×${item.voidedQuantity}` }}
                         </span>
+                        <span
+                          v-if="item.servedAt"
+                          class="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] text-emerald-700"
+                        >
+                          已上菜
+                        </span>
                         <span v-if="item.remark" class="ml-1 text-[11px] text-amber-700">备注：{{ item.remark }}</span>
                         <div v-if="item.voidReason" class="text-[11px] text-amber-700">退菜原因：{{ item.voidReason }}</div>
                       </div>
                       <div class="flex shrink-0 items-center gap-2">
                         <button
-                          v-if="order.status === 'CREATED' && !isFullyVoided(item)"
+                          v-if="order.status === 'CREATED' && !item.servedAt && !isFullyVoided(item)"
                           class="text-[11px] text-destructive hover:underline"
                           @click="askVoid(order, item)"
                         >

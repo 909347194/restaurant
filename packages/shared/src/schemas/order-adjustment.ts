@@ -24,8 +24,8 @@ export const createOrderAdjustmentSchema = z
     reason: z.string().trim().min(2, "调整原因至少 2 个字").max(200),
     items: z.array(createOrderAdjustmentItemSchema).min(1).optional(),
     /**
-     * 资金复核（退款与免单必填）：复核人工号 + 本人 PIN。
-     * 退菜与普通折扣不传；「免单」在 service 按折扣金额覆盖整单判定，故此处不做必填分支。
+     * 资金复核（退款/免单/售后退菜必填）：复核人工号 + 本人 PIN。
+     * 普通部分折扣不传；「免单」在 service 按折扣金额覆盖整单判定，故此处不做必填分支。
      * 复核人须为经理/店长/财务/超管且与操作人不同，PIN 经 scrypt 哈希校验（见 constants/order-adjustment FUND_REVIEW_ROLES）。
      */
     approver: z

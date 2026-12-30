@@ -122,6 +122,12 @@ function returnedQty(order: Order, item: OrderItem): number {
                 >
                   售后已退×{{ returnedQty(order, item) }}
                 </span>
+                <span
+                  v-if="item.servedAt"
+                  class="ml-1 rounded bg-emerald-100 px-1 py-0.5 text-[10px] text-emerald-700"
+                >
+                  已上菜
+                </span>
               </div>
               <div v-if="item.voidReason" class="text-[11px] text-amber-700">退菜原因：{{ item.voidReason }}</div>
               <div v-if="item.remark" class="text-[11px] text-amber-700">备注：{{ item.remark }}</div>
@@ -131,7 +137,7 @@ function returnedQty(order: Order, item: OrderItem): number {
                 {{ formatMoney(orderItemEffectiveAmount(item)) }}
               </div>
               <button
-                v-if="canVoid && order.status === 'CREATED' && !isFullyVoided(item)"
+                v-if="canVoid && order.status === 'CREATED' && !item.servedAt && !isFullyVoided(item)"
                 class="mt-0.5 text-[11px] text-destructive hover:underline"
                 @click="emit('void-item', order, item)"
               >

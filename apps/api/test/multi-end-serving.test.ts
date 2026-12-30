@@ -300,6 +300,14 @@ describe("多端实时联动：顾客 H5 ↔ 员工 App A/B ↔ KDS 大屏", () 
       const reopened = kds4.find((t) => t.id === orderId);
       expect(reopened?.items.find((i) => i.id === firstItemId)?.servedAt).toBeNull();
 
+      // 6b) 撤销最后一道已上 → 旧单全部行都未上，才允许整单取消（已上菜订单禁止整单取消）
+      const undone2 = await request(app)
+        .patch(`/api/v1/table-sessions/${sessionId}/served-items`)
+        .set(auth(staffAToken))
+        .send({ itemIds: [lastItemId], served: false });
+      expect(undone2.status).toBe(200);
+      expect(undone2.body.data.serving).toEqual({ state: "SERVING", total: 3, served: 0, pending: 3 });
+
       // 7) 取消旧单 → KDS 立即移除旧单（不等轮询）、App B 收到更新；只剩加菜单
       const kdsCancel = onceEvent<KdsTicketEventPayload>(kds, SOCKET_EVENTS.KDS_TICKET_CHANGED);
       const appBCancel = onceEvent<{ sessionId: string }>(appB, SOCKET_EVENTS.STORE_SESSION_UPDATED);

@@ -178,19 +178,19 @@ export async function createOrderAdjustment(
     // 资金级细门槛：退款/免单要 POS_REFUND_WRITE，退菜要 POS_VOID_WRITE（管理端 ORDER_ADJUST_WRITE 通用放行）
     assertAdjustmentPermission(input.type, isComp);
 
-    // 复核范围：POS 收银线（持 POS_CASHIER_WRITE、无 ORDER_ADJUST_WRITE 的门店角色）做退款/免单时强制双人 PIN。
-    // 管理端超管走 ORDER_ADJUST_WRITE 账务通道（财务已收口只读，不再走本通道）——职责分离，自设自核是形式主义，不强制 PIN，
-    // 但仍写操作日志（超管单人）留痕。
+    // 复核范围：门店角色（无 ORDER_ADJUST_WRITE 管理通道）做退款/免单/售后退菜均强制双人 PIN。
+    // 管理端超管走 ORDER_ADJUST_WRITE 账务通道——职责分离，不强制 PIN，但仍写操作日志（超管单人）留痕。
     const isManagementChannel = Boolean(getContext().permissions?.has(PERMISSIONS.ORDER_ADJUST_WRITE));
-    const needsReview = fundOperation && !isManagementChannel;
+    const needsReview = (fundOperation || input.type === "RETURN_ITEM") && !isManagementChannel;
 
-    // 双人复核：退款/免单必须提供复核人工号 + 本人 PIN，校验资格与双人原则
+    // 双人复核：复核人工号 + 本人 PIN，校验资格与双人原则；防止吃后退/员工自批
     let approver: { approverId: string; approverName: string } | null = null;
+    const actionLabel = input.type === "RETURN_ITEM" ? "售后退菜" : isComp ? "免单" : "退款";
     if (needsReview) {
       if (!input.approver) {
         throw new BusinessError(
           ERROR_CODES.FORBIDDEN,
-          "退款与免单须由经理输入复核 PIN 后方可提交",
+          `${actionLabel}须由经理输入复核 PIN 后方可提交`,
           403,
         );
       }
@@ -209,7 +209,7 @@ export async function createOrderAdjustment(
       approverName: approver?.approverName ?? null,
     });
 
-    // 操作日志：免单 / 退款 / 退菜均留痕；退款与免单记双人（操作人 + 复核人），退菜单人即可。
+    // 操作日志：免单 / 退款 / 退菜均留痕；门店角色均记双人（操作人 + 复核人）。
     // 部分折扣不写操作日志（已由 order_adjustments 自身登记，避免噪音）。
     const logAction = isComp ? "COMP" : input.type === "REFUND" ? "REFUND" : input.type === "RETURN_ITEM" ? "RETURN_ITEM" : null;
     if (logAction) {

@@ -159,6 +159,7 @@ let sgDrink = "";
 let sgPlain = "";
 let cashierToken = "";
 let managerToken = "";
+let reviewerEmployeeNo = "";
 
 beforeAll(async () => {
   await pool.query(
@@ -203,6 +204,25 @@ beforeAll(async () => {
     storeId,
     "Manager@123456",
   );
+  const reviewer = await request(app)
+    .post("/api/v1/employees")
+    .set(auth(superToken))
+    .send({
+      name: "分厨复核店长",
+      phone: `139${String(Date.now()).slice(-8)}`,
+      roles: [ROLE_CODES.STORE_MANAGER],
+      storeId,
+      hireDate: "2026-01-01",
+      monthlySalary: 8000,
+      initialPassword: "Init@123456",
+    });
+  expect(reviewer.status).toBe(201);
+  reviewerEmployeeNo = reviewer.body.data.employeeNo as string;
+  const pinSet = await request(app)
+    .post(`/api/v1/employees/${reviewer.body.data.id}/fund-pin`)
+    .set(auth(superToken))
+    .send({ pin: "4321" });
+  expect(pinSet.status).toBe(200);
 });
 
 describe("分厨路由规则管理", () => {
@@ -419,7 +439,11 @@ describe("独立单据：加菜单 / 退菜单 / 预结单", () => {
     const voided = await request(app)
       .post(`/api/v1/orders/${secondOrder.id}/items/${secondOrder.items[0].id}/void`)
       .set(auth(cashierToken))
-      .send({ quantity: 1, reason: "顾客临时不要" });
+      .send({
+        quantity: 1,
+        reason: "顾客临时不要",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
+      });
     expect(voided.status).toBe(200);
     const res = await request(app)
       .get("/api/v1/print/tasks")
@@ -526,7 +550,10 @@ describe("独立单据：加菜单 / 退菜单 / 预结单", () => {
     const voided = await request(app)
       .post(`/api/v1/orders/${add.body.data.id}/items/${add.body.data.items[0].id}/void`)
       .set(auth(cashierToken))
-      .send({ reason: "开关关闭测试" });
+      .send({
+        reason: "开关关闭测试",
+        approver: { employeeNo: reviewerEmployeeNo, pin: "4321" },
+      });
     expect(voided.status).toBe(200);
     const voidTasks = await request(app)
       .get("/api/v1/print/tasks")

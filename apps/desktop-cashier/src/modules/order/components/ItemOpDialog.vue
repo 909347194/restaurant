@@ -3,7 +3,8 @@
  * 退菜弹窗（未收款划菜 / 已收款售后退菜共用）：
  * - 数量：计件行可选 1..可退上限（默认 1，可一键「全部」）；称重行仅支持整行退；
  * - 金额：只做即时预览，最终以后端按行快照计算为准（退剩余数量时取整、无尾差）；
- * - 原因必填（2-200 字），与后端校验一致，同时写入操作日志/售后记录留痕。
+ * - 原因必填（2-200 字），与后端校验一致，同时写入操作日志/售后记录留痕；
+ * - 双人复核：必须填写复核经理 11 位工号 + 4-6 位资金 PIN（与登录密码不同），且不能是操作人本人。
  */
 import { computed, nextTick, ref, watch } from "vue";
 import { orderNetAmount, type Order, type OrderItem } from "@restaurant/shared";
@@ -23,7 +24,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   "update:open": [value: boolean];
-  confirm: [payload: { quantity: number; reason: string }];
+  confirm: [payload: { quantity: number; reason: string; employeeNo: string; pin: string }];
 }>();
 
 const quantity = ref(1);
@@ -31,6 +32,9 @@ const reason = ref("");
 /** 原因校验的内联错误：失败时定位到输入框，不再只靠一闪而过的 toast */
 const reasonError = ref("");
 const reasonInput = ref<HTMLInputElement | null>(null);
+const employeeNo = ref("");
+const pin = ref("");
+const approverError = ref("");
 
 watch(
   () => props.open,
@@ -39,11 +43,17 @@ watch(
     quantity.value = 1;
     reason.value = "";
     reasonError.value = "";
+    employeeNo.value = "";
+    pin.value = "";
+    approverError.value = "";
   },
 );
 
 watch(reason, () => {
   if (reasonError.value) reasonError.value = "";
+});
+watch([employeeNo, pin], () => {
+  if (approverError.value) approverError.value = "";
 });
 
 const isWeighted = computed(() => props.item?.pricingType === "WEIGHTED");
@@ -112,15 +122,26 @@ function confirm() {
     return;
   }
   reasonError.value = "";
-  emit("confirm", { quantity: clampedQty.value, reason: text });
+  const no = employeeNo.value.trim();
+  const p = pin.value.trim();
+  if (!/^\d{11}$/.test(no)) {
+    approverError.value = "请输入复核经理 11 位工号";
+    return;
+  }
+  if (!/^\d{4,6}$/.test(p)) {
+    approverError.value = "请输入复核经理 4-6 位资金 PIN";
+    return;
+  }
+  approverError.value = "";
+  emit("confirm", { quantity: clampedQty.value, reason: text, employeeNo: no, pin: p });
 }
 
 const description = computed(() => {
   if (!props.order || !props.item) return "";
   const base = `订单 ${props.order.orderNo} · ${props.item.goodsName}`;
   return isVoid.value
-    ? `${base}（${props.item.quantity}${props.item.unit}，可划 ${props.returnable}）。未收款前直接划菜，本单应收同步减少；全部退完订单自动取消。`
-    : `${base}（${props.item.quantity}${props.item.unit}，可退 ${props.returnable}）。已收款订单走售后退款，退款金额按行快照折算并回补库存。`;
+    ? `${base}（${props.item.quantity}${props.item.unit}，可划 ${props.returnable}）。未收款划菜须经理复核，本单应收同步减少；全部退完订单自动取消。已上菜不可走此入口。`
+    : `${base}（${props.item.quantity}${props.item.unit}，可退 ${props.returnable}）。已收款订单走售后退款，须经理复核，退款金额按行快照折算并回补库存。`;
 });
 </script>
 
@@ -184,7 +205,48 @@ const description = computed(() => {
       </div>
 
       <p v-if="isVoid" class="rounded-md bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-        提示：门店若为「落单即出后厨单」，该菜可能已出厨单/在制，请同时口头通知后厨划单。
+        提示：若门店「落单即出后厨单」，该菜可能已出厨单/在制，请同时口头通知后厨划单。
+      </p>
+
+      <!-- 双人复核：操作人提交 + 复核经理本人工号与资金 PIN，防员工/店长自批与吃后退 -->
+      <div class="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+        退菜需双人确认：请复核经理输入本人 11 位工号与 4-6 位资金 PIN（与登录密码不同），系统记录
+        操作人与复核人；复核人不能是操作人本人。
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium">复核人工号</span>
+          <input
+            :id="isVoid ? 'void-approver-no' : 'return-approver-no'"
+            v-model="employeeNo"
+            type="text"
+            inputmode="numeric"
+            maxlength="11"
+            autocomplete="off"
+            placeholder="经理 11 位工号"
+            class="h-10 w-full rounded-md border px-3 text-sm tabular-nums outline-none focus-visible:border-ring"
+            :aria-invalid="Boolean(approverError)"
+            :disabled="props.submitting"
+          />
+        </label>
+        <label class="flex flex-col gap-1.5 text-sm">
+          <span class="font-medium">复核人资金 PIN</span>
+          <input
+            :id="isVoid ? 'void-approver-pin' : 'return-approver-pin'"
+            v-model="pin"
+            type="password"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="off"
+            placeholder="4-6 位数字"
+            class="h-10 w-full rounded-md border px-3 text-sm tabular-nums outline-none focus-visible:border-ring"
+            :aria-invalid="Boolean(approverError)"
+            :disabled="props.submitting"
+          />
+        </label>
+      </div>
+      <p v-if="approverError" class="text-xs text-destructive" role="alert">
+        {{ approverError }}
       </p>
 
       <div>
