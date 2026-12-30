@@ -1429,6 +1429,8 @@ export async function setSessionItemsServedInTx(
       id: orderItems.id,
       orderId: orders.id,
       orderStatus: orders.status,
+      holdAt: orders.holdAt,
+      calledAt: orders.calledAt,
       quantity: orderItems.quantity,
       voidedQuantity: orderItems.voidedQuantity,
     })
@@ -1448,6 +1450,14 @@ export async function setSessionItemsServedInTx(
     }
     if (row.voidedQuantity >= row.quantity) {
       throw new BusinessError(ERROR_CODES.CONFLICT, "已退掉的菜不能标记上菜", 409);
+    }
+    // 等叫且尚未叫起的单后厨还没制作：不能标记已上；撤销历史误标仍允许
+    if (input.served && row.holdAt && !row.calledAt) {
+      throw new BusinessError(
+        ERROR_CODES.CONFLICT,
+        "含等叫中订单，请先叫起再标记上菜",
+        409,
+      );
     }
   }
   if (input.served) {

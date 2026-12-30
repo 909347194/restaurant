@@ -35,8 +35,10 @@ import { posApi, posKeys } from "../api";
 import { formatClock, formatDuration, readableError, shortOrderNo } from "../lib/format";
 import {
   deriveTableDisplayState,
+  isOrderOnKitchenHold,
   mergeServing,
   patchItemsServed,
+  splitPendingServingItems,
   TABLE_DISPLAY_STATE_LABELS,
   type TableDisplayState,
 } from "../lib/table-serving";
@@ -97,10 +99,12 @@ function OrderBlock({
   const showPaymentTrail =
     order.status === "PAID" || order.status === "PREPARING" || order.status === "COMPLETED";
   // 只在这张单仍有未上的有效等叫菜时展示「等叫」，全部上齐后不再误标
-  const heldPending = Boolean(order.holdAt) && !order.calledAt && items.some(
-    (item) =>
-      Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
-  );
+  const heldPending =
+    isOrderOnKitchenHold(order) &&
+    items.some(
+      (item) =>
+        Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
+    );
 
   return (
     <View className="border-border/70 bg-card rounded-2xl border p-3.5">
@@ -139,6 +143,7 @@ function OrderBlock({
           <ServingItemList
             items={items}
             canServe={canServe}
+            held={heldPending}
             cancelled={order.status === "CANCELLED"}
             savingIds={savingIds}
             onServe={onServe}
@@ -332,15 +337,11 @@ export function TableDetailSheet({
   const busy = holdMutation.isPending;
   const canWriteServing =
     canFloor && detail !== null && detail.status !== "CLOSED" && detail.status !== "ABANDONED";
-  // 当前可上菜的有效行（未取消订单 + 未整行退掉 + 尚未上）：作为显式 itemIds 提交
-  const pendingItems = (detail?.orders ?? []).flatMap((order) =>
-    order.status === "CANCELLED"
-      ? []
-      : (order.items ?? []).filter(
-          (item) =>
-            Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
-        ),
+  // 待上菜拆成「当前可上」与「等叫中」：叫起前的等叫菜不能提交上菜，但仍计入桌台待上进度
+  const { servable: pendingItems, held: heldPendingItems } = splitPendingServingItems(
+    detail?.orders ?? [],
   );
+  const hasHeldOrders = heldPendingItems.length > 0;
 
   /** 提交一次上菜/撤销：先给触感，再乐观更新，服务端返回后收口；上菜保留 6 秒撤销入口 */
   const runServe = (itemIds: string[], served: boolean, label?: string) => {
@@ -355,16 +356,33 @@ export function TableDetailSheet({
   };
 
   /** 全部上齐（直接点按钮，或逐道点到最后一道）：必须确认，避免误清后厨大屏 */
-  const confirmServeAll = (itemIds: string[], message: string, label: string) => {
+  const confirmServeAll = (
+    itemIds: string[],
+    message: string,
+    label: string,
+    options?: { title?: string; confirmText?: string },
+  ) => {
     if (!canWriteServing || itemIds.length === 0) return;
-    Alert.alert("确认全部上齐", message, [
+    Alert.alert(options?.title ?? "确认全部上齐", message, [
       { text: "取消", style: "cancel" },
-      { text: "确认全部上齐", onPress: () => runServe(itemIds, true, label) },
+      {
+        text: options?.confirmText ?? "确认全部上齐",
+        onPress: () => runServe(itemIds, true, label),
+      },
     ]);
   };
 
   const handleServeAll = () => {
     if (!canWriteServing || pendingItems.length === 0) return;
+    if (hasHeldOrders) {
+      confirmServeAll(
+        pendingItems.map((item) => item.id),
+        `本桌还有 ${pendingItems.length} 道普通菜可标记已上；另有 ${heldPendingItems.length} 道等叫菜需先叫起。确认后只更新普通菜，等叫菜保持不动。`,
+        `当前可上 ${pendingItems.length} 道菜`,
+        { title: "确认标记已上", confirmText: "确认已上" },
+      );
+      return;
+    }
     confirmServeAll(
       pendingItems.map((item) => item.id),
       `还有 ${serving.pending} 道菜未标记已上。确认后本桌变为「已上齐」，后厨大屏会移除本桌。`,
@@ -379,15 +397,7 @@ export function TableDetailSheet({
     clearUndo();
   };
 
-  /** 本桌是否存在「仍有待上菜」的等叫单（全部上齐的等叫单不需要员工再叫起） */
-  const hasHeldOrders = (detail?.orders ?? []).some((order) => {
-    if (order.status === "CANCELLED" || !order.holdAt || order.calledAt) return false;
-    return (order.items ?? []).some(
-      (item) =>
-        Math.max(0, item.quantity - (item.voidedQuantity ?? 0)) > 0 && !item.servedAt,
-    );
-  });
-
+  /** 本桌是否存在等叫中、尚未叫起且仍有待上菜的订单 */
   const handleToggleHold = () => {
     if (!canWriteServing || busy || detail?.status !== "OPEN" || serving.pending <= 0) return;
     const nextHeld = !hasHeldOrders;
@@ -414,10 +424,15 @@ export function TableDetailSheet({
     return `${item.goodsName} ${qty}`;
   };
 
-  /** 点一行 = 标记这一行已上（只有未上的行可点，方向单一，不会把已上的菜点回未上） */
+  /** 点一行 = 标记这一行已上（只有可上菜且未上的行可点，方向单一，不会把已上的菜点回未上） */
   const handleServeItem = (item: OrderItem) => {
     if (!canWriteServing || savingIds.has(item.id)) return;
-    if (serving.pending <= 1) {
+    // 等叫单在叫起前后厨不制作，驳回误触；正常由菜品行置灰拦截
+    const ownerOrder = (detail?.orders ?? []).find((order) =>
+      (order.items ?? []).some((row) => row.id === item.id),
+    );
+    if (ownerOrder && isOrderOnKitchenHold(ownerOrder)) return;
+    if (pendingItems.length <= 1 && !hasHeldOrders) {
       // 最后一道未上的菜：等同「全部上齐」，仍先确认（后厨大屏会随即移除本桌）
       confirmServeAll(
         [item.id],
@@ -575,7 +590,7 @@ export function TableDetailSheet({
                               </View>
                               <Text className="text-muted-foreground mt-0.5 text-[12px]">
                                 已上 {serving.served}/{serving.total} 道
-                                {hasHeldOrders && serving.state !== "HELD" ? " · 含等叫单" : ""}
+                                {hasHeldOrders ? ` · 等叫待上 ${heldPendingItems.length} 道` : ""}
                               </Text>
                             </View>
                             {canWriteServing &&
@@ -701,8 +716,8 @@ export function TableDetailSheet({
             )}
           </ScrollView>
 
-          {/* 底部：撤销条（6 秒）+「全部上齐」；长菜单逐道上菜时不用滚回顶部 */}
-          {detail && canWriteServing && (undo || serving.pending > 0) ? (
+          {/* 底部：撤销条（6 秒）+「全部上齐」；长菜单逐道上菜时不用滚回顶部；等叫中无可上菜时不占位 */}
+          {detail && canWriteServing && (undo || pendingItems.length > 0) ? (
             <View className="border-border/70 bg-card gap-2 border-t px-5 pt-3">
               {undo ? (
                 <View
@@ -725,18 +740,24 @@ export function TableDetailSheet({
                 </View>
               ) : null}
 
-              {serving.pending > 0 ? (
+              {pendingItems.length > 0 ? (
                 <Button
                   size="lg"
                   disabled={savingIds.size > 0}
                   onPress={handleServeAll}
-                  accessibilityLabel="全部上齐"
+                  accessibilityLabel={
+                    hasHeldOrders
+                      ? `标记当前可上的 ${pendingItems.length} 道菜已上`
+                      : `全部上齐，待上 ${serving.pending} 道`
+                  }
                 >
                   <Icon as={CheckCircle2} size={17} className="text-primary-foreground" />
                   <Text>
                     {savingIds.size > 0
                       ? "保存中…"
-                      : `全部上齐（待上 ${serving.pending} 道）`}
+                      : hasHeldOrders
+                        ? `标记已上（当前可上 ${pendingItems.length} 道）`
+                        : `全部上齐（待上 ${serving.pending} 道）`}
                   </Text>
                 </Button>
               ) : null}

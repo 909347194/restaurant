@@ -284,13 +284,19 @@ describe("桌台出餐闭环", () => {
     const heldTicket = kdsHeld.find((t) => t.id === order1.id);
     expect(heldTicket?.items).toHaveLength(2);
 
-    // 等叫期间先上了一道，剩余待上菜仍全部等叫 → 仍是 HELD，不是出餐中
-    const oneServed = await serve(sessionId, [order1.items[0]!.id]);
-    expect(oneServed.body.data.serving).toEqual({ state: "HELD", total: 2, served: 1, pending: 1 });
+    // 等叫且未叫起时不能标记上菜（App 置灰 + 接口兜底 409），桌台保持等叫
+    const blocked = await serve(sessionId, [order1.items[0]!.id]);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.message).toContain("叫起");
+    const stillHeld = await request(app).get(`/api/v1/table-sessions/${sessionId}`).set(auth(staffA));
+    expect(stillHeld.body.data.serving).toEqual({ state: "HELD", total: 2, served: 0, pending: 2 });
 
-    // 叫起后恢复出餐中
+    // 叫起后才允许上菜，桌台转为出餐中
     const called = await hold(false);
-    expect(called.body.data.serving).toEqual({ state: "SERVING", total: 2, served: 1, pending: 1 });
+    expect(called.body.data.serving).toEqual({ state: "SERVING", total: 2, served: 0, pending: 2 });
+    const oneServed = await serve(sessionId, [order1.items[0]!.id]);
+    expect(oneServed.status).toBe(200);
+    expect(oneServed.body.data.serving).toEqual({ state: "SERVING", total: 2, served: 1, pending: 1 });
 
     // 叫起后又加一张显式等叫单：仍有非等叫待上菜（order1 第 2 道）→ 整桌是出餐中
     const addHeld = await request(app)

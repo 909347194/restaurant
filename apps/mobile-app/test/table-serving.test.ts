@@ -3,8 +3,10 @@ import type { Order, TableSession } from "@restaurant/shared";
 
 import {
   deriveTableDisplayState,
+  isOrderOnKitchenHold,
   patchOrderInPage,
   singleOrderServing,
+  splitPendingServingItems,
   TABLE_DISPLAY_STATE_LABELS,
   tableServingSummaryText,
 } from "@/src/modules/pos/lib/table-serving";
@@ -71,6 +73,69 @@ describe("桌台出餐展示态（由会话 serving 实时派生）", () => {
 
     const servingToClear = sessionOf({ status: "SETTLED", state: "SERVING", total: 2, served: 1 });
     expect(tableServingSummaryText(servingToClear)).toBe("待上 1 道 · 待清台");
+  });
+});
+
+describe("等叫单待上菜拆分（叫起前不可上菜）", () => {
+  const orderOf = (input: {
+    id: string;
+    status?: Order["status"];
+    holdAt?: string | null;
+    calledAt?: string | null;
+    items: Array<{ id: string; quantity: number; voidedQuantity?: number; servedAt?: string | null }>;
+  }): Order =>
+    ({
+      id: input.id,
+      status: input.status ?? "CREATED",
+      holdAt: input.holdAt ?? null,
+      calledAt: input.calledAt ?? null,
+      items: input.items.map((item) => ({
+        id: item.id,
+        quantity: item.quantity,
+        voidedQuantity: item.voidedQuantity ?? 0,
+        servedAt: item.servedAt ?? null,
+      })),
+    }) as Order;
+
+  it("只认已等叫且未叫起的订单；已叫起/立即做/已取消不算", () => {
+    expect(isOrderOnKitchenHold(orderOf({ id: "o1", holdAt: "2026-12-30T10:00:00Z", items: [] }))).toBe(true);
+    expect(
+      isOrderOnKitchenHold(
+        orderOf({ id: "o2", holdAt: "2026-12-30T10:00:00Z", calledAt: "2026-12-30T10:05:00Z", items: [] }),
+      ),
+    ).toBe(false);
+    expect(isOrderOnKitchenHold(orderOf({ id: "o3", items: [] }))).toBe(false);
+  });
+
+  it("等叫单的待上菜行归入 held，不进入可上菜范围；叫起后回到 servable", () => {
+    const heldOrder = orderOf({
+      id: "held",
+      holdAt: "2026-12-30T10:00:00Z",
+      items: [
+        { id: "h1", quantity: 1 },
+        { id: "h2", quantity: 2, voidedQuantity: 1 },
+        { id: "h3", quantity: 1, servedAt: "2026-12-30T10:01:00Z" },
+        { id: "h4", quantity: 1, voidedQuantity: 1 },
+      ],
+    });
+    const splitHeld = splitPendingServingItems([heldOrder]);
+    expect(splitHeld.servable).toHaveLength(0);
+    expect(splitHeld.held.map((i) => i.id)).toEqual(["h1", "h2"]);
+
+    const calledOrder = { ...heldOrder, calledAt: "2026-12-30T10:05:00Z" } as Order;
+    const splitCalled = splitPendingServingItems([calledOrder]);
+    expect(splitCalled.held).toHaveLength(0);
+    expect(splitCalled.servable.map((i) => i.id)).toEqual(["h1", "h2"]);
+  });
+
+  it("同桌混合：普通单可上，等叫单不可上，取消单忽略", () => {
+    const split = splitPendingServingItems([
+      orderOf({ id: "normal", items: [{ id: "n1", quantity: 1 }] }),
+      orderOf({ id: "held", holdAt: "2026-12-30T10:00:00Z", items: [{ id: "h1", quantity: 1 }] }),
+      orderOf({ id: "cancelled", status: "CANCELLED", items: [{ id: "c1", quantity: 1 }] }),
+    ]);
+    expect(split.servable.map((i) => i.id)).toEqual(["n1"]);
+    expect(split.held.map((i) => i.id)).toEqual(["h1"]);
   });
 });
 

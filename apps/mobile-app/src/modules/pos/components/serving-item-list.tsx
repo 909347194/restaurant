@@ -1,5 +1,5 @@
 import { ActivityIndicator, Pressable, View } from "react-native";
-import { Check, Undo2 } from "lucide-react-native";
+import { Check, Clock3, Undo2 } from "lucide-react-native";
 import type { OrderItem } from "@restaurant/shared";
 
 import { Icon } from "@/components/ui/icon";
@@ -12,6 +12,8 @@ export interface ServingItemListProps {
   items: readonly OrderItem[];
   /** 有前厅写权限且这张单不是已取消 */
   canServe: boolean;
+  /** 这张单仍在等叫且尚未叫起：待上菜只读并提示叫起，已上菜的撤销仍可操作 */
+  held?: boolean;
   /** 整单已取消：菜品只作留痕，不参与「待上/已上」计数 */
   cancelled?: boolean;
   /** 正在保存的行（逐行独立，互不禁用其他行） */
@@ -73,6 +75,7 @@ export function ServingItemList({
   onServe,
   onUndoServe,
   cancelled = false,
+  held = false,
 }: ServingItemListProps) {
   if (cancelled) {
     return (
@@ -101,8 +104,18 @@ export function ServingItemList({
 
   return (
     <View>
+      {held && pending.length > 0 ? (
+        <View className="mb-1 mt-1 flex-row items-center gap-1.5 rounded-lg bg-sky-500/10 px-2.5 py-1.5">
+          <Icon as={Clock3} size={12} className="text-sky-600" />
+          <Text className="text-[11px] font-medium text-sky-600">
+            等叫中，叫起整桌后才能上菜
+          </Text>
+        </View>
+      ) : null}
+
       {pending.map((item) => {
         const saving = savingIds.has(item.id);
+        const canMark = canServe && !held;
         const row = (
           <>
             <ItemMain item={item} muted={false} />
@@ -116,9 +129,11 @@ export function ServingItemList({
               className={`ml-2 h-11 min-w-[66px] flex-row items-center justify-center gap-1 rounded-xl border ${
                 saving
                   ? "border-border bg-muted"
-                  : canServe
-                    ? "border-primary/45 bg-primary/10"
-                    : "border-border/60 bg-muted/40"
+                  : held
+                    ? "border-sky-500/30 bg-sky-500/10"
+                    : canServe
+                      ? "border-primary/45 bg-primary/10"
+                      : "border-border/60 bg-muted/40"
               }`}
             >
               {saving ? (
@@ -126,14 +141,18 @@ export function ServingItemList({
               ) : (
                 <>
                   <Icon
-                    as={Check}
+                    as={held ? Clock3 : Check}
                     size={15}
-                    className={canServe ? "text-primary" : "text-muted-foreground"}
+                    className={
+                      held ? "text-sky-600" : canMark ? "text-primary" : "text-muted-foreground"
+                    }
                   />
                   <Text
-                    className={`text-[13px] font-semibold ${canServe ? "text-primary" : "text-muted-foreground"}`}
+                    className={`text-[13px] font-semibold ${
+                      held ? "text-sky-600" : canMark ? "text-primary" : "text-muted-foreground"
+                    }`}
                   >
-                    上菜
+                    {held ? "等叫" : "上菜"}
                   </Text>
                 </>
               )}
@@ -141,7 +160,7 @@ export function ServingItemList({
           </>
         );
 
-        return canServe ? (
+        return canMark ? (
           <Pressable
             key={item.id}
             accessibilityRole="button"
@@ -156,6 +175,11 @@ export function ServingItemList({
         ) : (
           <View
             key={item.id}
+            accessibilityLabel={
+              held
+                ? `${item.goodsName}，等叫中，叫起后才能上菜`
+                : undefined
+            }
             className="border-border/40 min-h-[56px] flex-row items-center border-b px-0.5 py-2"
           >
             {row}

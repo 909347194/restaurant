@@ -66,6 +66,33 @@ export function effectiveQuantity(item: Pick<OrderItem, "quantity" | "voidedQuan
   return Math.max(0, item.quantity - (item.voidedQuantity ?? 0));
 }
 
+/** 订单是否处于「等叫且尚未叫起」：后厨尚未开始制作，不能标记上菜 */
+export function isOrderOnKitchenHold(order: Pick<Order, "holdAt" | "calledAt">): boolean {
+  return Boolean(order.holdAt) && !order.calledAt;
+}
+
+/**
+ * 拆分待上菜行：可上菜 vs 仍等叫中。
+ *
+ * 等叫单在叫起前后厨不会制作，这些行不能出现在「上菜 / 全部上齐」的提交范围里；
+ * 但它们在口径上仍是待上菜，必须继续计入桌台出餐进度，直至叫起并上齐。
+ */
+export function splitPendingServingItems(orders: readonly Order[]): {
+  servable: OrderItem[];
+  held: OrderItem[];
+} {
+  const servable: OrderItem[] = [];
+  const held: OrderItem[] = [];
+  for (const order of orders) {
+    if (order.status === "CANCELLED") continue;
+    const target = isOrderOnKitchenHold(order) ? held : servable;
+    for (const item of order.items ?? []) {
+      if (effectiveQuantity(item) > 0 && !item.servedAt) target.push(item);
+    }
+  }
+  return { servable, held };
+}
+
 /**
  * 菜品行分三组（保持原顺序）：待上 → 已上 → 已退。
  *
